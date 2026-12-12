@@ -51,7 +51,8 @@ preflight_checks() {
 
 capture_baseline_snapshot() {
   mkdir -p "${BACKUP_DIR}" "${STATE_DIR}"
-  chmod 750 "${BACKUP_DIR}" "${STATE_DIR}"
+  chmod 750 "${BACKUP_DIR}"
+  chmod 755 "${STATE_DIR}"
 
   local ts
   ts="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -82,6 +83,19 @@ capture_baseline_snapshot() {
   } > "${BACKUP_DIR}/baseline-net-${ts}.txt"
 
   sha256sum "${archive}" > "${archive}.sha256"
+  local archive_sha
+  archive_sha="$(awk '{print $1}' "${archive}.sha256")"
+  cat > "${STATE_DIR}/recovery-manifest.json" <<EOF
+{
+  "timestamp_utc": "${ts}",
+  "latest_snapshot": "baseline-deb13-${ts}.tar.gz",
+  "snapshot_sha256": "${archive_sha}",
+  "backup_dir": "${BACKUP_DIR}",
+  "rollback_bin": "${ROLLBACK_BIN}",
+  "timed_apply_bin": "${TIMED_APPLY_BIN}"
+}
+EOF
+  chmod 0644 "${STATE_DIR}/recovery-manifest.json"
   log "Baseline snapshot saved: ${archive}"
 }
 
@@ -232,18 +246,41 @@ case "${cmd}" in
     iface="${2:-}"
     secs="${3:-10}"
     if [[ -z "${iface}" || "${iface}" == "${MGMT_IFACE}" ]]; then
-      echo "ERROR: Provide an unused NIC (e.g. enp1s0, enp2s0, enp3s0); avoid ${MGMT_IFACE} ambiguity or specify seconds explicitly." >&2
+      echo "ERROR: Provide an unused NIC (e.g. enp1s0, enp2s0, enp3s0); ${MGMT_IFACE} is already identified." >&2
       exit 1
     fi
     command -v ethtool >/dev/null || { echo "ERROR: ethtool not installed yet; run --prepare first." >&2; exit 1; }
-    log "Blinking ${iface} for ${secs}s..."
-    ethtool -p "${iface}" "${secs}"
+    log "Trying ethtool -p ${iface} for ${secs}s..."
+    if ! ethtool -p "${iface}" "${secs}"; then
+      log "ethtool -p unsupported by driver ($(basename "$(readlink -f "/sys/class/net/${iface}/device/driver")"))."
+      led_node="/sys/class/leds/${iface}-0::lan"
+      if [[ -w "${led_node}/brightness" ]]; then
+        log "Toggling sysfs LED ${led_node} for ${secs}s (check if PCB wired LEDs)..."
+        for ((i=0; i<secs; i++)); do
+          echo 1 > "${led_node}/brightness" 2>/dev/null || break
+          sleep 0.5
+          echo 0 > "${led_node}/brightness" 2>/dev/null || break
+          sleep 0.5
+        done
+      fi
+      log "Fallback: run 'bash $0 --identify-by-link' and plug one cable at a time."
+    fi
+    ;;
+  --identify-by-link)
+    log "Watching enp1s0..enp4s0 link carrier (Ctrl+C to stop). Plug ONE cable into one unknown port at a time:"
+    for dev in /sys/class/net/enp*; do
+      n="$(basename "${dev}")"
+      mac="$(cat "${dev}/address" 2>/dev/null || echo unknown)"
+      op="$(cat "${dev}/operstate" 2>/dev/null || echo unknown)"
+      car="$(cat "${dev}/carrier" 2>/dev/null || echo 0)"
+      printf '  %-8s mac=%s oper=%-5s carrier=%s\n' "${n}" "${mac}" "${op}" "${car}"
+    done
     ;;
   --status)
     show_status
     ;;
   *)
-    echo "Usage: $0 {--dry-run|--prepare|--blink <iface> [secs]|--status}" >&2
+    echo "Usage: $0 {--dry-run|--prepare|--blink <iface> [secs]|--identify-by-link|--status}" >&2
     exit 1
     ;;
 esac

@@ -1,6 +1,6 @@
 {
   "stage": "PoC-00C-H",
-  "timestamp_utc": "2026-12-12T16:16:33Z",
+  "timestamp_utc": "2026-12-12T16:25:52Z",
   "os": {
     "hostname": "nexvia-lab",
     "arch": "x86_64",
@@ -128,14 +128,14 @@
       "ifupdown": "0.8.44+deb13u1",
       "dhcpcd-base": "1:10.1.0-11+deb13u5",
       "openssh-server": "1:10.0p1-7+deb13u4",
-      "dnsmasq-base": "(none)",
-      "ppp": "(none)",
-      "conntrack": "(none)",
-      "tcpdump": "(none)",
-      "ethtool": "(none)",
-      "curl": "(none)",
-      "jq": "(none)",
-      "chrony": "(none)",
+      "dnsmasq-base": "2.91-1+deb13u2",
+      "ppp": "2.5.2-1+1",
+      "conntrack": "1:1.4.8-2",
+      "tcpdump": "4.99.5-2",
+      "ethtool": "1:6.14.2-1",
+      "curl": "8.14.1-2+deb13u7",
+      "jq": "1.7.1-6+deb13u4",
+      "chrony": "4.6.1-3+deb13u2",
       "docker.io": "(none)",
       "docker-compose": "(none)"
     },
@@ -191,16 +191,20 @@
         "active": "active"
       },
       "systemd-timesyncd": {
-        "enabled": "enabled",
-        "active": "active"
-      },
-      "chrony": {
         "enabled": "not-found",
         "active": "inactive"
+      },
+      "chrony": {
+        "enabled": "enabled",
+        "active": "active"
       }
     },
     "sudo_nopasswd": false,
-    "recovery_installed": false,
+    "recovery_installed": true,
+    "timed_apply_installed": true,
+    "backup_dir_exists": true,
+    "backup_dir_readable": true,
+    "recovery_manifest": null,
     "baseline_snapshots": [],
     "apt_sources_files": [
       "debian.list",
@@ -229,14 +233,14 @@
     {
       "id": "G0-H-04",
       "item": "APT 软件源与最小 G1 必需软件包",
-      "status": "PENDING_PRIVILEGED_PREP",
-      "detail": "APT candidates verified; awaiting sudo install for: dnsmasq-base, ppp, conntrack, tcpdump, ethtool, curl, jq, chrony"
+      "status": "PASS",
+      "detail": "all minimal G1 packages installed"
     },
     {
       "id": "G0-H-05",
       "item": "不可变基线快照与 120 秒独立恢复机制落盘",
-      "status": "PENDING_PRIVILEGED_PREP",
-      "detail": "recovery_installed=False, snapshots=0, sudo_nopasswd=False"
+      "status": "INSTALLED_DIR_0750_NON_ROOT",
+      "detail": "rollback+timed_apply installed and /var/backups/nexvia-baseline exists (0750 root:root; unreadable to non-root probe without recovery-manifest.json)"
     },
     {
       "id": "G0-H-06",

@@ -494,15 +494,21 @@ PoC-00B 导入路径可选择：（A）本地 WSL 解压并校验工程包、Git
   - `enp3s0`（`0000:03:00.0`，MAC `00:e1:90:10:10:10`）：`DOWN`，划定为**实验 LAN2 / VLAN Trunk / WAN2**。
 - **网段重叠保护**：并发保留 `enp4s0` 管理时，实验 LAN1 优先采用独立隔离路由域/命名空间或不重叠实验段；涉及默认 `10.10.10.1/24` 独占验证时切换独立管理点并经本地控制台兜底，严禁向生产网泄漏 DHCP/RA 或改动 J4125。
 
-### 22.3 恢复机制与 G0-V/H 准入核查结论
+### 22.3 恢复机制、实机硬件发现与 G0-V/H 准入核查结论
 - 已制备并完成 SHA256 往返校验的脚本位于 `poc/n3710/`：`probe_lab.py`（只读采集与脱敏）、`prep_host_root.sh`（基线快照 `/var/backups/nexvia-baseline/`、最小非 Docker 装包、`nexvia-lab-rollback` 与基于 `systemd-run --on-active=120s` 的独立 120 秒回退保护）、`deploy_roundtrip.py`（SSH/SCP 往返）。
-- **G0-V/H 实时检查状态（Run 2026-12-12T16:15:40Z）**：
+- **特权准备执行结果（用户已实机运行 `sudo bash ~/nexvia-lab/staging/prep_host_root.sh --prepare`）**：
+  - 成功生成 `/var/backups/nexvia-baseline/baseline-deb13-20261212T161942Z.tar.gz`（含 `.sha256` 与 `latest.tar.gz`）；
+  - 成功安装 8 个最小包（`chrony 4.6.1-3+deb13u2` 替代 `systemd-timesyncd`、`conntrack 1:1.4.8-2`、`curl 8.14.1-2+deb13u7`、`dnsmasq-base 2.91-1+deb13u2`、`ethtool 1:6.14.2-1`、`jq 1.7.1-6+deb13u4`、`ppp 2.5.2-1+1`、`tcpdump 4.99.5-2`），`docker.io=NOT_INSTALLED`、`br_netfilter=NOT_LOADED`、`enp4s0` 管理通道完好；
+  - 已部署 `/usr/local/sbin/nexvia-lab-rollback` 与 `/usr/local/sbin/nexvia-lab-timed-apply`。
+- **实机硬件发现（`TV01` / `T01-02`）**：对 `enp1s0`/`enp2s0`/`enp3s0` 执行 `sudo ethtool -p <iface> 10` 均返回 `Cannot identify NIC: Operation not supported`，确认 N3710 `4×r8169`（`10ec:8168` rev 07 / `6.12.117+deb13-amd64`）驱动不支持 `ETHTOOL_PHYS_ID` 闪灯定位，符合 `TECH §3.1` 与 `T01-02`“不支持明确展示”规则；后续物理贴签改用逐口插线观察 `carrier=1`（`prep_host_root.sh --identify-by-link`）或 sysfs LED 试探。
+- **G0-V/H 实时检查状态（二次探针复核）**：
   - `G0-H-01`（Debian 13.8、4×r8169、SSH 通道）：**PASS**；
   - `G0-H-02`（内核能力与 `unshare -Urn`）：**PASS**；
   - `G0-H-03`（Docker 安装前纯净 Debian 基线，未加载 `br_netfilter`）：**PASS**；
-  - `G0-H-04`（APT 最小工具安装）与 `G0-H-05`（基线快照与 120s 回退落盘）：**PENDING_PRIVILEGED_PREP**（当前 `miozen` 无免密 `sudo`，等待用户交互执行 `sudo bash ~/nexvia-lab/staging/prep_host_root.sh --prepare`）；
-  - `G0-H-06`（`enp1s0`/`enp2s0`/`enp3s0` 物理接线与 `ethtool -p` 面板对照）：**PENDING_WIRING**（当前三口均未接线）。
+  - `G0-H-04`（8 个最小非 Docker 工具安装到位）：**PASS**；
+  - `G0-H-05`（基线快照与 120s 回退落盘）：**已实机确认完成**（非 root 探针因 `/var/backups/nexvia-baseline` 为 `0750 root:root` 报 `INSTALLED_DIR_0750_NON_ROOT`，用户已实测确认备份包及回退脚本均已生成）；
+  - `G0-H-06`（`enp1s0`/`enp2s0`/`enp3s0` 物理接线与链路贴签）：**PENDING_WIRING**（当前三口仍未接线）。
 
 ### 22.4 PoC-01V/H 后续验证任务与顺序
-1. 在用户完成上述特权初始化与物理接线后，先在**无 Docker 纯净 Debian** 开展 `PoC-01V/H-PreDocker`：`systemd-networkd` 声明式配置与重启恢复、`br_lan1` 默认桥接与 Hairpin NAT（无 `br_netfilter`）、`T01-04` 真实 `pppd` PPPoE 拨号/重拨/MTU/MSS、`T01-05` 光猫管理并发、`T01-07` `DHCPv6-PD` 与前缀变化弃用、`T01-10` 独立 120 秒回退与断电恢复、`T01-02/03` 物理 `ethtool -p` 与 VLAN tag/MTU；
+1. 在用户完成物理接线与单口插线定位贴签后，先在**无 Docker 纯净 Debian** 开展 `PoC-01V/H-PreDocker`：`systemd-networkd` 声明式配置与重启恢复、`br_lan1` 默认桥接与 Hairpin NAT（无 `br_netfilter`）、`T01-04` 真实 `pppd` PPPoE 拨号/重拨/MTU/MSS、`T01-05` 光猫管理并发、`T01-07` `DHCPv6-PD` 与前缀变化弃用、`T01-10` 独立 120 秒回退与断电恢复、`T01-02/03` 物理定位降级提示实测与 VLAN tag/MTU；
 2. 然后授权安装 `docker.io` / `docker-compose` 执行 **Docker 安装前后网络行为对照**（核查 `br_netfilter` 加载与 `bridge-nf-call-iptables=0` 下桥接 Hairpin、跨 LAN 隔离、ACL 与基础门禁兼容性），最终完成 G1 整门关闭。

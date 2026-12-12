@@ -32,7 +32,7 @@
 | `enp2s0` | `0000:02:00.0` | `00:e1:90:10:10:0f` | `r8169` (`10ec:8168` rev 07) | `enp2s0-{0..2}::lan` | DOWN（未接线） | **实验 LAN1（`br_lan1`）**：仅接物理隔离的测试终端或独立测试交换机；测试默认 `10.10.10.1/24` 时须确保 `br_lan1` 与 `enp4s0` 路由表/接口彻底隔离（见 §2.2） |
 | `enp3s0` | `0000:03:00.0` | `00:e1:90:10:10:10` | `r8169` (`10ec:8168` rev 07) | `enp3s0-{0..2}::lan` | DOWN（未接线） | **实验 LAN2 / VLAN Trunk / WAN2**：用于多 LAN（`10.10.20.1/24`）、802.1Q Trunk（VID 10/20）或双 WAN 第二上游（`T01-08`） |
 
-> 注：四口机箱面板丝印与 `enp1s0`–`enp4s0` PCI 顺序的一一对应关系，须在安装 `ethtool` 后于现场执行 `sudo ethtool -p <iface> 10` 观察物理网口闪烁确认并贴签记录。
+> 注：实测确认 N3710 板载 `r8169`（`10ec:8168` rev 07 / 内核 `6.12.117+deb13-amd64`）执行 `ethtool -p` 返回 `Cannot identify NIC: Operation not supported`。该现象符合 `TECH §3.1` 与 `T01-02`（`NET-01`）预期（不为特定网卡假定 `ethtool -p` 必然可用）。机箱面板与 `enp1s0`–`enp3s0` 的物理映射可通过单口逐一插线观察链路变化（`bash ~/nexvia-lab/staging/prep_host_root.sh --identify-by-link` 或 `ip -br link show`）及测试 `/sys/class/leds/enp*s0-0::lan` 贴签确认。
 
 ### 2.2 `10.10.10.0/24` 网段重叠安全隔离方案
 

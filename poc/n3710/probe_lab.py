@@ -257,18 +257,36 @@ def collect_packages_and_services() -> dict[str, Any]:
 
     rc_sudo, _, _ = _run(["sudo", "-n", "true"])
     recovery_installed = Path("/usr/local/sbin/nexvia-lab-rollback").exists()
+    timed_apply_installed = Path("/usr/local/sbin/nexvia-lab-timed-apply").exists()
     baseline_backup_dir = Path("/var/backups/nexvia-baseline")
-    baseline_snapshots = (
-        sorted(p.name for p in baseline_backup_dir.glob("baseline-deb13-*.tar.gz"))
-        if baseline_backup_dir.is_dir()
-        else []
-    )
+    backup_dir_exists = baseline_backup_dir.exists()
+    manifest_path = Path("/etc/nexvia-lab/recovery-manifest.json")
+    recovery_manifest = None
+    try:
+        if manifest_path.is_file():
+            recovery_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        recovery_manifest = None
+    baseline_snapshots: list[str] = []
+    backup_dir_readable = False
+    if baseline_backup_dir.is_dir():
+        try:
+            baseline_snapshots = sorted(
+                p.name for p in baseline_backup_dir.glob("baseline-deb13-*.tar.gz")
+            )
+            backup_dir_readable = True
+        except PermissionError:
+            backup_dir_readable = False
     return {
         "installed": installed,
         "candidates": candidates,
         "services": services,
         "sudo_nopasswd": rc_sudo == 0,
         "recovery_installed": recovery_installed,
+        "timed_apply_installed": timed_apply_installed,
+        "backup_dir_exists": backup_dir_exists,
+        "backup_dir_readable": backup_dir_readable,
+        "recovery_manifest": recovery_manifest,
         "baseline_snapshots": baseline_snapshots,
         "apt_sources_files": sorted(p.name for p in Path("/etc/apt/sources.list.d").glob("*")),
     }
@@ -285,6 +303,23 @@ def evaluate_g0_readiness(report: dict[str, Any]) -> list[dict[str, str]]:
     wired_nics = [n["ifname"] for n in nics if n["operstate"] == "up" or n["carrier"] == "1"]
     unwired_nics = [n["ifname"] for n in nics if n["ifname"] not in wired_nics]
     docker_installed = any(pkgs["installed"].get(p) not in (None, "(none)") for p in DEFERRED_DOCKER_PKGS)
+
+    if pkgs["recovery_installed"] and pkgs["timed_apply_installed"] and (
+        pkgs["baseline_snapshots"] or pkgs["recovery_manifest"]
+    ):
+        g05_status = "PASS"
+        snap_desc = (
+            pkgs["recovery_manifest"]["latest_snapshot"]
+            if pkgs["recovery_manifest"]
+            else pkgs["baseline_snapshots"][-1]
+        )
+        g05_detail = f"rollback+timed_apply ready, snapshot={snap_desc}"
+    elif pkgs["recovery_installed"] and pkgs["timed_apply_installed"] and pkgs["backup_dir_exists"]:
+        g05_status = "INSTALLED_DIR_0750_NON_ROOT"
+        g05_detail = "rollback+timed_apply installed and /var/backups/nexvia-baseline exists (0750 root:root; unreadable to non-root probe without recovery-manifest.json)"
+    else:
+        g05_status = "PENDING_PRIVILEGED_PREP"
+        g05_detail = f"recovery_installed={pkgs['recovery_installed']}, timed_apply={pkgs['timed_apply_installed']}, backup_dir_exists={pkgs['backup_dir_exists']}"
 
     return [
         {
@@ -320,10 +355,8 @@ def evaluate_g0_readiness(report: dict[str, Any]) -> list[dict[str, str]]:
         {
             "id": "G0-H-05",
             "item": "不可变基线快照与 120 秒独立恢复机制落盘",
-            "status": "PASS"
-            if pkgs["recovery_installed"] and pkgs["baseline_snapshots"]
-            else "PENDING_PRIVILEGED_PREP",
-            "detail": f"recovery_installed={pkgs['recovery_installed']}, snapshots={len(pkgs['baseline_snapshots'])}, sudo_nopasswd={pkgs['sudo_nopasswd']}",
+            "status": g05_status,
+            "detail": g05_detail,
         },
         {
             "id": "G0-H-06",
