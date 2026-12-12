@@ -1,6 +1,6 @@
 # 私人软路由 PoC 验证计划与环境基线
 
-版本：PoC v0.14｜2026-12-12｜PoC-01B-W 全部 G1 `W` 子项及 G2 前置隔离实测完成（`poc/g1-network`）；待独立审查及 Debian 实机授权
+版本：PoC v0.15｜2026-12-13｜PoC-00C-H N3710 实机只读核查、隔离拓扑、恢复脚本与 G0-V/H 检查完成（待交互 sudo 落盘与物理接线）
 依据：PRODUCT_REQUIREMENTS V0.75；UI v0.39；ARCH v0.07；TECH v0.06 §12；DECISIONS D01–80；原 AT01–12/TV01–12。
 性质：独立实验计划和事实记录；不更改产品/UI/架构，不冻结生产栈，不是实测达标证明。未进行业务开发；12 项已完成 `W` 子项预演（5 `W-PASS`、7 `PARTIAL`，其余 54 项 `NOT RUN`，均未完成 `V`/`H`/`P` 闭环）。
 
@@ -474,3 +474,35 @@ PoC-00B 导入路径可选择：（A）本地 WSL 解压并校验工程包、Git
 5. **`br_netfilter` 与桥接 Hairpin NAT 问题**：在标准 Debian 关闭 `net.bridge.bridge-nf-call-iptables=0`（及 `ip6tables`/`arptables`）后复测 `br_lan1` 桥接 Hairpin NAT 与桥转发兼容性。
 6. **Docker 安装前后网络行为对照**：安装/启动 Docker 前后 `nftables` 基础门禁、跨 LAN 隔离、ACL 及桥接 Hairpin 的对照检查（确保 Docker 规则不越权绕过防火墙）。
 7. **基础网络启动及故障恢复**：断电复电开机自启、无外网/无可选组件自治、120 秒独立管理恢复进程（跨配置/DB/服务崩溃）及本地控制台救援。
+
+---
+
+## 22. PoC-00C-H N3710 实验机准备、隔离拓扑与 G0-V/H 准入（2026-12-13）
+
+在用户授权启动 **PoC-00C-H** 后，沿 `poc/g1-network` 核对 `PoC-01B-W` 基线（`2260479`，`dev` `4bc5bc2` 保持未合并），经独立 SSH 密钥（`id_ed25519_nexvia`）连接 N3710 裸机（`nexvia-lab` / `10.10.10.107`）完成只读能力核查、物理网口映射、防生产网段重叠拓扑设计、恢复机制制备及首轮 SSH/SCP hash 往返部署，详细设计与脱敏基线见 `poc/n3710/README.md` 与 `evidence/poc-00c-h/nexvia-lab-baseline.md`：
+
+### 22.1 实测硬件、软件与纯净基线状态
+- **系统与硬件**：`Debian GNU/Linux 13 (trixie)` `13.8`，内核 `6.12.117+deb13-amd64`；N3710 4 核 / `7848 MiB` RAM / 59 GiB SATA（根分区可用 `50.1 GiB`）；APT `/etc/apt/sources.list.d/debian.list` 有效；`openssh-server`、`systemd 257.13-1~deb13u1`、`iproute2 6.15.0-1`、`nftables 1.1.3-1`、`ifupdown`、`dhcpcd-base` 已装。
+- **纯净基线对比 WSL2**：`docker.io` / `docker-compose` 未装、`br_netfilter` 未加载、`systemd-resolved` 未装、`systemd-networkd` 预装但处于 `disabled`/`inactive`；无特权 `unshare -Urn` 实测通过（`veth` + `bridge vlan_filtering=1` + `nft`），`/dev/net/tun` 存在，内核已启用 `NF_TABLES`/`NFT_NAT`/`NFT_CT`/`BRIDGE_VLAN_FILTERING`/`VLAN_8021Q`/`PPP`/`PPPOE`/`IP_MULTIPLE_TABLES`/`IPV6_MULTIPLE_TABLES`。
+- **APT 最小前置工具（候选核验可用、未预装 Docker）**：`dnsmasq-base`、`ppp`、`conntrack`、`tcpdump`、`ethtool`、`curl`、`jq`、`chrony`。
+
+### 22.2 物理网口映射与 `10.10.10.0/24` 重叠防泄漏隔离规则
+- **物理网口清单**（全部 `r8169` `[10ec:8168] rev 07`，均带 3 个 LED sysfs 节点）：
+  - `enp4s0`（`0000:04:00.0`，MAC `00:e1:90:10:10:11`）：当前唯一 `UP` 网口，接生产 J4125 LAN 获取 `10.10.10.107/24`；划定为**专用 SSH 管理口 + APT 受控通道**，严禁加入 `br_lan*` 网桥或绑定 `dnsmasq` DHCP/RA。
+  - `enp1s0`（`0000:01:00.0`，MAC `00:e1:90:10:10:0e`）：`DOWN`，划定为**实验 WAN1**（隔离上游模拟 ISP/PPPoE/IPv6-PD/光猫）。
+  - `enp2s0`（`0000:02:00.0`，MAC `00:e1:90:10:10:0f`）：`DOWN`，划定为**实验 LAN1（`br_lan1`）**，仅接物理隔离测试终端/交换机。
+  - `enp3s0`（`0000:03:00.0`，MAC `00:e1:90:10:10:10`）：`DOWN`，划定为**实验 LAN2 / VLAN Trunk / WAN2**。
+- **网段重叠保护**：并发保留 `enp4s0` 管理时，实验 LAN1 优先采用独立隔离路由域/命名空间或不重叠实验段；涉及默认 `10.10.10.1/24` 独占验证时切换独立管理点并经本地控制台兜底，严禁向生产网泄漏 DHCP/RA 或改动 J4125。
+
+### 22.3 恢复机制与 G0-V/H 准入核查结论
+- 已制备并完成 SHA256 往返校验的脚本位于 `poc/n3710/`：`probe_lab.py`（只读采集与脱敏）、`prep_host_root.sh`（基线快照 `/var/backups/nexvia-baseline/`、最小非 Docker 装包、`nexvia-lab-rollback` 与基于 `systemd-run --on-active=120s` 的独立 120 秒回退保护）、`deploy_roundtrip.py`（SSH/SCP 往返）。
+- **G0-V/H 实时检查状态（Run 2026-12-12T16:15:40Z）**：
+  - `G0-H-01`（Debian 13.8、4×r8169、SSH 通道）：**PASS**；
+  - `G0-H-02`（内核能力与 `unshare -Urn`）：**PASS**；
+  - `G0-H-03`（Docker 安装前纯净 Debian 基线，未加载 `br_netfilter`）：**PASS**；
+  - `G0-H-04`（APT 最小工具安装）与 `G0-H-05`（基线快照与 120s 回退落盘）：**PENDING_PRIVILEGED_PREP**（当前 `miozen` 无免密 `sudo`，等待用户交互执行 `sudo bash ~/nexvia-lab/staging/prep_host_root.sh --prepare`）；
+  - `G0-H-06`（`enp1s0`/`enp2s0`/`enp3s0` 物理接线与 `ethtool -p` 面板对照）：**PENDING_WIRING**（当前三口均未接线）。
+
+### 22.4 PoC-01V/H 后续验证任务与顺序
+1. 在用户完成上述特权初始化与物理接线后，先在**无 Docker 纯净 Debian** 开展 `PoC-01V/H-PreDocker`：`systemd-networkd` 声明式配置与重启恢复、`br_lan1` 默认桥接与 Hairpin NAT（无 `br_netfilter`）、`T01-04` 真实 `pppd` PPPoE 拨号/重拨/MTU/MSS、`T01-05` 光猫管理并发、`T01-07` `DHCPv6-PD` 与前缀变化弃用、`T01-10` 独立 120 秒回退与断电恢复、`T01-02/03` 物理 `ethtool -p` 与 VLAN tag/MTU；
+2. 然后授权安装 `docker.io` / `docker-compose` 执行 **Docker 安装前后网络行为对照**（核查 `br_netfilter` 加载与 `bridge-nf-call-iptables=0` 下桥接 Hairpin、跨 LAN 隔离、ACL 与基础门禁兼容性），最终完成 G1 整门关闭。
