@@ -52,6 +52,7 @@ REQUIRED_FILES = [
     "docs/HANDOFF.md",
     "docs/LOCAL_ENV_AUDIT.md",
     "docs/POC_PLAN.md",
+    "docs/POC_VALIDATION_MATRIX.md",
     "docs/PRODUCT_REQUIREMENTS.md",
     "docs/REFERENCES.md",
     "docs/TECHNICAL_SELECTION.md",
@@ -69,6 +70,14 @@ REQUIRED_FILES = [
 
 # Original historical archives preserved untouched per PoC-00B-R rules.
 PRESERVED_HISTORY_PREFIX = "docs/history/"
+
+EXPECTED_T_IDS = (
+    [f"T01-{i:02d}" for i in range(1, 13)]
+    + [f"T02-{i:02d}" for i in range(1, 14)]
+    + [f"T03-{i:02d}" for i in range(1, 13)]
+    + [f"T04-{i:02d}" for i in range(1, 15)]
+    + [f"T05-{i:02d}" for i in range(1, 16)]
+)
 
 SECRET_PATTERNS = [
     ("private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
@@ -127,6 +136,28 @@ def check_required_files(root: Path, errors: list[str]) -> None:
     for rel in REQUIRED_FILES:
         if not (root / rel).is_file():
             errors.append(f"Missing required file: {rel}")
+
+
+def check_validation_matrix_ids(root: Path, errors: list[str]) -> int:
+    matrix_path = root / "docs" / "POC_VALIDATION_MATRIX.md"
+    if not matrix_path.is_file():
+        return 0
+    try:
+        text = matrix_path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return 0
+    present = set(re.findall(r"\bT0[1-5]-\d{2}\b", text))
+    missing = [tid for tid in EXPECTED_T_IDS if tid not in present]
+    if missing:
+        errors.append(
+            "docs/POC_VALIDATION_MATRIX.md missing T-IDs: " + ", ".join(missing)
+        )
+    extra = sorted(present - set(EXPECTED_T_IDS))
+    if extra:
+        errors.append(
+            "docs/POC_VALIDATION_MATRIX.md contains unexpected T-IDs: " + ", ".join(extra)
+        )
+    return len(present & set(EXPECTED_T_IDS))
 
 
 def check_preserved_history(
@@ -330,12 +361,14 @@ def run_checks(
         "baseline_blobs": 0,
         "links": 0,
         "prototypes": 0,
+        "matrix_ids": 0,
     }
 
     if mode in {"all", "current"}:
         check_required_files(root, errors)
         stats["required"] = len(REQUIRED_FILES)
         stats["history_preserved"] = check_preserved_history(root, entries, errors)
+        stats["matrix_ids"] = check_validation_matrix_ids(root, errors)
         files = iter_repo_text_files(root)
         check_text_and_secrets(root, files, errors)
         stats["links"] = check_markdown_links(root, files, errors)
@@ -379,8 +412,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"Nexvia docs-check ({args.mode}) PASSED "
         f"(required={stats['required']}, history_preserved={stats['history_preserved']}, "
-        f"baseline_blobs={stats['baseline_blobs']}, links={stats['links']}, "
-        f"prototypes={stats['prototypes']})."
+        f"baseline_blobs={stats['baseline_blobs']}, matrix_ids={stats['matrix_ids']}, "
+        f"links={stats['links']}, prototypes={stats['prototypes']})."
     )
     print(
         "Scope notice: documentation/baseline integrity only; "

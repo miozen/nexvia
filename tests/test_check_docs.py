@@ -35,6 +35,9 @@ def init_synthetic_repo(root: Path) -> str:
             continue
         if rel.endswith(".html"):
             path.write_text(VALID_HTML, encoding="utf-8")
+        elif rel == "docs/POC_VALIDATION_MATRIX.md":
+            rows = "\n".join(f"| **{tid}** | W+V+H |" for tid in check_docs.EXPECTED_T_IDS)
+            path.write_text(f"# Matrix\n\n{rows}\n", encoding="utf-8")
         elif rel.endswith(".md"):
             path.write_text(f"# {rel}\n\nValid baseline doc.\n", encoding="utf-8")
         else:
@@ -85,6 +88,7 @@ class CheckDocsTest(unittest.TestCase):
         self.assertEqual(stats["baseline_blobs"], 24)
         self.assertEqual(stats["history_preserved"], 2)
         self.assertEqual(stats["prototypes"], 3)
+        self.assertEqual(stats["matrix_ids"], 66)
 
     def test_living_doc_updates_do_not_break_baseline(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -222,6 +226,22 @@ class CheckDocsTest(unittest.TestCase):
             )
             self.assertFalse(ok)
             self.assertTrue(any("Non-UTF-8 file" in err for err in errors), errors)
+
+    def test_detects_missing_matrix_t_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            baseline_sha = init_synthetic_repo(root)
+            matrix = root / "docs/POC_VALIDATION_MATRIX.md"
+            matrix.write_text(
+                matrix.read_text(encoding="utf-8").replace("T05-15", "T05-XX"),
+                encoding="utf-8",
+            )
+
+            ok, _, errors = check_docs.run_checks(
+                root=root, baseline_ref=baseline_sha, mode="current"
+            )
+            self.assertFalse(ok)
+            self.assertTrue(any("missing T-IDs" in err for err in errors), errors)
 
 
 if __name__ == "__main__":

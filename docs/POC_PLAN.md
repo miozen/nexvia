@@ -1,6 +1,6 @@
 # 私人软路由 PoC 验证计划与环境基线
 
-版本：PoC v0.11｜2026-12-12｜固定六部分汇报与多电脑接力；PoC-00B 待初始化，N3710 暂缓
+版本：PoC v0.12｜2026-12-12｜PoC-00C-W 本地实验能力探测、66 项 W/V/H/P 分级与 PoC-01 首批规划；N3710 暂缓
 依据：PRODUCT_REQUIREMENTS V0.75；UI v0.39；ARCH v0.07；TECH v0.06 §12；DECISIONS D01–80；原 AT01–12/TV01–12。
 性质：独立实验计划和事实记录；不更改产品/UI/架构，不冻结生产栈，不是实测达标证明。未进行业务开发；66 项 T 测试均未执行。
 
@@ -368,3 +368,57 @@ PoC-00A/00B 先建立 WSL/GitHub 工作树、工程文档、CI 与版本基线�
 用户要求每轮汇报固定六部分及多电脑接力规则写入工程文档。以 DEVELOPMENT.md v0.04 §8、AGENTS.md 为强制执行口径；CURRENT_PLAN/HANDOFF 维护真实阶段、完成/未完成、验证、远程分支同步、下一步。GitHub 同一仓库为跨机共享源；不同开发机各自按工程要求补足环境，不归档临时主机详情。接力就绪须实际可从正确远程分支获取已提交工作和最新接力文档、无未说明的仅本地工作；未同步或存在冲突如实报告，不把接力等同技术/发布通过。常规操作在既有授权内执行，不重复确认。
 
 PoC-00B 导入路径可选择：（A）本地 WSL 解压并校验工程包、Git 初始化后 push；（B）先建立独立私有 GitHub 空仓库，经授权把解包后的完整目录树提交为 main 文档基线（不是只上传一个 ZIP），再创建 dev，本地 WSL clone 并切换 dev。两者等价，B 更便利于多电脑接手；保留初始传输校验清单并在导入前验证，不把旧清单用于后来变更的开发文件。只有一个首个 Git 历史，不同时维护两套独立初始化。当前仓库仍未创建，不执行任何远程写入或实体机初始化。
+
+
+## 19. PoC-00C-W 本地实验能力探测、G0 分步准入与 PoC-01 首批规划（2026-12-12）
+
+依据 PoC-00C-W 任务，在保持 N3710 实机暂缓、J4125 生产网络不变的前提下，完成 WSL2 本地实验能力实测、66 项 `W`/`V`/`H`/`P` 分级（详见 `docs/POC_VALIDATION_MATRIX.md`）与 `poc/g1-network` 首批验证设计。不创建虚拟机，不编写业务代码，不冻结候选技术栈。
+
+### 19.1 WSL2 本地实验能力实测结论（仅技术能力边界，不归档个人主机明细）
+
+1. **已安装并实测可用的核心工具**：
+   - `iproute2` 6.1.0（`ip`、`bridge`）、`nftables` 1.0.9（`nft`）、`dnsmasq-base` 2.90（支持 IPv6、DHCP、DHCPv6、nftset、DNSSEC）、`ethtool` 6.7、`systemd` 255.4（宿主 `systemd` 运行中，`systemd-resolved` 活跃，`/lib/systemd/systemd-networkd` 已安装但处于 `inactive`）、`docker.io` 29.1.3 + `docker-compose-v2` 2.40.3（`overlayfs` 运行中）、`unshare`/`nsenter`、`ss`、`ping`、`curl`、`python3`、`node`。
+2. **未安装工具（保持不预先安装全套依赖）**：
+   - `ppp`（`pppd`）、`conntrack` CLI、`tcpdump`、`dnsutils`（`dig`）、`iperf3`、`traceroute`、`unbound`、`dnsdist`、`systemd-container`（`systemd-nspawn`）、`debootstrap`、`mmdebstrap`、`podman`、`go`。
+3. **内核实际支持与无特权隔离探测结果**：
+   - 内核（`6.6.87.2-microsoft-standard-WSL2`）启用了 `CONFIG_NET_NS=y`、`VETH=y`、`BRIDGE=m`、`BRIDGE_VLAN_FILTERING=y`、`VLAN_8021Q=m`、`NF_TABLES=y`、`NF_CONNTRACK=y`、`NFT_CT=m`、`NFT_NAT=y`、`TUN=m`（`/dev/net/tun` 存在）、`IP_MULTIPLE_TABLES=y`、`IPV6_MULTIPLE_TABLES=y`、`IPV6_SUBTREES=y`、`PPP=y`、`PPPOE=m`。
+   - **安全隔离探测（`unshare -Ur` + `unshare -n` + `nsenter -n`，零宿主改动、退出自动销毁）实测通过**：
+     - 跨多命名空间 `veth` 互通（ICMP 0.303 ms）；
+     - Linux `bridge`（`vlan_filtering 1`）+ `bridge vlan` + `8021q` VLAN 子接口；
+     - IPv4/IPv6 策略路由表与 `ip rule fwmark`；
+     - `nftables` `filter`（`ct state established,related`）、`nat masquerade` 与 `interval set`（注：`fwd` 为 `nft` 保留关键字，链名需避开）；
+     - `ip tuntap` 创建 TUN 设备；
+     - 命名空间内 `sysctl`（`net.ipv4.ip_forward=1`、`net.ipv6.conf.all.forwarding=1`）独立生效，宿主 `net.ipv6.conf.all.forwarding` 保持 `0` 未被改动；
+     - `dnsmasq` 2.90 在隔离命名空间内无 `sudo` 绑定 `10.10.10.1:53/67`（DNS 与 DHCPv4 `.100–199`）并成功响应 UDP DNS 查询。
+4. **WSL2 特有限制、失败与未测项**：
+   - **权限边界**：宿主无免密 `sudo`；普通权限下 `ip netns add` 因 `/run/netns` 拒绝访问失败，因此 WSL 本地多节点隔离实验统一采用无特权 `unshare -Ur` + 子 `unshare -n` 方案，无需 `sudo` 且不污染 `/run/netns`。
+   - **OS/ABI 与服务限制**：宿主为 Ubuntu 24.04（`noble`）与微软 WSL2 共享内核，**不是** Debian 13（`trixie`）目标 ABI；`systemd-networkd` 不能安全接管 WSL 宿主网卡；`/proc/net/nf_conntrack` 为 `root` 只读。
+   - **工具/硬件缺失项**：`pppd`、`conntrack` CLI、`tcpdump`、`dig`、`iperf3`、`unbound`、`dnsdist` 未安装，未执行对应工具测试；Docker 仅确认守护进程可用，未用于修改宿主防火墙规则；无物理网卡/Realtek/Intel i226 驱动、无 `ethtool -p` LED、无 UEFI/BIOS 来电自启、无真实 ISP PPPoE/IPv6 PD/光猫与硬断电恢复能力。
+
+### 19.2 G0 分环境准入策略
+
+- **G0-W（WSL2 本地隔离前置 — 本轮已就绪）**：`unshare -Ur`/`unshare -n` 多命名空间、`veth`/网桥/VLAN、双栈策略路由、`nftables`、`TUN`、`dnsmasq` 实测可用，允许在独立分支 `poc/g1-network` 优先开展 G1 的 `W` 可测子项预演；N3710 不再作为全部本地前置验证的唯一前置。
+- **G0-V（标准 Debian 13 VM — 按需引入）**：当进入 `systemd-networkd` + `pppd` 服务协同、PPPoE/DHCPv6-PD 仿真、`sing-box` + Docker 规则共存、Debian 13 ABI/DEB/ISO 与断电事务验证时按需建立；本轮不创建 VM。
+- **G0-H（N3710 隔离实机 — 暂缓待授权）**：保留原 PoC-00C 实机准入条件（用户明确擦盘授权、本地控制台、救援 U 盘、现网不冲突拓扑及只读硬件清单）；J4125 保持现网生产不变。任何 `W`/`V` 模拟结果均不得替代 `H` 与 `P` 验收。
+
+### 19.3 第一批 PoC-01 本地 G1 验证任务（规划分支：`poc/g1-network`）
+
+下一轮按授权从 `dev` 切出唯一任务分支 `poc/g1-network`（不提前创建其他 `poc/*` 分支），仅覆盖以下在 WSL2 隔离环境下安全可测的 **G1 `W` 子项**，完成后经审查测试合并回 `dev`：
+
+1. **纳入首批候选及子项边界**：
+   - `T01-01 (W 子项)`：三命名空间单 WAN（静态/模拟 DHCP）+ LAN1（`10.10.10.1/24`）基础 IPv4 转发、自动 `nftables` SNAT/Masquerade、未授权 WAN 禁管验证（不含 `systemd-networkd` 服务启停与重启恢复）。
+   - `T01-02 (W 子项)` & `T01-03 (W 子项)`：多 `veth` 端口、Linux `bridge`（`vlan_filtering 1`）、多 LAN（`LAN1 10.10.10.1/24` + `LAN2 10.10.20.1/24`）、扩展 IP、默认跨 LAN 隔离与显式放行、802.1Q VLAN access/trunk/PVID 转发与跨域防泄漏（不含物理驱动/`ethtool -p`）。
+   - `T01-06 (W 子项)`：`dnsmasq` 2.90 多 LAN 隔离 IPv4 DHCP 地址池（`.100–199`）、池内外静态绑定、MAC 黑白名单、Option 下发与配置重载（需在 `poc/g1-network` 阶段评估最小 Python/轻量 DHCP 测试客户端以核验完整 DORA 报文，不污染宿主）。
+   - `T03-01 (W 子项)`：无可选组件条件下 `dnsmasq` 2.90 双栈基础 DNS 解析（`A`/`AAAA`）、本地域记录（`home.arpa`）不外发与受控上游转发。
+   - `T01-09 (W 子项)`：`nftables` 基础门禁、ACL 拒绝立即作用于已建立与新连接（`conntrack` 状态与显式阻断规则先后验证）、SNAT 豁免、DNAT 与 Hairpin NAT、基础 IPv6 入站放行（必要 ICMPv6）与未授权入站丢弃。
+   - *其余 G1 项（`T01-04` PPPoE、`T01-05` 光猫、`T01-07` 动态 PD、`T01-10` 断电与 120s 独立恢复）主要依赖 `pppd`/`V`/`H`，仅在需要时记录纯配置/脚本预演，不列入首批核心实测宣称*。
+2. **实验拓扑（全隔离，零宿主改动）**：
+   - 在单一 `unshare -Ur` 用户命名空间内并行拉起 4 个独立子网络命名空间：`ns_wan`（模拟上游 `198.51.100.1/24` 与模拟本地 DNS 上游）、`ns_dut`（虚拟软路由：`wan0`、`br_lan1`、`br_lan2`、VLAN 子口，命名空间内独立开启转发）、`ns_cli1`（LAN1 终端）、`ns_cli2`（LAN2/VLAN 终端），各端以成对 `veth` 互联。
+3. **工具、版本来源与不冻结声明**：
+   - `W` 本地验证工具沿用当前已核验 WSL2 套件（`iproute2 6.1.0`、`nftables 1.0.9`、`dnsmasq-base 2.90`、`python3`、`ss`、`ping`）；Debian 13 Trixie 目标候选仍为 `systemd-networkd`、`pppd`、`iproute2`、`nftables`、`dnsmasq`（均保持未冻结）。如 `poc/g1-network` 确需 `tcpdump`/`conntrack`/`dig` 等轻量诊断包，须在任务阶段明确评估并记录版本/用途，不得提前安装全套 G2–G5 技术栈或编写正式业务代码。
+4. **验证步骤、预期结果与失败处置**：
+   - 按 `T03-01` & `T01-06` → `T01-01` → `T01-02/03` → `T01-09` 顺序执行可重复脚本：生成隔离拓扑 → 下发临时规则/配置 → 发送真实跨命名空间 ICMP/TCP/UDP/DNS/DHCP 探针 → 校验正反用例（必通与必阻断）。
+   - 失败时保留脱敏 `ip addr/route`、`bridge vlan`、`nft list ruleset`、`dnsmasq` 日志与断言输出并标记 `部分通过` 或 `失败`，不得删除安全规则来凑通过。
+5. **证据保存与清理恢复机制**：
+   - 隔离验证脚本与合成配置存放于 `poc/g1/`，脱敏结果记录按 run ID 存放于 `evidence/poc-01/`（仅记规则、路由、脱敏日志、子项判定 `W-PASS`/`BLOCKED`/`FAIL`，严禁提交私钥/凭据/含真实流量的原始抓包）。
+   - 每个脚本使用 `trap` 终止子命名空间与后台 `dnsmasq`/测试服务，进程退出即自动销毁所有虚拟 `veth`/`bridge`/命名空间；验证前后核对宿主 `ip route`、`nft list ruleset`（如无变化）、`sysctl net.ipv6.conf.all.forwarding` 未被修改。
