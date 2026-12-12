@@ -18,13 +18,21 @@ jobs:
     name: Minimal Documentation & Baseline Integrity
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout repository with full history for baseline verification
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Check toolchain availability
         run: |
           python3 --version
           node --version
 
-      - name: Run documentation & baseline integrity check
-        run: python3 scripts/check_docs.py
+      - name: Verify initial import baseline traceability
+        run: python3 scripts/check_docs.py --mode baseline
+
+      - name: Verify current documentation and HTML prototypes
+        run: python3 scripts/check_docs.py --mode current
+
+      - name: Run targeted docs-check self-tests
+        run: python3 -m unittest discover -s tests -v

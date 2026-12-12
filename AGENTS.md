@@ -1,6 +1,6 @@
 # AGENTS.md — Nexvia AI 工程规则
 
-正式项目名 Nexvia；计划独立 GitHub 仓库 miozen/nexvia，建议 WSL 路径 ~/projects/nexvia；本文件为 PoC-00A 推荐接力规则。当前只允许已授权的准备工作，不允许据此自动开始业务代码、远程仓库创建或实体路由器初始化。
+正式项目名 Nexvia；GitHub 仓库 `miozen/nexvia`（`main` 稳定、`dev` 集成），建议 WSL 路径 `~/projects/nexvia`；当前处于 PoC-00B-R 工程基线阶段，仅允许已授权的准备工作，不允许据此自动开始业务代码、更改仓库可见性或实体路由器初始化。
 
 ## 每次会话开始
 1. 读 docs/CURRENT_PLAN.md、docs/HANDOFF.md、docs/DECISIONS.md、docs/DEVELOPMENT.md、docs/POC_PLAN.md。
@@ -20,8 +20,8 @@
 - main 稳定、dev 集成；按任务分支。确认授权后才创建远程仓、push、merge、release。禁止未授权重置、清理、强推、删分支、覆盖既有数据。
 - 源码/配置/依赖按版本和 hash 可复现。任何真实凭据、订阅、敏感日志/抓包不得提交。测试前隔离，回退先准备；不将测试成功、实测通过、可发布、已上线混同。
 - 66 项主验收沿 TECH §12.5，不改编号或假称 PASS。CI 不证明真实网络或硬件，缺环境记录阻塞；正式阶段依据洁净 commit/制品 hash 验收。
-- 阶段完成先测试并检查 diff，再更新 CURRENT_PLAN/HANDOFF；有新决定更新 DECISIONS。如未推送不得标跨机同步就绪。报告六部分：目标、实际修改、验证、风险/未决、文档/Git、下一步/人工验收。
-- 不提前写最终业务代码。本阶段只读本地审查按 docs/LOCAL_ENV_AUDIT.md 进行。项目设计已确认的内容不重复提问；仅实质性选择、无授权的外部写入和破坏性操作需额外确认。
+- 阶段完成先测试并检查 diff，再更新 CURRENT_PLAN/HANDOFF；有新决定更新 DECISIONS。`SHA256SUMS`（追溯初始导入提交 `1c896eb`）与 `docs/history/*` 作为历史导入基线原样保留、不因日常文档更新而重新生成；`DECISIONS`、`TECHNICAL_SELECTION`、`TECHNICAL_VALIDATION`、`ARCHITECTURE`、`DEVELOPMENT`、`POC_PLAN`、`AGENTS` 等现行文档按规范持续维护。如未推送不得标跨机同步就绪。报告六部分：目标、实际修改、验证、风险/未决、文档/Git、下一步/人工验收。
+- 不提前写最终业务代码。换机或新增开发机按 docs/LOCAL_ENV_AUDIT.md 执行只读本地审查。项目设计已确认的内容不重复提问；仅实质性选择、无授权的外部写入和破坏性操作需额外确认。
 
 
 ## 每轮固定汇报及跨电脑接力（强制）

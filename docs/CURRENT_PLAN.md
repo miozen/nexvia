@@ -1,10 +1,10 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-12，PoC-00B 工程初始化与基线验收完成；待 PoC-00C（暂缓，等待用户授权与前置条件确认）
+版本：2026-12-12，PoC-00B-R 工程基线复审与修正完成；待 PoC-00C（暂缓，等待用户授权与前置条件确认）
 
 ## 当前任务
 
-已完成 `miozen/nexvia` 独立仓库 `dev` 分支的 PoC-00B 工程初始化与基线验收：恢复工程上下文、核对本地与远程 Git 状态、校验 `SHA256SUMS` 初始导入包、核验文档与 HTML 原型完整性/一致性、建立 `.gitignore` 及最小 GitHub Actions 文档检查流程，并整理 PoC-00C 准入条件。N3710 实机初始化保持暂缓；未编写业务代码，未冻结待验证技术选型，未改动 J4125 与 Omnia 原仓。
+已完成 `miozen/nexvia` 仓库 `dev` 分支的 PoC-00B-R 复审修正：将初始导入包（commit `1c896eb`）`SHA256SUMS` 历史基线溯源校验与现行文档日常检查在 `scripts/check_docs.py` 及 `.github/workflows/docs-check.yml` 中解耦；保留原始 `SHA256SUMS` 与 `docs/history/*` 历史归档不变，同时保障 `DECISIONS`、`TECHNICAL_SELECTION`、`TECHNICAL_VALIDATION`、`ARCHITECTURE`、`AGENTS`、`DEVELOPMENT`、`POC_PLAN` 等现行文档可持续维护；补充针对性自测 `tests/test_check_docs.py` 并消除工程规范表述矛盾。N3710 实机初始化保持暂缓；未编写业务代码，未冻结待验证技术选型，未改动 J4125 与 Omnia 原仓。
 
 ## 状态
 
@@ -14,6 +14,7 @@
 - [x] PoC-00A 推荐工程规则、接力文件及导入包准备；本地 WSL 环境与 GitHub SSH 认证核查通过（不归档临时明细）。
 - [x] 产品名称 Nexvia；独立仓库 `miozen/nexvia` 已建立（`main`/`dev`），WSL 工作目录 `~/projects/nexvia`。
 - [x] PoC-00B：校验 `SHA256SUMS`（24/24）、核查文档/原型一致性、建立 `.gitignore`、建立 `scripts/check_docs.py` 与 `.github/workflows/docs-check.yml` 最小文档 CI、更新接力文档并梳理 PoC-00C 准入。
+- [x] PoC-00B-R：分离初始导入提交 `1c896eb` 的 `SHA256SUMS` 溯源校验与现行文档日常检查（`--mode baseline` / `--mode current`），保障现行工程/设计文档可持续维护并保留 `SHA256SUMS` 与 `docs/history/*` 原样；补齐 `tests/test_check_docs.py` 针对性验证并统一 `AGENTS.md` / `DEVELOPMENT.md`（DEV v0.05）/ `README.md` / `HANDOFF.md` 规则口径。
 - [ ] 仓库可见性最终确认：当前远端 `miozen/nexvia` 检测为 Public（`private: false`），待用户确认保持或改回 Private（本轮未擅自修改）。
 - [ ] PoC-00C（暂缓）：经用户明确授权后准备 N3710 隔离实验机（控制台、安装/救援介质、隔离网段、标准 Debian 13 amd64 安装及版本/许可/只读硬件清单采集），形成 PoC-01 可部署前置。
 - [ ] PoC-01～05：66 项技术验证（G1 10 + G2 12 + G3 14 + G4 15 + G5 15）全部未执行。
