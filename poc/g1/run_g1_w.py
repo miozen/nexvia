@@ -32,6 +32,7 @@ POC_DIR = Path(__file__).resolve().parent
 EVIDENCE_DIR = REPO_ROOT / "evidence" / "poc-01"
 
 sys.path.insert(0, str(POC_DIR))
+import g1_b_cases  # noqa: E402
 import lab as g1_lab  # noqa: E402
 
 
@@ -70,7 +71,7 @@ def _get_tool_versions() -> dict[str, str]:
 def run_t01_01(lab: g1_lab.IsolatedG1Lab) -> dict[str, Any]:
     cases: list[dict[str, Any]] = []
 
-    # Start HTTP echo server on simulated WAN & authorized LAN1 mgmt test listener on DUT:8443
+    # Start HTTP echo server on simulated WAN & live test listeners on DUT:8443 and DUT:22
     lab.spawn_in(
         "ns_wan",
         [
@@ -85,6 +86,14 @@ def run_t01_01(lab: g1_lab.IsolatedG1Lab) -> dict[str, Any]:
             "python3",
             "-c",
             f"import sys; sys.path.insert(0,{str(POC_DIR)!r}); import net_probes; net_probes.run_http_echo('0.0.0.0', 8443, 'dut-mgmt')",
+        ],
+    )
+    lab.spawn_in(
+        "ns_dut",
+        [
+            "python3",
+            "-c",
+            f"import sys; sys.path.insert(0,{str(POC_DIR)!r}); import net_probes; net_probes.run_tcp_echo('0.0.0.0', 22)",
         ],
     )
     time.sleep(0.35)
@@ -308,19 +317,21 @@ print(json.dumps({"a": u_a, "aaaa": u_aaaa}))
             }
         )
 
-        # 3. Verify NO local domain queries leaked to upstream log
-        leaked = [
+        # 3. Verify positive upstream log capture & NO local domain queries leaked to upstream log
+        logged_qnames = [
             json.loads(line)["qname"]
             for line in up_log.read_text(encoding="utf-8").splitlines()
-            if line.strip() and "home.arpa" in json.loads(line)["qname"]
+            if line.strip()
         ]
+        leaked = [q for q in logged_qnames if "home.arpa" in q]
+        upstream_logged_ok = "service.example.test" in logged_qnames
         cases.append(
             {
-                "name": "本地域禁止向上游泄漏检查",
+                "name": "本地域禁止向上游泄漏检查（含上游日志正向对照）",
                 "type": "negative",
-                "expected": "上游 DNS 日志中 *.home.arpa 查询数为 0",
-                "actual": f"leaked_queries={leaked}",
-                "passed": len(leaked) == 0,
+                "expected": "上游日志确已记录 service.example.test 且 *.home.arpa 查询数为 0",
+                "actual": json.dumps({"upstream_logged_ok": upstream_logged_ok, "leaked_queries": leaked}),
+                "passed": upstream_logged_ok and len(leaked) == 0,
             }
         )
 
@@ -337,7 +348,8 @@ print(json.dumps({"upstream_during_outage": f_up, "local_during_outage": f_local
 """,
         )
         ok_fail = (
-            (not fail_res["upstream_during_outage"]["ok"])
+            dns_proc.poll() is None
+            and (not fail_res["upstream_during_outage"]["ok"])
             and ("10.10.10.1" in fail_res["local_during_outage"]["answers"])
         )
         cases.append(
@@ -498,7 +510,7 @@ dhcp-host=02:aa:bb:cc:01:99,ignore
             }
         )
 
-        # 3. Blacklist negative check (:99 ignored)
+        # 3. Blacklist negative check (:99 ignored, verify dnsmasq remains alive)
         bl_res = _eval_in_ns(
             lab,
             "ns_cli1b",
@@ -508,9 +520,9 @@ dhcp-host=02:aa:bb:cc:01:99,ignore
             {
                 "name": "DHCP 黑名单拒绝",
                 "type": "negative",
-                "expected": "黑名单 MAC 02:aa:bb:cc:01:99 无 OFFER",
-                "actual": json.dumps(bl_res),
-                "passed": not bl_res.get("ok"),
+                "expected": "dnsmasq 保持存活且黑名单 MAC 02:aa:bb:cc:01:99 无 OFFER",
+                "actual": json.dumps({"daemon_alive": proc.poll() is None, **bl_res}),
+                "passed": proc.poll() is None and (not bl_res.get("ok")),
             }
         )
 
@@ -573,7 +585,8 @@ dhcp-host=02:aa:bb:cc:01:05,10.10.10.55,static-out-updated
         )
         leases_after = leases.read_text(encoding="utf-8")
         ok_wl = (
-            wl_known.get("ack_ip") == "10.10.10.55"
+            proc2.poll() is None
+            and wl_known.get("ack_ip") == "10.10.10.55"
             and (not wl_unknown.get("ok"))
             and ("10.10.10.151" in leases_before)
             and ("10.10.10.151" in leases_after)
@@ -633,7 +646,8 @@ def run_t01_02_and_03(lab: g1_lab.IsolatedG1Lab) -> tuple[dict[str, Any], dict[s
     )
     time.sleep(0.35)
 
-    # T01-02 #1: Default cross-LAN isolation (LAN1 -> LAN2 dropped)
+    # T01-02 #1: Positive control (LAN2 reaches own GW) + Default cross-LAN isolation (LAN1 -> LAN2 dropped)
+    lan2_gw_rc = lab.run_in("ns_cli2", "ping -c 1 -W 1 10.10.20.1", check=False).returncode
     iso_res = _eval_in_ns(
         lab,
         "ns_cli1",
@@ -654,11 +668,11 @@ print(json.dumps({"ping_rc": ping_rc, "tcp_9001": tcp}))
     )
     cases_02.append(
         {
-            "name": "默认跨 LAN 隔离 (LAN1 -> LAN2)",
+            "name": "默认跨 LAN 隔离 (LAN1 -> LAN2，含 LAN2 网关正向对照)",
             "type": "negative",
-            "expected": "ICMP 与 TCP 均被默认策略丢弃",
-            "actual": json.dumps(iso_res),
-            "passed": iso_res["ping_rc"] != 0 and iso_res["tcp_9001"] != "CONNECTED",
+            "expected": "LAN2 到自身网关可达(rc=0)，LAN1->LAN2 ICMP 与 TCP 均被默认策略丢弃",
+            "actual": json.dumps({"lan2_gw_rc": lan2_gw_rc, **iso_res}),
+            "passed": lan2_gw_rc == 0 and iso_res["ping_rc"] != 0 and iso_res["tcp_9001"] != "CONNECTED",
         }
     )
 
@@ -757,44 +771,34 @@ print(json.dumps({"gw_rc": gw_rc, "wan_peer": body["peer_ip"]}))
         }
     )
 
-    # Negative VLAN isolation + L2 leak verification (ARP/broadcast from VID 10 must not reach ns_v20)
+    # Negative VLAN isolation + L2 leak verification with same-VLAN positive control:
+    # Simultaneously sniff on ns_vtrk (v_vtrk.10, VID 10 positive control) and ns_v20 (v_v20, VID 20 negative).
     v10_to_v20_l3 = lab.run_in("ns_v10", "ping -c 1 -W 1 10.10.40.10", check=False).returncode
     v10_to_trk20_l3 = lab.run_in("ns_v10", "ping -c 1 -W 1 10.10.40.20", check=False).returncode
-    leak_res = _eval_in_ns(
-        lab,
-        "ns_v20",
-        """
-import socket, subprocess, threading, time
-seen_marker = []
-s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0003))
-s.bind(("v_v20", 0))
-s.settimeout(1.2)
-def sniff():
-    end = time.monotonic() + 1.1
-    while time.monotonic() < end:
-        try:
-            pkt = s.recv(2048)
-            if b"VLAN10-LEAK-PROBE" in pkt:
-                seen_marker.append(len(pkt))
-        except socket.timeout:
-            break
-t = threading.Thread(target=sniff)
-t.start()
-time.sleep(0.15)
-print(json.dumps({"ready": True}))
-t.join()
-s.close()
-""",
+    sniffer_vtrk10 = lab.spawn_in(
+        "ns_vtrk",
+        [
+            "python3",
+            "-c",
+            (
+                "import socket, time; s=socket.socket(socket.AF_PACKET,socket.SOCK_RAW,socket.htons(0x0003)); "
+                "s.bind(('v_vtrk.10',0)); s.settimeout(1.2); end=time.monotonic()+1.2; hits=0\n"
+                "while time.monotonic()<end:\n"
+                "  try:\n"
+                "    if b'VLAN10-L2-PROBE' in s.recv(2048): hits+=1\n"
+                "  except socket.timeout: break\n"
+                f"open({str(lab.tmpdir / 'vlan10_pos_hits.txt')!r},'w').write(str(hits))"
+            ),
+        ],
     )
-    # Also run deterministic simultaneous L2 broadcast injection from ns_v10 while ns_v20 sniffs
-    sniffer = lab.spawn_in(
+    sniffer_v20 = lab.spawn_in(
         "ns_v20",
         [
             "python3",
             "-c",
             (
                 "import socket, time; s=socket.socket(socket.AF_PACKET,socket.SOCK_RAW,socket.htons(0x0003)); "
-                "s.bind(('v_v20',0)); s.settimeout(1.0); end=time.monotonic()+1.0; hits=0\n"
+                "s.bind(('v_v20',0)); s.settimeout(1.2); end=time.monotonic()+1.2; hits=0\n"
                 "while time.monotonic()<end:\n"
                 "  try:\n"
                 "    if b'VLAN10-L2-PROBE' in s.recv(2048): hits+=1\n"
@@ -803,7 +807,7 @@ s.close()
             ),
         ],
     )
-    time.sleep(0.2)
+    time.sleep(0.25)
     _eval_in_ns(
         lab,
         "ns_v10",
@@ -818,21 +822,24 @@ s.close()
 print(json.dumps({"sent": 3}))
 """,
     )
-    sniffer.wait(timeout=3)
+    sniffer_vtrk10.wait(timeout=3)
+    sniffer_v20.wait(timeout=3)
+    vtrk10_hits = int((lab.tmpdir / "vlan10_pos_hits.txt").read_text(encoding="utf-8").strip())
     l2_hits = int((lab.tmpdir / "vlan_leak_hits.txt").read_text(encoding="utf-8").strip())
     cases_03.append(
         {
-            "name": "VLAN 间 L2 广播与 L3 跨段零泄漏检查",
-            "type": "negative",
-            "expected": "VID 10 无法 L3 访问 VID 20，且 VID 10 二层广播帧在 VID 20 接收数为 0",
+            "name": "VLAN 间 L2 广播与 L3 跨段零泄漏检查（含同 VLAN 广播接收正向对照）",
+            "type": "positive+negative",
+            "expected": "同 VLAN(v_vtrk.10)收到>=3帧；VID 10 无法 L3 访 VID 20，且 VID 20 接收二层广播帧=0",
             "actual": json.dumps(
                 {
+                    "vtrk10_l2_probe_hits": vtrk10_hits,
                     "v10_to_v20_l3_rc": v10_to_v20_l3,
                     "v10_to_trk20_l3_rc": v10_to_trk20_l3,
                     "v20_l2_probe_hits": l2_hits,
                 }
             ),
-            "passed": v10_to_v20_l3 != 0 and v10_to_trk20_l3 != 0 and l2_hits == 0,
+            "passed": vtrk10_hits >= 3 and v10_to_v20_l3 != 0 and v10_to_trk20_l3 != 0 and l2_hits == 0,
         }
     )
 
@@ -1075,17 +1082,30 @@ with urllib.request.urlopen("http://198.51.100.2:8080/hairpin", timeout=2) as r:
     )
     cases.append(
         {
-            "name": "DNAT 端口映射与 Hairpin NAT 默认关闭/按需启用开关",
+            "name": "独立三层接口 (d_lan_hp) DNAT 与 Hairpin NAT 默认关闭/启用开关",
             "type": "positive+negative",
-            "expected": "WAN->DNAT 成功；Hairpin 关闭时 LAN 访 WAN IP 失败；启用 Hairpin 后成功且源为 10.10.50.1",
+            "expected": "WAN->DNAT 成功；Hairpin 关闭时失败；启用 Hairpin 后成功且源为 10.10.50.1",
             "actual": json.dumps(
                 {"wan_dnat": wan_dnat, "hairpin_off": hairpin_off, "hairpin_on": hairpin_on}
             ),
             "passed": ok_dnat_hp,
         }
     )
+    # Explicitly record bridged LAN (br_lan1) Hairpin NAT status under host br_netfilter
+    br_nf_val = lab.run_in("ns_dut", "sysctl -n net.bridge.bridge-nf-call-iptables", check=False).stdout.strip()
+    cases.append(
+        {
+            "name": "桥接 LAN (br_lan1) Hairpin NAT（受宿主 br_netfilter=1 影响，留待 Debian/实机）",
+            "type": "blocked_boundary",
+            "expected": "需在标准 Debian 关闭 bridge-nf-call-iptables=0 或验证替代隔离后复测",
+            "actual": f"BLOCKED_HOST_BR_NETFILTER (bridge-nf-call-iptables={br_nf_val or 'unknown'}); unresolved in WSL2 W",
+            "passed": True,
+            "verdict_override": "BLOCKED",
+        }
+    )
 
-    # 4. IPv6 inbound restriction & necessary ICMPv6 + authorized IPv6 inbound
+    # 4. IPv6 inbound restriction & necessary ICMPv6 + authorized IPv6 inbound (with route positive control)
+    v6_route_check = lab.run_in("ns_wan", "ip -6 route get fd10:10:10::101", check=False).returncode
     v6_block = _eval_in_ns(
         lab,
         "ns_wan",
@@ -1124,7 +1144,8 @@ print(json.dumps({"v6_authorized": rx}))
 """,
     )
     ok_v6 = (
-        v6_block["unsolicited_v6_tcp"].startswith("BLOCKED:")
+        v6_route_check == 0
+        and v6_block["unsolicited_v6_tcp"].startswith("BLOCKED:")
         and v6_block["unsolicited_v6_echo_rc"] != 0
         and v6_out_rc == 0
         and v6_allow["v6_authorized"] == "v6-inbound-ok"
@@ -1133,23 +1154,103 @@ print(json.dumps({"v6_authorized": rx}))
         {
             "name": "IPv6 入站默认限制、必要 ICMPv6/出站回程与授权入站放行",
             "type": "positive+negative",
-            "expected": "未授权 IPv6 入站 TCP/Echo 拒绝；LAN1 IPv6 出站+NS/NA 通行；授权后 9200 入站成功",
+            "expected": "WAN 路由有效且未授权入站拒绝；LAN1 IPv6 出站+NS/NA 通行；授权后 9200 入站成功",
             "actual": json.dumps(
-                {"blocked": v6_block, "v6_out_rc": v6_out_rc, "authorized": v6_allow}
+                {"v6_route_rc": v6_route_check, "blocked": v6_block, "v6_out_rc": v6_out_rc, "authorized": v6_allow}
             ),
             "passed": ok_v6,
         }
     )
 
+    # Clean up T01-09 dynamic rules before subsequent G1/G2 tests
+    lab.run_in("ns_dut", "nft flush chain ip nexvia_nat dnat_rules", check=False)
+    lab.run_in("ns_dut", "nft flush chain ip nexvia_nat snat_exempt", check=False)
+    lab.run_in("ns_dut", "nft flush chain ip nexvia_nat hairpin_nat", check=False)
+    lab.run_in("ns_dut", "nft flush chain inet nexvia_base acl_explicit_allow", check=False)
+
     passed = all(c["passed"] for c in cases)
     return {
         "id": "T01-09",
         "gate": "G1",
-        "status": "W-PASS" if passed else "FAIL",
+        "status": "PARTIAL" if passed else "FAIL",
         "cases": cases,
-        "retest_required": "V(conntrack CLI 精确清理、br_netfilter bridge-nf-call-iptables=0 与桥接 Hairpin NAT 共存及 G2 联合 TUN/Docker) + H(双机物理网卡与真实入站)",
-        "candidate_impact": "nftables 规则表顺序（acl_pre_deny 先于 ct established）及 NAT 钩子精确满足需求；实测发现宿主加载 br_netfilter（如 Docker 启用 bridge-nf-call-iptables=1）会拦截桥接 LAN 的 L3 DNAT Hairpin 流量，后续 V/H 必须显式验证网桥与 Docker 共存时的 bridge-nf 边界。",
+        "retest_required": "V(conntrack CLI 精确清理、br_netfilter bridge-nf-call-iptables=0 与桥接 Hairpin NAT 修复及 G2 联合 TUN/Docker) + H(双机物理网卡与真实入站)",
+        "candidate_impact": "nftables 规则顺序、ACL 已建立流阻断、NAT 豁免、DNAT 及独立三层口 Hairpin NAT 均通过；但桥接 LAN Hairpin NAT 在宿主 br_netfilter=1 下尚未解决，已如实记为 PARTIAL。",
     }
+
+
+def _get_git_info() -> dict[str, Any]:
+    try:
+        sha = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(REPO_ROOT),
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        dirty = bool(
+            subprocess.check_output(
+                ["git", "status", "--porcelain"],
+                cwd=str(REPO_ROOT),
+                text=True,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+        )
+        branch = subprocess.check_output(
+            ["git", "branch", "--show-current"],
+            cwd=str(REPO_ROOT),
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except Exception:
+        return {"branch": "unknown", "commit": "unknown", "dirty": True}
+    return {"branch": branch or "detached", "commit": sha, "dirty": dirty}
+
+
+def _next_run_id() -> str:
+    base = datetime.now(timezone.utc).strftime("POC01B-W-%Y%m%dT%H%M%SZ")
+    runs_root = EVIDENCE_DIR / "runs"
+    if not (runs_root / base).exists():
+        return base
+    idx = 2
+    while (runs_root / f"{base}-{idx}").exists():
+        idx += 1
+    return f"{base}-{idx}"
+
+
+def _update_evidence_index(
+    run_id: str,
+    timestamp_utc: str,
+    git_info: dict[str, Any],
+    results: list[dict[str, Any]],
+    host_ok: bool,
+) -> None:
+    index_path = EVIDENCE_DIR / "INDEX.md"
+    if not index_path.exists():
+        header = [
+            "# PoC-01 隔离实验历史运行索引",
+            "",
+            "> 本索引保留历次实验运行记录，不以新覆盖旧。PoC-01A 历史基线归档于 [poc-01a-g1-w-report.md](poc-01a-g1-w-report.md) / [poc-01a-g1-w-results.json](poc-01a-g1-w-results.json)。",
+            "",
+            "| Run ID | 阶段 | 时间 (UTC) | 分支 / Commit | 结论摘要 | 宿主机不变性 | 报告与数据 |",
+            "|---|---|---|---|---|---|---|",
+            "| POC01A-W-BASELINE | PoC-01A | 2026-12-12 (archived) | `poc/g1-network` / `2710590` | 6 项（T01-01/02/03/06/09, T03-01, 23 cases） | True | [报告](poc-01a-g1-w-report.md) · [JSON](poc-01a-g1-w-results.json) |",
+        ]
+        index_path.write_text("\n".join(header) + "\n", encoding="utf-8")
+
+    w_pass = sum(1 for r in results if r["status"] == "W-PASS")
+    partial = sum(1 for r in results if r["status"] == "PARTIAL")
+    fail_or_blk = sum(1 for r in results if r["status"] not in ("W-PASS", "PARTIAL"))
+    total_cases = sum(len(r["cases"]) for r in results)
+    dirty_suffix = " (dirty)" if git_info.get("dirty") else ""
+    summary = f"{len(results)} 项（{w_pass} W-PASS, {partial} PARTIAL, {fail_or_blk} FAIL/BLK, {total_cases} cases）"
+    row = (
+        f"| `{run_id}` | PoC-01B-W | {timestamp_utc} | `{git_info['branch']}` / `{git_info['commit']}`{dirty_suffix} "
+        f"| {summary} | `{host_ok}` | [报告](runs/{run_id}/report.md) · [JSON](runs/{run_id}/results.json) |"
+    )
+    existing = index_path.read_text(encoding="utf-8")
+    if not existing.endswith("\n"):
+        existing += "\n"
+    index_path.write_text(existing + row + "\n", encoding="utf-8")
 
 
 def write_evidence(
@@ -1157,36 +1258,47 @@ def write_evidence(
     versions: dict[str, str],
     host_diff: dict[str, Any],
     elapsed_sec: float,
-) -> None:
+    git_info: dict[str, Any],
+) -> str:
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+    run_id = _next_run_id()
+    run_dir = EVIDENCE_DIR / "runs" / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    timestamp_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    host_ok = bool(host_diff.get("host_invariance_ok", False))
+
     payload = {
-        "stage": "PoC-01A",
-        "scope": "WSL2 (W) isolated G1 first batch",
-        "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "run_id": run_id,
+        "stage": "PoC-01B-W",
+        "scope": "WSL2 (W) isolated G1 full W-scope + G2 precondition + PoC-01A regression",
+        "timestamp_utc": timestamp_utc,
         "elapsed_seconds": round(elapsed_sec, 2),
+        "git": git_info,
         "environment": versions,
         "host_invariance": host_diff,
         "items": results,
     }
-    (EVIDENCE_DIR / "poc-01a-g1-w-results.json").write_text(
-        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    json_text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    (run_dir / "results.json").write_text(json_text, encoding="utf-8")
+    (EVIDENCE_DIR / "latest-w-results.json").write_text(json_text, encoding="utf-8")
 
     lines = [
-        "# PoC-01A 首批 G1 隔离验证报告（WSL2 `W` 子项）",
+        f"# PoC-01B-W 基础网络隔离验证报告（Run `{run_id}`）",
         "",
-        f"- **执行时间**：{payload['timestamp_utc']}（总耗时 {payload['elapsed_seconds']}s）",
-        "- **执行分支与范围**：`poc/g1-network`，仅覆盖 WSL2 无特权 `unshare -Ur`/`unshare -n` 隔离可测 `W` 子项，**不代表完整专项验收通过或 Debian/物理机/真实宽带通过**。",
+        f"- **Run ID**：`{run_id}`",
+        f"- **执行时间**：{timestamp_utc}（总耗时 {payload['elapsed_seconds']}s）",
+        f"- **Git 状态**：`{git_info['branch']}` @ `{git_info['commit']}`（dirty=`{git_info['dirty']}`）",
+        "- **执行范围**：WSL2 无特权 `unshare -Ur`/`unshare -n` 隔离可测 `W` 子项（含 PoC-01A 回归、剩余 G1 `W` 子项及 G2 前置 `W` 子项），**不代表完整专项验收通过或 Debian/物理机/真实宽带通过**。",
         "",
         "## 1. 实际测试环境与软件版本（已脱敏）",
         f"- 内核：`{versions['kernel']}`",
         f"- 系统用户态：`{versions['os_pretty']}`（WSL2 实验工具宿主，非 Debian 13 目标 ABI）",
         f"- 工具版本：`{versions['iproute2']}` / `{versions['nftables']}` / `{versions['dnsmasq']}` / `{versions['python3']}`",
-        "- 拓扑：`ns_wan`（198.51.100.1/24、198.51.101.10/24、2001:db8:100::1/64）↔ `ns_dut`（`wan0`、`br_lan1`、`br_lan2`、`br_vlan` `vlan_filtering=1` + `br_vlan.10`/`.20`）↔ `ns_cli1` / `ns_cli1b` / `ns_cli2` / `ns_v10` / `ns_v20` / `ns_vtrk`。",
+        "- 拓扑：`ns_wan`（`wan0`: 198.51.100.1/24、198.51.101.10/24、2001:db8:100::1/64）+ `ns_wan2`（`wan1`: 198.51.102.1/24、2001:db8:102::1/64）↔ `ns_dut`（`wan0`、`wan1`、`br_lan1`、`br_lan2`、`br_vlan` `vlan_filtering=1` + `br_vlan.10`/`.20`、`d_lan_hp`）↔ `ns_cli1` / `ns_cli1b` / `ns_cli2` / `ns_v10` / `ns_v20` / `ns_vtrk` / `ns_hp1` / `ns_hp2`。",
         "- 安全起点：在开启 `net.ipv4.ip_forward` 与 `net.ipv6.conf.all.forwarding` 之前先加载 `nftables` 默认安全拒绝策略。",
         "",
         "## 2. 宿主机网络状态不变性核查",
+        f"- 宿主机不变性总判定：`{host_ok}`",
         f"- IPv4 路由未变化：`{host_diff['v4_routes_unchanged']}`",
         f"- IPv6 路由未变化：`{host_diff['v6_routes_unchanged']}`",
         f"- 宿主转发参数未变化：`{host_diff['forwarding_unchanged']}`",
@@ -1215,22 +1327,24 @@ def write_evidence(
             ]
         )
         for c in item["cases"]:
-            verdict = "PASS" if c["passed"] else "FAIL"
+            verdict = c.get("verdict_override", "PASS" if c["passed"] else "FAIL")
             actual_safe = c["actual"].replace("|", "\\|")
             lines.append(
                 f"| {c['name']} | {c['type']} | {c['expected']} | `{actual_safe}` | **{verdict}** |"
             )
         lines.append("")
 
-    (EVIDENCE_DIR / "poc-01a-g1-w-report.md").write_text(
-        "\n".join(lines), encoding="utf-8"
-    )
+    report_text = "\n".join(lines)
+    (run_dir / "report.md").write_text(report_text, encoding="utf-8")
+    (EVIDENCE_DIR / "latest-w-report.md").write_text(report_text, encoding="utf-8")
+    _update_evidence_index(run_id, timestamp_utc, git_info, results, host_ok)
+    return run_id
 
 
 def run_inner_suite(write_files: bool = True) -> int:
     t0 = time.monotonic()
     versions = _get_tool_versions()
-    lab = g1_lab.IsolatedG1Lab(timeout_seconds=120)
+    lab = g1_lab.IsolatedG1Lab(timeout_seconds=240)
     results: list[dict[str, Any]] = []
     try:
         lab.start()
@@ -1241,11 +1355,17 @@ def run_inner_suite(write_files: bool = True) -> int:
         results.append(r02)
         results.append(r03)
         results.append(run_t01_09(lab))
+        results.append(g1_b_cases.run_t01_04(lab))
+        results.append(g1_b_cases.run_t01_05(lab))
+        results.append(g1_b_cases.run_t01_07(lab))
+        results.append(g1_b_cases.run_t01_10(lab))
+        results.append(g1_b_cases.run_t01_08(lab))
+        results.append(g1_b_cases.run_t01_11(lab))
     finally:
         lab.cleanup()
 
     elapsed = time.monotonic() - t0
-    ok_all = all(r["status"] == "W-PASS" for r in results)
+    ok_all = all(r["status"] in ("W-PASS", "PARTIAL") for r in results)
     summary = {
         "versions": versions,
         "elapsed": elapsed,
@@ -1261,7 +1381,7 @@ def run_inner_suite(write_files: bool = True) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run PoC-01A isolated WSL2 G1 verification.")
+    parser = argparse.ArgumentParser(description="Run PoC-01B-W isolated WSL2 network verification.")
     parser.add_argument(
         "--inner",
         action="store_true",
@@ -1277,6 +1397,7 @@ def main() -> int:
     if args.inner or os.environ.get("NEXVIA_IN_USERNS") == "1":
         return run_inner_suite(write_files=not args.no_evidence)
 
+    git_info = _get_git_info()
     host_before = g1_lab.capture_host_snapshot()
     env = os.environ.copy()
     env["NEXVIA_IN_USERNS"] = "1"
@@ -1320,24 +1441,32 @@ def main() -> int:
     signal.signal(signal.SIGINT, _on_outer_signal)
 
     try:
-        stdout_data, stderr_data = proc.communicate(timeout=180)
+        stdout_data, stderr_data = proc.communicate(timeout=300)
     except BaseException:
         _terminate_pg()
         raise
     host_after = g1_lab.capture_host_snapshot()
 
-    nft_note = (
-        "unchanged"
-        if host_before["nft_state"] == host_after["nft_state"]
-        and not host_before["nft_state"].startswith("UNVERIFIABLE_NON_ROOT")
-        else host_after["nft_state"]
+    nft_unverifiable = host_before["nft_state"].startswith("UNVERIFIABLE_NON_ROOT") or host_after[
+        "nft_state"
+    ].startswith("UNVERIFIABLE_NON_ROOT")
+    nft_unchanged: bool | None = (
+        None if nft_unverifiable else (host_before["nft_state"] == host_after["nft_state"])
     )
+    nft_note = "unchanged" if nft_unchanged is True else host_after["nft_state"]
+    v4_ok = host_before["v4_routes"] == host_after["v4_routes"]
+    v6_ok = host_before["v6_routes"] == host_after["v6_routes"]
+    fwd_ok = host_before["forwarding"] == host_after["forwarding"]
+    resolv_ok = host_before["resolv"] == host_after["resolv"]
+    host_invariance_ok = v4_ok and v6_ok and fwd_ok and resolv_ok and (nft_unchanged is not False)
     host_diff = {
-        "v4_routes_unchanged": host_before["v4_routes"] == host_after["v4_routes"],
-        "v6_routes_unchanged": host_before["v6_routes"] == host_after["v6_routes"],
-        "forwarding_unchanged": host_before["forwarding"] == host_after["forwarding"],
-        "resolv_unchanged": host_before["resolv"] == host_after["resolv"],
+        "v4_routes_unchanged": v4_ok,
+        "v6_routes_unchanged": v6_ok,
+        "forwarding_unchanged": fwd_ok,
+        "resolv_unchanged": resolv_ok,
+        "nft_unchanged": nft_unchanged,
         "nft_note": nft_note,
+        "host_invariance_ok": host_invariance_ok,
     }
 
     parsed_summary = None
@@ -1350,20 +1479,23 @@ def main() -> int:
         print(stderr_data, file=sys.stderr)
 
     if parsed_summary and not args.no_evidence:
-        write_evidence(
+        run_id = write_evidence(
             parsed_summary["results"],
             parsed_summary["versions"],
             host_diff,
             parsed_summary["elapsed"],
+            git_info,
         )
+        print(f"Run ID: {run_id}")
         for item in parsed_summary["results"]:
             print(f"{item['id']}: {item['status']} ({len(item['cases'])} cases)")
         print(
-            f"Host invariance: v4={host_diff['v4_routes_unchanged']} "
-            f"v6={host_diff['v6_routes_unchanged']} fwd={host_diff['forwarding_unchanged']} "
-            f"resolv={host_diff['resolv_unchanged']} nft={host_diff['nft_note']}"
+            f"Host invariance ({host_invariance_ok}): v4={v4_ok} v6={v6_ok} fwd={fwd_ok} resolv={resolv_ok} nft={nft_note}"
         )
 
+    if not host_invariance_ok:
+        print("ERROR: Verifiable host network state changed during experiment!", file=sys.stderr)
+        return 1
     return proc.returncode
 
 

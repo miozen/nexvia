@@ -3,10 +3,11 @@
 基线：原始《私人软路由_产品需求与决策记录.md》V0.74，D01–D80；整理版 V0.75（2026-12-11）。不新增需求、不冻结、不选型。
 环境分级索引：TECH §12.5 全部 66 项专项验证已按 `W`（WSL2 隔离）/ `V`（标准 Debian VM，可由标准 Debian 实机承担）/ `H`（物理机单机或双机）/ `P`（真实宽带/生产等效）完成分级与去重，见 [POC_VALIDATION_MATRIX.md](POC_VALIDATION_MATRIX.md)；局部 `W`/`V` 模拟通过不替代 `H`/`P` 及 TV01–12 实机验收。
 
-## 当前 PoC-01A 局部实测进展（分支 `poc/g1-network`，仅 `W` 子项）
-- 已在无特权 `unshare -Ur`/`unshare -n` 隔离环境完成 `T01-01`、`T03-01`、`T01-06`、`T01-02`、`T01-03`、`T01-09` 的 `W` 级实包验证（6 项均 `W-PASS`，共 23/23 正负向用例通过），证据位于 [poc-01a-g1-w-report.md](../evidence/poc-01/poc-01a-g1-w-report.md)。
-- **关键技术发现（影响 TV01 / TV07 / TV08）**：WSL2 宿主因启用 Docker 而全局加载 `br_netfilter`（`net.bridge.bridge-nf-call-iptables=1`），导致 Linux 网桥（`br_lan1`）上的 L2 桥接帧意外进入 L3 `conntrack`/`nat` 钩子并干扰同口 Hairpin DNAT 回程；在后续标准 Debian（`V`）及实机（`H`）联合 Docker 测试中须显式验证 `bridge-nf-call-iptables=0`（及 `ip6tables`/`arptables`）策略与隔离边界。
-- 其余 60 项、12 AT、12 TV 全部未执行，以上 `W-PASS` 不得视为完整专项或生产验收通过。
+## 当前 PoC-01B-W 局部实测进展（分支 `poc/g1-network`，仅 `W` 子项）
+- 已在无特权 `unshare -Ur`/`unshare -n` 隔离环境完成 G1 全部 10 项及 G2 2 项前置验证的 `W` 级实包验证（12 项共计 42 条用例：41 条 `PASS`、1 条 `BLOCKED`；`T01-01`/`T03-01`/`T01-06`/`T01-02`/`T01-03` 为 `W-PASS`，`T01-04`/`T01-05`/`T01-07`/`T01-08`/`T01-09`/`T01-10`/`T01-11` 为 `PARTIAL`），历史与最新证据索引见 [INDEX.md](../evidence/poc-01/INDEX.md) 与 [latest-w-report.md](../evidence/poc-01/latest-w-report.md)（PoC-01A 基线保留于 [poc-01a-g1-w-report.md](../evidence/poc-01/poc-01a-g1-w-report.md)）。
+- **关键技术发现（影响 TV01 / TV07 / TV08）**：WSL2 宿主因启用 Docker 而全局加载 `br_netfilter`（`net.bridge.bridge-nf-call-iptables=1`），导致 Linux 网桥（`br_lan1`）上的 L2 桥接帧进入 L3 `conntrack`/`nat` 钩子并干扰同口 Hairpin DNAT 回程；`T01-09` 已通过独立三层口 `d_lan_hp` 验证 DNAT+Hairpin（`PASS`），同时将 `br_lan1` 桥接 Hairpin 如实标记为 `BLOCKED`（整项 `PARTIAL`）。
+- **后续标准 Debian 实机/VM（`V`/`H`）收敛任务清单**：（1）`systemd-networkd` 网络配置与持久化（替代临时脚本）；（2）`pppd` PPPoE 拨号、重连清理与 MTU/MSS/PMTU；（3）IPv6 `DHCPv6-PD`（单 `/64` 与 `/56`、前缀变化与旧前缀弃用）；（4）默认 LAN 桥接环境一致性；（5）`br_netfilter`（`bridge-nf-call-iptables=0` 等）与桥接 Hairpin NAT 共存验证；（6）Docker 安装前后网络/ACL 行为对照；（7）无外网及无组件条件开机自治与故障/断电恢复（包括 120s 独立恢复）。后续优先考虑 N3710 裸机（获授权后）承担适用 `V`/`H` 验证，不默认额外创建虚拟机。
+- 其余 54 项、12 AT、12 TV 全部未执行，以上 `W-PASS`/`PARTIAL` 均不得视为完整专项、标准 Debian 或物理机生产验收通过。
 
 ## 验证任务（未执行，不是方案选型）
 | 编号 | 验证范围 | 对应验收 |

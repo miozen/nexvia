@@ -1,8 +1,8 @@
 # 私人软路由 PoC 验证计划与环境基线
 
-版本：PoC v0.13｜2026-12-12｜PoC-01A 首批 G1 W 子项隔离实测完成（poc/g1-network）；N3710 暂缓
+版本：PoC v0.14｜2026-12-12｜PoC-01B-W 全部 G1 `W` 子项及 G2 前置隔离实测完成（`poc/g1-network`）；待独立审查及 Debian 实机授权
 依据：PRODUCT_REQUIREMENTS V0.75；UI v0.39；ARCH v0.07；TECH v0.06 §12；DECISIONS D01–80；原 AT01–12/TV01–12。
-性质：独立实验计划和事实记录；不更改产品/UI/架构，不冻结生产栈，不是实测达标证明。未进行业务开发；66 项 T 测试均未执行。
+性质：独立实验计划和事实记录；不更改产品/UI/架构，不冻结生产栈，不是实测达标证明。未进行业务开发；12 项已完成 `W` 子项预演（5 `W-PASS`、7 `PARTIAL`，其余 54 项 `NOT RUN`，均未完成 `V`/`H`/`P` 闭环）。
 
 ## 1. PoC-00 目标与结论
 
@@ -440,3 +440,37 @@ PoC-00B 导入路径可选择：（A）本地 WSL 解压并校验工程包、Git
 3. **重复运行、异常清理与宿主不变性**：
    - 已执行多次重复运行（均 35s 左右通过）；对 `run_g1_w.py` 注入 `SIGTERM` 异常中止验证，`unshare --kill-child=SIGTERM` 与进程组回收将全部临时命名空间与 `/tmp/nexvia_g1_lab_*` 清理干净（`leftover: []`）。
    - 实验前后核对宿主 IPv4/IPv6 路由、转发 sysctl 及 `/etc/resolv.conf` 均完全未变；宿主 `nft list ruleset` 因非 root 权限返回 `Operation not permitted`（如实标为不可核实，且实验中所有 `nft` 操作均在子命名空间内部执行）。
+
+---
+
+## 21. PoC-01B-W 实测收敛与后续 Debian 实机验证计划（2026-12-12｜分支 `poc/g1-network`）
+
+基于 PoC-01A 审查基线 `2710590`，完成 **PoC-01B-W**（`Run ID: POC01B-W-20261212T140703Z` 与 `POC01B-W-20261212T140747Z` 两次独立全量连续通过，历史索引见 `evidence/poc-01/INDEX.md`）：
+
+### 21.1 PoC-01A 独立审查意见修正
+1. **负向测试补齐正向对照**：在 `T01-01`（`:22` 正常拒绝 vs `:8443` LAN1 授权 200）、`T03-01`（上游查询日志记录非本地域的同时本地域零泄漏 + 上游 `dnsmasq` 进程存活校验）、`T01-06`（黑名单拒绝同时校验 `dnsmasq` 进程存活）、`T01-02`/`T01-05`（LAN2 访自身网关 `rc=0` 对照跨 LAN/光猫阻断）、`T01-09`（IPv6 入站测试前先验证 WAN IPv6 路由可达）全面补齐正向对照，排除服务未启动或无路由造成的假阴性。
+2. **VLAN 广播隔离正向对照**：`T01-03` 在发 L2 广播帧探测 `ns_v20` 零接收的同时，在同 VLAN 接口 `v_vtrk.10` 同步抓包确认收到 ≥3 帧广播包，消除接收端失效假阴性。
+3. **宿主机不变性硬失败**：`run_g1_w.py` 将可核实的宿主变化（IPv4/IPv6 路由、转发 sysctl、`/etc/resolv.conf` 及可读写状态的 `nftables`）纳入返回码 `1` 硬失败条件；非 root 不可读项继续如实标记。
+4. **Run ID 与历史证据保留**：每次运行生成独立 `evidence/poc-01/runs/<run_id>/` 与 `INDEX.md` 增量索引，保留 PoC-01A 基线与历次运行记录，不再覆盖旧证据。
+5. **诚实区分 Hairpin 状态**：`T01-09` 区分独立三层接口 `d_lan_hp` Hairpin NAT（`PASS`）与桥接 `br_lan1` 在宿主 `br_netfilter=1` 下的未解决状态（`BLOCKED`），整项状态由原 `W-PASS` 修正为 `PARTIAL`。
+
+### 21.2 剩余 G1 及 G2 前置 `W` 子项实测结论（共 12 项 42 条用例：41 PASS + 1 BLOCKED）
+1. **回归通过（6 项）**：`T01-01`、`T03-01`、`T01-06`、`T01-02`、`T01-03` 保持 `W-PASS`；`T01-09`（5 用例：4 `PASS` + 1 `BLOCKED`）记为 `PARTIAL`。
+2. **G1 剩余 `W` 子项（4 项均 `PARTIAL`）**：
+   - `T01-04`（3 用例 `PASS`）：WAN 静态（`198.51.100.2`）↔ DHCP 租约（`.30`）双向切换无僵尸地址/路由、link down 路由回收恢复、MTU 1492 下 `nftables rt mtu` 将 WAN 侧实包 TCP SYN MSS 由 `1460` 钳制至 `1452`。
+   - `T01-05`（3 用例 `PASS`）：LAN1 经 `d_modem` 独立接口直通光猫管理端（`192.168.100.1:8089`，观测源 `192.168.100.2`）、未授权 LAN2 阻断（含 LAN2 网关可达对照）、光猫网段与 LAN 重叠及双光猫同地址预检拦截。
+   - `T01-07`（3 用例 `PASS`）：原生 IPv6 转发无 NAT66、`dnsmasq --enable-ra` 发出 `fe80::` 源 RA（`PIO fd10:10:10::/64` + `RDNSS`）并完成终端 SLAAC、上游非直连双栈端点下 IPv4/IPv6 单协议族失效双向不互相拖垮。
+   - `T01-10`（2 用例 `PASS`）：`nft -c -f` 拒绝损坏候选且保持现有管理口 `8444` 200；误配锁定 LAN1 管理后触发规则快照原子回滚恢复 LAN1 `200`，同时保持 WAN `8444` 拒绝与跨 LAN 隔离规则不被误删。
+3. **G2 前置 `W` 子项（2 项均 `PARTIAL`，不视为进入 G2）**：
+   - `T01-08`（3 用例 `PASS`）：双 WAN（`wan0`/`wan1`）独立路由表 + `fwmark` 精确出站、`wan1` 失效下绑定出接口探测失败且严格表 `prohibit` 禁止越权回退 `wan0`、授权主备故障切换（`wan0`→`wan1`）与恢复回切。
+   - `T01-11`（4 用例 `PASS`）：`10,000` IPv4 `/24` + `5,000` IPv6 `/48` 双栈 `interval set`（`auto-merge`）~65ms 加载并准确命中/放过非 CN IP；`v1 -> v2` 原子替换；损坏语法与 `0.0.0.0/0` 全网段候选拦截并保留内核旧版；清空 `cn4` 后 IPv4 退回普通转发同时 IPv6 `cn6` 不受影响。
+
+### 21.3 收敛后的标准 Debian 实机验证清单（优先由 N3710 裸机承担适用 `V`/`H`）
+以下 7 类能力受限于 WSL2 共享内核/Ubuntu 宿主演示边界，必须在标准 Debian 13 目标环境完成实测（后续获擦盘与控制台授权后，**优先由 N3710 隔离裸机承担适用的 `V`/`H` 验证，不默认额外创建虚拟机**）：
+1. **`systemd-networkd` 网络配置及持久化**：`wan`/`lan`/VLAN/多口绑定由 `.network`/`.netdev` 声明式托管、热更新无残余与重启恢复一致性。
+2. **PPPoE**：`pppd` + `systemd-networkd` 真实拨号、并发访问光猫、反复断线重拨清理、真实运营商 MTU/MSS/PMTU。
+3. **IPv6 `DHCPv6-PD`**：单 `/64` 与大前缀（如 `/56`）获取、向下游 LAN 委派、重拨前缀变化与旧前缀 `preferred_lft=0` 弃用。
+4. **默认 LAN 桥接环境**：默认多口网桥与 `dnsmasq` DHCP/RA/`systemd-resolved` 端口治理在 Debian 启动时序下的协同。
+5. **`br_netfilter` 与桥接 Hairpin NAT 问题**：在标准 Debian 关闭 `net.bridge.bridge-nf-call-iptables=0`（及 `ip6tables`/`arptables`）后复测 `br_lan1` 桥接 Hairpin NAT 与桥转发兼容性。
+6. **Docker 安装前后网络行为对照**：安装/启动 Docker 前后 `nftables` 基础门禁、跨 LAN 隔离、ACL 及桥接 Hairpin 的对照检查（确保 Docker 规则不越权绕过防火墙）。
+7. **基础网络启动及故障恢复**：断电复电开机自启、无外网/无可选组件自治、120 秒独立管理恢复进程（跨配置/DB/服务崩溃）及本地控制台救援。

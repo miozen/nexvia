@@ -377,3 +377,115 @@ def run_tcp_echo(bind_ip: str, port: int) -> None:
     while True:
         conn, _ = srv.accept()
         threading.Thread(target=handle, args=(conn,), daemon=True).start()
+
+
+def capture_syn_mss(iface: str, dport: int, duration: float = 2.0) -> list[int]:
+    """Capture incoming TCP SYN MSS options on an interface."""
+    sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0003))
+    sock.bind((iface, 0))
+    sock.settimeout(duration)
+    mss_values: list[int] = []
+    deadline = time.monotonic() + duration
+    try:
+        while time.monotonic() < deadline:
+            sock.settimeout(max(0.05, deadline - time.monotonic()))
+            try:
+                frame = sock.recv(2048)
+            except socket.timeout:
+                break
+            if len(frame) < 14 + 20 + 20:
+                continue
+            if struct.unpack("!H", frame[12:14])[0] != 0x0800:
+                continue
+            ihl = (frame[14] & 0x0F) * 4
+            if frame[14 + 9] != 6 or len(frame) < 14 + ihl + 20:
+                continue
+            tcp_off = 14 + ihl
+            _, rx_dport, _, _, doff_flags = struct.unpack("!HHIIH", frame[tcp_off : tcp_off + 14])
+            data_off = ((doff_flags >> 12) & 0x0F) * 4
+            flags = doff_flags & 0x3F
+            is_syn = (flags & 0x02) != 0 and (flags & 0x10) == 0
+            if rx_dport != dport or not is_syn or data_off <= 20:
+                continue
+            opts = frame[tcp_off + 20 : tcp_off + data_off]
+            i = 0
+            while i < len(opts):
+                kind = opts[i]
+                if kind == 0:
+                    break
+                if kind == 1:
+                    i += 1
+                    continue
+                if i + 1 >= len(opts):
+                    break
+                olen = opts[i + 1]
+                if olen < 2 or i + olen > len(opts):
+                    break
+                if kind == 2 and olen == 4:
+                    mss_values.append(struct.unpack("!H", opts[i + 2 : i + 4])[0])
+                i += olen
+            if mss_values:
+                break
+    finally:
+        sock.close()
+    return mss_values
+
+
+def probe_icmpv6_ra(iface: str, timeout: float = 3.0) -> dict[str, Any]:
+    """Send an ICMPv6 Router Solicitation and parse the received Router Advertisement."""
+    ifidx = socket.if_nametoindex(iface)
+    sock = socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6)
+    try:
+        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255)
+        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_UNICAST_HOPS, 255)
+        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, struct.pack("I", ifidx))
+        sock.settimeout(timeout)
+        rs = struct.pack("!BBHI", 133, 0, 0, 0)
+        sock.sendto(rs, ("ff02::2", 0, 0, ifidx))
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            sock.settimeout(max(0.05, deadline - time.monotonic()))
+            try:
+                pkt, addr = sock.recvfrom(1500)
+            except socket.timeout:
+                break
+            if not pkt or pkt[0] != 134 or len(pkt) < 16:
+                continue
+            ra_flags = pkt[5]
+            prefixes: list[dict[str, Any]] = []
+            rdnss: list[str] = []
+            off = 16
+            while off + 2 <= len(pkt):
+                otype, olen = pkt[off], pkt[off + 1]
+                if olen == 0 or off + olen * 8 > len(pkt):
+                    break
+                if otype == 3 and olen == 4:
+                    plen = pkt[off + 2]
+                    pflags = pkt[off + 3]
+                    pfx = socket.inet_ntop(socket.AF_INET6, pkt[off + 16 : off + 32])
+                    prefixes.append(
+                        {
+                            "prefix": f"{pfx}/{plen}",
+                            "on_link": bool(pflags & 0x80),
+                            "autonomous": bool(pflags & 0x40),
+                        }
+                    )
+                elif otype == 25 and olen >= 3:
+                    for k in range((olen - 1) // 2):
+                        srv = socket.inet_ntop(
+                            socket.AF_INET6, pkt[off + 8 + k * 16 : off + 24 + k * 16]
+                        )
+                        rdnss.append(srv)
+                off += olen * 8
+            return {
+                "ok": True,
+                "src": addr[0],
+                "managed": bool(ra_flags & 0x80),
+                "other": bool(ra_flags & 0x40),
+                "prefixes": prefixes,
+                "rdnss": rdnss,
+            }
+        return {"ok": False, "reason": "no RA received"}
+    finally:
+        sock.close()

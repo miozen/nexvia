@@ -41,10 +41,10 @@ table inet nexvia_base {
     ip6 saddr fe80::/10 icmpv6 type echo-request accept
 
     # Unauthorized WAN management/service access explicitly blocked
-    iifname "wan0" tcp dport { 22, 80, 443, 8443 } drop
-    iifname "wan0" udp dport { 53, 67 } drop
-    iifname "wan0" icmp type echo-request drop
-    iifname "wan0" icmpv6 type echo-request drop
+    iifname { "wan0", "wan1" } tcp dport { 22, 80, 443, 8443 } drop
+    iifname { "wan0", "wan1" } udp dport { 53, 67 } drop
+    iifname { "wan0", "wan1" } icmp type echo-request drop
+    iifname { "wan0", "wan1" } icmpv6 type echo-request drop
 
     # Authorized LAN management, DNS, DHCP, ICMP
     iifname "br_lan1" tcp dport { 8443, 53 } accept
@@ -73,8 +73,11 @@ table inet nexvia_base {
     # Authorized explicit ACL allow & DNAT inbound allow hooks
     jump acl_explicit_allow
 
+    # Optional MTU/MSS clamping hook (populated in T01-04)
+    jump mss_clamp
+
     # Default LAN -> WAN outbound
-    iifname { "br_lan1", "br_lan2", "d_lan_hp" } oifname "wan0" accept
+    iifname { "br_lan1", "br_lan2", "d_lan_hp" } oifname { "wan0", "wan1" } accept
     # Default cross-LAN isolation: no implicit br_lan1 <-> br_lan2 or br_vlan.10 <-> br_vlan.20
   }
 
@@ -84,6 +87,9 @@ table inet nexvia_base {
 
   chain acl_explicit_allow {
     # Dynamic explicit allow / DNAT port-forward allow rules inserted during tests
+  }
+
+  chain mss_clamp {
   }
 }
 
@@ -99,7 +105,7 @@ table ip nexvia_nat {
   chain postrouting {
     type nat hook postrouting priority 100; policy accept;
     jump snat_exempt
-    oifname "wan0" ip saddr { 10.10.10.0/24, 10.10.11.0/24, 10.10.20.0/24, 10.10.50.0/24 } masquerade
+    oifname { "wan0", "wan1" } ip saddr { 10.10.10.0/24, 10.10.11.0/24, 10.10.20.0/24, 10.10.50.0/24 } masquerade
     jump hairpin_nat
   }
 
@@ -185,6 +191,7 @@ class IsolatedG1Lab:
     def start(self) -> None:
         for name in (
             "ns_wan",
+            "ns_wan2",
             "ns_dut",
             "ns_sw1",
             "ns_cli1",
@@ -214,6 +221,10 @@ set -e
 ip link add wan0 type veth peer name wan_peer
 ip link set wan0 netns {pids['ns_dut']}
 ip link set wan_peer netns {pids['ns_wan']}
+
+ip link add wan1 type veth peer name wan2_peer
+ip link set wan1 netns {pids['ns_dut']}
+ip link set wan2_peer netns {pids['ns_wan2']}
 
 ip link add d_lan1 type veth peer name sw1_up
 ip link set d_lan1 netns {pids['ns_dut']}
@@ -265,11 +276,16 @@ set -e
 ip link set lo up
 nft -f {nft_file}
 
+sysctl -qw net.ipv6.conf.default.dad_transmits=0
 ip link set wan0 up
 ip addr add 198.51.100.2/24 dev wan0
 ip -6 addr add 2001:db8:100::2/64 dev wan0 nodad
 ip route add default via 198.51.100.1 dev wan0
 ip -6 route add default via 2001:db8:100::1 dev wan0
+
+ip link set wan1 up
+ip addr add 198.51.102.2/24 dev wan1
+ip -6 addr add 2001:db8:102::2/64 dev wan1 nodad
 
 ip link add br_lan1 type bridge
 ip link set d_lan1 master br_lan1
@@ -387,12 +403,25 @@ ip -6 route add fd10:10:10::/64 via 2001:db8:100::2 dev wan_peer
 """
         self.run_in("ns_wan", wan_setup)
 
+        # Configure secondary WAN2 upstream (for T01-08 dual-WAN tests)
+        self.run_in(
+            "ns_wan2",
+            """
+set -e
+ip link set lo up
+ip link set wan2_peer up
+ip addr add 198.51.102.1/24 dev wan2_peer
+ip -6 addr add 2001:db8:102::1/64 dev wan2_peer nodad
+""",
+        )
+
         # Configure LAN1 & LAN2 & VLAN test clients
         self.run_in(
             "ns_cli1",
             """
 set -e
 ip link set lo up
+sysctl -qw net.ipv6.conf.v_cli1.dad_transmits=0
 ip link set v_cli1 address 02:aa:bb:cc:01:10 up
 ip addr add 10.10.10.101/24 dev v_cli1
 ip route add default via 10.10.10.1 dev v_cli1
