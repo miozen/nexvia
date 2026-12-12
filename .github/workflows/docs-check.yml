@@ -1,0 +1,30 @@
+name: Docs & Baseline Check
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  pull_request:
+    branches:
+      - main
+      - dev
+
+permissions:
+  contents: read
+
+jobs:
+  docs-check:
+    name: Minimal Documentation & Baseline Integrity
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check toolchain availability
+        run: |
+          python3 --version
+          node --version
+
+      - name: Run documentation & baseline integrity check
+        run: python3 scripts/check_docs.py

@@ -1,0 +1,61 @@
+# Nexvia repository ignore rules
+# Note: .gitignore does not replace mandatory secret review before commit.
+
+# OS and editor artifacts
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+*.age
+id_rsa*
+id_ed25519*
+secrets/
+private/
+
+# Raw packet captures and sensitive/unredacted backups
+*.pcap
+*.pcapng
+*.cap
+backups/
+*.bak
+
+# Logs, temporary files, and local databases
+*.log
+*.tmp
+tmp/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+
+# Large binaries, OS images, and packages
+*.iso
+*.img
+*.deb
+*.tar.zst
+
+# Build outputs, caches, and dependencies (for future stages)
+dist/
+build/
+out/
+artifacts/
+node_modules/
+.vite/
+coverage/
+__pycache__/
+*.pyc
+.pytest_cache/
