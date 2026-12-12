@@ -1,7 +1,12 @@
 # 待技术验证及产品收尾清单
 
 基线：原始《私人软路由_产品需求与决策记录.md》V0.74，D01–D80；整理版 V0.75（2026-12-11）。不新增需求、不冻结、不选型。
-环境分级索引：TECH §12.5 全部 66 项专项验证已按 `W`（WSL2 隔离）/ `V`（标准 Debian VM）/ `H`（物理机）/ `P`（真实宽带/生产等效）完成分级，见 `docs/POC_VALIDATION_MATRIX.md`；局部 `W`/`V` 模拟通过不替代 `H`/`P` 及 TV01–12 实机验收。
+环境分级索引：TECH §12.5 全部 66 项专项验证已按 `W`（WSL2 隔离）/ `V`（标准 Debian VM，可由标准 Debian 实机承担）/ `H`（物理机单机或双机）/ `P`（真实宽带/生产等效）完成分级与去重，见 [POC_VALIDATION_MATRIX.md](POC_VALIDATION_MATRIX.md)；局部 `W`/`V` 模拟通过不替代 `H`/`P` 及 TV01–12 实机验收。
+
+## 当前 PoC-01A 局部实测进展（分支 `poc/g1-network`，仅 `W` 子项）
+- 已在无特权 `unshare -Ur`/`unshare -n` 隔离环境完成 `T01-01`、`T03-01`、`T01-06`、`T01-02`、`T01-03`、`T01-09` 的 `W` 级实包验证（6 项均 `W-PASS`，共 23/23 正负向用例通过），证据位于 [poc-01a-g1-w-report.md](../evidence/poc-01/poc-01a-g1-w-report.md)。
+- **关键技术发现（影响 TV01 / TV07 / TV08）**：WSL2 宿主因启用 Docker 而全局加载 `br_netfilter`（`net.bridge.bridge-nf-call-iptables=1`），导致 Linux 网桥（`br_lan1`）上的 L2 桥接帧意外进入 L3 `conntrack`/`nat` 钩子并干扰同口 Hairpin DNAT 回程；在后续标准 Debian（`V`）及实机（`H`）联合 Docker 测试中须显式验证 `bridge-nf-call-iptables=0`（及 `ip6tables`/`arptables`）策略与隔离边界。
+- 其余 60 项、12 AT、12 TV 全部未执行，以上 `W-PASS` 不得视为完整专项或生产验收通过。
 
 ## 验证任务（未执行，不是方案选型）
 | 编号 | 验证范围 | 对应验收 |

@@ -1,26 +1,25 @@
 # Nexvia — HANDOFF
 
 日期：2026-12-12
-阶段：PoC-00C-W（WSL2 本地实验能力探测、分支规范落地与 66 项 `W`/`V`/`H`/`P` 分级完成；待授权启动 `poc/g1-network`）。
+阶段：PoC-01A（分支 `poc/g1-network` 首批 G1 `W` 子项实包验证完成，待独立审查，未合并 `dev`）。
 
 ## 事实及证据
-- **设计基线**：PRODUCT_REQUIREMENTS V0.75 / UI_SPECIFICATION v0.39 / ARCHITECTURE v0.07 / TECHNICAL_SELECTION v0.06 / POC_PLAN v0.12 / DEVELOPMENT DEV v0.06；12 模块、91 编号（89 现行/迁移、2 预留 EXT-04/05）、77 导航原型页面。66 项专项测试（G1 10 + G2 12 + G3 14 + G4 15 + G5 15）、12 AT、12 TV 均未正式执行；HTML 原型未完成真实浏览器视觉/交互验收。
-- **Git 分支规范落地（`POC-D11`）**：在 `AGENTS.md`、`docs/DEVELOPMENT.md`（DEV v0.06 §3）及 `docs/DECISIONS.md` 明确单仓库模块化架构、`main`/`dev` 角色、按任务建立 `poc/*`/`feature/*`/`fix/*`/`release/*`/`hotfix/*` 临时分支、不按页面拆分且不提前全量建分支、多机多 AI 延续同一任务分支、合入 `dev` 前后验证及分支隔离不替代架构隔离。
-- **66 项验证分级完成（`POC-D12`）**：新增 `docs/POC_VALIDATION_MATRIX.md`，按 `W`（WSL2 隔离，含预演子项 64 项）/ `V`（标准 Debian VM，必测 66 项）/ `H`（物理机 N3710/J4125，必测 66 项）/ `P`（真实宽带/生产等效，必测 17 项）完成全部 66 项分类，未修改原有编号、Gate 主归属或验收标准。
-- **WSL2 本地实验能力探测（`POC_PLAN.md §19.1`，不记录个人主机明细）**：
-  - 内核 `6.6.87.2-microsoft-standard-WSL2` 支持 `NET_NS`、`VETH`、`BRIDGE`（含 `vlan_filtering`）、`VLAN_8021Q`、`NF_TABLES`、`NF_CONNTRACK`、`NFT_CT`、`NFT_NAT`、`TUN`（`/dev/net/tun`）、双栈策略路由与 `PPP`/`PPPOE`。
-  - 在无特权 `unshare -Ur`/`unshare -n` 隔离环境下实测通过：多命名空间 `veth` 互通、`bridge vlan_filtering 1` + `8021q` VLAN、IPv4/IPv6 策略路由与 `fwmark`、`nftables`（`filter` + `ct state` + `masquerade` + `interval set`）、`ip tuntap`、命名空间内 `sysctl`（宿主 `net.ipv6.conf.all.forwarding=0` 保持未改）、`dnsmasq` 2.90 绑定 `10.10.10.1:53/67` 与 UDP DNS 查询；Docker 29.1.3 运行中。
-  - **WSL 限制/失败/未测**：无免密 `sudo`，非 root 下 `ip netns add` 因 `/run/netns` 权限拒绝失败（由 `unshare -Ur`/`unshare -n` 替代）；Ubuntu 24.04 非 Debian 13 ABI；`systemd-networkd` 在宿主 `inactive`；`pppd`、`conntrack` CLI、`tcpdump`、`dig`、`iperf3`、`unbound`、`dnsdist`、`systemd-nspawn`、`debootstrap`/`mmdebstrap`、`go` 未安装且未执行实测；无物理口/LED/UEFI/真实 PD/断电能力。
-- **基线与自测保障**：`scripts/check_docs.py`（`--mode baseline` 追溯 `1c896eb` 与 `SHA256SUMS`，`--mode current` 检查 30 项必需文件、`docs/history/*` 保留、UTF-8、凭据、链接、3 份 HTML 原型及 66 项矩阵完整性）与 `tests/test_check_docs.py`、`docs-check.yml` 保持生效。
-- **物理与外围边界**：N3710、J4125、宿主网络及 `miozen/Omnia`（参考 `dev` SHA `78ad0860bf6959a59dc4211dd4a5f732a0156388`）均未改动；无业务代码，无技术选型冻结。
+- **分支与策略**：从 `dev`（`4bc5bc2`）创建任务分支 `poc/g1-network`；`.github/workflows/docs-check.yml` 已扩展支持 `poc/*`、`feature/*`、`fix/*`、`release/*`、`hotfix/*` 的推送 CI 触发。本轮不自动合并 `dev`。
+- **分级矩阵修正（`POC-D13`）**：更新 `docs/POC_VALIDATION_MATRIX.md`，明确标准 Debian 物理机可承担适用 `V` 级验证（不强制额外建 VM），非硬件依赖项（21 项在 `V` 或 `V+P` 闭环、17 项 `H(单机)`）不强制在 N3710/J4125 双机逐项重复，保留 28 项硬件/双设备兼容及生产验收 `H(双机)`。总计仍为 66 项，编号与验收标准未改。
+- **PoC-01A 隔离验证实测（`poc/g1/run_g1_w.py`）**：
+  - 环境：WSL2 内核 `6.6.87.2-microsoft-standard-WSL2`、Ubuntu 24.04.4、`iproute2-6.1.0`、`nftables v1.0.9`、`dnsmasq 2.90`、`Python 3.12.3`；无特权 `unshare -Ur` + 子 `unshare -n` 隔离运行，实验初始即加载默认拒绝安全策略。
+  - **全部 6 项均 `W-PASS`（23/23 正负向真实报文用例通过）**：`T01-01`（4 用例）、`T03-01`（5 用例）、`T01-06`（5 用例，完整 `AF_PACKET` DORA/Option/静态排除/黑白名单/多 LAN/重启租约）、`T01-02`（3 用例）、`T01-03`（2 用例，含 VLAN L2 广播帧零泄漏）、`T01-09`（4 用例，含 ACL 已建立+新连接即时阻断与无关流保持、NAT 豁免、DNAT/Hairpin、IPv6 入站）。详见 `evidence/poc-01/poc-01a-g1-w-report.md` 与 `poc-01a-g1-w-results.json`。
+  - **关键技术发现**：WSL2 宿主因 Docker 加载 `br_netfilter`（`net.bridge.bridge-nf-call-iptables=1`），会截获 Linux 网桥上的 L2 帧导致桥接 LAN 口 L3 DNAT Hairpin 回程异常；`T01-09` Hairpin 开关通过非桥接 L3 口 `d_lan_hp` 验证成立，桥接口共存须在 `V`/`H`（关闭 `bridge-nf-call-*` 或隔离配置）复测。
+  - **重复性与清理**：重复运行稳定通过；`SIGTERM` 异常退出后确认零残留 `/tmp/nexvia_g1_lab_*` 目录；宿主 IPv4/IPv6 路由、转发 sysctl 及 `/etc/resolv.conf` 均未变化（宿主 `nft list ruleset` 因非 root 如实标注不可核实）。
+- **物理与外围边界**：未建 VM、未初始化/擦盘 N3710、未改动 J4125 与宿主网络、未修改 `miozen/Omnia` 与 `SHA256SUMS` / `docs/history/*`，未编写正式业务代码，未冻结候选技术选型。
 
 ## Git 状态
-- 仓库与路径：`miozen/nexvia`（`origin` = `git@github.com:miozen/nexvia.git`），WSL 本地工作树 `~/projects/nexvia`。
-- 仓库可见性提醒：`miozen/nexvia` 仍为 `public`（`private: false`），本轮未擅自修改，待用户确认。
-- 分支基线：`main` / `origin/main` 位于 `1c896eb`；`dev` 历史依次为 `1c896eb` → `5ec22e1`（PoC-00B）→ `4fa5a2e`（PoC-00B-R）→ 本轮 PoC-00C-W 提交（不自引用当前提交 SHA，实际 `origin/dev` HEAD 与 CI 结果以六部分汇报为准）。未提前创建 `poc/g1-network` 或其他任务分支。
+- 仓库与路径：`miozen/nexvia`（`origin` = `git@github.com:miozen/nexvia.git`），工作树 `~/projects/nexvia`。
+- 仓库可见性提醒：`miozen/nexvia` 仍为 `public`（`private: false`），待用户确认。
+- 分支基线：`main`/`origin/main` = `1c896eb`；`dev`/`origin/dev` = `4bc5bc2`；当前任务分支 `poc/g1-network`（待推送至 `origin/poc/g1-network` 并验证 CI，实际 commit SHA 与 CI 状态以六部分汇报为准）。
 
 ## 当前阻塞及下一步
-- 待用户确认：
-  1. `miozen/nexvia` 仓库可见性（保持 Public 或改为 Private）；
-  2. 是否授权从 `dev` 拉出 `poc/g1-network` 启动 PoC-01 首批本地 G1 验证（`T03-01`、`T01-06`、`T01-01`、`T01-02/03`、`T01-09` 的 `W` 隔离可测子项，见 `docs/POC_PLAN.md §19.3`）。
-- `PoC-00C-V`（Debian 13 VM）按需引入；`PoC-00C-H`（N3710 实机）继续暂缓待明确授权；`W`/`V` 模拟结果不得替代 `H`/`P` 最终验收。
+- 待独立审查与用户确认：
+  1. 审查 `poc/g1-network` 提交内容、实验方法与脱敏证据；
+  2. 决定是否授权将 `poc/g1-network` 合并至 `dev` 并做集成回归；
+  3. 明确下一批任务范围（建议 `PoC-01B`：继续 G1/G2 剩余 `W` 子项如 `T01-04/05/07/08/10/11`，或在授权开启标准 Debian `V` / `PoC-00C-H` 后复测 `systemd-networkd`、`pppd`、`PD` 与 `bridge-nf-call-iptables=0`）。

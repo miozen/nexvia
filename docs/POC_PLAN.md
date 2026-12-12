@@ -1,6 +1,6 @@
 # 私人软路由 PoC 验证计划与环境基线
 
-版本：PoC v0.12｜2026-12-12｜PoC-00C-W 本地实验能力探测、66 项 W/V/H/P 分级与 PoC-01 首批规划；N3710 暂缓
+版本：PoC v0.13｜2026-12-12｜PoC-01A 首批 G1 W 子项隔离实测完成（poc/g1-network）；N3710 暂缓
 依据：PRODUCT_REQUIREMENTS V0.75；UI v0.39；ARCH v0.07；TECH v0.06 §12；DECISIONS D01–80；原 AT01–12/TV01–12。
 性质：独立实验计划和事实记录；不更改产品/UI/架构，不冻结生产栈，不是实测达标证明。未进行业务开发；66 项 T 测试均未执行。
 
@@ -422,3 +422,21 @@ PoC-00B 导入路径可选择：（A）本地 WSL 解压并校验工程包、Git
 5. **证据保存与清理恢复机制**：
    - 隔离验证脚本与合成配置存放于 `poc/g1/`，脱敏结果记录按 run ID 存放于 `evidence/poc-01/`（仅记规则、路由、脱敏日志、子项判定 `W-PASS`/`BLOCKED`/`FAIL`，严禁提交私钥/凭据/含真实流量的原始抓包）。
    - 每个脚本使用 `trap` 终止子命名空间与后台 `dnsmasq`/测试服务，进程退出即自动销毁所有虚拟 `veth`/`bridge`/命名空间；验证前后核对宿主 `ip route`、`nft list ruleset`（如无变化）、`sysctl net.ipv6.conf.all.forwarding` 未被修改。
+
+
+## 20. PoC-01A 首批 G1 W 子项实测记录与技术发现（2026-12-12｜分支 `poc/g1-network`）
+
+在任务分支 `poc/g1-network` 完成 PoC-01A 实施：修正 `docs/POC_VALIDATION_MATRIX.md` 环境去重约束（标准 Debian 实机可承担适用 `V` 级验证、非硬件依赖项不强制双物理机逐项重复），构建可重复无特权 `unshare -Ur`/`unshare -n` 隔离套件（`poc/g1/`），并在先加载默认安全拒绝防火墙的前提下执行首批 6 项 `W` 子项真实报文验证：
+
+1. **执行结果（6 项 `W-PASS`，23/23 正负向用例通过，详见 `evidence/poc-01/poc-01a-g1-w-report.md`）**：
+   - `T01-01`（4 用例 `W-PASS`）：LAN1→WAN HTTP 转发、自动 Masquerade（WAN 观测源 `198.51.100.2`）、授权 LAN1 访问管理测试口 `8443`、未授权 WAN 访问（`198.51.100.2:8443` / `10.10.10.1:8443` / `:22`）全部阻断、无可选组件网口/监听运行。
+   - `T03-01`（5 用例 `W-PASS`）：`dnsmasq` 2.90 IPv4/IPv6（`10.10.10.1:53` / `[fd10:10:10::1]:53`）本地域 A/AAAA 与 `NXDOMAIN`、模拟上游转发 A/AAAA、上游日志验证 `*.home.arpa` 零泄漏、上游故障时外部失败而本地域可用、上游恢复后解析自动恢复。
+   - `T01-06`（5 用例 `W-PASS`）：真实 `AF_PACKET` DHCPv4 DORA 握手、Option 3/6/15/42 下发、池内静态保留（`.150`）自动排除动态地址（获 `.151`）、池外静态（`.50`）、黑名单拒绝（`:99`）、多 LAN 隔离（`10.10.10.x` vs `10.10.20.x`）、配置变更重启租约保留及白名单模式（`dhcp-ignore=tag:!known`）。
+   - `T01-02`（3 用例 `W-PASS`）与 `T01-03`（2 用例 `W-PASS`）：多 `veth`/多桥、默认跨 LAN 隔离、显式 ACL 精细放行（仅放通 `:9001`、阻断 `:9002` 与反向）、LAN1 扩展网段 `10.10.11.0/24` 网关与 NAT、VLAN `br_vlan`（`vlan_filtering=1`）Access PVID 10/20 ↔ Trunk Tagged 10/20 转发，以及 L2 广播帧与 L3 跨段零泄漏。
+   - `T01-09`（4 用例 `W-PASS`）：ACL 首条匹配与已建立/新连接即时阻断（`acl_pre_deny` 插于 `ct established,related` 之前，阻断端口 `9100` 已建立流与新连接同时保持无关 `9101` 流，撤规则后恢复）、自动 SNAT vs 自定义 NAT 豁免（`198.51.101.10` 保持原源 `10.10.10.101`）、DNAT + Hairpin NAT 默认关闭/开启开关（纯 L3 接口 `d_lan_hp`）、IPv6 未授权入站拒绝与必要 ICMPv6/出站回程/授权入站放行。
+2. **重要实测发现（不隐瞒环境差异）**：
+   - `dnsmasq` 默认发送 DHCPOFFER 前执行 1–3 秒 ICMP 冲突探测（`no-ping` 可跳过，生产建议保留冲突检测）；配置标签须使用 `set:<tag>` 赋值、`tag:<tag>` 匹配，且配置文件禁用 `no-ping` 写法为 `no-ping` 而非 `dhcp-no-ping`。
+   - 宿主加载 `br_netfilter`（Docker 默认开启 `net.bridge.bridge-nf-call-iptables=1`）会拦截 Linux 网桥上的 L2 桥接帧并破坏桥接口的 L3 DNAT Hairpin；因此本套件 Hairpin 开关在独立非桥接 L3 口验证，并将 `bridge-nf-call-*=0` 与 Docker 共存作为 `V`/`H` 必测项留存追踪。
+3. **重复运行、异常清理与宿主不变性**：
+   - 已执行多次重复运行（均 35s 左右通过）；对 `run_g1_w.py` 注入 `SIGTERM` 异常中止验证，`unshare --kill-child=SIGTERM` 与进程组回收将全部临时命名空间与 `/tmp/nexvia_g1_lab_*` 清理干净（`leftover: []`）。
+   - 实验前后核对宿主 IPv4/IPv6 路由、转发 sysctl 及 `/etc/resolv.conf` 均完全未变；宿主 `nft list ruleset` 因非 root 权限返回 `Operation not permitted`（如实标为不可核实，且实验中所有 `nft` 操作均在子命名空间内部执行）。
