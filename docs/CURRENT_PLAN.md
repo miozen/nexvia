@@ -1,19 +1,26 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-13，**全部研发阶段（G1～G5 PoC、M0 工程蓝图、M1～M5 基础系统、OM-1～OM-5 Omnia 独立代理组件）均已合入 `dev` 并通过全栈集成回归**。
+版本：2026-12-13（**`IMPL-REV` 计划修正 + `R1-A：真实执行基础与首次访问` 完成版**）
 
-## 已完成全量研发里程碑（均已合入 `dev`）
+> **状态基线**：经 `IMPL-REV` 审查确认，早期合入的 M1～M5 与 OM-1～OM-5 仅构成工程骨架与局部模块，不等于完整可替代爱快的正式产品。按修正后的 `R1-A`～`R5` 补齐计划，本轮已在任务分支 `feature/r1a-exec-foundation` 完成 **`R1-A：真实执行基础与首次访问`** 并通过洁净 Debian 13（`trixie`）DEB 实装 E2E 验证。详细 91 项状态矩阵见 [IMPL_REV_AUDIT.md](IMPL_REV_AUDIT.md)。
 
-- [x] **G1～G5 PoC 验证**（`27e164b`）：WSL2（`W`）与 N3710 Debian 13.8（`V/H`）全量前置验证收口。
-- [x] **M0：工程蓝图最终收敛（`IMPLEMENTATION-REV` v2.0）**（`405b829`）：91 功能实施追溯矩阵、公共集成契约与 OM 并行开发规划。
-- [x] **M1：基础网络控制面与公共集成契约 v1.0.0 冻结**（`1636fbd`）：`internal/{contract,domain,store,ipc,tx,adapter}`、`cmd/{nexvia-ctl,nexvia-rescue}`。
-- [x] **M2：平台 Web 网关、OpenAPI 3.1 与 Vue 3 离线零 CDN SPA**（`69999ff`）：`internal/auth`、`api/openapi.yaml`、`cmd/nexvia-api`、`web/`。
-- [x] **M3：可选组件管理中心、扩展服务与监控/诊断/日志运维** + **OM-1：Omnia 独立代理组件 Go 核心守护进程与 `sing-box` 生命周期底座**（`ed943f7`）。
-- [x] **M4：系统升级回退、`age` 加密备份/恶意归档防护/跨机恢复与离线控制台救援** + **OM-2：Omnia Go 原生订阅转换引擎（`convert/`）与节点管理重写**（`32c5eba`）。
-- [x] **M5：DEB 离线打包、本地组件仓、Debian 13 定制 ISO 与双机交付验收** + **OM-3：Omnia 运行时业务（Profile/规则集/内部 DNS/面板诊断/通知与独立备份）**（`52566b6`）。
-- [x] **OM-4：Omnia Vue 3 前端重构与 Nexvia 统一导航集成** + **OM-5：Omnia 独立 DEB 打包、本地仓入仓与全量集成回归验收**（`5a571fc`）：无缓存 17 个 Go 包 `-race` 全绿、Vue 3 离线零 CDN SPA 全绿、离线 DEB 本地仓 E2E 全绿（`nexvia-base_0.5.0_amd64.deb` 5.6M + `nexvia-omnia_0.3.0_amd64.deb` 2.9M）、文档三模式与 10 项单元测试全绿。
+## 1. 已完成基线
 
-## 精确下一步（等待用户明确授权，不自动操作生产或实机装机）
+- [x] **G1～G5 PoC 验证**（`27e164b`）：WSL2（`W`）与 N3710 Debian 13.8（`V/H`）技术可行性前置验证收口（仅作技术选型依据，不冒充正式产品验收）。
+- [x] **M0：工程蓝图最终收敛（`IMPLEMENTATION-REV` v2.0）**（`405b829`）：91 项实施追溯矩阵、公共集成契约与研发规范冻结。
+- [~] **M1～M5 与 OM-1～OM-5 早期研发骨架**（合入至 `5a571fc`）：已完成骨架与 21 项基础单测，经 `IMPL-REV` 核查明确为未闭环状态，纳入 `R1-A`～`R5` 逐批补齐。
+- [x] **IMPL-REV：正式产品代码与功能完整性审查**：输出 91 项真实状态矩阵并确立长期真实闭环准出门槛（`ENG-D01`）。
+- [x] **R1-A：真实执行基础与首次访问**（分支 `feature/r1a-exec-foundation`）：
+  - 基础 DEB 依赖闭环（`nftables`/`dnsmasq-base`/`unbound`/`dnsdist`/`ppp`/`chrony`/`iproute2`/`conntrack`/`ethtool`/`tcpdump`/`adduser`）、`postinst` 与 systemd 权限隔离（`nexvia-api` `User=nexvia` 非特权、`nexvia-ctl` UDS GID 白名单、`nexvia-rescue-boot.service`）；
+  - 真实 Linux 执行框架（`adapter.SystemApplier` 预检/原子写/快照回滚/实读运行态）、四态配置边界（候选/已应用/已验证/最近有效）与独立 120s 试生效真实 Linux 回滚；
+  - SQLite 持久化认证/审计/初始化状态、LAN HTTPS 自签证书、禁 `0.0.0.0` 绑定、静态 SPA 挂载及 `InitWizard.vue` 首次初始化闭环；
+  - 验证通过：17 个 Go 包 `-race` 全绿、Vue 3 零 CDN 构建全绿、洁净 `debian:trixie` 容器真实 DEB 安装与 E2E 全绿（`R1A_CLEAN_DEBIAN13_DEB_E2E: PASS`）。
 
-1. **发布候选冻结（可选）**：切出 `release/v1.0.0-rc1` 分支并归档完整离线 DEB/本地仓/校验清单；
-2. **N3710 隔离实机装机与双机交付验收（可选）**：在用户提供官方 Debian 13 基础 ISO 镜像并明确授权后，执行定制 ISO 合成、N3710 隔离实机装机及后续 J4125 生产切换前验收。
+## 2. 后续分批补齐计划
+
+- [ ] **R1-B：最小基础路由运行闭环**（**当前唯一推荐下一阶段**）：同步实现后端真实渲染/执行、REST API 与真实 Web 配置表单——覆盖 `NET-01`/`02`/`03`/`05`（网口管理、单 WAN DHCP/PPPoE/静态/光猫、LAN 网桥 `.netdev` 与成员口、DHCP 池与静态租约）、`SEC-01`/`03`（基础防火墙与自动 IPv4 NAT）、`DNS-01`/`03`/`05`（`dnsmasq`+`unbound`+`dnsdist` 独立解析）及 120s 试生效前端倒计时确认。
+- [ ] **R1-C：完整基础网络能力**：双栈 IPv6-PD/RA/SLAAC 零 NAT66（`NET-04`）、802.1Q VLAN（`NET-06`）、静态路由与路由表（`NET-07`/`08`）、多 WAN 主备与线路分流（`POL-02`/`03`）、自定义 ACL/端口映射与 Hairpin/ARP-NDP/访问限制/高级安全（`SEC-02`/`04`～`07`）、DNS 解析策略与安全（`DNS-04`/`06`）。
+- [ ] **R2：对象管理、系统概览聚合、基础设置与权限运维页面闭环**：`OBJ-01`～`07` + **`OBJ-08`（国内双栈 IP 地址库）**、`OVW-01`～`09`、`SYS-01`/`02`/`09`/`11` 完整业务页面与 API。
+- [ ] **R3：监控、诊断、日志告警与系统升级/备份真实执行闭环**：`MON-01`～`05`、`DIA-01`～`09`、`LOG-01`～`06`、`SYS-05`/`06`/`08`/`10` 真实 Linux 采集/执行、API 与前端页面。
+- [ ] **R4：一级分流协同、组件管理中心、扩展服务与 Omnia 完整迁移全栈闭环**：**`POL-01`/`04`/`05`/`06`**、`SYS-03`/`04`、`DNS-02`、`EXT-01`～`03` 及 **Omnia 完整功能迁移（`PRO-01`～`10`：真实 `sing-box` 守护、`ns_proxy`/`tun0`、远程订阅/规则集、API 代理与去样例化 UI）**。
+- [ ] **R5：最终 DEB/ISO 交付与双机产品验收**：修复 `preseed` 选盘确认与默认关闭 SSH、合成 Debian 13 离线 ISO、完成 J4125 16GB 空间压测与 N3710/J4125 双机正式产品验收（当前不提前切 release 分支、不擦盘 N3710、不操作 J4125）。

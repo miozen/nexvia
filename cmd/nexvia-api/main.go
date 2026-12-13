@@ -1,10 +1,13 @@
 // Command nexvia-api is Nexvia's unprivileged Web/REST API gateway.
-// It runs as a dedicated unprivileged user (no root/Docker/nft access), enforces
-// Argon2id/HttpOnly/SameSite/CSRF/3-role RBAC, serves the offline Vue 3 SPA, and
-// delegates privileged actions exclusively over nexvia-ctl's 0660 UDS socket.
+// It runs as a dedicated unprivileged user (no root/Docker/nft access), persists
+// Argon2id users/sessions/audit/init state in SQLite WAL, enforces HttpOnly/
+// SameSite/Secure/CSRF/3-role RBAC, serves the offline Vue 3 SPA over LAN HTTPS,
+// refuses wildcard WAN binds by default, and delegates privileged actions
+// exclusively over nexvia-ctl's 0660 UDS socket.
 package main
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -12,6 +15,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,11 +25,13 @@ import (
 	"github.com/miozen/nexvia/internal/auth"
 	"github.com/miozen/nexvia/internal/components"
 	"github.com/miozen/nexvia/internal/contract"
+	"github.com/miozen/nexvia/internal/domain"
+	"github.com/miozen/nexvia/internal/initwizard"
 	"github.com/miozen/nexvia/internal/ipc"
 	"github.com/miozen/nexvia/internal/ops"
 )
 
-const version = "0.3.0-m3"
+const version = "0.4.0-r1a"
 
 type Server struct {
 	Auth          *auth.Manager
@@ -33,19 +39,23 @@ type Server struct {
 	CtlSocketPath string
 	OmniaSocket   string
 	WebDir        string
+	ListenAddr    string
 	CookieSecure  bool
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/health", s.handleHealth)
+	mux.HandleFunc("/api/v1/init/status", s.handleInitStatus)
+	mux.HandleFunc("/api/v1/init/apply", s.handleInitApply)
 	mux.HandleFunc("/api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("/api/v1/auth/logout", s.requireAuth(true, nil, s.handleLogout))
 	mux.HandleFunc("/api/v1/auth/me", s.requireAuth(false, nil, s.handleMe))
 	mux.HandleFunc("/api/v1/overview", s.requireAuth(false, nil, s.handleOverview))
+	mux.HandleFunc("/api/v1/runtime/status", s.requireAuth(false, nil, s.handleRuntimeStatus))
 	mux.HandleFunc("/api/v1/users", s.handleUsers)
 	mux.HandleFunc("/api/v1/users/", s.handleUserByName)
-	mux.HandleFunc("/api/v1/config/base", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("commit_base_config")))
+	mux.HandleFunc("/api/v1/config/base", s.handleBaseConfig)
 	mux.HandleFunc("/api/v1/config/trial-apply", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("begin_trial")))
 	mux.HandleFunc("/api/v1/config/confirm", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("confirm_trial")))
 	mux.HandleFunc("/api/v1/audit", s.requireAuth(false, nil, s.handleAudit))
@@ -75,6 +85,7 @@ func (s *Server) Handler() http.Handler {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
@@ -120,12 +131,171 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			ctlOK = true
 		}
 	}
+	initSt := s.Auth.InitStatus()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"service":          "nexvia-api",
 		"version":          version,
 		"contract_version": contract.ContractVersion,
 		"ctl_connected":    ctlOK,
+		"initialized":      initSt.Initialized,
 	})
+}
+
+func (s *Server) handleInitStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		return
+	}
+	hostname, _ := os.Hostname()
+	initSt := s.Auth.InitStatus()
+	ifaces := discoverPhysicalInterfaces()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"initialized": initSt.Initialized,
+		"lan_prefix":  initSt.LANPrefix,
+		"default_lan": initwizard.DefaultLANSubnet,
+		"hostname":    hostname,
+		"interfaces":  ifaces,
+		"mgmt_listen": s.ListenAddr,
+	})
+}
+
+func (s *Server) handleInitApply(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		return
+	}
+	if s.Auth.InitStatus().Initialized {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "already_initialized"})
+		return
+	}
+	var req initwizard.InitRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
+		return
+	}
+	if len(req.AllPhysicalPorts) == 0 {
+		req.AllPhysicalPorts = discoverPhysicalInterfaces()
+	}
+	mach := initwizard.NewMachine()
+	res, err := mach.Apply(req)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	// Build initial minimal safe BaseConfig (zero optional components, WAN default drop).
+	lanPfx, _ := netip.ParsePrefix(res.LANPrefix)
+	lanIP := lanPfx.Addr().String()
+	initialCfg := domain.BaseConfig{
+		Version: 0,
+		LANs: []domain.LANConfig{
+			{
+				Name:         "lan1",
+				BridgeName:   "br_lan1",
+				Members:      req.BoundPorts,
+				CIDR:         res.LANPrefix,
+				IsManagement: true,
+			},
+		},
+		Policy: domain.PolicyConfig{
+			PreserveNAT66Zero: true,
+			DisableBridgeNF:   true,
+		},
+		Security: domain.SecurityConfig{
+			WANDefaultDrop:   true,
+			CrossLANIsolated: true,
+		},
+		DNS: domain.BaseDNSConfig{
+			LocalDomain:         "lan",
+			ListenAddrs:         []string{lanIP},
+			UnboundConfigDir:    "/etc/unbound/nexvia",
+			Upstreams:           []domain.UpstreamDNS{{Name: "default-dot", Address: "1.1.1.1", Port: 853, DoT: true, TLSName: "cloudflare-dns.com", IsPrimary: true}},
+			NoPlaintextFallback: true,
+		},
+	}
+
+	var ctlCommitted bool
+	var ctlDetail string
+	if s.CtlSocketPath != "" {
+		payload, _ := json.Marshal(map[string]any{
+			"expected_version": 0,
+			"config":           initialCfg,
+		})
+		resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{
+			Action:  "commit_base_config",
+			OpID:    "init-wizard-v1",
+			Payload: payload,
+		}, 10*time.Second)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "control_plane_unavailable: " + err.Error()})
+			return
+		}
+		if !resp.OK {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ctl_commit_rejected: " + resp.Error})
+			return
+		}
+		ctlCommitted = true
+		ctlDetail = string(resp.Data)
+	}
+
+	if err := s.Auth.CreateUser(req.AdminUsername, req.AdminPassword, auth.RoleSuperAdmin); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.Auth.MarkInitialized(res.LANPrefix, s.ListenAddr); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	s.Auth.RecordAudit(req.AdminUsername, auth.RoleSuperAdmin, "first_boot_init", "OK", "lan="+res.LANPrefix)
+
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	sess, err := s.Auth.Login(host, req.AdminUsername, req.AdminPassword)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "auto_login_failed"})
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     "nexvia_sid",
+		Value:    sess.ID,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   s.CookieSecure,
+		SameSite: http.SameSiteStrictMode,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"initialized":   true,
+		"username":      sess.Username,
+		"role":          sess.Role,
+		"csrf_token":    sess.CSRFToken,
+		"result":        res,
+		"ctl_committed": ctlCommitted,
+		"ctl_detail":    json.RawMessage(defaultJSON(ctlDetail)),
+	})
+}
+
+func defaultJSON(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "{}"
+	}
+	return s
+}
+
+func discoverPhysicalInterfaces() []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return []string{}
+	}
+	var out []string
+	for _, i := range ifaces {
+		if i.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		out = append(out, i.Name)
+	}
+	return out
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -185,6 +355,13 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess *auth.Ses
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
 	hostname, _ := os.Hostname()
+	initSt := s.Auth.InitStatus()
+	ctlOK := false
+	if s.CtlSocketPath != "" {
+		if resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: "health"}, 2*time.Second); err == nil && resp.OK {
+			ctlOK = true
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"hostname":         hostname,
 		"go_version":       runtime.Version(),
@@ -193,7 +370,53 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request, sess *au
 		"role":             sess.Role,
 		"backup_key_hint":  auth.MaskForRole(sess.Role, "age1nexvia-configured"),
 		"omnia_installed":  s.omniaInstalled(),
+		"ctl_connected":    ctlOK,
+		"initialized":      initSt.Initialized,
+		"lan_prefix":       initSt.LANPrefix,
 	})
+}
+
+func (s *Server) handleRuntimeStatus(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		return
+	}
+	if s.CtlSocketPath == "" {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "ctl_socket_not_configured"})
+		return
+	}
+	resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: "get_runtime_state"}, 5*time.Second)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "control_plane_unavailable"})
+		return
+	}
+	if !resp.OK {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": resp.Error})
+		return
+	}
+	writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+}
+
+func (s *Server) handleBaseConfig(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.requireAuth(false, nil, func(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+			resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: "get_base_config"}, 5*time.Second)
+			if err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "control_plane_unavailable"})
+				return
+			}
+			if !resp.OK {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": resp.Error})
+				return
+			}
+			writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+		})(w, r)
+	case http.MethodPost:
+		s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("commit_base_config"))(w, r)
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+	}
 }
 
 func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
@@ -257,7 +480,7 @@ func (s *Server) proxyCtl(action string) func(http.ResponseWriter, *http.Request
 			return
 		}
 		opID := r.Header.Get("Idempotency-Key")
-		resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: action, OpID: opID, Payload: raw}, 10*time.Second)
+		resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: action, OpID: opID, Payload: raw}, 15*time.Second)
 		if err != nil {
 			s.Auth.RecordAudit(sess.Username, sess.Role, action, "CTL_UNAVAILABLE", err.Error())
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "control_plane_unavailable"})
@@ -318,10 +541,26 @@ func (s *Server) handleOmniaStatus(w http.ResponseWriter, r *http.Request, sess 
 	})
 }
 
+// validateMgmtListenAddr enforces LAN/loopback-only management binding (never wildcard WAN).
+func validateMgmtListenAddr(addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid listen address %q: %w", addr, err)
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" || host == "*" {
+		return fmt.Errorf("security baseline violation: wildcard listen %q is forbidden (bind explicit LAN or loopback IP only)", addr)
+	}
+	return nil
+}
+
 func main() {
-	listen := flag.String("listen", "127.0.0.1:8443", "Listen address (bind LAN/loopback only, never WAN)")
+	listen := flag.String("listen", "127.0.0.1:8443", "Listen address (explicit LAN or loopback IP only, never 0.0.0.0/WAN)")
 	ctlSock := flag.String("ctl-socket", "/run/nexvia/ctl.sock", "nexvia-ctl UDS socket path")
-	webDir := flag.String("web-dir", "", "Static Vue 3 dist directory")
+	stateDir := flag.String("state-dir", "/var/lib/nexvia-api", "Persistent SQLite auth/init & TLS cert directory (owned by nexvia)")
+	webDir := flag.String("web-dir", "/usr/share/nexvia/web", "Static Vue 3 dist directory")
+	tlsAuto := flag.Bool("tls-auto", true, "Serve HTTPS with auto-generated LAN self-signed TLS cert if cert/key absent")
+	tlsCert := flag.String("tls-cert", "", "Optional explicit TLS certificate PEM path")
+	tlsKey := flag.String("tls-key", "", "Optional explicit TLS private key PEM path")
 	bootstrapUser := flag.String("bootstrap-user", "", "Optional initial superadmin username for isolated test")
 	bootstrapPass := flag.String("bootstrap-pass", "", "Optional initial superadmin password (>=10 chars)")
 	cookieSecure := flag.Bool("cookie-secure", true, "Set Secure flag on session cookies")
@@ -333,7 +572,22 @@ func main() {
 		return
 	}
 
-	mgr := auth.NewManager()
+	if err := validateMgmtListenAddr(*listen); err != nil {
+		log.Fatalf("%v", err)
+	}
+
+	var mgr *auth.Manager
+	var err error
+	if *stateDir != "" {
+		mgr, err = auth.OpenPersistentManager(filepath.Join(*stateDir, "auth.db"))
+		if err != nil {
+			log.Fatalf("open persistent auth db: %v", err)
+		}
+		defer mgr.Close()
+	} else {
+		mgr = auth.NewManager()
+	}
+
 	if *bootstrapUser != "" && *bootstrapPass != "" {
 		if err := mgr.CreateUser(*bootstrapUser, *bootstrapPass, auth.RoleSuperAdmin); err != nil {
 			log.Fatalf("bootstrap user: %v", err)
@@ -345,10 +599,39 @@ func main() {
 		Components:    components.NewManager(),
 		CtlSocketPath: *ctlSock,
 		WebDir:        *webDir,
+		ListenAddr:    *listen,
 		CookieSecure:  *cookieSecure,
 	}
-	log.Printf("nexvia-api %s listening on %s (ctl=%s, contract=%s)", version, *listen, *ctlSock, contract.ContractVersion)
-	if err := http.ListenAndServe(*listen, srv.Handler()); err != nil {
+
+	httpSrv := &http.Server{
+		Addr:              *listen,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	if *tlsAuto || (*tlsCert != "" && *tlsKey != "") {
+		certPath := *tlsCert
+		keyPath := *tlsKey
+		if certPath == "" {
+			certPath = filepath.Join(*stateDir, "tls", "server.crt")
+		}
+		if keyPath == "" {
+			keyPath = filepath.Join(*stateDir, "tls", "server.key")
+		}
+		host, _, _ := net.SplitHostPort(*listen)
+		if err := auth.EnsureSelfSignedCert(certPath, keyPath, []string{host}); err != nil {
+			log.Fatalf("ensure tls cert: %v", err)
+		}
+		httpSrv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		log.Printf("nexvia-api %s listening HTTPS on https://%s (web=%s, ctl=%s, uid=%d, contract=%s)", version, *listen, *webDir, *ctlSock, os.Getuid(), contract.ContractVersion)
+		if err := httpSrv.ListenAndServeTLS(certPath, keyPath); err != nil {
+			log.Fatalf("listen tls: %v", err)
+		}
+		return
+	}
+
+	log.Printf("nexvia-api %s listening HTTP on http://%s (web=%s, ctl=%s, uid=%d, contract=%s)", version, *listen, *webDir, *ctlSock, os.Getuid(), contract.ContractVersion)
+	if err := httpSrv.ListenAndServe(); err != nil {
 		log.Fatalf("listen: %v", err)
 	}
 }

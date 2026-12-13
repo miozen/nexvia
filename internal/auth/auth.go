@@ -6,6 +6,7 @@ package auth
 import (
 	"crypto/rand"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -59,6 +60,8 @@ type AuditEntry struct {
 
 type Manager struct {
 	mu       sync.Mutex
+	db       *sql.DB
+	initMeta InitMetadata
 	users    map[string]*User
 	sessions map[string]*Session
 	failures map[string][]time.Time
@@ -106,6 +109,16 @@ func (m *Manager) CreateUser(username, password string, role Role) error {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.db != nil {
+		now := time.Now().UTC().Format(time.RFC3339)
+		if _, err := m.db.Exec(
+			`INSERT INTO users (username, role, salt_hex, hash_hex, created_utc) VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT(username) DO UPDATE SET role=excluded.role, salt_hex=excluded.salt_hex, hash_hex=excluded.hash_hex`,
+			username, string(role), hex.EncodeToString(salt), hex.EncodeToString(h), now,
+		); err != nil {
+			return err
+		}
+	}
 	m.users[username] = &User{Username: username, Role: role, salt: salt, hash: h}
 	return nil
 }
@@ -128,6 +141,12 @@ func (m *Manager) DeleteUser(target string) error {
 		if count <= 1 {
 			return ErrLastSuperAdmin
 		}
+	}
+	if m.db != nil {
+		if _, err := m.db.Exec("DELETE FROM users WHERE username = ?", target); err != nil {
+			return err
+		}
+		_, _ = m.db.Exec("DELETE FROM sessions WHERE username = ?", target)
 	}
 	delete(m.users, target)
 	// Revoke active sessions for deleted user
@@ -173,6 +192,12 @@ func (m *Manager) Login(clientKey, username, password string) (*Session, error) 
 		ExpiresAt: now.Add(8 * time.Hour),
 	}
 	m.sessions[sess.ID] = sess
+	if m.db != nil {
+		_, _ = m.db.Exec(
+			"INSERT OR REPLACE INTO sessions (id, username, role, csrf_token, expires_utc) VALUES (?, ?, ?, ?, ?)",
+			sess.ID, sess.Username, string(sess.Role), sess.CSRFToken, sess.ExpiresAt.UTC().Format(time.RFC3339),
+		)
+	}
 	m.recordAuditLocked(u.Username, u.Role, "login", "OK", "session_issued")
 	return sess, nil
 }
@@ -186,6 +211,9 @@ func (m *Manager) ValidateSession(sid string) (*Session, error) {
 	s, ok := m.sessions[sid]
 	if !ok || time.Now().After(s.ExpiresAt) {
 		delete(m.sessions, sid)
+		if m.db != nil {
+			_, _ = m.db.Exec("DELETE FROM sessions WHERE id = ?", sid)
+		}
 		return nil, ErrUnauthorized
 	}
 	return s, nil
@@ -195,6 +223,9 @@ func (m *Manager) RevokeSession(sid string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.sessions, sid)
+	if m.db != nil {
+		_, _ = m.db.Exec("DELETE FROM sessions WHERE id = ?", sid)
+	}
 }
 
 func (m *Manager) ListUsers() []User {
@@ -225,6 +256,12 @@ func (m *Manager) recordAuditLocked(actor string, role Role, action, result, det
 	m.audit = append(m.audit, entry)
 	if len(m.audit) > 500 {
 		m.audit = m.audit[len(m.audit)-500:]
+	}
+	if m.db != nil {
+		_, _ = m.db.Exec(
+			"INSERT INTO audit_log (time_utc, actor, role, action, result, detail) VALUES (?, ?, ?, ?, ?, ?)",
+			entry.TimeUTC, entry.Actor, string(entry.Role), entry.Action, entry.Result, entry.Detail,
+		)
 	}
 }
 

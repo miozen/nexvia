@@ -93,14 +93,13 @@ func (tc *TrialCoordinator) BeginTrial(trialID, expectedEntry string, timeout ti
 	if err != nil {
 		return err
 	}
+	if _, err := tc.artifacts.SaveCandidate(candidate); err != nil {
+		return err
+	}
 	if err := store.AtomicWriteFile(tc.artifacts.TrialMarkerPath(), mb, 0o600); err != nil {
 		return err
 	}
-	cb, err := json.MarshalIndent(candidate, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := store.AtomicWriteFile(tc.artifacts.ActivePath(), cb, 0o600); err != nil {
+	if _, err := tc.artifacts.SaveApplied(candidate); err != nil {
 		return err
 	}
 	tc.active = &m
@@ -130,9 +129,27 @@ func (tc *TrialCoordinator) Confirm(trialID, authEntry string, authenticated boo
 	return nil
 }
 
+// CancelTrial aborts a pending trial when live system application fails before
+// the trial window is entered, leaving last_good untouched.
+func (tc *TrialCoordinator) CancelTrial(trialID string) {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	if tc.active != nil && tc.active.TrialID == trialID {
+		tc.active = nil
+	}
+	_ = os.Remove(tc.artifacts.TrialMarkerPath())
+}
+
 // ReconcileUnconfirmedOnBoot checks for a leftover trial_unconfirmed.json marker after
 // crash or power loss and restores verified last_good.json without ever auto-confirming.
 func ReconcileUnconfirmedOnBoot(artifacts store.ArtifactStore) (restored bool, env store.ArtifactEnvelope, err error) {
+	return ReconcileWithApply(artifacts, nil)
+}
+
+// ReconcileWithApply checks for an unconfirmed trial marker, verifies last_good.json,
+// executes applyFn (if provided) to restore real Linux system configuration BEFORE
+// clearing the trial marker, and updates applied/active state.
+func ReconcileWithApply(artifacts store.ArtifactStore, applyFn func(domain.BaseConfig) error) (restored bool, env store.ArtifactEnvelope, err error) {
 	if _, statErr := os.Stat(artifacts.TrialMarkerPath()); os.IsNotExist(statErr) {
 		return false, store.ArtifactEnvelope{}, nil
 	}
@@ -140,8 +157,16 @@ func ReconcileUnconfirmedOnBoot(artifacts store.ArtifactStore) (restored bool, e
 	if err != nil {
 		return false, store.ArtifactEnvelope{}, err
 	}
+	if applyFn != nil {
+		if err := applyFn(env.Config); err != nil {
+			return false, store.ArtifactEnvelope{}, fmt.Errorf("rollback system apply failed: %w", err)
+		}
+	}
 	b, err := json.MarshalIndent(env, "", "  ")
 	if err != nil {
+		return false, store.ArtifactEnvelope{}, err
+	}
+	if err := store.AtomicWriteFile(artifacts.AppliedPath(), b, 0o600); err != nil {
 		return false, store.ArtifactEnvelope{}, err
 	}
 	if err := store.AtomicWriteFile(artifacts.ActivePath(), b, 0o600); err != nil {

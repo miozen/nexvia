@@ -1,6 +1,6 @@
 # AGENTS.md — Nexvia AI 工程规则
 
-正式项目名 Nexvia；GitHub 仓库 `miozen/nexvia`（`main` 稳定、`dev` 集成，`public` 已确认），建议 WSL 路径 `~/projects/nexvia`；G1～G5 全部 PoC 已合入 `dev`（`27e164b`）收口，当前处于 M0 工程蓝图最终收敛阶段（`IMPLEMENTATION-REV`，分支 `feature/m0-blueprint`），仅允许已授权的文档收敛与研发准备，未获 M1 授权前不自动开始业务代码或实体路由器生产切换。
+正式项目名 Nexvia；GitHub 仓库 `miozen/nexvia`（`main` 稳定、`dev` 集成，`public` 已确认），建议 WSL 路径 `~/projects/nexvia`；G1～G5 PoC（`27e164b`）与 M0 工程蓝图（`405b829`）已收口；经 `IMPL-REV` 正式产品代码审查（详见 `docs/IMPL_REV_AUDIT.md`），当前按 `R1-A`～`R5` 分批补齐正式产品真实运行闭环（禁止以占位页面、硬编码样例、mock 或纯配置文件字符串断言冒充正式功能完成），未获单独授权前不擦盘 N3710、不操作 J4125、不切出 release 分支。
 
 ## 每次会话开始
 1. 读 docs/CURRENT_PLAN.md、docs/HANDOFF.md、docs/DECISIONS.md、docs/DEVELOPMENT.md、docs/POC_PLAN.md。
@@ -20,6 +20,7 @@
 - 单仓库、模块化架构；`main` 稳定、`dev` 开发集成。按独立技术验证、完整业务模块或开发任务从 `dev` 建立临时分支，命名采用 `poc/*`、`feature/*`、`fix/*`、`release/*`、`hotfix/*`；不为每个页面或小功能强制建分支，不提前创建全部分支；在基础系统架构及 `internal/contract/` 公共集成契约冻结后，Omnia 迁移专项（`OM-1`～`OM-5`，分支 `feature/omnia-*`）支持由不同 AI 在独立分支或 `git worktree` 中与基础系统并行开发，最终统一合入 `dev` 并做全量集成回归；多电脑/多 AI 接力同一任务继续使用同一任务分支；Git 分支隔离不得替代业务模块的架构隔离。确认授权后才创建远程仓、push、merge、release。禁止未授权重置、清理、强推、删分支、覆盖既有数据。
 - 源码/配置/依赖按版本和 hash 可复现。任何真实凭据、订阅、敏感日志/抓包不得提交。测试前隔离，回退先准备；不将测试成功、实测通过、可发布、已上线混同。
 - 66 项主验收沿 TECH §12.5，环境分级见 `docs/POC_VALIDATION_MATRIX.md`（`W`/`V`/`H`/`P`），不改编号或假称 PASS。CI 与局部 `W`/`V` 模拟均不证明物理机或真实宽带通过，缺环境记录阻塞；正式阶段依据洁净 commit/制品 hash 验收。
+- **真实功能闭环准出规范（强制，`ENG-D01`）**：全部 91 项产品功能须在 `docs/IMPL_REV_AUDIT.md` 中持续分别记录「代码实现、API/UI 闭环、自动化验证、洁净 Debian 制品验证、实机验收」状态；**严禁使用占位页面、硬编码样例数据、mock 接口、纯配置文件字符串断言或历史 PoC 证据冒充正式产品功能完成或实机验收通过**。
 - 阶段完成先测试并检查 diff，再更新 CURRENT_PLAN/HANDOFF；有新决定更新 DECISIONS。`SHA256SUMS`（追溯初始导入提交 `1c896eb`）与 `docs/history/*` 作为历史导入基线原样保留、不因日常文档更新而重新生成；`DECISIONS`、`TECHNICAL_SELECTION`、`TECHNICAL_VALIDATION`、`ARCHITECTURE`、`DEVELOPMENT`、`POC_PLAN`、`AGENTS` 等现行文档按规范持续维护。如未推送不得标跨机同步就绪。报告六部分：目标、实际修改、验证、风险/未决、文档/Git、下一步/人工验收。
 - 不提前写最终业务代码。换机或新增开发机按 docs/LOCAL_ENV_AUDIT.md 执行只读本地审查。项目设计已确认的内容不重复提问；仅实质性选择、无授权的外部写入和破坏性操作需额外确认。
 

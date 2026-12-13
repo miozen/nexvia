@@ -113,3 +113,95 @@ func TestNexviaAPIAuthRBACCSRFAndCtlProxy(t *testing.T) {
 		t.Fatalf("expected 200 ctl proxy commit, got %d", resOK.StatusCode)
 	}
 }
+
+func TestR1AFirstBootInitPersistenceAndListenGuard(t *testing.T) {
+	if err := validateMgmtListenAddr("0.0.0.0:8443"); err == nil {
+		t.Fatal("expected wildcard 0.0.0.0:8443 listen to be rejected")
+	}
+	if err := validateMgmtListenAddr("[::]:8443"); err == nil {
+		t.Fatal("expected wildcard [::]:8443 listen to be rejected")
+	}
+	if err := validateMgmtListenAddr("10.10.10.1:8443"); err != nil {
+		t.Fatalf("expected explicit LAN listen allowed, got %v", err)
+	}
+
+	sock := filepath.Join(t.TempDir(), "ctl.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctlSrv := &ipc.Server{
+		SocketPath:  sock,
+		AllowedUIDs: map[uint32]bool{uint32(os.Getuid()): true},
+		Handlers: map[string]ipc.Handler{
+			"health": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return map[string]any{"service": "nexvia-ctl"}, nil
+			},
+			"commit_base_config": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return map[string]any{"version": 1}, nil
+			},
+			"get_base_config": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return map[string]any{"configured": true}, nil
+			},
+			"get_runtime_state": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return map[string]any{"runtime": map[string]any{"hostname": "test-router"}}, nil
+			},
+		},
+	}
+	go ctlSrv.ListenAndServe(ctx)
+	time.Sleep(50 * time.Millisecond)
+
+	dbPath := filepath.Join(t.TempDir(), "auth.db")
+	mgr, err := auth.OpenPersistentManager(dbPath)
+	if err != nil {
+		t.Fatalf("open persistent auth: %v", err)
+	}
+	defer mgr.Close()
+
+	api := &Server{Auth: mgr, CtlSocketPath: sock, ListenAddr: "10.10.10.1:8443", CookieSecure: true}
+	ts := httptest.NewServer(api.Handler())
+	defer ts.Close()
+
+	// 1. Before init -> initialized=false
+	stRes, err := http.Get(ts.URL + "/api/v1/init/status")
+	if err != nil || stRes.StatusCode != 200 {
+		t.Fatalf("init status failed: %v %d", err, stRes.StatusCode)
+	}
+	var stBody map[string]any
+	_ = json.NewDecoder(stRes.Body).Decode(&stBody)
+	if stBody["initialized"] != false {
+		t.Fatalf("expected initialized=false, got %+v", stBody)
+	}
+
+	// 2. Apply first-boot init
+	applyRes, err := http.Post(ts.URL+"/api/v1/init/apply", "application/json", strings.NewReader(`{
+		"admin_username": "admin",
+		"admin_password": "StrongRouterPass#2026!",
+		"lan_prefix": "10.10.10.1/24",
+		"bound_ports": ["enp2s0"],
+		"all_physical_ports": ["enp1s0", "enp2s0"]
+	}`))
+	if err != nil || applyRes.StatusCode != 200 {
+		t.Fatalf("init apply failed: %v %d", err, applyRes.StatusCode)
+	}
+	rawCookie := applyRes.Header.Get("Set-Cookie")
+	sid := strings.Split(strings.TrimPrefix(rawCookie, "nexvia_sid="), ";")[0]
+
+	// 3. Re-init rejected with 409
+	reInitRes, err := http.Post(ts.URL+"/api/v1/init/apply", "application/json", strings.NewReader(`{"admin_username":"x","admin_password":"StrongRouterPass#2026!"}`))
+	if err != nil || reInitRes.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 on re-init, got %d err=%v", reInitRes.StatusCode, err)
+	}
+
+	// 4. Authenticated runtime status & GET base config succeed
+	reqRT, _ := http.NewRequest("GET", ts.URL+"/api/v1/runtime/status", nil)
+	reqRT.Header.Set("Cookie", "nexvia_sid="+sid)
+	rtRes, err := http.DefaultClient.Do(reqRT)
+	if err != nil || rtRes.StatusCode != 200 {
+		t.Fatalf("runtime status failed: %v %d", err, rtRes.StatusCode)
+	}
+	reqCfg, _ := http.NewRequest("GET", ts.URL+"/api/v1/config/base", nil)
+	reqCfg.Header.Set("Cookie", "nexvia_sid="+sid)
+	cfgRes, err := http.DefaultClient.Do(reqCfg)
+	if err != nil || cfgRes.StatusCode != 200 {
+		t.Fatalf("get base config failed: %v %d", err, cfgRes.StatusCode)
+	}
+}

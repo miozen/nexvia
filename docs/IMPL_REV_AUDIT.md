@@ -1,0 +1,214 @@
+# Nexvia IMPL-REV 正式产品代码与功能完整性审查报告
+
+- **审查日期**：2026-12-13
+- **审查基线**：`dev` 分支最新提交 `2946560`（`origin/dev` 同步基线）
+- **审查依据**：[PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md)（V0.75）、[IMPLEMENTATION_TRACEABILITY_MATRIX.md](IMPLEMENTATION_TRACEABILITY_MATRIX.md)（91 项实施追溯矩阵）、[UI_SPECIFICATION.md](UI_SPECIFICATION.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md)（v2.0）、[DECISIONS.md](DECISIONS.md)（D01–D80 / POC-D01–D25）
+- **审查方法**：直接逐文件核查 `cmd/`、`internal/`、`api/openapi.yaml`、`web/src/`、`packaging/`、`*_test.go`、`.github/workflows/` 与 `evidence/` 真实源码与制品，不以 `CURRENT_PLAN.md`、`HANDOFF.md` 或 CI 绿灯作为功能完成依据。
+
+---
+
+## 1. 核心结论
+
+### 1.1 关键问题回答：Nexvia 当前是否能在不安装 Omnia、Docker 及其他扩展组件的条件下独立承担爱快的基础路由职责？
+
+**明确结论：否，当前尚不能独立承担爱快的基础路由职责。**
+
+原因如下（均由源码直接证实）：
+1. **无真实 Linux 网络/防火墙/DNS 执行闭环**：`cmd/nexvia-ctl/main.go` 仅把 `BaseConfig` 写入 SQLite 与 `last-good` JSON；仅在传入可选调试参数 `-render-dir` 时写出 4 类配置文件，**完全没有**写入 `/etc/systemd/network/`、`/etc/nftables.conf`、`/etc/dnsmasq.d/`、`/etc/unbound/`，也**完全没有**调用 `networkctl`、`ip`、`nft -f`、`pppd`、`systemctl reload/restart`、`sysctl` 等真实系统应用与状态回读逻辑。
+2. **核心基础路由渲染严重不完整**：`internal/adapter/render.go` 未渲染任何 WAN 配置（DHCP/PPPoE/静态 IP 均无 `.network` 与 `pppd` 拨号配置）、未创建 LAN 网桥 `.netdev` 与物理口绑定、未渲染 VLAN（802.1Q）、未渲染 IPv6-PD/RA/SLAAC、未渲染 DHCP 地址池/静态租约、未渲染自定义 ACL、未渲染端口映射 DNAT/Hairpin、未渲染多 WAN 健康探测与线路分流、未渲染一级 CN IP 集合与标流规则。
+3. **Web 管理台几乎无业务页面**：`web/src/App.vue` 除登录页与 `PRO-*`（挂载静态占位 `OmniaWorkspace`）外，其余全部 81 个菜单项（79 个有效菜单 + 2 个禁用预留项）全部渲染同一张 6 字段系统信息卡片，**无任何基础网络、对象、策略、安全、DNS、监控、诊断、日志、系统管理表单与操作**。
+4. **DEB 安装与开机自启无法形成可访问管理闭环**：`packaging/deb/build_debs.sh` 中 `nexvia-api.service` 未传 `-web-dir /usr/share/nexvia/web`（静态 SPA 未挂载）、默认仅监听 `127.0.0.1:8443` 明文 HTTP 且 `CookieSecure=true`、未配置 TLS、`auth.Manager` 用户与会话全在内存中（无首次初始化接口且重启即丢失）、`nexvia-api`/`nexvia-ctl` 以 root 运行未做特权隔离，且 `nexvia-base` 缺少 `unbound`/`dnsdist` 等依赖。
+
+---
+
+## 2. 七项重点专项核查发现
+
+### 2.1 `web/src/App.vue` 及前端业务页面、API 缺口
+- **证据**：[web/src/App.vue](../web/src/App.vue)、[web/src/core/nav.ts](../web/src/core/nav.ts)、[cmd/nexvia-api/main.go](../cmd/nexvia-api/main.go)、[api/openapi.yaml](../api/openapi.yaml)。
+- **事实**：
+  - `web/src/` 全量仅 7 个文件：`main.ts`、`App.vue`、`core/api.ts`、`core/nav.ts`、`modules/omnia/{OmniaMount.vue,OmniaWorkspace.vue,types.ts}`。
+  - `App.vue` 第 46–62 行：`activeId.startsWith('PRO-')` 渲染 `<OmniaMount>`，其余全部 81 项（`OVW`/`MON`/`NET`/`OBJ`/`POL`/`SEC`/`DNS`/`EXT`/`DIA`/`LOG`/`SYS`）共用同一个 `<el-card>`，仅展示 `/api/v1/overview` 的 6 个字段（`hostname`、`api_version`、`go_version`、`omnia_installed`、`backup_key_hint`、`session.role`）。
+  - `nexvia-api` 共仅 13 条路由（其中 `openapi.yaml` 仅文档化 11 条，遗漏 `/api/v1/components` 与 `/api/v1/ops/diagnostics/subnet`）；**缺少** `GET /api/v1/config/base`（前端连当前配置都读不到）、无各领域细粒度只读/写 API、无实时运行态接口（物理网口、WAN 状态、DHCP 租约、路由表、ARP/NDP 邻居、连接跟踪、资源与日志流、诊断执行、组件安装卸载、备份下载恢复、首次初始化等）。
+
+### 2.2 `cmd/nexvia-ctl/main.go` 配置保存、渲染与真实 Linux 网络应用的缺口
+- **证据**：[cmd/nexvia-ctl/main.go](../cmd/nexvia-ctl/main.go)、[internal/tx/tx.go](../internal/tx/tx.go)。
+- **事实**：
+  - `nexvia-ctl` 仅注册 4 个 UDS 动作：`health`、`commit_base_config`、`begin_trial`、`confirm_trial`；甚至没有 `get_base_config`、`get_runtime_state`、`rollback` 等动作。
+  - `commit_base_config`（第 71–94 行）仅写入 SQLite `config.db` 与 `last-good` JSON；`writeRendered()` 仅在启动参数 `-render-dir` 非空时才执行（且 `nexvia-ctl.service` 未传 `-render-dir`）。**零系统命令执行**（无 `nft -c -f` 预检、无 `nft -f` 加载、无 `networkctl reload`、无 `systemctl reload dnsmasq/unbound/dnsdist`、无 `pppd` 控制、无 `sysctl` 下发）。
+  - `begin_trial`（第 95–116 行）仅写入 `trial_unconfirmed.json` 和 `active.json`，**未触发真实候选配置应用**，也**未启动独立 `systemd-run` 120s 回退看门狗**（`nexvia-rescue -mode watch-trial`）。
+  - `AllowedUIDs: map[uint32]bool{uid: true}`（第 61 行）：仅放行与 `nexvia-ctl` 自身同 UID 的调用方。一旦按安全规范将 `nexvia-api` 降权为 `User=nexvia` 而 `nexvia-ctl` 运行在 `root`，所有 API 到控制面的 UDS 调用将直接报 `peer_uid_denied`。
+
+### 2.3 `internal/adapter/render.go` 对核心路由能力的实际覆盖情况
+- **证据**：[internal/adapter/render.go](../internal/adapter/render.go)（全文件仅 140 行）。
+- **逐项覆盖核查**：
+  - **WAN DHCP / PPPoE / 静态 IP**：**未覆盖**。`RenderNetworkd` 仅遍历 `cfg.LANs`，完全不生成任何 WAN `.network` 文件，也不生成 `pppd` 拨号配置（`/etc/ppp/peers/`、`chap-secrets`）或光猫管理访问路由；仅在 `RenderNftables` 中写了 WAN `input_guard`/`forward_guard`、`PPPoE MSSClamp` 与 `masquerade`。
+  - **LAN 网桥与物理口绑定**：**极不完整**。仅输出 `20-nexvia-<bridge>.network`（含 `Address=`），未生成 `.netdev` 建桥文件，未生成物理成员口 `Members` 的 `Bridge=` 绑定 `.network` 文件。
+  - **VLAN（802.1Q）**：**未覆盖**。`cfg.VLANs` 在 `render.go` 中完全未被读取。
+  - **IPv6-PD / RA / SLAAC**：**未覆盖**。`WAN.EnableIPv6PD`、`LAN.IPv6PrefixHint` 均未被读取，无 `DHCPv6PrefixDelegation` / `IPv6SendRA` / `radvd` 渲染。
+  - **DHCP 地址池与静态保留**：**未覆盖**。`LAN.DHCPStart` / `DHCPEnd` 在 `RenderDnsmasq` 中完全未被使用（`dnsmasq.conf` 无 `dhcp-range`、`dhcp-host`、interface 隔离等指令）。
+  - **ACL 规则**：**未覆盖**。`cfg.Security.ACLRules` 在 `RenderNftables` 中完全未被渲染。
+  - **NAT 与端口映射（DNAT/Hairpin）**：**部分/未覆盖**。仅渲染了基础 IPv4 `masquerade`（无自定义 SNAT/豁免）；`cfg.Security.PortForwards` 完全未被渲染（无 `prerouting` DNAT、无 `forward` 放行、无 Hairpin NAT 控制）。
+  - **多 WAN 与线路分流**：**未覆盖**。`RenderNetworkd` 仅硬编码绑定 `cfg.WANs[0].RouteTable`；`Policy.BackupWANs`、`Policy.LineRules`、健康探测与静态路由 `cfg.StaticRoutes` 均未被渲染。
+  - **双栈一级分流**：**仅有骨架**。`RenderNftables` 仅定义了 `dom_direct_v4` 与豁免规则（`ct mark 0x40`、`ff00::/8`、本地地址），**既没有** `cn_ip_v4`/`cn_ip_v6` 集合，**也没有** `meta mark set 0x10` 标流动作，无法将国外流量交接至 `px_in`；`dnsdist` 渲染器根本不存在。
+
+### 2.4 组件管理、监控、诊断、日志、升级、备份、初始化及救援模块的真实执行与接入情况
+- **组件管理（`internal/components/manager.go`）**：纯内存状态表 + 磁盘余量/SHA256 参数检查 + 目录清文件函数；**无** `apt`/`dpkg`/本地仓安装卸载逻辑、无 `systemd` 启停、无 Docker/PaoPaoDNS/Sub-Store/cloudflared/DDNS 真实部署与配置渲染；API 仅只读 `GET /api/v1/components`，无写入接口，无 UI。
+- **监控/诊断/日志/计划任务（`internal/ops/ops.go`）**：仅 136 行纯算法辅助函数（`DeltaU64`、`ClampCaptureBounds`、`CalculateSubnet`、`PruneLogBudget`、`AlertDeduper`、`PlanMissedCatchup`、`BoundedPool`）；**无** `/proc/net/dev`、`conntrack`、`ip neigh`、`journalctl`、`ping`、`traceroute`、`tcpdump`、`dig`、WOL、`speedtest` 等任何真实系统采集或执行；仅 `CalculateSubnet` 接入了 `GET /api/v1/ops/diagnostics/subnet`，无 UI。
+- **升级（`internal/upgrade/upgrade.go`）**：具备制品元数据校验、内核保留检查、UI 软链原子切换、控制面升级状态机与回滚回调框架；但**无** `apt` 调用、无真实升级包下载/解包/服务重启编排，未接入 API 与 UI。
+- **备份（`internal/backup/backup.go`）**：具备真实的 `filippo.io/age` scrypt 加解密、防路径穿越/符号链接/超限恶意 `tar.gz` 拦截、异机网卡角色重绑与 7 份原子留存；但**未集成**真实 `config.db`/系统配置打包与恢复落地流程，未接入 API 与 UI。
+- **初始化（`internal/initwizard/wizard.go`）**：纯内存校验状态机（106 行），未持久化初始化标志、未创建持久化超管账号、未写入初始 `10.10.10.1/24` 配置，未接入 API 与 UI。
+- **离线救援（`cmd/nexvia-rescue/main.go`）**：独立二进制具备 `status`/`emergency-enter`/`emergency-exit`/`watch-trial`/`boot-reconcile`/`emergency-restore`/`decrypt-verify`；但 `watch-trial`/`boot-reconcile`/`emergency-restore` 仅覆盖 `active.json` 文件，**未重新渲染并重载 Linux 网络/nftables/DNS**，也未配套 systemd 开机单元。
+
+### 2.5 Omnia 原有功能迁移完整性审查
+- **已有真实 Go 业务实现（部分）**：
+  - `internal/omnia/convert/`：纯 Go 实现 `ss`/`vless`/`trojan`/`vmess`/`hysteria2` URI、Base64 订阅、单行流式 Clash YAML、sing-box JSON 与表单节点解析，以及过滤/重命名/去重/区域标签/排序算子与 `sing-box` outbounds 渲染（注：块式多行 Clash YAML、脚本算子、Sniffer/Traffic 模块、完整原 Omnia 策略模板尚未覆盖）。
+  - `internal/omnia/runtime/`：`ProfileManager`（多 Profile 持久化、`x_rule` 剥离、`default_domain_resolver` 注入、预检失败保留旧版）、`RuleSetManager`（本地校验与 last-good 保护）、`NotifyDispatcher`（内存去重与凭证脱敏）。
+  - `internal/omnia/store.go` & `singbox.go`：独立 `/var/lib/nexvia-omnia/` 存储、D75 独立 JSON 备份导出、以及调用外部 `sing-box check -c` 预检。
+- **占位界面、样例数据与模拟/缺失能力**：
+  - **前端全为静态占位 + 样例数据**：[web/src/modules/omnia/OmniaWorkspace.vue](../web/src/modules/omnia/OmniaWorkspace.vue) 未调用任何后端 API，`sampleNodes` 为硬编码 `HK-SS-A` / `JP-VLESS-A`，`diag` 为硬编码 `HEALTHY`，所有单选框与输入框均无提交逻辑；且标签页编号与 91 项矩阵错位（如 `PRO-05` 标成 Profile/规则集、`PRO-10` 未映射）。
+  - **API 代理层缺失**：`nexvia-api` 仅提供 `GET /api/v1/components/omnia/status`（仅 `os.Stat` 检查 socket 文件是否存在），未将 `nexvia-omnia` 的 12 个 UDS 动作暴露为受 RBAC/CSRF 保护的 REST API。
+  - **无真实 `sing-box` 进程与数据面管理**：`internal/omnia` 仅做 `sing-box check`，**没有**启动/停止/重载/守护 `sing-box` 进程，没有拉取远程订阅或规则集 HTTP 客户端，没有 Clash/gRPC 面板实时连接探测，`handleApplyHandoff` 仅修改内存布尔值而不操作 `ns_proxy`/`tun0`，`handleDiagnostics` 仅根据请求传入布尔值返回分类字符串而非真实探活。
+
+### 2.6 DEB 安装包、systemd 服务、权限隔离与首次访问闭环核查
+- **证据**：[packaging/deb/build_debs.sh](../packaging/deb/build_debs.sh)、[packaging/iso/preseed-nexvia.cfg](../packaging/iso/preseed-nexvia.cfg)、[packaging/iso/build_iso_recipe.sh](../packaging/iso/build_iso_recipe.sh)。
+- **关键缺口**：
+  1. **依赖不闭环**：`nexvia-base` `Depends` 仅列 `nftables, dnsmasq-base, ppp, chrony, iproute2`，缺少 `unbound`、`dnsdist`、`conntrack`、`ethtool`、`tcpdump` 等核心基础路由与诊断依赖。
+  2. **权限隔离未落地**：`nexvia-api.service` 未设置 `User=nexvia`、`NoNewPrivileges=yes`、`CapabilityBoundingSet=`；且 `nexvia-ctl`/`nexvia-omnia` 的 `AllowedUIDs` 仅允许同 UID，需改为基于 `nexvia` 组/专用 UID 白名单协作。
+  3. **Web UI 无法访问**：`nexvia-api.service` 未传 `-web-dir /usr/share/nexvia/web`；默认监听 `127.0.0.1:8443` 明文 HTTP（既非 `10.10.10.1` 也非 HTTPS），且 `CookieSecure=true` 导致浏览器在明文 HTTP 下无法回传会话 Cookie。
+  4. **无首次管理员初始化与持久认证**：`auth.Manager` 无 SQLite 持久化，重启即清空用户；安装后无初始化向导入口，管理员无法登录。
+  5. **ISO preseed 违反选盘保护与 SSH 默认关闭约束**：`preseed-nexvia.cfg` 自动确认分区擦盘（`partman/confirm boolean true`），违背 `SYS-07`“禁止自动跳过选盘”；默认安装 `ssh-server`，违背 `D76`/`SYS-09`“SSH 默认关闭”；且 `build_iso_recipe.sh` 未在引导配置中注入 `preseed/file=/cdrom/preseed.cfg`。
+
+### 2.7 已有自动化测试与实机证据的真实范围核对
+- **Go 自动化测试（共 17 个包、21 个 `Test*` 函数）**：全部为**纯内存/临时目录单元测试、字符串断言或 UDS mock 契约测试**（详见下表证据列），**没有任何一项测试**执行真实 Linux 网络接口配置、真实 `nft -f` 转发验证、真实 `pppd`/`DHCPv6-PD`/`dnsmasq`/`unbound`/`sing-box` 运行进程或真实浏览器 E2E 渲染。
+- **前端检查（`.github/workflows/go-ci.yml`）**：仅执行 `npm run typecheck`、`npm run build` 和检查 `dist/` 无 `https?://` 外链，无任何组件单测或浏览器 E2E 测试。
+- **DEB E2E 脚本（`packaging/omnia/verify_omnia_deb_e2e.sh`）**：仅构建 DEB、生成本地仓索引、验 SHA256、解包运行 `nexvia-omnia -version`，**未**在 Debian 环境执行 `dpkg -i` 安装、服务启动、HTTP 访问或功能联调。
+- **历史 PoC 证据与正式产品实机验收混淆**：`evidence/` 目录仅包含 `poc-00c-h` 与 `poc-01`～`poc-05`（G1～G5 历史技术可行性 PoC 证据），**不存在任何 M1～M5 或 OM-1～OM-5 的正式产品实机验收证据**。此前 `HANDOFF.md` 中“M1～M5 与 OM-1～OM-5 全部实机联调均已 PASS”的表述不实，必须纠正。
+
+---
+
+## 3. 全部 91 项产品功能实际实现状态矩阵
+
+### 3.1 综合状态统计（总计 91 项）
+
+| 综合状态 | 数量 | 说明 |
+|---|---:|---|
+| **完整实现** | **0** | 无任何功能同时具备完整业务模型、真实系统执行、API、Web UI、自动化测试与实机验收 |
+| **部分实现** | **27** | 具备较完整模型/算法/局部渲染器/部分 API 或独立工具，但缺真实系统落地或 Web UI 闭环 |
+| **仅有骨架** | **29** | 仅有结构体字段、简单辅助函数或零散占位，缺核心业务逻辑与系统执行 |
+| **尚未实现** | **33** | 无独立领域模型、无后端业务、无系统执行、无 API、无前端页面 |
+| **预留** | **2** | `EXT-04`、`EXT-05` 按需求与蓝图首版不实现 |
+| **待实机验收（叠加维度）** | **89** | 除 2 项预留外，全部 89 项正式产品功能均**尚未完成正式产品实机验收**（不可用 G1～G5 PoC 冒充） |
+
+### 3.2 91 项逐项实现状态明细表
+
+> 缩写说明：`有`=具备实质实现，`部分`=仅局部覆盖，`骨架`=仅定义字段/空架子/简单 helper，`无`=未实现，`占位`=硬编码/共用概览卡/静态说明，`待实机`=无正式产品实机验收证据。
+
+| 编号 | 功能名称 | 综合状态 | 模型与校验 | 后端业务 | 真实系统执行/反馈 | API 接入 | Web 页面及操作 | 自动化测试 | 实机验收 | 具体源码及测试证据 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **OVW-01** | 系统信息 | 部分实现 | 骨架 | 部分（主机名/版本/转发/接口/边界状态） | 有（`nexvia-ctl` 实读 `/proc`/netlink/systemd） | 有（`/api/v1/overview` + `/api/v1/runtime/status`） | 部分（R1-A 实连运行态与接口表，缺硬件/运行时间细节） | 单测 + 洁净 Debian 13 DEB E2E | 待实机 | `internal/adapter/exec.go`, `cmd/nexvia-api/main.go`, `web/src/App.vue` |
+| **OVW-02** | 网络接口概览 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **OVW-03** | 外网状态概览 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **OVW-04** | 实时流量概览 | 尚未实现 | 无 | 无（仅 `DeltaU64` 函数） | 无 | 无 | 占位（共用概览卡） | 单测（仅 `DeltaU64`） | 待实机 | `internal/ops/ops.go:22-27`, `web/src/App.vue:52-62` |
+| **OVW-05** | 终端概览 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **OVW-06** | 分流状态概览 | 尚未实现 | 无 | 部分（仅 `omniaInstalled`） | 无 | 部分（`overview` 布尔值） | 占位（共用概览卡） | 单测（`api_test.go`） | 待实机 | `cmd/nexvia-api/main.go:195,284-291` |
+| **OVW-07** | 系统资源概览 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **OVW-08** | 组件状态概览 | 部分实现 | 有 | 部分（内存表+socket检测） | 无（未查 systemd） | 有（`/api/v1/components`） | 占位（共用概览卡） | 单测（`manager_test.go`） | 待实机 | `internal/components/manager.go`, `cmd/nexvia-api/main.go:293-299` |
+| **OVW-09** | 告警维护摘要 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **MON-01** | 线路监控 | 仅有骨架 | 无 | 骨架（仅 `DeltaU64`） | 无 | 无 | 占位（共用概览卡） | 单测（`ops_test.go`） | 待实机 | `internal/ops/ops.go:22-27` |
+| **MON-02** | 终端监控 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **MON-03** | 连接监控 | 尚未实现 | 无 | 无（无 `conntrack` 采集） | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **MON-04** | 分流监控 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **MON-05** | 资源及服务监控 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **NET-01** | 接口管理（A01） | 仅有骨架 | 部分（接口名正则/管理口保护） | 骨架（无物理口发现/定位灯） | 无 | 部分（仅整包 POST `/config/base`） | 占位（共用概览卡） | 单测（`domain_test.go`） | 待实机 | `internal/domain/network.go:14,126-132` |
+| **NET-02** | 外网配置 | 部分实现 | 部分（DHCP/PPPoE/Static/MTU校验） | 部分（整包存储，缺 PPPoE 凭据） | 无（未渲染 WAN `.network`/`pppd`） | 部分（仅整包 POST） | 占位（共用概览卡） | 单测（`domain_test.go`,`render_test.go`） | 待实机 | `internal/domain/network.go:25-36`, `internal/adapter/render.go:68-74` |
+| **NET-03** | 内网配置 | 部分实现 | 部分（CIDR/重叠/防锁死校验） | 部分（整包存储+`RenderNetworkd`） | 无（缺 `.netdev`/成员绑定/执行） | 部分（仅整包 POST） | 占位（共用概览卡） | 单测（`domain_test.go`,`render_test.go`） | 待实机 | `internal/domain/network.go:39-49`, `internal/adapter/render.go:16-33` |
+| **NET-04** | IPv6 配置 | 仅有骨架 | 骨架（仅 `EnableIPv6PD`/`IPv6PrefixHint`） | 无（未渲染 PD/RA/SLAAC） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 无专门验证 | 待实机 | `internal/domain/network.go:35,45`, `internal/adapter/render.go` |
+| **NET-05** | DHCP 服务 | 仅有骨架 | 骨架（仅 `DHCPStart`/`DHCPEnd`，未校验） | 无（`RenderDnsmasq` 未写 DHCP 池/租约） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 无 | 待实机 | `internal/domain/network.go:46-47`, `internal/adapter/render.go:123-140` |
+| **NET-06** | VLAN 配置 | 仅有骨架 | 部分（VID 1–4094/重复检查） | 无（`render.go` 未读取 `VLANs`） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 无专门单测 | 待实机 | `internal/domain/network.go:52-58,134-144` |
+| **NET-07** | 静态路由 | 仅有骨架 | 部分（仅目的 CIDR 解析） | 无（`render.go` 未渲染静态路由） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 无专门单测 | 待实机 | `internal/domain/network.go:61-66,146-150` |
+| **NET-08** | 路由表查看 | 尚未实现 | 无 | 无（无 `ip route/rule` 读取） | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **OBJ-01** | 终端及设备组 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `internal/domain/objects.go`（无终端模型） |
+| **OBJ-02** | IP 地址组 | 部分实现 | 部分（IP/CIDR 校验+引用删除保护） | 部分（整包存储，缺范围/去重/渲染） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 单测（`domain_test.go`） | 待实机 | `internal/domain/objects.go:12,19-30`, `network.go:165-177` |
+| **OBJ-03** | MAC 组 | 部分实现 | 部分（MAC 校验，缺引用检查） | 部分（仅整包存储） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 无专门单测 | 待实机 | `internal/domain/objects.go:13,31-40` |
+| **OBJ-04** | 域名组 | 部分实现 | 部分（安全字符校验，缺通配规范化） | 部分（仅整包存储） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 无专门单测 | 待实机 | `internal/domain/objects.go:14,41-50` |
+| **OBJ-05** | 端口组 | 仅有骨架 | 骨架（仅字段定义，未校验） | 无 | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 无 | 待实机 | `internal/domain/objects.go:15` |
+| **OBJ-06** | 标准协议组 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `internal/domain/objects.go` |
+| **OBJ-07** | 时间组 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `internal/domain/objects.go` |
+| **OBJ-08** | IP 地址库 | 尚未实现 | 无 | 无（无国内 CIDR 库管理/版本/原子替换） | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `internal/domain/objects.go`, `internal/adapter/render.go` |
+| **POL-01** | 一级 IP 分流 | 部分实现 | 骨架（`EnableLevel1CNv4/v6`） | 部分（`fwmark` rule + 豁免链，缺 `cn_ip` 与标流） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 单测（`render_test.go`） | 待实机 | `internal/domain/policy_security.go:19-20`, `render.go:27-29,77-83` |
+| **POL-02** | 多 WAN 管理 | 仅有骨架 | 骨架（`DefaultWAN`/`BackupWANs`） | 无（无健康探测/主备切换/多表路由） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 无 | 待实机 | `internal/domain/policy_security.go:21-22`, `render.go:24-26` |
+| **POL-03** | 线路分流 | 仅有骨架 | 骨架（`LineRule` 结构体，未校验） | 无（`render.go` 未渲染 `LineRules`） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 无 | 待实机 | `internal/domain/policy_security.go:9-15` |
+| **POL-04** | 自定义路径 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `internal/domain/policy_security.go` |
+| **POL-05** | 本机及组件出站 | 仅有骨架 | 部分（`OutboundPolicy` 枚举） | 部分（仅 `ResolveUpdaterOutbound` 判定） | 无（无实际代理/WAN 路由落地） | 无 | 占位（共用概览卡） | 单测（`manager_test.go`） | 待实机 | `internal/components/manager.go:23-34,173-191` |
+| **POL-06** | 分流诊断与故障处理 | 尚未实现 | 部分（`contract.ShouldFallbackLevel1ToDirect`） | 无（无路径推演/应急直连执行） | 无 | 无 | 占位（共用概览卡） | 单测（`contract_test.go`） | 待实机 | `internal/contract/contract.go:182-193` |
+| **SEC-01** | 基础防火墙 | 部分实现 | 部分（强制 `WANDefaultDrop`） | 部分（WAN 默认丢弃/ICMPv6/跨 LAN 隔离渲染） | 无（未应用 `nft`） | 部分（仅整包 POST） | 占位（共用概览卡） | 单测（`domain_test.go`,`render_test.go`） | 待实机 | `internal/domain/policy_security.go:50-58`, `render.go:46-75` |
+| **SEC-02** | ACL 规则 | 仅有骨架 | 部分（动作与 `SrcGroup` 校验） | 无（`render.go` 未渲染 `ACLRules`） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 单测（仅模型校验） | 待实机 | `internal/domain/policy_security.go:29-35,60-69` |
+| **SEC-03** | NAT 规则 | 部分实现 | 骨架（`PreserveNAT66Zero`） | 部分（自动 IPv4 `masquerade`/零 NAT66，缺 SNAT/豁免） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 单测（`render_test.go`） | 待实机 | `internal/adapter/render.go:85-92` |
+| **SEC-04** | 端口映射 | 仅有骨架 | 部分（端口范围校验） | 无（`render.go` 未渲染 DNAT/Hairpin） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 无专门单测 | 待实机 | `internal/domain/policy_security.go:38-46,70-74` |
+| **SEC-05** | ARP/NDP 邻居管理 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **SEC-06** | 访问限制 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **SEC-07** | 高级安全 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **DNS-01** | DNS 基础设置 | 部分实现 | 部分（禁 0.0.0.0、`/etc/unbound` 校验） | 部分（`RenderDnsmasq`+`RenderUnbound`，缺 `dnsdist`） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 单测（`domain_test.go`,`render_test.go`） | 待实机 | `internal/domain/dns.go`, `internal/adapter/render.go:99-140` |
+| **DNS-02** | 自建 DNS（PaoPaoDNS） | 仅有骨架 | 骨架（组件目录注册项） | 无（无容器/Compose 部署与状态采集） | 无 | 部分（仅只读列表） | 占位（共用概览卡） | 单测（`manager_test.go`） | 待实机 | `internal/components/manager.go:79-88` |
+| **DNS-03** | 系统上游 DNS | 部分实现 | 部分（端口校验） | 部分（`RenderUnbound` DoT 转发，缺 DoH/主备） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 单测（`render_test.go`） | 待实机 | `internal/domain/dns.go:10-17`, `render.go:106-118` |
+| **DNS-04** | 系统解析策略 | 仅有骨架 | 骨架（`NFTSetDirectDomain`） | 部分（`dnsmasq` `--nftset` 片段，缺按源/LAN/策略表） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 单测（`render_test.go`） | 待实机 | `internal/adapter/render.go:136-138` |
+| **DNS-05** | 本地 DNS | 部分实现 | 骨架（`LocalDomain`/`LocalRecords`） | 部分（`local=`/`address=`，缺 CNAME/PTR/DHCP 联动） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 单测（`render_test.go`） | 待实机 | `internal/domain/dns.go:20-23`, `render.go:129-134` |
+| **DNS-06** | DNS 安全 | 仅有骨架 | 骨架（`NoPlaintextFallback` 未在渲染生效） | 无（缺重绑定保护/DNSSEC/禁 53 劫持规则） | 无 | 部分（仅整包 POST） | 占位（共用概览卡） | 无专门单测 | 待实机 | `internal/domain/dns.go:33` |
+| **DNS-07** | DNS 诊断 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **PRO-01** | 代理服务概览 | 部分实现 | 有（`HealthReport`） | 部分（`nexvia-omnia` `health` UDS） | 无（无真实 `sing-box` 进程探活） | 部分（仅 `/components/omnia/status` 查文件） | 占位（静态描述，未调 API） | 单测/UDS 集成（`omnia_test.go`） | 待实机 | `internal/omnia/daemon.go:67-83`, `web/src/modules/omnia/OmniaWorkspace.vue:4-26` |
+| **PRO-02** | 核心与 TUN 管理 | 仅有骨架 | 有（`TrafficHandoffSpec`/`DualStackSpec`） | 部分（`select_singbox` 元数据+`sing-box check`） | 无（不启停 `sing-box`、不操作 `ns_proxy`/`tun0`） | 无 | 占位（单选框无提交） | UDS 模拟测试（`integration_test.go`） | 待实机 | `internal/omnia/daemon.go:85-134`, `singbox.go` |
+| **PRO-03** | 订阅管理 | 部分实现 | 有 | 部分（离线转换+保存，缺远程拉取/专用 DNS/更新出站） | 无 | 无 | 占位（输入框无提交） | 单测（`convert_test.go`,`integration_test.go`） | 待实机 | `internal/omnia/daemon.go:155-192` |
+| **PRO-04** | 节点管理 | 部分实现 | 有（`NodeIR`） | 有（多协议解析/算子/出站渲染+`nodes.json`） | 无 | 无 | 占位（硬编码样例节点 `HK-SS-A`/`JP-VLESS-A`） | 单测（`convert_test.go`） | 待实机 | `internal/omnia/convert/*`, `OmniaWorkspace.vue:122-125` |
+| **PRO-05** | 策略组及分流 | 仅有骨架 | 无独立模型 | 骨架（仅生成默认 `proxy-select` selector） | 无 | 无 | 占位（标签错位且无交互） | 单测（`convert_test.go`） | 待实机 | `internal/omnia/convert/pipeline.go:51-61` |
+| **PRO-06** | Profile 管理 | 部分实现 | 有（`ProfileRecord`） | 有（保存/激活/`x_rule` 剥离/`sing-box check`） | 无（不热重载运行中 `sing-box`） | 无 | 占位（静态描述） | 单测（`runtime_test.go`） | 待实机 | `internal/omnia/runtime/profile.go` |
+| **PRO-07** | 规则集管理（Omnia 原生） | 部分实现 | 有（`RuleSetMeta`） | 部分（本地校验+原子写+last-good，缺远程同步） | 无 | 无 | 占位（静态描述） | 单测（`runtime_test.go`） | 待实机 | `internal/omnia/runtime/ruleset.go` |
+| **PRO-08** | 代理内部 DNS（Omnia 原生） | 部分实现 | 骨架 | 部分（注入默认 `base_dns` 与 `default_domain_resolver`） | 无 | 无 | 占位（静态描述） | 单测（`runtime_test.go`） | 待实机 | `internal/omnia/runtime/profile.go:67-109` |
+| **PRO-09** | 面板与代理诊断（Omnia 原生） | 仅有骨架 | 有（`DiagnosticsReport`） | 骨架（仅根据入参布尔值分类，无 Clash/gRPC 面板与真实探测） | 无 | 无 | 占位（硬编码 `HEALTHY`） | 单测（`runtime_test.go`） | 待实机 | `internal/omnia/runtime/diagnostics.go:23-45`, `daemon.go:247-259` |
+| **PRO-10** | Omnia 通知与调度（原生） | 仅有骨架 | 有（`NotifyEvent`） | 骨架（内存去重脱敏，无实际发送渠道与定时调度） | 无 | 无 | 占位（未映射 `PRO-10` tab） | 单测（`runtime_test.go`） | 待实机 | `internal/omnia/runtime/diagnostics.go:57-87`, `OmniaWorkspace.vue:101-108` |
+| **EXT-01** | Sub-Store 扩展 | 仅有骨架 | 骨架（组件目录注册项） | 无（无 Node.js/容器服务管理） | 无 | 部分（仅只读列表） | 占位（共用概览卡） | 单测（`manager_test.go`） | 待实机 | `internal/components/manager.go:89-98` |
+| **EXT-02** | cloudflared 隧道 | 仅有骨架 | 骨架（组件目录注册项） | 无（无隧道进程/Token/重连管理） | 无 | 部分（仅只读列表） | 占位（共用概览卡） | 单测（`manager_test.go`） | 待实机 | `internal/components/manager.go:99-108` |
+| **EXT-03** | DDNS 服务 | 仅有骨架 | 骨架（注册项+`IsCGNAT`） | 无（无 `ddns-go` 配置/WAN 绑定/执行） | 无 | 部分（仅只读列表） | 占位（共用概览卡） | 单测（`manager_test.go`） | 待实机 | `internal/components/manager.go:109-117,208-215` |
+| **EXT-04** | 远程组网（预留） | **预留** | — | — | — | — | 禁用预留项 | — | 不入首版 | `web/src/core/nav.ts:130` |
+| **EXT-05** | 简单流控（预留） | **预留** | — | — | — | — | 禁用预留项 | — | 不入首版 | `web/src/core/nav.ts:131` |
+| **DIA-01** | Ping 诊断 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **DIA-02** | Traceroute 诊断 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **DIA-03** | DNS 查询诊断 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **DIA-04** | 抓包工具 | 仅有骨架 | 骨架（仅 `ClampCaptureBounds`） | 无（无 `tcpdump` 执行/停止/清理/下载） | 无 | 无 | 占位（共用概览卡） | 单测（`ops_test.go`） | 待实机 | `internal/ops/ops.go:30-38` |
+| **DIA-05** | 线路测速 | 尚未实现 | 无 | 骨架（仅 `BoundedPool`） | 无 | 无 | 占位（共用概览卡） | 无专门单测 | 待实机 | `internal/ops/ops.go:117-136` |
+| **DIA-06** | 路由体检 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **DIA-07** | 网络唤醒（WOL） | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **DIA-08** | 子网计算 | 部分实现 | 有（`SubnetInfo`） | 有（双栈 CIDR 计算） | 本地纯计算 | 有（`/api/v1/ops/diagnostics/subnet`） | 占位（共用概览卡） | 单测（`ops_test.go`） | 待实机 | `internal/ops/ops.go:41-63`, `cmd/nexvia-api/main.go:301-309` |
+| **DIA-09** | IP 查询 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **LOG-01** | 系统日志 | 仅有骨架 | 无 | 骨架（仅 `PruneLogBudget`） | 无（无 `journald` 查询） | 无 | 占位（共用概览卡） | 单测（`ops_test.go`） | 待实机 | `internal/ops/ops.go:66-77` |
+| **LOG-02** | 网络日志 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **LOG-03** | 组件日志 | 尚未实现 | 无 | 无 | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **LOG-04** | 操作审计日志 | 部分实现 | 有（`AuditEntry`） | 部分（内存环形缓冲+脱敏，重启丢失） | 无持久化 | 有（`GET /api/v1/audit`） | 占位（共用概览卡） | 单测（`auth_test.go`） | 待实机 | `internal/auth/auth.go:51-58,210-237`, `cmd/nexvia-api/main.go:280-282` |
+| **LOG-05** | 告警中心 | 仅有骨架 | 无 | 骨架（仅 `AlertDeduper`） | 无 | 无 | 占位（共用概览卡） | 单测（`ops_test.go`） | 待实机 | `internal/ops/ops.go:80-93` |
+| **LOG-06** | 通知渠道 | 仅有骨架 | 无 | 骨架（仅脱敏，无 Telegram/SMTP 发送） | 无 | 无 | 占位（共用概览卡） | 单测（`ops_test.go`） | 待实机 | `internal/ops/ops.go:80-93` |
+| **SYS-01** | 基础设置 | 尚未实现 | 无 | 无（无主机名/时区/`chrony` 配置） | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **SYS-02** | 硬件环境 | 尚未实现 | 无 | 无（无网卡/驱动/磁盘/UEFI 采集） | 无 | 无 | 占位（共用概览卡） | 无 | 待实机 | `web/src/App.vue:52-62` |
+| **SYS-03** | 组件管理中心 | 部分实现 | 有（`ComponentRecord`） | 部分（内存表+空间/SHA256/清缓存，缺真安装） | 无（无 `apt`/`dpkg` 执行） | 部分（仅只读 `GET /api/v1/components`） | 占位（共用概览卡） | 单测（`manager_test.go`） | 待实机 | `internal/components/manager.go`, `packaging/repo/build_local_repo.sh` |
+| **SYS-04** | Docker 管理 | 仅有骨架 | 骨架（注册项+`DisableBridgeNF`） | 无（无 Docker 安装/容器/卷/`sysctl` 落地） | 无 | 部分（仅只读列表） | 占位（共用概览卡） | 单测（`manager_test.go`） | 待实机 | `internal/components/manager.go:119-126` |
+| **SYS-05** | Debian 软件源与更新 | 仅有骨架 | 有（`ArtifactSpec`） | 部分（签名前置校验+内核保留校验，缺 `apt`） | 无 | 无 | 占位（共用概览卡） | 单测（`upgrade_test.go`） | 待实机 | `internal/upgrade/upgrade.go:46-96` |
+| **SYS-06** | 产品升级 | 部分实现 | 有（`ControlUpgradeResult`） | 部分（UI 软链原子切换+中断检测+回滚回调） | 无（无真实包安装与服务重载） | 无 | 占位（共用概览卡） | 单测（`upgrade_test.go`） | 待实机 | `internal/upgrade/upgrade.go:100-200` |
+| **SYS-07** | 安装初始化向导 | 部分实现 | 有（`InitRequest`/`Machine`） | 有（SQLite 持久化+首启建超管+写初始配置） | 有（洁净 Debian 13 DEB 安装+首次 HTTPS 初始化通过；ISO preseed 留待 R5） | 有（`/api/v1/init/status`, `/api/v1/init/apply`） | 有（`InitWizard.vue` 真实首次初始化向导） | 单测 + 洁净 Debian 13 DEB E2E | 待实机 | `web/src/core/InitWizard.vue`, `cmd/nexvia-api/main.go`, `packaging/deb/verify_r1a_debian_e2e.sh` |
+| **SYS-08** | 备份与恢复 | 部分实现 | 有（`Manifest`） | 有（`age` 加密/防恶意 tar/异机重绑/7 份留存） | 无（未打包真实系统库与落地恢复） | 无 | 占位（共用概览卡） | 单测（`backup_test.go`） | 待实机 | `internal/backup/backup.go`, `cmd/nexvia-rescue/main.go:119-151` |
+| **SYS-09** | 权限与访问管理 | 部分实现 | 有（`User`/`Session`/3 角色） | 有（SQLite 持久化 Argon2id/CSRF/限流/最后超管/禁 0.0.0.0） | 有（`User=nexvia` 非特权 + LAN HTTPS 自签证书 + UDS GID 白名单） | 有（`/api/v1/auth/*`, `/api/v1/users*`） | 部分（登录与首启初始化页，缺用户/会话/入口管理页） | 单测 + 洁净 Debian 13 DEB E2E | 待实机 | `internal/auth/{auth.go,store.go,tls.go}`, `packaging/deb/build_debs.sh` |
+| **SYS-10** | 计划任务 | 仅有骨架 | 骨架（`ScheduledTask`） | 骨架（仅 `PlanMissedCatchup` 纯函数，无调度器） | 无 | 无 | 占位（共用概览卡） | 单测（`ops_test.go`） | 待实机 | `internal/ops/ops.go:96-114` |
+| **SYS-11** | 维护与故障恢复 | 部分实现 | 有（`TrialMarker`/`ConfigBoundaryState`） | 有（候选/已应用/已验证/最近有效边界+120s 状态机+`nexvia-rescue` 7 模式） | 有（`systemd-run`/独立进程看门狗+真实 Linux 文件与 `nft` 回滚重应用） | 部分（`/config/trial-apply`, `/config/confirm`, `/runtime/status`） | 部分（概览展示试生效与 `last_good` 状态，缺运维操作页） | 单测 + 洁净 Debian 13 DEB E2E（2s 真实回退通过） | 待实机 | `internal/adapter/exec.go`, `internal/tx/tx.go`, `cmd/nexvia-{ctl,rescue}/main.go` |
+
+---
+
+## 4. 修正后的分批补齐计划（R1-A / R1-B / R1-C 与 R2～R5）
+
+按用户确认的实施修正要求，保留现有产品需求、技术选型、系统架构与可复用代码，不重做 PoC，不扩大范围，并将**真实代码实现、API/UI 闭环、自动化验证、洁净 Debian 制品验证与实机验收**作为长期准出门槛：
+
+| 批次 | 任务代号与完整中文任务名称 | 核心范围与明确功能归属 | 准出验证标准（禁止占位/样例/mock 冒充） |
+|---|---|---|---|
+| **第 1A 批（本轮已完成）** | **R1-A：真实执行基础与首次访问** | 1. 提前落地 `nexvia-base` DEB 完整依赖闭环（`nftables`/`dnsmasq-base`/`unbound`/`dnsdist`/`ppp`/`chrony`/`iproute2`/`conntrack`/`ethtool`/`tcpdump`/`adduser`）、`postinst` 与 systemd 权限隔离（`nexvia-api` `User=nexvia` 非特权、`nexvia-ctl` UDS GID 白名单、`nexvia-rescue-boot.service`）。<br>2. 落地真实 Linux 执行框架（`adapter.SystemApplier` 预检/原子写/快照回滚/实读运行态）、四态配置边界（候选/已应用/已验证/最近有效，应用成功前绝不覆盖 `last_good`）与独立 120s 试生效真实回滚。<br>3. 落地 SQLite 持久化认证/审计/初始化状态、LAN HTTPS 自签证书与禁 `0.0.0.0` 绑定、静态 SPA 挂载及 `InitWizard.vue` 首次初始化闭环。 | 17 个 Go 包 `-race` 全绿 + Vue 3 零 CDN 构建 + **洁净 `debian:trixie` 容器真实 DEB 安装、非特权服务启动、HTTPS 首次初始化、重启持久化与 120s 独立回退 E2E 全绿**（`R1A_CLEAN_DEBIAN13_DEB_E2E: PASS`）。 |
+| **第 1B 批（下一阶段）** | **R1-B：最小基础路由运行闭环** | 同步实现后端真实渲染/执行、REST API 与真实 Web 配置表单（禁止只写后端或模拟接口）：物理网口识别与管理口保护（`NET-01`）、单 WAN DHCP/PPPoE（`pppd`）/静态与光猫访问（`NET-02`）、默认 LAN 桥接 `.netdev` 与成员口绑定（`NET-03`）、DHCP 地址池与静态租约（`NET-05`）、基础防火墙与自动 IPv4 NAT（`SEC-01`/`SEC-03`）、基础 DNS 独立解析 `dnsmasq`+`unbound`+`dnsdist`（`DNS-01`/`DNS-03`/`DNS-05`）及 120s 试生效前端倒计时确认闭环。 | 单测 + 洁净 Debian 13 隔离网络 E2E + N3710 隔离实机（无 Omnia/无 Docker）验证真实 DHCP/PPPoE 联网、LAN DHCP、NAT 与基础 DNS 闭环。 |
+| **第 1C 批** | **R1-C：完整基础网络能力** | 补齐双栈 IPv6-PD/RA/SLAAC 零 NAT66（`NET-04`）、802.1Q VLAN（`NET-06`）、双栈静态路由与真实路由表查看（`NET-07`/`NET-08`）、多 WAN 主备健康探测与线路分流（`POL-02`/`POL-03`）、自定义 ACL/端口映射 DNAT 与 Hairpin NAT/ARP-NDP 邻居/访问限制/高级安全（`SEC-02`/`04`/`05`/`06`/`07`）及 DNS 解析策略/DNS 安全（`DNS-04`/`06`），全部配齐真实 API 与 Web 页面。 | 单测 + N3710 隔离实机（无 Omnia/无 Docker）全量基础路由能力验证。 |
+| **第 2 批** | **R2：对象管理、系统概览聚合、基础设置与权限运维页面闭环** | 1. 完成 `OBJ-01`～`OBJ-07`（终端/IP/MAC/域名/端口/协议/时间组）与 **`OBJ-08`（国内双栈 IP 地址库：每周更新、3 份有效版本、独立更新出站、原子替换与失败保旧）** 的后端、API 与 Web 页面。<br>2. 完成 `OVW-01`～`09` 完整真实数据概览页、`SYS-01`（基础设置/`chrony`）、`SYS-02`（硬件环境）、`SYS-09`（完整用户/角色/会话/入口管理 UI）与 `SYS-11`（维护故障恢复 UI）。 | API 契约测试 + 真实浏览器多分辨率（1440×900/1280×720/窄屏）离线零 CDN 验收。 |
+| **第 3 批** | **R3：监控、诊断、日志告警与系统升级/备份真实执行闭环** | 1. 完成 `MON-01`～`05`（真实接口流量/`conntrack`/终端/分流/资源服务监控）、`DIA-01`～`09`（真实 `ping`/`traceroute`/`dig`/限时 `tcpdump` 抓包/测速/路由体检/WOL/子网/IP 查询）、`LOG-01`～`06`（`journald` 256 MiB 查询/网络/组件/持久化审计/告警/通知渠道）与 `SYS-10`（真实计划任务调度器）。<br>2. 完成 `SYS-05`（Debian APT 源与更新）、`SYS-06`（产品升级与回退）与 `SYS-08`（真实 `age` 加密全量基础备份与异机恢复）的真实执行、API 与 Web 页面。 | 单测 + N3710 实机抓包零残留、日志预算、跨机 `age` 恢复与升级回退验收。 |
+| **第 4 批** | **R4：一级分流协同、组件管理中心、扩展服务与 Omnia 完整迁移全栈闭环** | 1. 落地 **`POL-01`（双栈一级 IP 分流 + `cn_ip` 集合标流 `fwmark 0x10`）**、**`POL-04`（自定义路径）**、**`POL-05`（本机及组件运行/更新双出站、显式代理零降级）** 与 **`POL-06`（分流诊断与限期应急直连、D56/D79 人工暂停保护）**。<br>2. 落地 `SYS-03`（组件管理中心真实 `apt`/`dpkg`/本地仓装卸与缓存清理）、`SYS-04`（Docker 治理）、`DNS-02`（PaoPaoDNS）与 `EXT-01`～`03`（Sub-Store/cloudflared/DDNS）。<br>3. 完成 **Omnia 完整功能迁移（`PRO-01`～`PRO-10`）**：`nexvia-omnia` 真实 `sing-box` 进程守护与 `ns_proxy`/`tun0` 实连、远程订阅与规则集拉取、完整 Clash/sing-box 策略模板与 Clash/gRPC 真实面板诊断、`nexvia-api` Omnia UDS 代理路由、以及重构 `OmniaWorkspace.vue` 移除全部样例数据与占位态。 | N3710 实机按需装卸组件、方案 A 真实双级转发、D56/D79 故障语义与卸载零残留验收。 |
+| **第 5 批** | **R5：最终 DEB/ISO 交付与双机产品验收** | 修复 `packaging/iso/preseed-nexvia.cfg`（恢复人工选盘确认、默认关闭 SSH）与 `build_iso_recipe.sh`（注入 preseed 引导），完成本地组件仓与 Debian 13 离线定制 ISO 合成、J4125 `16GB` 磁盘空间峰值压测、N3710 与 J4125 双机离线 ISO 安装及全量 `AT01–12`/`TV01–12` 正式产品交付验收（未获单独授权前不擦盘 N3710、不触碰 J4125、不切 release 分支）。 | 洁净 commit/制品 SHA256 + N3710 & J4125 双机正式产品验收归档。 |

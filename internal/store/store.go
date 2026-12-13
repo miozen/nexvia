@@ -76,9 +76,97 @@ type ArtifactStore struct {
 	Dir string
 }
 
+func (a ArtifactStore) CandidatePath() string   { return filepath.Join(a.Dir, "candidate.json") }
+func (a ArtifactStore) AppliedPath() string     { return filepath.Join(a.Dir, "applied.json") }
+func (a ArtifactStore) VerifiedPath() string    { return filepath.Join(a.Dir, "verified.json") }
 func (a ArtifactStore) LastGoodPath() string    { return filepath.Join(a.Dir, "last_good.json") }
 func (a ArtifactStore) ActivePath() string      { return filepath.Join(a.Dir, "active.json") }
 func (a ArtifactStore) TrialMarkerPath() string { return filepath.Join(a.Dir, "trial_unconfirmed.json") }
+
+// SaveCandidate stages a candidate configuration without touching applied or last-good recovery points.
+func (a ArtifactStore) SaveCandidate(cfg domain.BaseConfig) (ArtifactEnvelope, error) {
+	return a.saveEnvelope(a.CandidatePath(), cfg)
+}
+
+// SaveApplied records a configuration that has been applied to Linux (not yet promoted to verified/last-good).
+func (a ArtifactStore) SaveApplied(cfg domain.BaseConfig) (ArtifactEnvelope, error) {
+	env, err := a.saveEnvelope(a.AppliedPath(), cfg)
+	if err != nil {
+		return ArtifactEnvelope{}, err
+	}
+	b, _ := json.MarshalIndent(env, "", "  ")
+	if err := AtomicWriteFile(a.ActivePath(), b, 0o600); err != nil {
+		return ArtifactEnvelope{}, err
+	}
+	return env, nil
+}
+
+func (a ArtifactStore) saveEnvelope(path string, cfg domain.BaseConfig) (ArtifactEnvelope, error) {
+	h, err := hashConfig(cfg)
+	if err != nil {
+		return ArtifactEnvelope{}, err
+	}
+	env := ArtifactEnvelope{
+		Version:    cfg.Version,
+		UpdatedUTC: time.Now().UTC().Format(time.RFC3339),
+		SHA256:     h,
+		Config:     cfg,
+	}
+	b, err := json.MarshalIndent(env, "", "  ")
+	if err != nil {
+		return ArtifactEnvelope{}, err
+	}
+	if err := AtomicWriteFile(path, b, 0o600); err != nil {
+		return ArtifactEnvelope{}, err
+	}
+	return env, nil
+}
+
+// ConfigBoundaryState summarizes the four explicit configuration boundaries.
+type ConfigBoundaryState struct {
+	HasCandidate    bool   `json:"has_candidate"`
+	CandidateSHA256 string `json:"candidate_sha256,omitempty"`
+	HasApplied      bool   `json:"has_applied"`
+	AppliedVersion  int64  `json:"applied_version,omitempty"`
+	AppliedSHA256   string `json:"applied_sha256,omitempty"`
+	HasVerified     bool   `json:"has_verified"`
+	VerifiedVersion int64  `json:"verified_version,omitempty"`
+	HasLastGood     bool   `json:"has_last_good"`
+	LastGoodVersion int64  `json:"last_good_version,omitempty"`
+	LastGoodSHA256  string `json:"last_good_sha256,omitempty"`
+	TrialPending    bool   `json:"trial_pending"`
+}
+
+func readEnvelopeMeta(path string) (ArtifactEnvelope, bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ArtifactEnvelope{}, false
+	}
+	var env ArtifactEnvelope
+	if err := json.Unmarshal(b, &env); err != nil {
+		return ArtifactEnvelope{}, false
+	}
+	return env, true
+}
+
+func (a ArtifactStore) BoundaryState() ConfigBoundaryState {
+	var s ConfigBoundaryState
+	if e, ok := readEnvelopeMeta(a.CandidatePath()); ok {
+		s.HasCandidate, s.CandidateSHA256 = true, e.SHA256
+	}
+	if e, ok := readEnvelopeMeta(a.AppliedPath()); ok {
+		s.HasApplied, s.AppliedVersion, s.AppliedSHA256 = true, e.Version, e.SHA256
+	}
+	if e, ok := readEnvelopeMeta(a.VerifiedPath()); ok {
+		s.HasVerified, s.VerifiedVersion = true, e.Version
+	}
+	if e, ok := readEnvelopeMeta(a.LastGoodPath()); ok {
+		s.HasLastGood, s.LastGoodVersion, s.LastGoodSHA256 = true, e.Version, e.SHA256
+	}
+	_, err := os.Stat(a.TrialMarkerPath())
+	s.TrialPending = err == nil
+	return s
+}
 
 func hashConfig(cfg domain.BaseConfig) (string, error) {
 	b, err := json.Marshal(cfg)
@@ -105,6 +193,12 @@ func (a ArtifactStore) SaveLastGood(cfg domain.BaseConfig) (ArtifactEnvelope, er
 		return ArtifactEnvelope{}, err
 	}
 	if err := AtomicWriteFile(a.LastGoodPath(), b, 0o600); err != nil {
+		return ArtifactEnvelope{}, err
+	}
+	if err := AtomicWriteFile(a.VerifiedPath(), b, 0o600); err != nil {
+		return ArtifactEnvelope{}, err
+	}
+	if err := AtomicWriteFile(a.AppliedPath(), b, 0o600); err != nil {
 		return ArtifactEnvelope{}, err
 	}
 	if err := AtomicWriteFile(a.ActivePath(), b, 0o600); err != nil {
