@@ -131,6 +131,12 @@ def _load_nft(rules_text: str, ns: str | None = None) -> None:
         raise RuntimeError(f"nft failed (ns={ns}):\n{res.stderr}\nINPUT:\n{rules_text[:600]}")
 
 
+def _add_rule(spec: str, v6: bool = False) -> None:
+    flag = "-6" if v6 else "-4"
+    _run(f"ip {flag} rule del {spec} 2>/dev/null || true", check=False)
+    _run(f"ip {flag} rule add {spec}")
+
+
 def _snapshot_mgmt() -> dict[str, Any]:
     addr_out = _run(["ip", "-4", "-br", "addr", "show", "dev", MGMT_IFACE], check=False).stdout.strip()
     route_out = _run(["ip", "-4", "route", "show", "dev", MGMT_IFACE], check=False).stdout.strip()
@@ -833,15 +839,15 @@ Announce=no
         f"ip route replace default via 10.251.0.2 dev {PX_IN} table {PROXY_TABLE} && "
         f"ip -6 route replace default via 2001:db8:5600:f0::2 dev {PX_IN} table {PROXY_TABLE}"
     )
-    for cmd in (
-        f"ip rule replace pref 102 fwmark 0x20 lookup {WAN2_TABLE}",
-        f"ip rule replace pref 110 fwmark 0x50 lookup {PROXY_TABLE}",
-        f"ip -6 rule replace pref 101 fwmark 0x10 lookup {WAN1_TABLE}",
-        f"ip -6 rule replace pref 102 fwmark 0x20 lookup {WAN2_TABLE}",
-        f"ip -6 rule replace pref 110 fwmark 0x50 lookup {PROXY_TABLE}",
+    for spec, is_v6 in (
+        (f"pref 101 fwmark 0x10 lookup {WAN1_TABLE}", False),
+        (f"pref 102 fwmark 0x20 lookup {WAN2_TABLE}", False),
+        (f"pref 110 fwmark 0x50 lookup {PROXY_TABLE}", False),
+        (f"pref 101 fwmark 0x10 lookup {WAN1_TABLE}", True),
+        (f"pref 102 fwmark 0x20 lookup {WAN2_TABLE}", True),
+        (f"pref 110 fwmark 0x50 lookup {PROXY_TABLE}", True),
     ):
-        # Ubuntu/Debian fallback if ip rule replace works on Debian 13
-        _run(cmd)
+        _add_rule(spec, v6=is_v6)
 
     # LAN1 IPv4 setup
     _run("ip addr replace 10.20.10.101/24 dev v_cli1a && ip route replace default via 10.20.10.1 dev v_cli1a", ns=NS_LAN1)
@@ -1044,12 +1050,12 @@ Announce=no
     assert lab.wait_log(px_log_w2, "sing-box started")
     time.sleep(0.2)
     pw2_ok = _http_req_in_ns(NS_LAN1, "http://198.51.200.10:18080/vh-pw2")
-    _run("ip rule replace pref 104 fwmark 0x20 prohibit")
+    _add_rule("pref 104 fwmark 0x20 prohibit")
     _run(f"ip link set {WAN2_IFACE} down")
     pw2_down = _http_req_in_ns(NS_LAN1, "http://198.51.200.10:18080/vh-pw2-down", timeout=2.0)
     # Restore WAN2 + default proxy
     _run(f"ip link set {WAN2_IFACE} up && ip route replace default via 172.31.2.1 dev {WAN2_IFACE} table {WAN2_TABLE} && ip -6 route replace default via 2001:db8:202::1 dev {WAN2_IFACE} table {WAN2_TABLE}")
-    _run("ip rule del pref 104", check=False)
+    _run("ip rule del pref 104 fwmark 0x20 prohibit", check=False)
     p_px.terminate(); p_px.wait(timeout=2)
     px_cfg.write_text(json.dumps(_build_singbox_cfg()))
     px_log_rest = lab.tmpdir / "proxy_rest.log"
@@ -1182,10 +1188,10 @@ def run_phase_b_pppoe(lab: N3710G2Lab) -> list[dict[str, Any]]:
         f"ip addr replace 10.251.0.1/30 dev {PX_IN} && ip addr replace 10.251.1.1/30 dev {PX_OUT} && "
         f"ip route replace default dev {ppp_if} table {WAN1_TABLE} && "
         f"ip route replace 10.20.10.0/24 dev {BR_LAN1} table {WAN1_TABLE} && "
-        f"ip route replace default via 10.251.0.2 dev {PX_IN} table {PROXY_TABLE} && "
-        f"ip rule replace pref 101 fwmark 0x10 lookup {WAN1_TABLE} && "
-        f"ip rule replace pref 110 fwmark 0x50 lookup {PROXY_TABLE}"
+        f"ip route replace default via 10.251.0.2 dev {PX_IN} table {PROXY_TABLE}"
     )
+    _add_rule(f"pref 101 fwmark 0x10 lookup {WAN1_TABLE}")
+    _add_rule(f"pref 110 fwmark 0x50 lookup {PROXY_TABLE}")
     _load_nft(_dut_nft_ruleset(WAN1_IFACE, True))
     _run("ip addr replace 10.20.10.101/24 dev v_cli1a && ip route replace default via 10.20.10.1 dev v_cli1a", ns=NS_LAN1)
     _run("ip addr replace 10.20.10.102/24 dev v_cli1b && ip route replace default via 10.20.10.1 dev v_cli1b", ns=NS_LAN1B)
