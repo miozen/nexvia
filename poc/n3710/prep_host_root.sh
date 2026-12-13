@@ -158,11 +158,13 @@ if [[ -f "${BACKUP_ARCHIVE}" ]]; then
   tar -xzf "${BACKUP_ARCHIVE}" -C /
 fi
 
-# 5. Disable forwarding back to safe default and restart base networking
+# 5. Disable forwarding back to safe default and restore base networking only if MGMT lost route
 sysctl -qw net.ipv4.ip_forward=0
 sysctl -qw net.ipv6.conf.all.forwarding=0
 systemctl disable --now systemd-networkd.service 2>/dev/null || true
-systemctl restart networking.service 2>/dev/null || true
+if ! ip -4 route show dev "${MGMT_IFACE}" 2>/dev/null | grep -q '^default '; then
+  systemctl restart networking.service 2>/dev/null || true
+fi
 
 logger -t "${LOG_TAG}" "Rollback complete; ${MGMT_IFACE} preserved."
 EOF
@@ -199,6 +201,7 @@ fi
 systemctl stop "${UNIT}.timer" 2>/dev/null || true
 systemctl reset-failed "${UNIT}.timer" "${UNIT}.service" 2>/dev/null || true
 systemd-run --unit="${UNIT}" --on-active="${TIMEOUT_SEC}s" \
+  --timer-property=AccuracySec=1s \
   --description="Nexvia 120s independent management rollback" \
   /usr/local/sbin/nexvia-lab-rollback
 

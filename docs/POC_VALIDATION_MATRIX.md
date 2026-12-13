@@ -1,6 +1,6 @@
 # Nexvia 66 项技术验证环境分级矩阵
 
-版本：PoC-01B-W 修订版｜2026-12-12｜基于 `TECHNICAL_SELECTION.md` v0.06 §12.5、`ACCEPTANCE_CRITERIA.md`、`TECHNICAL_VALIDATION.md`
+版本：PoC-01V/H 修订版｜2026-12-13｜基于 `TECHNICAL_SELECTION.md` v0.06 §12.5、`ACCEPTANCE_CRITERIA.md`、`TECHNICAL_VALIDATION.md`
 性质：不减少原有 66 项验证，不改变编号、Gate 主归属、产品要求及验收标准；局部 `W`/`V` 通过仅记为对应环境子项通过，**不等于**完整专项验收或双设备生产验收通过。
 
 ## 1. 环境分级定义与去重原则
@@ -23,13 +23,15 @@
 | G5 交付运维 | 15 | 13（不含 `T05-02/15`） | 15 | 14（单机 2：T05-08/14；双机 12：T05-01～04/06/07/09～13/15；T05-05 在 V 闭环） | 4（`T05-04/08/14/15`） |
 | **合计** | **66** | **64** | **66** | **45（单机 17，双机 28；其余 21 项在 V/V+P 闭环）** | **18** |
 
-### 当前执行进度（`poc/g1-network`｜PoC-01B-W）
-- **W-PASS（仅 WSL2 隔离 `W` 子项全通过，待 `V`/`H` 复测）**：`T01-01`、`T03-01`、`T01-06`、`T01-02`、`T01-03`（5 项共 19 条正负向报文用例通过）。
-- **PARTIAL（已完成适用 `W` 子项实包验证，含已知环境限制或待 `V`/`H`/`P` 项）**：
-  - G1：`T01-09`（5 用例中 4 `PASS` + `br_lan1` 桥接 Hairpin NAT 在宿主 `br_netfilter=1` 下 `BLOCKED`，独立三层口 `d_lan_hp` Hairpin NAT `PASS`）、`T01-04`（3 用例 `PASS`）、`T01-05`（3 用例 `PASS`）、`T01-07`（3 用例 `PASS`）、`T01-10`（2 用例 `PASS`）；
-  - G2 前置：`T01-08`（3 用例 `PASS`）、`T01-11`（4 用例 `PASS`，仅前置预演，不视为正式进入 G2）。
-- **证据留存**：历史索引见 [INDEX.md](../evidence/poc-01/INDEX.md)，最新报告见 [latest-w-report.md](../evidence/poc-01/latest-w-report.md)（PoC-01A 历史基线保留于 [poc-01a-g1-w-report.md](../evidence/poc-01/poc-01a-g1-w-report.md)）。
-- **NOT RUN**：其余 54 项均未执行；上述 12 项共计 42 用例（41 `PASS` + 1 `BLOCKED`）在 `V`/`H`/`P` 完整闭环前不得标为全项 PASS。
+### 当前执行进度（`poc/g1-network`｜PoC-01B-W + PoC-00C-H + PoC-01V/H）
+- **PARTIAL（已完成 `W` 子项及 N3710 Debian 13.8 `V` / 单机 `H` 适用实测，仍待 J4125 双设备复测及/或真实 `P` 宽带与冷启动复测）**：
+  - G1 全部 10 项：`T01-01`、`T01-02`、`T01-03`、`T01-04`、`T01-05`、`T01-06`、`T01-07`、`T03-01`、`T01-09`、`T01-10`（其中 `T01-09` 已经在 N3710 Debian 13 上通过 Pre-Docker 与 Post-Docker `bridge-nf-call-iptables=0` 解除原 WSL2 `br_netfilter=1` 阻塞，闭环原生与容器共存下的桥接 Hairpin NAT）；
+  - G2 前置（2 项）：`T01-08`、`T01-11`（`W` 子项，仅前置预演，不视为正式进入 G2）；
+  - G3 前置（1 项）：`T03-07`（N3710 `docker.io` + `docker-cli` 安装与 `nexvia_test_net` / `DOCKER` / `DOCKER-USER` / `inet nexvia_poc` 规则共存实测）。
+- **证据留存**：
+  - WSL2 `W` 历史索引见 [INDEX.md](../evidence/poc-01/INDEX.md) 与 [latest-w-report.md](../evidence/poc-01/latest-w-report.md)；
+  - N3710 `PoC-00C-H` 与 `PoC-01V/H` 实机证据见 [nexvia-lab-baseline.md](../evidence/poc-00c-h/nexvia-lab-baseline.md)、[poc-01vh-pre-docker.md](../evidence/poc-00c-h/poc-01vh-pre-docker.md) 与 [poc-01vh-post-docker.md](../evidence/poc-00c-h/poc-01vh-post-docker.md)。
+- **NOT RUN**：其余 53 项均未执行；上述已测 13 项在 J4125 `H(双机)`、冷重启与适用 `P` 真实宽带闭环前均不得标为全项 PASS。
 
 ---
 

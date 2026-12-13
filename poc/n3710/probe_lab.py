@@ -159,9 +159,9 @@ def collect_nics() -> list[dict[str, Any]]:
     net_root = Path("/sys/class/net")
     for p in sorted(net_root.iterdir()):
         name = p.name
-        if name == "lo":
-            continue
         dev_link = p / "device"
+        if name == "lo" or not dev_link.exists():
+            continue
         pci_slot = dev_link.resolve().name if dev_link.exists() else ""
         drv_link = dev_link / "driver"
         driver = drv_link.resolve().name if drv_link.exists() else ""

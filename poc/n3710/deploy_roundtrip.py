@@ -19,7 +19,7 @@ DEFAULT_USER = os.environ.get("NEXVIA_LAB_USER", "miozen")
 DEFAULT_KEY = Path(os.environ.get("NEXVIA_LAB_KEY", str(Path.home() / ".ssh" / "id_ed25519_nexvia")))
 REMOTE_STAGING = "~/nexvia-lab/staging"
 
-STAGE_FILES = ["probe_lab.py", "prep_host_root.sh"]
+STAGE_FILES = ["probe_lab.py", "prep_host_root.sh", "dhcpv6_pd_sim.py", "run_poc01_vh.py"]
 
 
 def _sha256_file(path: Path) -> str:
@@ -65,6 +65,7 @@ def main() -> int:
     parser.add_argument("--user", default=DEFAULT_USER)
     parser.add_argument("--key", type=Path, default=DEFAULT_KEY)
     parser.add_argument("--evidence-dir", type=Path, default=DEFAULT_EVIDENCE_DIR)
+    parser.add_argument("--baseline-name", default="nexvia-lab-baseline")
     args = parser.parse_args()
 
     if not args.key.is_file():
@@ -103,11 +104,11 @@ def main() -> int:
     remote_cmd = (
         f"cd {REMOTE_STAGING} && "
         "sha256sum -c SHA256SUMS.staging && "
-        "chmod +x probe_lab.py prep_host_root.sh && "
+        "chmod +x probe_lab.py prep_host_root.sh dhcpv6_pd_sim.py run_poc01_vh.py && "
         "bash prep_host_root.sh --dry-run && "
         "python3 probe_lab.py "
-        "--json-out ~/nexvia-lab/evidence/nexvia-lab-baseline.json "
-        "--md-out ~/nexvia-lab/evidence/nexvia-lab-baseline.md"
+        f"--json-out ~/nexvia-lab/evidence/{args.baseline_name}.json "
+        f"--md-out ~/nexvia-lab/evidence/{args.baseline_name}.md"
     )
     probe_proc = subprocess.run(ssh_base + [remote_cmd], check=True, capture_output=True, text=True)
     print(probe_proc.stdout.strip())
@@ -116,8 +117,8 @@ def main() -> int:
     subprocess.run(
         scp_base
         + [
-            f"{args.user}@{args.host}:~/nexvia-lab/evidence/nexvia-lab-baseline.json",
-            f"{args.user}@{args.host}:~/nexvia-lab/evidence/nexvia-lab-baseline.md",
+            f"{args.user}@{args.host}:~/nexvia-lab/evidence/{args.baseline_name}.json",
+            f"{args.user}@{args.host}:~/nexvia-lab/evidence/{args.baseline_name}.md",
             str(args.evidence_dir) + "/",
         ],
         check=True,

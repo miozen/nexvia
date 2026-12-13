@@ -1,8 +1,8 @@
 # 私人软路由 PoC 验证计划与环境基线
 
-版本：PoC v0.15｜2026-12-13｜PoC-00C-H N3710 实机只读核查、隔离拓扑、恢复脚本与 G0-V/H 检查完成（待交互 sudo 落盘与物理接线）
+版本：PoC v0.16｜2026-12-13｜PoC-01V/H N3710 Debian 13 实机 G1 验证与 Docker 前后对照完成（`poc/g1-network`）
 依据：PRODUCT_REQUIREMENTS V0.75；UI v0.39；ARCH v0.07；TECH v0.06 §12；DECISIONS D01–80；原 AT01–12/TV01–12。
-性质：独立实验计划和事实记录；不更改产品/UI/架构，不冻结生产栈，不是实测达标证明。未进行业务开发；12 项已完成 `W` 子项预演（5 `W-PASS`、7 `PARTIAL`，其余 54 项 `NOT RUN`，均未完成 `V`/`H`/`P` 闭环）。
+性质：独立实验计划和事实记录；不更改产品/UI/架构，不冻结生产栈，不是实测达标证明。未进行业务开发；13 项已完成 `W` 及/或 N3710 `V/H` 局部验证（均 `PARTIAL`，其余 53 项 `NOT RUN`，仍待 J4125 双设备兼容、冷启动及真实 `P` 宽带验收）。
 
 ## 1. PoC-00 目标与结论
 
@@ -510,5 +510,30 @@ PoC-00B 导入路径可选择：（A）本地 WSL 解压并校验工程包、Git
   - `G0-H-06`（`enp1s0`/`enp2s0`/`enp3s0` 物理接线与链路贴签）：**PENDING_WIRING**（当前三口仍未接线）。
 
 ### 22.4 PoC-01V/H 后续验证任务与顺序
-1. 在用户完成物理接线与单口插线定位贴签后，先在**无 Docker 纯净 Debian** 开展 `PoC-01V/H-PreDocker`：`systemd-networkd` 声明式配置与重启恢复、`br_lan1` 默认桥接与 Hairpin NAT（无 `br_netfilter`）、`T01-04` 真实 `pppd` PPPoE 拨号/重拨/MTU/MSS、`T01-05` 光猫管理并发、`T01-07` `DHCPv6-PD` 与前缀变化弃用、`T01-10` 独立 120 秒回退与断电恢复、`T01-02/03` 物理定位降级提示实测与 VLAN tag/MTU；
-2. 然后授权安装 `docker.io` / `docker-compose` 执行 **Docker 安装前后网络行为对照**（核查 `br_netfilter` 加载与 `bridge-nf-call-iptables=0` 下桥接 Hairpin、跨 LAN 隔离、ACL 与基础门禁兼容性），最终完成 G1 整门关闭。
+已按本节规划完成 N3710 `enp1s0 ↔ enp2s0` 物理对插并执行 Pre-Docker 与 Post-Docker 实机验证，详细结果见 §23。
+
+---
+
+## 23. PoC-01V/H N3710 标准 Debian 13 实机与 Docker 前后对照实测结论（2026-12-13）
+
+在用户完成 N3710 `enp1s0 ↔ enp2s0` 物理对插（`enp4s0` 全程保留为 `10.10.10.107/24` 专用 SSH 管理与 APT 通道，彻底隔离 `10.10.10.0/24` 生产网）后，于 `poc/g1-network` 运行 [run_poc01_vh.py](../poc/n3710/run_poc01_vh.py) 完成 Pre-Docker 与 Post-Docker 两阶段实机验证：
+
+### 23.1 Pre-Docker 纯净 Debian 13 实测（6 项 `VH-01～06`，12/12 用例全部 `PASS`，见 `evidence/poc-00c-h/poc-01vh-pre-docker.md`）
+1. **`VH-01`（`T01-02`/`T01-04`）**：`enp1s0 ↔ enp2s0` 真铜缆千兆全双工协商（`1000Mb/s`），对端断连/恢复 `carrier` 精准跟随（`0 -> 1`），并实证 `r8169` 不支持 `ethtool -p`（`Operation not supported`）。
+2. **`VH-02`（`T01-01`/`T01-02`/`T01-03`/`T01-06`）**：`systemd-networkd` 257.13 托管 `enp1s0` DHCPv4（`RouteTable=201` + `[RoutingPolicyRule]`）+ `dnsmasq` 2.91（无 `systemd-resolved` 冲突）经 `br_nex_lan1`→物理线 SNAT 出网与 `systemctl restart systemd-networkd` 重启恢复全部通过（`table_201` 恢复、`after_restart_ok: true`）；实证 `systemd-networkd` 重启会清除外部手工 `ip rule`，且 `From=10.20.10.0/24` 会误劫持本机 `dnsmasq` 回包，因此必须用 `[RoutingPolicyRule] IncomingInterface=`；同机完成 `bridge vlan_filtering=1`（VID 10/20 通，跨 VLAN `10->20` 丢包）。
+3. **`VH-03`（`T01-04`/`T01-05`）**：模拟对端 `pppoe-server`（`4.0-1`）+ 真实 `pppd`（`rp-pppoe.so`）连续两轮拨号 `ppp0`（`MTU 1492`）、`tcpdump` 实包抓包确认 TCP SYN MSS 由 `nftables rt mtu` 钳制为 `1452`、拨号并发经底层 `enp1s0`（`192.168.100.2`）访问模拟光猫（`192.168.100.1:8089`），断开 `pppd` 后无残留接口与路由。
+4. **`VH-04`（`T01-07`）**：结合 RFC 8415 模拟对端 [dhcpv6_pd_sim.py](../poc/n3710/dhcpv6_pd_sim.py)，`systemd-networkd` 经物理网线获取 `/56` `DHCPv6-PD`（`2001:db8:5600::/56`）并向下游 `br_nex_lan1` 委派 `2001:db8:5600:1::/64`、发出 RA 完成终端 SLAAC 原生出网（无 NAT66）；随后轮换前缀至 `2001:db8:5700::/56`，客户端自动获得 `2001:db8:5700:1:...` 并把旧前缀 `5600:1:...` 标为 `deprecated`（实证需等待 IPv6 DAD `tentative` 结束并区分 `table inet` `meta nfproto ipv4 masquerade`）。
+5. **`VH-05` Pre-Docker（`T01-09`）**：未装 Docker 且未加载 `br_netfilter` 时，`br_nex_lan1` 双桥口 DNAT 与同口 Hairpin NAT 直接成功（`hairpin_peer=10.20.10.1`），解除原 WSL2 `BLOCKED` 阻塞；`conntrack -D` 精确清除目标连接 `9100` 同时保留 `9101`。
+6. **`VH-06`（`T01-10`）**：使用 `--timer-property=AccuracySec=1s` 实证独立 `systemd-run` 回退机制清理 `nexvia_*` 表、重置 `ip_forward=0`；并记录 `systemd-run` 默认 `AccuracySec=1min` 会延迟定时的实测陷阱（另注：Pre-Docker 结尾因机上初代 `nexvia-lab-rollback` 调用 `systemctl restart networking.service` 触发 `enp4s0` `dhcpcd` 重续短暂超 10s，导致退出瞬时 `mgmt_invariance` 记 `False`，紧随核查确认 `enp4s0` 已立即恢复 `10.10.10.107/24` 且未影响后续操作）。
+
+### 23.2 Post-Docker 安装前后对照实测（`VH-POST-DOCKER`，5/5 用例 `PASS`，见 `evidence/poc-00c-h/poc-01vh-post-docker.md`）
+1. **Debian 13 打包依赖发现**：使用 `--no-install-recommends` 安装 `docker.io`（`26.1.5+dfsg1-9+deb13u1+b1`）时仅安装 `dockerd`/`containerd`，`docker` CLI 位于 `Recommends` 的 `docker-cli` 包中，实施与组件目录需显式并列指定 `docker.io` + `docker-cli`。
+2. **`br_netfilter` 决胜对照（解决 `TV01`/`TV07`/`TV08`）**：
+   - 安装并启动 `dockerd` + 创建 `nexvia_test_net` 后，内核立刻加载 `br_netfilter` 并自动设置 `net.bridge.bridge-nf-call-iptables=1`；
+   - **默认 `=1` 时**：`br_nex_lan1` Hairpin 请求返回 `peer=10.20.10.101`（绕过了 `br_nex_lan1` 上的 Hairpin `masquerade`，依赖 `br_netfilter` 在 L2 帧上强行做 L3 conntrack 反转换）；
+   - **显式设为 `net.bridge.bridge-nf-call-iptables=0`（及 `ip6tables=0`）后**：Hairpin SNAT 立即恢复与 Pre-Docker 完全一致的行为（`peer=10.20.10.1`），二层桥内流量不再被 `br_netfilter` 误截获；
+   - **规则共存**：`table inet nexvia_poc` 与 Docker 通过 `iptables-nft` 建立的 `DOCKER`、`DOCKER-USER` 规则共存且互不清空（`MGMT invariance: True`）。
+
+### 23.3 剩余待办（不误标闭环）
+- 仍需后续阶段补证：**无外网/无组件冷重启开机自治**（需实机 reboot 验证，归入后续 G1 收尾 / G5）、**运行态容器发布端口防 WAN 绕过实测**（`T03-07`）、**真实运营商宽带 PPPoE/单 `/64` 与 `/56` PD/多终端兼容性**（`P`）、以及 **J4125（Intel i226 / 16GB）第二生产硬件全套兼容验证**（`H(双机)`）。
+- 建议下一阶段路径：**授权将 `poc/g1-network` 合并回 `dev` 做集成回归**，然后进入 **G2 隔离与分流实测（锁定 `Omnia dev` + `sing-box` `veth`/TUN 防回环与 `A/B` 对比）**。
