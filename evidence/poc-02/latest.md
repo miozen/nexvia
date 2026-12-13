@@ -1,13 +1,13 @@
-# Nexvia PoC-02 W 阶段验证报告 (POC02-W-20261213T013114Z)
+# Nexvia PoC-02 W 阶段验证报告 (POC02-W-20261213T014138Z)
 
-- 时间 (UTC)：2026-12-13T01:31:37.973096+00:00
-- 分支 / Commit：`poc/g2-tproxy` / `2198df2`
+- 时间 (UTC)：2026-12-13T01:41:52.505609+00:00
+- 分支 / Commit：`poc/g2-tproxy` / `286b48d`
 - 环境分级：**WSL2 隔离网络命名空间 (`W` 子项；`unshare -Urn` + 官方 `sing-box` 二进制)** — **不等于 Debian 实机 (`V`/`H`) 或真实宽带/生产 (`P`) 通过**
 - 宿主网络前后一致：`True`
 
 ## 1. 上游基线与版本锁定详情
 
-- `sing-box`：`sing-box version 1.14.9`（binary sha256 `82b7f19e7e5b381d317d4396c1e5d7849ac123ba2719ca4feb9cf1a627befc0f`）
+- `sing-box`：`sing-box version 1.15.0-beta.1`（binary sha256 `25e220f3011b780cb7b042d3f975bbac5358e2acadf0f657eb414d3347180645`）
 - `Omnia dev` commit：`78ad0860bf6959a59dc4211dd4a5f732a0156388` (`profiles/main-profile.json` blob `a292ada8e961362958062864d0c9e883e19f5f66`)
 - 内核 / 工具：`6.6.87.2-microsoft-standard-WSL2` / `nftables v1.0.9 (Old Doc Yak #3)` / `ip utility, iproute2-6.1.0, libbpf 1.3.0`
 
@@ -29,19 +29,19 @@
 ## 3. 逐项用例明细
 
 ### T02-01 (`W-PASS`)
-- `T02-01-1` [PASS] Dual-stack CN direct skips TUN completely (no tun0 entry): `{"cn4_seen_src": "198.51.100.2", "cn6_seen_src": "2001:db8:100:10::101", "cnt_cn_direct_delta": 14, "cnt_px_divert_v4_delta": 0, "cnt_px_divert_v6_delta": 0}`
-- `T02-01-2` [PASS] Dual-stack non-CN enters Plan A TUN once and exits via SOCKS: `{"f4_seen_src": "198.51.200.50", "f6_seen_src": "2001:db8:200::50", "cnt_px_divert_v4_delta": 5, "cnt_px_divert_v6_delta": 5, "cnt_px_outer_delta": 14}`
-- `T02-01-3` [PASS] Protected modem and cross-LAN traffic never enter TUN: `{"modem_ok": true, "cross_lan_blocked": true, "cnt_protected_delta": 9, "cnt_px_divert_v4_delta": 0}`
+- `T02-01-1` [PASS] Dual-stack CN direct skips TUN completely (no tun0 entry): `{"cn4_seen_src": "198.51.100.2", "cn6_seen_src": "2001:db8:100:10::101", "cnt_cn_direct_delta": 12, "cnt_px_divert_v4_delta": 0, "cnt_px_divert_v6_delta": 0}`
+- `T02-01-2` [PASS] Dual-stack non-CN enters Plan A TUN once and exits via SOCKS: `{"f4_seen_src": "198.51.200.50", "f6_seen_src": "2001:db8:200::50", "cnt_px_divert_v4_delta": 5, "cnt_px_divert_v6_delta": 6, "cnt_px_outer_delta": 16}`
+- `T02-01-3` [PASS] Protected modem and cross-LAN traffic never enter TUN: `{"modem_ok": true, "cross_lan_blocked": true, "cnt_protected_delta": 8, "cnt_px_divert_v4_delta": 0}`
 
 ### T02-02 (`W-PASS`)
-- `T02-02-1` [PASS] Secondary direct through sing-box exits WAN via px_out with zero routing loop: `{"sec_direct_seen_src": "198.51.100.2", "cnt_px_divert_v4_delta": 6, "cnt_px_outer_delta": 6}`
-- `T02-02-2` [PASS] Real UDP datagram enters sing-box tun0 and proxies out SOCKS5 cleanly: `{"udp_seen_src": "198.51.200.50", "udp_ms": 5.31, "socks_saw_outer_from": "198.51.100.2", "socks_saw_udp_dst": true}`
+- `T02-02-1` [PASS] Secondary direct through sing-box exits WAN via px_out with zero routing loop: `{"sec_direct_seen_src": "198.51.100.2", "cnt_px_divert_v4_delta": 5, "cnt_px_outer_delta": 6}`
+- `T02-02-2` [PASS] Real UDP datagram enters sing-box tun0 and proxies out SOCKS5 cleanly: `{"udp_seen_src": "198.51.200.50", "udp_ms": 4.95, "socks_saw_outer_from": "198.51.100.2", "socks_saw_udp_dst": true}`
 - `T02-02-3` [PASS] Proxy preserves client identity inside sing-box and outer exits with WAN IP: `{"outer_wan1_client_seen_at_socks": true}`
 
 ### T02-03 (`W-PASS`)
 - `T02-03-1` [PASS] Plan A confines sing-box auto_route/auto_redirect/marks strictly inside ns_proxy: `{"dut_tables": ["table inet nexvia_base", "table inet nexvia_nat", "table inet nexvia_divert"], "dut_no_singbox_iprule": true, "px_has_singbox_table": true}`
 - `T02-03-2` [PASS] Plan B empirical probe detects mark-mask overwrite, DNS dnat hijack, and rule 32768 collision: `{"plan_b_clobbers_fwmark": true, "plan_b_hijacks_dport_53": true, "plan_b_adds_ip_rule_32768": true}`
-- `T02-03-3` [PASS] Invalid config (x_rule) rejected by sing-box check while live tun0 stays intact: `{"check_rc": 1, "check_err": "\u001b[31mFATAL\u001b[0m[0000] decode config at /tmp/nexvia_g2_lab_op3y996z/bad_omnia.json: outbounds[0].x_rule: json: unknown field \"x_rule\""}`
+- `T02-03-3` [PASS] Invalid config (x_rule) rejected by sing-box check while live tun0 stays intact: `{"check_rc": 1, "check_err": "\u001b[31mFATAL\u001b[0m[0000] decode config at /tmp/nexvia_g2_lab_j7kqz3pn/bad_omnia.json: outbounds[0].x_rule: json: unknown field \"x_rule\""}`
 
 ### T02-04 (`W-PASS`)
 - `T02-04-1` [PASS] D56/D79: TUN UP with all nodes dead continues routing non-CN to TUN (zero silent direct fallback): `{"foreign_failed_as_expected": true, "cnt_px_divert_v4_delta": 3, "cn_direct_remained_up": true}`
@@ -68,5 +68,5 @@
 
 ### T02-12 (`W-PASS`)
 - `T02-12-1` [PASS] 32KB IPv4/IPv6 payloads & ICMPv6 PTB converge over 1380-byte bottleneck MTU through Plan A TUN: `{"pmtu_v4_rx": 32768, "pmtu_v6_rx": 32768, "icmpv6_ptb_ping_rc": 0}`
-- `T02-12-2` [PASS] 5000-CIDR interval set atomic load + Direct vs Plan A baseline latency measurement (W only): `{"cn_v4_5000_cidr_load_ms": 52.48, "direct_64k_x10_avg_ms": 3.31, "plan_a_tun_64k_x10_avg_ms": 5.76, "scope_note": "W baseline only; N3710 & J4125 line-rate throughput/CPU pending H+P tests"}`
+- `T02-12-2` [PASS] 5000-CIDR interval set atomic load + Direct vs Plan A baseline latency measurement (W only): `{"cn_v4_5000_cidr_load_ms": 55.42, "direct_64k_x10_avg_ms": 3.23, "plan_a_tun_64k_x10_avg_ms": 5.23, "scope_note": "W baseline only; N3710 & J4125 line-rate throughput/CPU pending H+P tests"}`
 

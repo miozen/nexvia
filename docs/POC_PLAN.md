@@ -548,8 +548,8 @@ PoC-00B 导入路径可选择：（A）本地 WSL 解压并校验工程包、Git
 
 | 制品 / 上游 | 实查来源 / Commit / Tag | 校验哈希 / 构建属性 | 许可状况与边界提醒 |
 |---|---|---|---|
-| `miozen/Omnia`（`dev`） | Commit `78ad0860bf6959a59dc4211dd4a5f732a0156388`（2026-12-02）；`profiles/main-profile.json` blob `a292ada8e961362958062864d0c9e883e19f5f66` | `luci-app-omnia/Makefile` 0.1.0-1；原生含扩展元数据 `x_rule` 与运行时占位组 `"🍭 手动选择"` | 仓库根目录**无 `LICENSE` 文件**（API `license=None`）；须由作者在正式集成/交付前补充明确许可文本；实测剥离 `x_rule` 并补齐 `"🍭 手动选择"` 后通过 `sing-box 1.14.9 check`（`rc=0`，含 `dns_mode: hijack`） |
-| `SagerNet/sing-box`（候选核心） | 发布 Tag `v1.14.9`（2026-12-11，`rev 45705f2`）；静态包 `sing-box-1.14.9-linux-amd64.tar.gz` | 包 SHA256 `24cadd90f6907ea0c5786a7dd61a3bfc1aa6b6fd0c4455fcf8737b57f6018f33`；二进制 SHA256 `82b7f19e7e5b381d317d4396c1e5d7849ac123ba2719ca4feb9cf1a627befc0f`（`go1.26.11` / `CGO: disabled`，含 `with_gvisor` 等 tag） | `GPL-3.0-or-later`；通过独立进程/命名空间运行并经 Unix Socket/REST 控制，避免与主管理二进制静态链接耦合 |
+| `miozen/Omnia`（`dev`） | Commit `78ad0860bf6959a59dc4211dd4a5f732a0156388`（2026-12-02）；`profiles/main-profile.json` blob `a292ada8e961362958062864d0c9e883e19f5f66` | `luci-app-omnia/Makefile` 0.1.0-1；原生含扩展元数据 `x_rule` 与运行时占位组 `"🍭 手动选择"` | 用户确认 `Omnia` 为自有项目、授权后续面向 Debian 独立迁移改造（具体方案届时详议，当前原仓只读不改）；剥离 `x_rule` 并补齐 `"🍭 手动选择"` 后分别通过 `sing-box 1.14.9` 与 `1.15.0-beta.1 check`（`rc=0`，含 `dns_mode: hijack`） |
+| `SagerNet/sing-box`（候选核心） | `v1.14.9`（2026-12-11）；**最新 1.15 测试版 `v1.15.0-beta.1`**（2026-12-12，`rev f2f39e6`，依用户确认切至 1.15 测试版开展实验） | `v1.15.0-beta.1` 包 SHA256 `de79d0b54d1e633072b97500d914ee22917cbe5cd328b01a1d2a74dc6cc1d686`，二进制 SHA256 `25e220f3011b780cb7b042d3f975bbac5358e2acadf0f657eb414d3347180645`（`go1.27.5` / `CGO: disabled`，构建 `Tags` 不再包含 `with_gvisor`） | `GPL-3.0-or-later`；通过独立进程/命名空间运行并经 Unix Socket/REST 控制，避免静态链接耦合；PoC 使用 `v1.15.0-beta.1` 验证前向兼容，生产最终是否跟进 `1.15` 正式版待 G5 收口定版 |
 | 国内 IP / 规则集候选 | `gaoyifan/china-operator-ip`、`carrnot/china-ip-list`；`SagerNet/sing-geoip`、`SagerNet/sing-geosite` | 上游源码结构与根目录文件实查 | 前两者 `MIT`；`sing-geoip` / `sing-geosite` `LICENSE` 为 `GPL-3.0-or-later`（G5 打包/分发须按组件边界单独归档来源与许可） |
 
 ### 24.2 `sing-box 1.14.9` 实操方案 A vs 方案 B 隔离实证与内核发现
@@ -566,6 +566,6 @@ PoC-00B 导入路径可选择：（A）本地 WSL 解压并校验工程包、Git
      3. **`T02-01`～`09`、`T02-12` 实测数据**：`D56`/`D79`（TUN 正常但节点全灭仍进 TUN 且零泄漏直连 vs `SIGKILL` 仅触发单族直连并保留人工暂停对象 `10.10.10.102`）、并发崩溃+WAN2 抖动+CN 集替换无残留、严格 WAN2 阻断不越权回退 WAN1、`/56` PD（子 `/64` `2001:db8:100:ff::2`）与单 `/64` `IA_PD` 代理网口 `/128`（`2001:db8:300::2`）零 NAT66、WAN2 DNAT 与 IPv6 入站回程 `ct mark` 零进 TUN、ACL 即时阻断已建立代理流且不中断无关客户端、客户端 `SO_MARK=0x10` 伪造防护、1380B 瓶颈 PMTU/ICMPv6 PTB 与 5000 条 CIDR 集加载（52.48ms；64KB×10 直连 3.31ms vs 方案 A TUN 5.76ms）。
    - ** honest `PARTIAL` 说明（`T02-08`）**：因 WSL2 宿主 `br_netfilter=1` 不可在无特权命名空间改为 `0`，`br_lan1` 桥接 Hairpin 可达且零入 TUN（`cnt_px_divert=0`），但目标侧见到原始源 `10.10.10.102`；该特性已于 `PoC-01V/H` 在 N3710 Debian 13 证实设为 `0` 即可恢复 `10.10.10.1`，将在 G2 N3710 `V`/`H` 实机联合测试中与 `sing-box` 一起复验。
 
-### 24.3 后续 G2 `V`/`H` 实机收敛待办
-1. 在 N3710 Debian 13 实机上部署已锁定静态 `sing-box v1.14.9`（及核验 `Omnia dev` 剥离 `x_rule` 转换逻辑），与 `systemd-networkd` + `pppd` + `DHCPv6-PD` + `bridge-nf-call-iptables=0` 联合复测 G2 `V`/`H`（含 `nft_fib_inet` 实测、`T02-08` 真实 Hairpin 回程、双物理线路与 N3710 吞吐/CPU 基线）；
-2. 补齐 G2 全套后按独立审查授权进入 G3（DNS/PaoPaoDNS/Docker/Sub-Store/cloudflared）或双硬件性能与 `P` 真实宽带验收。
+### 24.3 后续 G2 `V`/`H` 实机收敛与 N3710 下发状态（2026-12-13）
+1. 在确认切换至 `sing-box v1.15.0-beta.1` 并重跑 `W` 全套通过（`POC02-W-20261213T014138Z`，`9 W-PASS` + `1 PARTIAL`，`22/22` 用例，`Host invariance: True`）后，已编写 [run_poc02_vh.py](../poc/n3710/run_poc02_vh.py) 并将脚本及校验通过的 `sing-box v1.15.0-beta.1`（SHA256 `25e220f3011b780cb7b042d3f975bbac5358e2acadf0f657eb414d3347180645`）部署到 N3710 `~/nexvia-lab/staging/`（远端 `sha256sum -c` 通过，并已确认 Debian 13 内核具备 `nft_fib_inet.ko.xz` 与 `systemd-networkd FirewallMark=` 支持）；
+2. **当前等待用户以 `sudo` 在 N3710 运行 `~/nexvia-lab/staging/run_poc02_vh.py`**，完成 `VH-G2-01`～`06` 实机联合测试（关闭 `T02-08` `PARTIAL` 并获取 N3710 1000Mb/s 物理线直连 vs 方案 A 吞吐/CPU 基线）后再进入 G3 或合并 `dev`。

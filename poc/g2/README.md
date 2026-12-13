@@ -10,9 +10,9 @@
 
 ## 复现前提与依赖锁定
 
-- 验证所用核心：`SagerNet/sing-box` `v1.14.9`（官方发布压缩包 `sing-box-1.14.9-linux-amd64.tar.gz`，SHA256 `24cadd90f6907ea0c5786a7dd61a3bfc1aa6b6fd0c4455fcf8737b57f6018f33`；解压二进制 SHA256 `82b7f19e7e5b381d317d4396c1e5d7849ac123ba2719ca4feb9cf1a627befc0f`，Go `1.26.11` `CGO: disabled`，许可 `GPL-3.0-or-later`）。
+- 验证所用核心：`SagerNet/sing-box` `v1.15.0-beta.1`（1.15 最新测试版；官方发布压缩包 `sing-box-1.15.0-beta.1-linux-amd64.tar.gz`，SHA256 `de79d0b54d1e633072b97500d914ee22917cbe5cd328b01a1d2a74dc6cc1d686`；解压二进制 SHA256 `25e220f3011b780cb7b042d3f975bbac5358e2acadf0f657eb414d3347180645`，Go `1.27.5` `CGO: disabled`，许可 `GPL-3.0-or-later`）。注：此前基线曾兼容核验 `v1.14.9`，已依用户要求切至 `1.15` 最新测试版验证。
 - 上游 `Omnia dev` 基线：`78ad0860bf6959a59dc4211dd4a5f732a0156388`（`profiles/main-profile.json` blob `a292ada8e961362958062864d0c9e883e19f5f66`）。
-- 为保持仓库轻量化，官方二进制不提交入 Git；默认读取 `/tmp/nexvia-poc02-bin/sing-box` 或 `--sing-box-bin` / `NEXVIA_SING_BOX_BIN`。
+- 为保持仓库轻量化，官方二进制不提交入 Git；默认读取 `/tmp/nexvia-poc02-bin-1.15/sing-box` 或 `--sing-box-bin` / `NEXVIA_SING_BOX_BIN`。
 
 ## 运行方式
 

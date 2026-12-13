@@ -75,3 +75,6 @@
 | [probe_lab.py](probe_lab.py) | `nexvia-lab`（普通用户 `miozen`） | 只读采集硬件、网口、内核、服务、包候选、`unshare -Urn` 与 G0-V/H 准入矩阵（零宿主改动） |
 | [prep_host_root.sh](prep_host_root.sh) | `nexvia-lab`（需用户显式 `sudo` 执行） | 创建基线快照、安装非 Docker 最小网络包、部署 120s 回退脚本，以及 `ethtool -p` 网口定位 |
 | [deploy_roundtrip.py](deploy_roundtrip.py) | WSL2 开发机（经 SSH/SCP） | 计算 SHA256、上传至 `~/nexvia-lab/staging/`、远端校验 hash、执行只读基线采集并回传脱敏报告 |
+| [dhcpv6_pd_sim.py](dhcpv6_pd_sim.py) | `nexvia-lab`（由实验脚本调用） | RFC 8415 DHCPv6 IA_PD/IA_NA + ICMPv6 RA 模拟上游 |
+| [run_poc01_vh.py](run_poc01_vh.py) | `nexvia-lab`（`sudo` 执行） | **PoC-01V/H** G1 实机验证与 Pre/Post-Docker 对照套件 |
+| [run_poc02_vh.py](run_poc02_vh.py) | `nexvia-lab`（`sudo` 执行） | **PoC-02V/H** G2 实机联合验证（`sing-box v1.15.0-beta.1`、`nft_fib_inet`、`bridge-nf-call-iptables=0` Hairpin、`/56` PD、双 WAN、10k+ CIDR、实线吞吐与 `pppd` D56/D79） |

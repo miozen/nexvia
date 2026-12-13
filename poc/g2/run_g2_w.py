@@ -34,10 +34,10 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 POC_DIR = Path(__file__).resolve().parent
 EVIDENCE_DIR = REPO_ROOT / "evidence" / "poc-02"
-DEFAULT_CACHE_BIN = Path("/tmp/nexvia-poc02-bin/sing-box")
-SING_BOX_EXPECTED_TAR_SHA256 = "24cadd90f6907ea0c5786a7dd61a3bfc1aa6b6fd0c4455fcf8737b57f6018f33"
-SING_BOX_EXPECTED_BIN_SHA256 = "82b7f19e7e5b381d317d4396c1e5b3ba2719ca4feb9cf1a627befc0f"
-SING_BOX_URL = "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-linux-amd64.tar.gz"
+DEFAULT_CACHE_BIN = Path("/tmp/nexvia-poc02-bin-1.15/sing-box")
+SING_BOX_EXPECTED_TAR_SHA256 = "de79d0b54d1e633072b97500d914ee22917cbe5cd328b01a1d2a74dc6cc1d686"
+SING_BOX_EXPECTED_BIN_SHA256 = "25e220f3011b780cb7b042d3f975bbac5358e2acadf0f657eb414d3347180645"
+SING_BOX_URL = "https://github.com/SagerNet/sing-box/releases/download/v1.15.0-beta.1/sing-box-1.15.0-beta.1-linux-amd64.tar.gz"
 OMNIA_DEV_COMMIT = "78ad0860bf6959a59dc4211dd4a5f732a0156388"
 OMNIA_MAIN_PROFILE_BLOB = "a292ada8e961362958062864d0c9e883e19f5f66"
 
@@ -175,7 +175,6 @@ def _build_singbox_proxy_cfg(
                 "interface_name": "tun0",
                 "address": ["172.18.0.1/30", "fdfe:dcba:9876::1/126"],
                 "mtu": tun_mtu,
-                "stack": "gvisor",
                 "auto_route": True,
                 "strict_route": True,
                 "auto_redirect": True,
