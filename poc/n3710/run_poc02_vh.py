@@ -644,6 +644,7 @@ def run_phase_a(lab: N3710G2Lab) -> list[dict[str, Any]]:
     _write_sysctl("net.ipv4.conf.default.rp_filter", "0")
     for dev in (WAN1_IFACE, WAN2_IFACE, BR_LAN1, PX_IN, PX_OUT):
         _write_sysctl(f"net.ipv4.conf.{dev}.rp_filter", "0")
+    _write_sysctl(f"net.ipv6.conf.{WAN2_IFACE}.keep_addr_on_down", "1")
     _write_sysctl("net.ipv4.ip_forward", "1")
     _write_sysctl("net.ipv6.conf.all.forwarding", "1")
 
@@ -1054,7 +1055,13 @@ Announce=no
     _run(f"ip link set {WAN2_IFACE} down")
     pw2_down = _http_req_in_ns(NS_LAN1, "http://198.51.200.10:18080/vh-pw2-down", timeout=2.0)
     # Restore WAN2 + default proxy
-    _run(f"ip link set {WAN2_IFACE} up && ip route replace default via 172.31.2.1 dev {WAN2_IFACE} table {WAN2_TABLE} && ip -6 route replace default via 2001:db8:202::1 dev {WAN2_IFACE} table {WAN2_TABLE}")
+    _run(
+        f"ip link set {WAN2_IFACE} up && "
+        f"ip addr replace 172.31.2.2/24 dev {WAN2_IFACE} && "
+        f"ip -6 addr replace 2001:db8:202::2/64 dev {WAN2_IFACE} nodad && "
+        f"ip route replace default via 172.31.2.1 dev {WAN2_IFACE} table {WAN2_TABLE} && "
+        f"ip -6 route replace default via 2001:db8:202::1 dev {WAN2_IFACE} table {WAN2_TABLE}"
+    )
     _run("ip rule del pref 104 fwmark 0x20 prohibit", check=False)
     p_px.terminate(); p_px.wait(timeout=2)
     px_cfg.write_text(json.dumps(_build_singbox_cfg()))
