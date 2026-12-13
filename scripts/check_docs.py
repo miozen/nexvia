@@ -184,7 +184,10 @@ def check_preserved_history(
 def iter_repo_text_files(root: Path) -> list[Path]:
     files: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in sorted(dirnames) if d != ".git"]
+        dirnames[:] = [
+            d for d in sorted(dirnames)
+            if d not in {".git", "node_modules", "dist", ".vite", "__pycache__"}
+        ]
         for fn in sorted(filenames):
             p = Path(dirpath) / fn
             if p.suffix in {".md", ".html", ".yml", ".yaml", ".py", ".sh"} or fn in {

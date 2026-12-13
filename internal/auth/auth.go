@@ -1,0 +1,245 @@
+// Package auth implements Nexvia's SYS-09 authentication, 3-fixed-role RBAC
+// (superadmin, operator, readonly), Argon2id password hashing, HttpOnly/SameSite
+// sessions, CSRF validation, login rate limiting, and redacted audit logging.
+package auth
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/miozen/nexvia/internal/ipc"
+	"golang.org/x/crypto/argon2"
+)
+
+type Role string
+
+const (
+	RoleSuperAdmin Role = "superadmin"
+	RoleOperator   Role = "operator"
+	RoleReadOnly   Role = "readonly"
+)
+
+var (
+	ErrUnauthorized     = errors.New("unauthorized")
+	ErrForbidden        = errors.New("forbidden")
+	ErrLastSuperAdmin   = errors.New("cannot delete or demote the last superadmin")
+	ErrRateLimited      = errors.New("too many failed login attempts")
+	ErrInvalidRole      = errors.New("invalid role; only superadmin, operator, readonly are allowed")
+	ErrWeakPassword     = errors.New("password must be at least 10 characters")
+)
+
+type User struct {
+	Username string `json:"username"`
+	Role     Role   `json:"role"`
+	salt     []byte
+	hash     []byte
+}
+
+type Session struct {
+	ID        string    `json:"-"`
+	Username  string    `json:"username"`
+	Role      Role      `json:"role"`
+	CSRFToken string    `json:"csrf_token"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type AuditEntry struct {
+	TimeUTC  string `json:"time_utc"`
+	Actor    string `json:"actor"`
+	Role     Role   `json:"role"`
+	Action   string `json:"action"`
+	Result   string `json:"result"`
+	Detail   string `json:"detail"`
+}
+
+type Manager struct {
+	mu       sync.Mutex
+	users    map[string]*User
+	sessions map[string]*Session
+	failures map[string][]time.Time
+	audit    []AuditEntry
+}
+
+func NewManager() *Manager {
+	return &Manager{
+		users:    map[string]*User{},
+		sessions: map[string]*Session{},
+		failures: map[string][]time.Time{},
+	}
+}
+
+func validRole(r Role) bool {
+	return r == RoleSuperAdmin || r == RoleOperator || r == RoleReadOnly
+}
+
+func hashPassword(pw string, salt []byte) []byte {
+	return argon2.IDKey([]byte(pw), salt, 1, 32*1024, 1, 32)
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// CreateUser registers a user with Argon2id salted hash (no default passwords).
+func (m *Manager) CreateUser(username, password string, role Role) error {
+	if username == "" {
+		return errors.New("username required")
+	}
+	if len(password) < 10 {
+		return ErrWeakPassword
+	}
+	if !validRole(role) {
+		return ErrInvalidRole
+	}
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return err
+	}
+	h := hashPassword(password, salt)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.users[username] = &User{Username: username, Role: role, salt: salt, hash: h}
+	return nil
+}
+
+// DeleteUser enforces the last-superadmin guard (T04-06).
+func (m *Manager) DeleteUser(target string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.users[target]
+	if !ok {
+		return fmt.Errorf("user %q not found", target)
+	}
+	if u.Role == RoleSuperAdmin {
+		count := 0
+		for _, other := range m.users {
+			if other.Role == RoleSuperAdmin {
+				count++
+			}
+		}
+		if count <= 1 {
+			return ErrLastSuperAdmin
+		}
+	}
+	delete(m.users, target)
+	// Revoke active sessions for deleted user
+	for sid, sess := range m.sessions {
+		if sess.Username == target {
+			delete(m.sessions, sid)
+		}
+	}
+	return nil
+}
+
+// Login authenticates username/password with per-client rate limiting.
+func (m *Manager) Login(clientKey, username, password string) (*Session, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	now := time.Now()
+	cutoff := now.Add(-1 * time.Minute)
+	recent := m.failures[clientKey][:0]
+	for _, ts := range m.failures[clientKey] {
+		if ts.After(cutoff) {
+			recent = append(recent, ts)
+		}
+	}
+	m.failures[clientKey] = recent
+	if len(recent) >= 5 {
+		m.recordAuditLocked(username, "", "login", "RATE_LIMITED", "client="+clientKey)
+		return nil, ErrRateLimited
+	}
+
+	u, ok := m.users[username]
+	if !ok || subtle.ConstantTimeCompare(hashPassword(password, u.salt), u.hash) != 1 {
+		m.failures[clientKey] = append(m.failures[clientKey], now)
+		m.recordAuditLocked(username, "", "login", "FAILED", "invalid_credentials")
+		return nil, ErrUnauthorized
+	}
+
+	sess := &Session{
+		ID:        randomHex(24),
+		Username:  u.Username,
+		Role:      u.Role,
+		CSRFToken: randomHex(16),
+		ExpiresAt: now.Add(8 * time.Hour),
+	}
+	m.sessions[sess.ID] = sess
+	m.recordAuditLocked(u.Username, u.Role, "login", "OK", "session_issued")
+	return sess, nil
+}
+
+func (m *Manager) ValidateSession(sid string) (*Session, error) {
+	if sid == "" {
+		return nil, ErrUnauthorized
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.sessions[sid]
+	if !ok || time.Now().After(s.ExpiresAt) {
+		delete(m.sessions, sid)
+		return nil, ErrUnauthorized
+	}
+	return s, nil
+}
+
+func (m *Manager) RevokeSession(sid string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.sessions, sid)
+}
+
+func (m *Manager) ListUsers() []User {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]User, 0, len(m.users))
+	for _, u := range m.users {
+		out = append(out, User{Username: u.Username, Role: u.Role})
+	}
+	return out
+}
+
+func (m *Manager) RecordAudit(actor string, role Role, action, result, detail string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recordAuditLocked(actor, role, action, result, detail)
+}
+
+func (m *Manager) recordAuditLocked(actor string, role Role, action, result, detail string) {
+	entry := AuditEntry{
+		TimeUTC: time.Now().UTC().Format(time.RFC3339),
+		Actor:   actor,
+		Role:    role,
+		Action:  action,
+		Result:  result,
+		Detail:  ipc.RedactSecrets(detail),
+	}
+	m.audit = append(m.audit, entry)
+	if len(m.audit) > 500 {
+		m.audit = m.audit[len(m.audit)-500:]
+	}
+}
+
+func (m *Manager) AuditLog() []AuditEntry {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := make([]AuditEntry, len(m.audit))
+	copy(cp, m.audit)
+	return cp
+}
+
+// MaskForRole masks sensitive strings for readonly users (T04-06).
+func MaskForRole(role Role, secret string) string {
+	if role == RoleReadOnly {
+		return "***MASKED***"
+	}
+	return secret
+}

@@ -1,0 +1,100 @@
+openapi: 3.1.1
+info:
+  title: Nexvia Management API
+  version: 0.2.0-m2
+  description: |
+    Authoritative REST API contract for Nexvia unprivileged web gateway (nexvia-api).
+    Enforces HttpOnly/SameSite=Strict/Secure session cookies, X-CSRF-Token on mutations,
+    3 fixed roles (superadmin, operator, readonly), and UDS SO_PEERCRED delegation to nexvia-ctl.
+servers:
+  - url: /
+paths:
+  /api/v1/health:
+    get:
+      summary: Service and contract health (public)
+      responses:
+        "200":
+          description: OK
+  /api/v1/auth/login:
+    post:
+      summary: Authenticate with Argon2id and issue HttpOnly session cookie + CSRF token
+      responses:
+        "200":
+          description: Authenticated
+        "401":
+          description: Invalid credentials
+        "429":
+          description: Rate limited
+  /api/v1/auth/logout:
+    post:
+      summary: Revoke current session (requires CSRF)
+      responses:
+        "200":
+          description: Logged out
+  /api/v1/auth/me:
+    get:
+      summary: Return current authenticated user and role
+      responses:
+        "200":
+          description: Current session identity
+        "401":
+          description: Unauthenticated
+  /api/v1/overview:
+    get:
+      summary: Read-only system overview summary (OVW-01..09)
+      responses:
+        "200":
+          description: Overview snapshot
+  /api/v1/users:
+    get:
+      summary: List users (superadmin/operator/readonly)
+      responses:
+        "200":
+          description: User list
+    post:
+      summary: Create user (superadmin + CSRF)
+      responses:
+        "201":
+          description: Created
+        "403":
+          description: Forbidden or CSRF failed
+  /api/v1/users/{username}:
+    delete:
+      summary: Delete user with last-superadmin protection (superadmin + CSRF)
+      responses:
+        "200":
+          description: Deleted
+        "409":
+          description: Cannot delete last superadmin
+  /api/v1/config/base:
+    post:
+      summary: Commit BaseConfig via nexvia-ctl UDS (superadmin/operator + CSRF)
+      responses:
+        "200":
+          description: Committed
+        "409":
+          description: Optimistic version conflict
+  /api/v1/config/trial-apply:
+    post:
+      summary: Arm 120s guarded trial-apply via nexvia-ctl UDS (superadmin/operator + CSRF)
+      responses:
+        "200":
+          description: Trial pending
+  /api/v1/config/confirm:
+    post:
+      summary: Confirm pending trial-apply from new authenticated entry (superadmin/operator + CSRF)
+      responses:
+        "200":
+          description: Trial confirmed
+  /api/v1/audit:
+    get:
+      summary: Read redacted operation audit log (LOG-04)
+      responses:
+        "200":
+          description: Audit entries
+  /api/v1/components/omnia/status:
+    get:
+      summary: Query independent Omnia component status via contract boundary (PRO-01)
+      responses:
+        "200":
+          description: Installed/uninstalled contract status
