@@ -676,10 +676,10 @@ def run_phase_a(lab: N3710G2Lab) -> list[dict[str, Any]]:
         ns=NS_ISP2,
     )
 
-    # Probe Debian 13 nft_fib_inet kernel support
+    # Probe Debian 13 nft_fib_inet kernel support (fib expression requires a hooked chain)
     fib_probe = subprocess.run(
         ["nft", "-c", "-f", "-"],
-        input="table inet fib_test { chain c { fib daddr type local accept; } }",
+        input="table inet fib_test { chain c { type filter hook prerouting priority 0; fib daddr type local accept; } }",
         capture_output=True,
         text=True,
     )
@@ -916,14 +916,18 @@ Announce=no
     omnia_p.write_text(json.dumps(OMNIA_STRIPPED_SAMPLE))
     omnia_chk = _run([str(lab.sb_bin), "check", "-c", str(omnia_p)], check=False)
 
-    # Test systemd-networkd FirewallMark persistence + wait for table 201 route recovery across restart!
+    # Test systemd-networkd FirewallMark persistence + wait for BOTH v4 & v6 table 201 + PD recovery across restart!
     _run(["systemctl", "restart", "systemd-networkd"])
-    for _ in range(25):
-        t201_out = _run(["ip", "route", "show", "table", str(WAN1_TABLE)], check=False).stdout
-        if f"default via 172.31.1.1 dev {WAN1_IFACE}" in t201_out:
+    for _ in range(30):
+        t201_4 = _run(["ip", "route", "show", "table", str(WAN1_TABLE)], check=False).stdout
+        t201_6 = _run(["ip", "-6", "route", "show", "table", str(WAN1_TABLE)], check=False).stdout
+        px6_post = _run(["ip", "-6", "addr", "show", "dev", PX_OUT, "scope", "global"], check=False).stdout
+        if f"default via 172.31.1.1 dev {WAN1_IFACE}" in t201_4 and "default" in t201_6 and "2001:db8:5600:ff:" in px6_post:
             break
         time.sleep(0.4)
-    # Re-add deterministic LAN/proxy local interface routes & proxy ::1 gateway after networkd restart
+    # Re-apply sysctls & deterministic LAN/proxy local interface routes + proxy ::1 gateway after networkd restart
+    _write_sysctl(f"net.ipv4.conf.{BR_LAN1}.rp_filter", "0")
+    _write_sysctl(f"net.ipv4.conf.{WAN1_IFACE}.rp_filter", "0")
     _run(f"ip -6 addr replace 2001:db8:5600:ff::1/64 dev {PX_OUT} nodad")
     _run(f"ip route replace 10.20.10.0/24 dev {BR_LAN1} table {WAN1_TABLE} && ip route replace 10.251.0.0/30 dev {PX_IN} table {WAN1_TABLE} && ip route replace 10.251.1.0/30 dev {PX_OUT} table {WAN1_TABLE}")
     _run(f"ip -6 route replace 2001:db8:5600:1::/64 dev {BR_LAN1} table {WAN1_TABLE} && ip -6 route replace 2001:db8:5600:ff::/64 dev {PX_OUT} table {WAN1_TABLE}")
@@ -1013,6 +1017,16 @@ Announce=no
     hp = _http_req_in_ns(NS_LAN1B, f"http://{wan1_ip}:18080/vh-hairpin")
     ch1 = lab.get_counters()
     docker_chains_ok = "DOCKER-USER" in _run(["iptables", "-S", "DOCKER-USER"], check=False).stdout
+    hp_diag = {}
+    if not (hp.get("ok") and hp.get("body", {}).get("peer") == "10.20.10.1"):
+        hp_diag = {
+            "hp_res": hp,
+            "lan1b_ping_gw": _run("ping -c 1 -W 1 10.20.10.1", ns=NS_LAN1B, check=False).returncode,
+            "lan1b_ping_cli1": _run("ping -c 1 -W 1 10.20.10.101", ns=NS_LAN1B, check=False).returncode,
+            "iptables_fwd": _run(["iptables", "-S", "FORWARD"], check=False).stdout.strip(),
+            "tbl201": _run(["ip", "route", "show", "table", str(WAN1_TABLE)], check=False).stdout.strip(),
+            "nft_nat": _run(["nft", "list", "table", "inet", "nexvia_g2_nat"], check=False).stdout.strip(),
+        }
     _load_nft("flush chain inet nexvia_g2_nat dnat_rules; flush chain inet nexvia_g2_nat hairpin_nat; flush chain inet nexvia_g2_base acl_explicit_allow")
     g2_02_cases = [
         {
@@ -1035,6 +1049,7 @@ Announce=no
                 "inbound_bypass_delta": ch1["cnt_inbound_bypass"] - ch0["cnt_inbound_bypass"],
                 "divert_leak_v4": ch1["cnt_px_divert_v4"] - ch0["cnt_px_divert_v4"],
                 "divert_leak_v6": ch1["cnt_px_divert_v6"] - ch0["cnt_px_divert_v6"],
+                "diag": hp_diag,
             }),
         }
     ]
@@ -1080,6 +1095,9 @@ Announce=no
             ),
             "actual": json.dumps({
                 "pd56_sec_direct_peer": v6_pd_sec.get("body", {}).get("peer"),
+                "pd56_res": v6_pd_sec if not v6_pd_sec.get("ok") else None,
+                "px_out_v6": _run(["ip", "-6", "-br", "addr", "show", "dev", PX_OUT], check=False).stdout.strip() if not v6_pd_sec.get("ok") else None,
+                "tbl201_v6": _run(["ip", "-6", "route", "show", "table", str(WAN1_TABLE)], check=False).stdout.strip() if not v6_pd_sec.get("ok") else None,
                 "pw2_peer": pw2_ok.get("body", {}).get("peer"),
                 "pw2_strict_blocked_on_down": not pw2_down.get("ok"),
             }),
