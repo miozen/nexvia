@@ -18,7 +18,7 @@ import (
 	"github.com/miozen/nexvia/internal/store"
 )
 
-const OmniaVersion = "0.2.0-om2"
+const OmniaVersion = "0.3.0-om3"
 
 // State is persisted independently under /var/lib/nexvia-omnia/state.json (never in Nexvia config.db).
 type State struct {
