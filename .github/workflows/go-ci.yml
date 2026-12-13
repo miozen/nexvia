@@ -1,0 +1,31 @@
+name: Go M1 Build & Race Tests
+
+on:
+  push:
+    branches: [main, dev, "feature/*", "fix/*", "release/*", "hotfix/*"]
+  pull_request:
+    branches: [main, dev]
+
+jobs:
+  go-test-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+
+      - name: Verify Go modules
+        run: go mod verify
+
+      - name: Run unit and race tests
+        run: go test -race -v ./internal/... ./cmd/...
+
+      - name: Build static amd64 binaries (CGO_ENABLED=0)
+        run: |
+          CGO_ENABLED=0 GOARCH=amd64 GOOS=linux go build -trimpath -ldflags="-s -w" -o /tmp/nexvia-ctl ./cmd/nexvia-ctl
+          CGO_ENABLED=0 GOARCH=amd64 GOOS=linux go build -trimpath -ldflags="-s -w" -o /tmp/nexvia-rescue ./cmd/nexvia-rescue
+          sha256sum /tmp/nexvia-ctl /tmp/nexvia-rescue
