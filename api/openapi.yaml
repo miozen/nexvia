@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Nexvia Management API
-  version: 0.5.0-r1b
+  version: 0.6.0-r1c
   description: |
     Authoritative REST API contract for Nexvia unprivileged web gateway (nexvia-api).
     Enforces HttpOnly/SameSite=Strict/Secure session cookies, X-CSRF-Token on mutations,
@@ -123,6 +123,18 @@ paths:
       responses:
         "200":
           description: Active leases list
+  /api/v1/network/routes:
+    get:
+      summary: Read live dual-stack Linux routing tables and policy rules via iproute2 (NET-08)
+      responses:
+        "200":
+          description: Live IPv4/IPv6 routes and rules
+  /api/v1/security/neighbors:
+    get:
+      summary: Read live IPv4 ARP and IPv6 NDP neighbor tables via iproute2 (SEC-05)
+      responses:
+        "200":
+          description: Live ARP/NDP neighbors
   /api/v1/audit:
     get:
       summary: Read redacted operation audit log (LOG-04)

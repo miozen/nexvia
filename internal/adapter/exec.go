@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -435,6 +436,58 @@ func ReadRuntimeState(ctx context.Context, runner CommandRunner) RuntimeState {
 		st.Services[unit] = val
 	}
 	return st
+}
+
+// ReadRoutes queries live IPv4/IPv6 routes and policy rules via iproute2 JSON (NET-08).
+func ReadRoutes(ctx context.Context, runner CommandRunner) map[string]any {
+	if runner == nil {
+		runner = OSRunner{}
+	}
+	query := func(args ...string) any {
+		if _, err := runner.LookPath("ip"); err != nil {
+			return []any{}
+		}
+		out, err := runner.Run(ctx, "ip", args...)
+		if err != nil {
+			return []any{}
+		}
+		var parsed any
+		if err := json.Unmarshal(out, &parsed); err != nil {
+			return []any{}
+		}
+		return parsed
+	}
+	return map[string]any{
+		"ipv4_routes": query("-j", "route", "show", "table", "all"),
+		"ipv6_routes": query("-6", "-j", "route", "show", "table", "all"),
+		"ipv4_rules":  query("-j", "rule", "show"),
+		"ipv6_rules":  query("-6", "-j", "rule", "show"),
+	}
+}
+
+// ReadNeighbors queries live IPv4 ARP and IPv6 NDP neighbor tables via iproute2 JSON (SEC-05).
+func ReadNeighbors(ctx context.Context, runner CommandRunner) map[string]any {
+	if runner == nil {
+		runner = OSRunner{}
+	}
+	query := func(args ...string) any {
+		if _, err := runner.LookPath("ip"); err != nil {
+			return []any{}
+		}
+		out, err := runner.Run(ctx, "ip", args...)
+		if err != nil {
+			return []any{}
+		}
+		var parsed any
+		if err := json.Unmarshal(out, &parsed); err != nil {
+			return []any{}
+		}
+		return parsed
+	}
+	return map[string]any{
+		"arp": query("-4", "-j", "neigh", "show"),
+		"ndp": query("-6", "-j", "neigh", "show"),
+	}
 }
 
 // LocateInterface blinks a physical NIC LED via ethtool -p (NET-01 / D16).
