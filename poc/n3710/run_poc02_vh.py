@@ -676,10 +676,13 @@ def run_phase_a(lab: N3710G2Lab) -> list[dict[str, Any]]:
         ns=NS_ISP2,
     )
 
-    # Probe Debian 13 nft_fib_inet kernel support (fib expression requires a hooked chain)
+    # Probe Debian 13 nft_fib_inet kernel support (fib expression requires a hooked chain + multiline braces)
+    fib_env = os.environ.copy()
+    fib_env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     fib_probe = subprocess.run(
         ["nft", "-c", "-f", "-"],
-        input="table inet fib_test { chain c { type filter hook prerouting priority 0; fib daddr type local accept; } }",
+        input="table inet fib_test {\n  chain c {\n    type filter hook prerouting priority 0; policy accept;\n    fib daddr type local accept\n  }\n}\n",
+        env=fib_env,
         capture_output=True,
         text=True,
     )
