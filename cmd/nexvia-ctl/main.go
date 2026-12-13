@@ -1,19 +1,23 @@
 // Command nexvia-ctl is Nexvia's privileged base-network control daemon.
 // It listens on a 0660 Unix Domain Socket, enforces kernel SO_PEERCRED identity
-// and strict action whitelisting, commits authoritative BaseConfig to SQLite WAL,
-// renders Debian 13 networkd/nftables/dnsmasq/unbound configs, and persists
-// standalone verified last-good artifacts for nexvia-rescue.
+// (UID/GID whitelist) and strict action whitelisting, commits authoritative
+// BaseConfig to SQLite WAL, applies real Debian 13 networkd/nftables/dnsmasq/
+// unbound/sysctl configs via adapter.SystemApplier, and arms independent 120s
+// rollback supervision via nexvia-rescue.
 package main
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -25,12 +29,15 @@ import (
 	"github.com/miozen/nexvia/internal/tx"
 )
 
-const version = "0.1.0-m1"
+const version = "0.2.0-r1a"
 
 func main() {
 	sockPath := flag.String("socket", "/run/nexvia/ctl.sock", "Unix Domain Socket path (0660)")
+	sockGroup := flag.String("socket-group", "", "Optional OS group allowed to connect over UDS (e.g. nexvia)")
 	stateDir := flag.String("state-dir", "/var/lib/nexvia", "Authoritative SQLite and artifact directory")
-	renderDir := flag.String("render-dir", "", "Optional directory to write rendered Debian configs (dry-run/test)")
+	renderDir := flag.String("render-dir", "", "Optional staging root dir (overrides /etc paths for isolated tests)")
+	applySystem := flag.Bool("apply-system", false, "Apply rendered configs to live Linux subsystems (nft/sysctl/networkd/dns)")
+	rescueBin := flag.String("rescue-bin", "/usr/local/sbin/nexvia-rescue", "Path to standalone nexvia-rescue binary for 120s watchdog")
 	showVersion := flag.Bool("version", false, "Print version and contract version")
 	flag.Parse()
 
@@ -45,20 +52,38 @@ func main() {
 	}
 	defer cfgStore.Close()
 
+	paths := resolvePaths(*renderDir)
+	applier := adapter.NewSystemApplier(paths, *applySystem)
+
 	artStore := store.ArtifactStore{Dir: filepath.Join(*stateDir, "last-good")}
 	trialCoord := tx.NewTrialCoordinator(artStore)
 
-	// On boot/startup, reconcile any leftover unconfirmed trial marker (never auto-confirm!)
-	if restored, env, err := tx.ReconcileUnconfirmedOnBoot(artStore); err != nil {
+	// On boot/startup, reconcile any leftover unconfirmed trial marker by
+	// ACTUALLY re-applying verified last-good config to Linux (never auto-confirm!).
+	if restored, env, err := tx.ReconcileWithApply(artStore, func(cfg domain.BaseConfig) error {
+		_, applyErr := applier.Apply(context.Background(), cfg)
+		return applyErr
+	}); err != nil {
 		log.Printf("WARN boot reconcile: %v", err)
 	} else if restored {
-		log.Printf("boot reconciled unconfirmed trial -> restored verified last-good v%d", env.Version)
+		log.Printf("boot reconciled unconfirmed trial -> restored & applied verified last-good v%d", env.Version)
 	}
 
 	uid := uint32(os.Getuid())
+	allowedGIDs := map[uint32]bool{}
+	if *sockGroup != "" {
+		gid, err := ipc.ResolveGroupID(*sockGroup)
+		if err != nil {
+			log.Fatalf("resolve socket group %q: %v", *sockGroup, err)
+		}
+		allowedGIDs[gid] = true
+	}
+
 	srv := &ipc.Server{
 		SocketPath:  *sockPath,
+		SocketGroup: *sockGroup,
 		AllowedUIDs: map[uint32]bool{uid: true},
+		AllowedGIDs: allowedGIDs,
 		Handlers: map[string]ipc.Handler{
 			"health": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return map[string]any{
@@ -66,6 +91,32 @@ func main() {
 					"version":          version,
 					"contract_version": contract.ContractVersion,
 					"peer_uid":         peer.UID,
+					"peer_gid":         peer.GID,
+					"apply_system":     *applySystem,
+				}, nil
+			},
+			"get_base_config": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				cfg, err := cfgStore.CurrentConfig()
+				if errors.Is(err, store.ErrNotFound) {
+					return map[string]any{
+						"configured": false,
+						"boundaries": artStore.BoundaryState(),
+					}, nil
+				}
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{
+					"configured": true,
+					"config":     cfg,
+					"boundaries": artStore.BoundaryState(),
+				}, nil
+			},
+			"get_runtime_state": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				rt := adapter.ReadRuntimeState(ctx, applier.Runner)
+				return map[string]any{
+					"runtime":    rt,
+					"boundaries": artStore.BoundaryState(),
 				}, nil
 			},
 			"commit_base_config": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -76,21 +127,35 @@ func main() {
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, fmt.Errorf("decode payload: %w", err)
 				}
+				if err := p.Config.Validate(); err != nil {
+					return nil, err
+				}
+				// 1. Stage candidate first (never touch last_good before real apply succeeds).
+				if _, err := artStore.SaveCandidate(p.Config); err != nil {
+					return nil, err
+				}
+				// 2. Real Linux preflight + atomic write + live apply (auto-rolls back files on error).
+				applyRep, err := applier.Apply(ctx, p.Config)
+				if err != nil {
+					return nil, err
+				}
+				// 3. Commit authoritative version to SQLite WAL only after real apply succeeds.
 				ver, err := cfgStore.CommitConfig(p.ExpectedVersion, req.OpID, p.Config)
 				if err != nil {
 					return nil, err
 				}
 				p.Config.Version = ver
+				// 4. Promote to verified + last-good recovery point ONLY after apply + commit succeed.
 				env, err := artStore.SaveLastGood(p.Config)
 				if err != nil {
 					return nil, err
 				}
-				if *renderDir != "" {
-					if err := writeRendered(*renderDir, p.Config); err != nil {
-						return nil, err
-					}
-				}
-				return map[string]any{"version": ver, "artifact_sha256": env.SHA256}, nil
+				return map[string]any{
+					"version":         ver,
+					"artifact_sha256": env.SHA256,
+					"apply_report":    applyRep,
+					"boundaries":      artStore.BoundaryState(),
+				}, nil
 			},
 			"begin_trial": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
@@ -105,21 +170,38 @@ func main() {
 				if err := p.Config.Validate(); err != nil {
 					return nil, err
 				}
-				timeout := time.Duration(p.TimeoutSeconds) * time.Second
-				if timeout <= 0 {
-					timeout = 120 * time.Second
+				timeoutSec := p.TimeoutSeconds
+				if timeoutSec <= 0 {
+					timeoutSec = 120
 				}
+				timeout := time.Duration(timeoutSec) * time.Second
+				// Persist candidate & trial_unconfirmed.json BEFORE modifying Linux state.
 				if err := trialCoord.BeginTrial(p.TrialID, p.ExpectedEntry, timeout, p.Config); err != nil {
 					return nil, err
 				}
-				return map[string]any{"status": tx.StatusTrialPending, "trial_id": p.TrialID}, nil
+				// Apply candidate to Linux; on failure abort trial and keep last_good intact.
+				applyRep, err := applier.Apply(ctx, p.Config)
+				if err != nil {
+					trialCoord.CancelTrial(p.TrialID)
+					return nil, fmt.Errorf("trial apply failed (last_good preserved): %w", err)
+				}
+				watchdogMode := armWatchdog(*rescueBin, artStore.Dir, *renderDir, *applySystem, p.TrialID, timeoutSec)
+				return map[string]any{
+					"status":        tx.StatusTrialPending,
+					"trial_id":      p.TrialID,
+					"timeout_sec":   timeoutSec,
+					"watchdog_mode": watchdogMode,
+					"apply_report":  applyRep,
+					"boundaries":    artStore.BoundaryState(),
+				}, nil
 			},
 			"confirm_trial": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
-					TrialID       string            `json:"trial_id"`
-					AuthEntry     string            `json:"auth_entry"`
-					Authenticated bool              `json:"authenticated"`
-					Config        domain.BaseConfig `json:"config"`
+					TrialID         string            `json:"trial_id"`
+					AuthEntry       string            `json:"auth_entry"`
+					Authenticated   bool              `json:"authenticated"`
+					ExpectedVersion int64             `json:"expected_version"`
+					Config          domain.BaseConfig `json:"config"`
 				}
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
@@ -127,7 +209,16 @@ func main() {
 				if err := trialCoord.Confirm(p.TrialID, p.AuthEntry, p.Authenticated, p.Config); err != nil {
 					return nil, err
 				}
-				return map[string]any{"status": tx.StatusCommitted, "trial_id": p.TrialID}, nil
+				stopWatchdog(p.TrialID)
+				if ver, err := cfgStore.CommitConfig(p.ExpectedVersion, req.OpID, p.Config); err == nil {
+					p.Config.Version = ver
+					_, _ = artStore.SaveLastGood(p.Config)
+				}
+				return map[string]any{
+					"status":     tx.StatusCommitted,
+					"trial_id":   p.TrialID,
+					"boundaries": artStore.BoundaryState(),
+				}, nil
 			},
 		},
 	}
@@ -135,29 +226,83 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	log.Printf("nexvia-ctl %s listening on %s (contract %s)", version, *sockPath, contract.ContractVersion)
+	log.Printf("nexvia-ctl %s listening on %s (group=%q, apply_system=%v, contract=%s)", version, *sockPath, *sockGroup, *applySystem, contract.ContractVersion)
 	if err := srv.ListenAndServe(ctx); err != nil {
 		log.Fatalf("serve: %v", err)
 	}
 }
 
-func writeRendered(dir string, cfg domain.BaseConfig) error {
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return err
+func resolvePaths(renderDir string) adapter.SystemPaths {
+	if renderDir == "" {
+		return adapter.DefaultDebianPaths()
 	}
-	for name, content := range adapter.RenderNetworkd(cfg) {
-		if err := store.AtomicWriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-			return err
+	return adapter.SystemPaths{
+		NetworkdDir: filepath.Join(renderDir, "networkd"),
+		NftablesDir: filepath.Join(renderDir, "nftables.d"),
+		UnboundDir:  filepath.Join(renderDir, "unbound.conf.d"),
+		DnsmasqDir:  filepath.Join(renderDir, "dnsmasq.d"),
+		SysctlDir:   filepath.Join(renderDir, "sysctl.d"),
+	}
+}
+
+// armWatchdog launches an independent rollback supervisor that survives nexvia-api crashes.
+func armWatchdog(rescueBin, artDir, renderDir string, applySystem bool, trialID string, timeoutSec int) string {
+	if _, err := os.Stat(rescueBin); err != nil {
+		return "none_rescue_bin_missing"
+	}
+	rescueArgs := []string{
+		"-artifact-dir", artDir,
+		"-mode", "watch-trial",
+		"-wait-ms", strconv.Itoa(timeoutSec * 1000),
+	}
+	if renderDir != "" {
+		rescueArgs = append(rescueArgs, "-render-dir", renderDir)
+	}
+	if applySystem {
+		rescueArgs = append(rescueArgs, "-apply-system")
+	}
+
+	// Prefer independent systemd-run transient timer when systemd is PID 1.
+	if _, err := os.Stat("/run/systemd/system"); err == nil {
+		if sysRun, err := exec.LookPath("systemd-run"); err == nil {
+			unit := "nexvia-trial-" + trialID
+			args := []string{
+				"--unit=" + unit,
+				fmt.Sprintf("--on-active=%ds", timeoutSec),
+				"--timer-property=AccuracySec=1s",
+				rescueBin,
+				"-artifact-dir", artDir,
+				"-mode", "watch-trial",
+				"-wait-ms", "0",
+			}
+			if renderDir != "" {
+				args = append(args, "-render-dir", renderDir)
+			}
+			if applySystem {
+				args = append(args, "-apply-system")
+			}
+			if err := exec.Command(sysRun, args...).Run(); err == nil {
+				return "systemd-run:" + unit
+			}
 		}
 	}
-	if err := store.AtomicWriteFile(filepath.Join(dir, "nexvia_base.nft"), []byte(adapter.RenderNftables(cfg)), 0o644); err != nil {
-		return err
+
+	// Fallback: detached independent nexvia-rescue process (own session, survives API crash).
+	cmd := exec.Command(rescueBin, rescueArgs...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		log.Printf("WARN failed to start detached rescue watchdog: %v", err)
+		return "failed"
 	}
-	if err := store.AtomicWriteFile(filepath.Join(dir, "unbound.conf"), []byte(adapter.RenderUnbound(cfg)), 0o644); err != nil {
-		return err
+	return fmt.Sprintf("detached-pid:%d", cmd.Process.Pid)
+}
+
+func stopWatchdog(trialID string) {
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		return
 	}
-	if err := store.AtomicWriteFile(filepath.Join(dir, "dnsmasq.conf"), []byte(adapter.RenderDnsmasq(cfg)), 0o644); err != nil {
-		return err
+	if sc, err := exec.LookPath("systemctl"); err == nil {
+		unit := "nexvia-trial-" + trialID + ".timer"
+		_ = exec.Command(sc, "stop", unit).Run()
 	}
-	return nil
 }

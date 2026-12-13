@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,9 +58,24 @@ type Handler func(ctx context.Context, peer PeerCred, req Request) (any, error)
 // Server listens on a 0660 Unix Domain Socket and verifies SO_PEERCRED + whitelist.
 type Server struct {
 	SocketPath  string
+	SocketGroup string // Optional OS group name for chown (e.g. "nexvia") so unprivileged API can connect
 	AllowedUIDs map[uint32]bool
+	AllowedGIDs map[uint32]bool
 	Handlers    map[string]Handler
 	ln          net.Listener
+}
+
+// ResolveGroupID resolves an OS group name to its numeric GID.
+func ResolveGroupID(name string) (uint32, error) {
+	g, err := user.LookupGroup(name)
+	if err != nil {
+		return 0, err
+	}
+	v, err := strconv.ParseUint(g.Gid, 10, 32)
+	if err != nil {
+		return 0, err
+	}
+	return uint32(v), nil
 }
 
 func (s *Server) ListenAndServe(ctx context.Context) error {
@@ -69,6 +86,17 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	ln, err := net.Listen("unix", s.SocketPath)
 	if err != nil {
 		return err
+	}
+	if s.SocketGroup != "" {
+		gid, err := ResolveGroupID(s.SocketGroup)
+		if err != nil {
+			ln.Close()
+			return fmt.Errorf("resolve socket group %q: %w", s.SocketGroup, err)
+		}
+		if err := os.Chown(s.SocketPath, -1, int(gid)); err != nil {
+			ln.Close()
+			return fmt.Errorf("chown socket group %q: %w", s.SocketGroup, err)
+		}
 	}
 	if err := os.Chmod(s.SocketPath, 0o660); err != nil {
 		ln.Close()
@@ -102,9 +130,12 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		writeResp(conn, Response{OK: false, Error: "peer_cred_unavailable"})
 		return
 	}
-	if len(s.AllowedUIDs) > 0 && !s.AllowedUIDs[peer.UID] {
-		writeResp(conn, Response{OK: false, Error: "peer_uid_denied"})
-		return
+	if len(s.AllowedUIDs) > 0 || len(s.AllowedGIDs) > 0 {
+		allowed := s.AllowedUIDs[peer.UID] || s.AllowedGIDs[peer.GID]
+		if !allowed {
+			writeResp(conn, Response{OK: false, Error: "peer_uid_denied"})
+			return
+		}
 	}
 
 	var req Request

@@ -1,9 +1,20 @@
 <template>
   <div class="nexvia-root">
-    <div v-if="!session" class="login-shell">
+    <div v-if="bootLoading" class="login-shell">
+      <el-card class="login-card">正在检测系统初始化与会话状态...</el-card>
+    </div>
+
+    <InitWizard
+      v-else-if="!initialized"
+      :default-lan="initDefaultLan"
+      :interfaces="initInterfaces"
+      @initialized="onInitialized"
+    />
+
+    <div v-else-if="!session" class="login-shell">
       <el-card class="login-card">
         <h2>Nexvia 软路由管理平台</h2>
-        <p class="sub">Debian 13 自治底座 · 零外部 CDN · 本地离线管理</p>
+        <p class="sub">Debian 13 自治底座 · 零外部 CDN · 本地离线 HTTPS 管理</p>
         <el-form @submit.prevent="doLogin" label-position="top">
           <el-form-item label="管理员账号">
             <el-input v-model="loginForm.username" autocomplete="username" />
@@ -35,6 +46,9 @@
           <div>
             <strong>{{ activeTitle }}</strong>
             <el-tag size="small" style="margin-left: 8px">Contract {{ overview?.contract_version || '1.0.0' }}</el-tag>
+            <el-tag size="small" :type="overview?.ctl_connected ? 'success' : 'danger'" style="margin-left: 8px">
+              {{ overview?.ctl_connected ? 'nexvia-ctl 已连接' : 'nexvia-ctl 未连接' }}
+            </el-tag>
           </div>
           <div style="display: flex; gap: 12px; align-items: center;">
             <el-tag type="success">{{ session.username }} ({{ session.role }})</el-tag>
@@ -49,16 +63,55 @@
             :installed="Boolean(overview?.omnia_installed)"
             :contract-version="overview?.contract_version || '1.0.0'"
           />
+          <template v-else-if="activeId === 'OVW-01'">
+            <el-card shadow="never" style="margin-bottom: 16px">
+              <template #header>
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                  <span>OVW-01 · 系统信息与配置状态边界</span>
+                  <el-button size="small" @click="loadDashboard">刷新实时状态</el-button>
+                </div>
+              </template>
+              <el-descriptions :column="2" border v-if="overview">
+                <el-descriptions-item label="主机名">{{ runtimeState?.runtime?.hostname || overview.hostname }}</el-descriptions-item>
+                <el-descriptions-item label="API 版本">{{ overview.api_version }}</el-descriptions-item>
+                <el-descriptions-item label="管理 LAN 网段">{{ overview.lan_prefix || '未配置' }}</el-descriptions-item>
+                <el-descriptions-item label="内核转发 (v4 / v6)">
+                  {{ runtimeState?.runtime?.ipv4_forward ?? 'UNKNOWN' }} / {{ runtimeState?.runtime?.ipv6_forward ?? 'UNKNOWN' }}
+                </el-descriptions-item>
+                <el-descriptions-item label="最近有效配置 (last_good)">
+                  {{ runtimeState?.boundaries?.has_last_good ? 'v' + runtimeState.boundaries.last_good_version : '暂无' }}
+                </el-descriptions-item>
+                <el-descriptions-item label="120s 试生效状态">
+                  {{ runtimeState?.boundaries?.trial_pending ? '试生效待确认' : '正常' }}
+                </el-descriptions-item>
+                <el-descriptions-item label="Omnia 状态">{{ overview.omnia_installed ? '已安装' : '未安装 (可选)' }}</el-descriptions-item>
+                <el-descriptions-item label="当前角色">{{ session.role }}</el-descriptions-item>
+              </el-descriptions>
+            </el-card>
+            <el-card shadow="never" v-if="runtimeState?.runtime?.interfaces">
+              <template #header>实时 Linux 网络接口（来自 nexvia-ctl 回读）</template>
+              <el-table :data="runtimeState.runtime.interfaces" size="small" border>
+                <el-table-column prop="name" label="接口" width="140" />
+                <el-table-column prop="mac" label="MAC" width="180" />
+                <el-table-column label="链路" width="90">
+                  <template #default="{ row }">
+                    <el-tag size="small" :type="row.up ? 'success' : 'info'">{{ row.up ? 'UP' : 'DOWN' }}</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="IP 地址">
+                  <template #default="{ row }">{{ (row.addrs || []).join(', ') || '-' }}</template>
+                </el-table-column>
+              </el-table>
+            </el-card>
+          </template>
           <el-card v-else shadow="never">
             <template #header>{{ activeTitle }}</template>
-            <el-descriptions :column="2" border v-if="overview">
-              <el-descriptions-item label="主机名">{{ overview.hostname }}</el-descriptions-item>
-              <el-descriptions-item label="API 版本">{{ overview.api_version }}</el-descriptions-item>
-              <el-descriptions-item label="Go 运行时">{{ overview.go_version }}</el-descriptions-item>
-              <el-descriptions-item label="Omnia 状态">{{ overview.omnia_installed ? '已安装' : '未安装 (可选)' }}</el-descriptions-item>
-              <el-descriptions-item label="备份密钥状态">{{ overview.backup_key_hint }}</el-descriptions-item>
-              <el-descriptions-item label="当前角色">{{ session.role }}</el-descriptions-item>
-            </el-descriptions>
+            <el-alert
+              type="warning"
+              :closable="false"
+              title="该业务页面尚未实现（按 IMPL-REV 分批补齐计划安排在 R1-B / R2 / R3 / R4 落地）"
+              description="R1-A 仅交付真实执行基础、120s 回退、持久化初始化与 LAN HTTPS 首次访问闭环，不以概览占位冒充已完成业务页面。"
+            />
           </el-card>
         </el-main>
       </el-container>
@@ -70,10 +123,17 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { NAV_GROUPS } from './core/nav'
 import { apiRequest, setCSRFToken, type SessionInfo } from './core/api'
+import InitWizard from './core/InitWizard.vue'
 import OmniaMount from './modules/omnia/OmniaMount.vue'
+
+const bootLoading = ref(true)
+const initialized = ref(true)
+const initDefaultLan = ref('10.10.10.1/24')
+const initInterfaces = ref<string[]>([])
 
 const session = ref<SessionInfo | null>(null)
 const overview = ref<Record<string, any> | null>(null)
+const runtimeState = ref<Record<string, any> | null>(null)
 const activeId = ref('OVW-01')
 const loading = ref(false)
 const loginErr = ref('')
@@ -91,8 +151,20 @@ function onSelect(id: string) {
   activeId.value = id
 }
 
-async function loadOverview() {
+async function loadDashboard() {
   overview.value = await apiRequest<Record<string, any>>('/api/v1/overview')
+  try {
+    runtimeState.value = await apiRequest<Record<string, any>>('/api/v1/runtime/status')
+  } catch {
+    runtimeState.value = null
+  }
+}
+
+async function onInitialized(s: SessionInfo) {
+  initialized.value = true
+  session.value = s
+  setCSRFToken(s.csrf_token)
+  await loadDashboard()
 }
 
 async function doLogin() {
@@ -105,7 +177,7 @@ async function doLogin() {
     })
     session.value = s
     setCSRFToken(s.csrf_token)
-    await loadOverview()
+    await loadDashboard()
   } catch (e: any) {
     loginErr.value = e?.message || '登录失败'
   } finally {
@@ -124,12 +196,22 @@ async function doLogout() {
 
 onMounted(async () => {
   try {
-    const me = await apiRequest<SessionInfo>('/api/v1/auth/me')
-    session.value = me
-    setCSRFToken(me.csrf_token)
-    await loadOverview()
-  } catch {
-    session.value = null
+    const st = await apiRequest<{ initialized: boolean; default_lan: string; interfaces: string[] }>('/api/v1/init/status')
+    initialized.value = st.initialized
+    initDefaultLan.value = st.default_lan || '10.10.10.1/24'
+    initInterfaces.value = st.interfaces || []
+    if (st.initialized) {
+      try {
+        const me = await apiRequest<SessionInfo>('/api/v1/auth/me')
+        session.value = me
+        setCSRFToken(me.csrf_token)
+        await loadDashboard()
+      } catch {
+        session.value = null
+      }
+    }
+  } finally {
+    bootLoading.value = false
   }
 })
 </script>

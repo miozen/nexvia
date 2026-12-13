@@ -1,26 +1,34 @@
 #!/usr/bin/env bash
-# Reproducible offline Debian 13 (trixie) amd64 DEB builder for Nexvia (M5).
+# Reproducible offline Debian 13 (trixie) amd64 DEB builder for Nexvia (R1-A).
 # Produces:
-#   1. nexvia-base_<ver>_amd64.deb  (base system, zero optional components)
+#   1. nexvia-base_<ver>_amd64.deb  (base system, zero optional components, full R1-A deps & privilege isolation)
 #   2. nexvia-omnia_<ver>_amd64.deb (independent optional component, NOT installed by default)
 set -euo pipefail
 umask 022
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-OUT_DIR="${1:-/tmp/nexvia-m5-debs}"
-BASE_VER="${NEXVIA_BASE_VER:-0.5.0}"
+OUT_DIR="${1:-/tmp/nexvia-r1a-debs}"
+BASE_VER="${NEXVIA_BASE_VER:-0.6.0-r1a}"
 OMNIA_VER="${NEXVIA_OMNIA_VER:-0.3.0}"
+PREBUILT_BIN_DIR="${NEXVIA_PREBUILT_BIN_DIR:-}"
 
 mkdir -p "$OUT_DIR"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-echo "[nexvia-deb] Building static amd64 Go binaries..."
 mkdir -p "$WORK_DIR/bin"
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexvia-ctl" ./cmd/nexvia-ctl
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexvia-api" ./cmd/nexvia-api
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexvia-rescue" ./cmd/nexvia-rescue
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexvia-omnia" ./cmd/nexvia-omnia
+if [ -n "$PREBUILT_BIN_DIR" ]; then
+  echo "[nexvia-deb] Using prebuilt static amd64 Go binaries from $PREBUILT_BIN_DIR..."
+  for b in nexvia-ctl nexvia-api nexvia-rescue nexvia-omnia; do
+    cp -f "$PREBUILT_BIN_DIR/$b" "$WORK_DIR/bin/$b"
+  done
+else
+  echo "[nexvia-deb] Building static amd64 Go binaries..."
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexvia-ctl" ./cmd/nexvia-ctl
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexvia-api" ./cmd/nexvia-api
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexvia-rescue" ./cmd/nexvia-rescue
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexvia-omnia" ./cmd/nexvia-omnia
+fi
 
 # --- 1. nexvia-base ---
 BASE_STAGE="$WORK_DIR/stage/nexvia-base"
@@ -28,25 +36,68 @@ mkdir -p "$BASE_STAGE/DEBIAN" \
          "$BASE_STAGE/usr/local/sbin" \
          "$BASE_STAGE/usr/share/nexvia/web" \
          "$BASE_STAGE/lib/systemd/system" \
-         "$BASE_STAGE/var/lib/nexvia/last-good"
+         "$BASE_STAGE/etc/default" \
+         "$BASE_STAGE/etc/systemd/journald.conf.d" \
+         "$BASE_STAGE/etc/nftables.d" \
+         "$BASE_STAGE/etc/unbound/unbound.conf.d" \
+         "$BASE_STAGE/var/lib/nexvia/last-good" \
+         "$BASE_STAGE/var/lib/nexvia-api"
 
 install -m 0755 "$WORK_DIR/bin/nexvia-ctl"    "$BASE_STAGE/usr/local/sbin/nexvia-ctl"
 install -m 0755 "$WORK_DIR/bin/nexvia-api"    "$BASE_STAGE/usr/local/sbin/nexvia-api"
 install -m 0755 "$WORK_DIR/bin/nexvia-rescue" "$BASE_STAGE/usr/local/sbin/nexvia-rescue"
 
-if [ -d "$ROOT_DIR/web/dist" ]; then
-  cp -a "$ROOT_DIR/web/dist/." "$BASE_STAGE/usr/share/nexvia/web/"
+if [ ! -f "$ROOT_DIR/web/dist/index.html" ]; then
+  echo "ERROR: web/dist/index.html missing; build web SPA before packaging" >&2
+  exit 1
 fi
+cp -a "$ROOT_DIR/web/dist/." "$BASE_STAGE/usr/share/nexvia/web/"
+
+cat <<'EOF' > "$BASE_STAGE/etc/default/nexvia-ctl"
+# Managed defaults for nexvia-ctl (privileged control plane)
+NEXVIA_CTL_ARGS="-socket /run/nexvia/ctl.sock -socket-group nexvia -state-dir /var/lib/nexvia -apply-system"
+EOF
+
+cat <<'EOF' > "$BASE_STAGE/etc/default/nexvia-api"
+# Managed defaults for nexvia-api (unprivileged HTTPS gateway; bind explicit LAN or loopback IP only, never 0.0.0.0)
+NEXVIA_API_LISTEN="127.0.0.1:8443"
+NEXVIA_API_EXTRA_ARGS=""
+EOF
+
+cat <<'EOF' > "$BASE_STAGE/etc/systemd/journald.conf.d/90-nexvia.conf"
+[Journal]
+SystemMaxUse=256M
+EOF
+
+cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/nexvia-rescue-boot.service"
+[Unit]
+Description=Nexvia Offline Boot Reconcile (Unconfirmed 120s Trial Rollback)
+DefaultDependencies=no
+After=local-fs.target
+Before=nexvia-ctl.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nexvia-rescue -mode boot-reconcile -artifact-dir /var/lib/nexvia/last-good -apply-system
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
 
 cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/nexvia-ctl.service"
 [Unit]
-Description=Nexvia Base Control Plane Daemon
-After=systemd-networkd.service
+Description=Nexvia Privileged Base Control Plane Daemon
+After=systemd-networkd.service nexvia-rescue-boot.service
 Before=nexvia-api.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/sbin/nexvia-ctl
+EnvironmentFile=-/etc/default/nexvia-ctl
+RuntimeDirectory=nexvia
+RuntimeDirectoryMode=0750
+Group=nexvia
+ExecStart=/usr/local/sbin/nexvia-ctl $NEXVIA_CTL_ARGS
 Restart=on-failure
 RestartSec=2
 
@@ -56,18 +107,63 @@ EOF
 
 cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/nexvia-api.service"
 [Unit]
-Description=Nexvia Web API Gateway (Offline Zero-CDN SPA)
+Description=Nexvia Unprivileged HTTPS Web API Gateway (Offline Zero-CDN SPA)
 After=nexvia-ctl.service
+Requires=nexvia-ctl.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/sbin/nexvia-api
+User=nexvia
+Group=nexvia
+EnvironmentFile=-/etc/default/nexvia-api
+ExecStart=/usr/local/sbin/nexvia-api -listen ${NEXVIA_API_LISTEN} -ctl-socket /run/nexvia/ctl.sock -state-dir /var/lib/nexvia-api -web-dir /usr/share/nexvia/web -tls-auto $NEXVIA_API_EXTRA_ARGS
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/nexvia-api
 Restart=on-failure
 RestartSec=2
 
 [Install]
 WantedBy=multi-user.target
 EOF
+
+cat <<'EOF' > "$BASE_STAGE/DEBIAN/conffiles"
+/etc/default/nexvia-ctl
+/etc/default/nexvia-api
+/etc/systemd/journald.conf.d/90-nexvia.conf
+EOF
+
+cat <<'EOF' > "$BASE_STAGE/DEBIAN/postinst"
+#!/bin/sh
+set -e
+
+if ! getent group nexvia >/dev/null 2>&1; then
+  addgroup --system nexvia >/dev/null
+fi
+if ! getent passwd nexvia >/dev/null 2>&1; then
+  adduser --system --ingroup nexvia --no-create-home --home /nonexistent --shell /usr/sbin/nologin nexvia >/dev/null
+fi
+
+mkdir -p /var/lib/nexvia/last-good /var/lib/nexvia-api /run/nexvia /etc/nftables.d /etc/unbound/unbound.conf.d
+chown root:nexvia /var/lib/nexvia /run/nexvia
+chmod 0750 /var/lib/nexvia /run/nexvia
+chown root:root /var/lib/nexvia/last-good
+chmod 0700 /var/lib/nexvia/last-good
+chown -R nexvia:nexvia /var/lib/nexvia-api
+chmod 0750 /var/lib/nexvia-api
+
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload || true
+  systemctl enable nexvia-rescue-boot.service nexvia-ctl.service nexvia-api.service || true
+  systemctl restart nexvia-ctl.service nexvia-api.service || true
+fi
+exit 0
+EOF
+chmod 0755 "$BASE_STAGE/DEBIAN/postinst"
 
 cat <<EOF > "$BASE_STAGE/DEBIAN/control"
 Package: nexvia-base
@@ -76,10 +172,10 @@ Section: net
 Priority: optional
 Architecture: amd64
 Maintainer: Nexvia Project <nexvia@local>
-Depends: nftables, dnsmasq-base, ppp, chrony, iproute2
+Depends: nftables, dnsmasq-base, unbound, dnsdist, ppp, chrony, iproute2, conntrack, ethtool, tcpdump, adduser
 Description: Nexvia Debian 13 Autonomous Router Base System
- Standalone Debian 13 (trixie) amd64 router control plane, Web gateway,
- and offline rescue supervisor. Contains zero optional components by default.
+ Standalone Debian 13 (trixie) amd64 router control plane, unprivileged HTTPS
+ Web gateway, and offline rescue supervisor. Contains zero optional components.
 EOF
 
 chmod 0755 "$BASE_STAGE/DEBIAN"
