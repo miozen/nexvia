@@ -1,25 +1,22 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-13，**G1～G5 PoC 已正式合入 `dev`（`27e164b`）收口**；已完成 **M0 正式技术选型收敛、工程蓝图与 `Omnia` Debian 独立迁移设计（[IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md)）**，待用户审阅确认后启动 **M1 正式研发**
+版本：2026-12-13，已完成 **`IMPLEMENTATION-REV` 工程蓝图最终收敛（v2.0）与全量 91 项产品功能实施追溯矩阵**，**M1 正式开发准入条件已全部满足（READY）**
 
 ## 当前任务
 
-1. **`dev` PoC 收口（`27e164b`）**：`poc/g5-delivery-ops` 已合入 `dev`，`G1～G5` 全量 WSL2 集成回归与 `check_docs.py` / `unittest` 全通过。
-2. **M0 蓝图定稿（分支 `feature/m0-blueprint`，`POC-D24`）**：
-   - 编制 [IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md) v1.0，涵盖：
-     - **正式技术选型冻结清单**（全套 G1～G5 实证结论、许可边界与 Debian 13 实机红线）；
-     - **单仓库模块化目录结构与 4 进程特权边界**（`nexvia-api` / `nexvia-ctl` / `nexvia-rescue` / 可选 `nexvia-omnia`）；
-     - **`miozen/Omnia`（`dev` `78ad0860`，154 文件）OpenWrt → Debian 独立迁移映射方案**；
-     - **M1 → M5 分阶段研发路线图与阶段验收标准**。
+已在分支 `feature/m0-blueprint`（基于 `dev` `27e164b`）完成 **`IMPLEMENTATION-REV`（`POC-D25`）**：
+1. [IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md)（v2.0）：落实全部 8 项确认调整——Omnia Go 全量重写后端 + Vue 重构前端、9 维度 Nexvia ↔ Omnia 公共集成契约（`internal/contract/`）、`nexvia-omnia.deb` 随 ISO 本地仓提供（默认不装 + 缓存清理 + J4125 16GB 预算）、`sing-box` 稳定版（推荐）/测试版与在线/离线快照双选及三方独立生命周期、M1～M5 主线与并行专项 `OM-1`～`OM-5`（支持 `git worktree` 多 AI 并行）、Debian Stable 官方源优先（沿用 `Node.js 20.19.2`）。
+2. [IMPLEMENTATION_TRACEABILITY_MATRIX.md](IMPLEMENTATION_TRACEABILITY_MATRIX.md)：建立 12 大类、全部 **91 个产品功能编号**的逐项责任归属、实施阶段与验收标准追溯矩阵。
+3. 同步更新 [AGENTS.md](../AGENTS.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[DEVELOPMENT.md](DEVELOPMENT.md)、[DECISIONS.md](DECISIONS.md) 与 [HANDOFF.md](HANDOFF.md)，消除现行文档矛盾并保留 `SHA256SUMS` 与 `docs/history/*` 历史归档。
 
 ## 状态
 
-- [x] 产品需求 V0.75、UI v0.39、ARCH v0.07、TECH v0.06 文档基线；`miozen/nexvia` 保持 `public`。
+- [x] 产品需求 V0.75、UI v0.39、ARCH v0.07（含 §17 收敛附注）、TECH v0.06 文档基线；`miozen/nexvia` 保持 `public`。
 - [x] **G1～G5 全部 5 组 PoC（`W` + N3710 `V/H`）均已通过并合入 `dev`（`27e164b`）**。
-- [x] **M0 正式技术选型冻结、核心工程蓝图与 `Omnia` Debian 独立迁移设计（[IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md)）**。
-- [ ] **待用户审阅确认**：批准 `IMPLEMENTATION_BLUEPRINT.md`，授权合并 `feature/m0-blueprint` 至 `dev` 并启动 **M1（`feature/m1-base-network`：基础网络控制面 `nexvia-ctl` + `nexvia-rescue` + 核心领域/存储/IPC/120s 保护）** 正式业务研发。
+- [x] **M0 `IMPLEMENTATION-REV` 工程蓝图最终收敛、公共集成契约与 91 项功能追溯矩阵完成（`POC-D25`）**。
+- [ ] **待用户授权放行**：将 `feature/m0-blueprint` 合入 `dev`，并切出 `feature/m1-base-network` 正式启动 **M1（基础网络控制面 `nexvia-ctl` + `nexvia-rescue` + `internal/contract/` 冻结）** 研发。
 
 ## 精确下一步
 
-1. 等待用户审阅 [IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md)（重点确认 4 进程结构、`Omnia` Debian 独立移植方式与 M1～M5 顺序）；
-2. 获授权后合并 `feature/m0-blueprint` 至 `dev`，切出 `feature/m1-base-network` 正式启动 M1 研发。未获授权前不自动合并 `dev`、不写正式业务代码。
+1. 等待用户授权将 `feature/m0-blueprint` 合入 `dev`；
+2. 切出 `feature/m1-base-network` 正式启动 M1 研发（完成后解锁 `OM-1`～`OM-5` 独立分支/Worktree 并行开发）。未获授权前不自动合并 `dev`、不写正式业务代码。

@@ -1298,3 +1298,13 @@ SYS11本地入口独立于Web/公网/原生组件/Docker，通过可信物理或
 | 文档/原型证据 | 原官方字段未核验剩余项沿REFERENCES.md；真实浏览器渲染/窄屏及键盘可访问性未执行；不因架构审查宣称通过 |
 
 ARCH-REV文档级退出条件：六阶段设计、12模块/91编号与AT/TV追踪、依赖/故障和权限边界、明确的修正与技术风险及待确认条件、原版本记录与可交接文档。本轮完成上述文档检查；未发现必须阻断下一阶段技术选型的实质性产品决策。建议进入技术选型及风险验证规划阶段，先做对比、验证设计及明确目标硬件，再开展PoC，仍不直接编写生产业务代码。未冻结需求、发布范围和实现方案；全量验证通过才可推进后续具体实施。
+
+---
+
+## 17. IMPLEMENTATION-REV 架构实现收敛附注（2026-12-13｜G1～G5 PoC 后定稿）
+
+继 G1～G5 全量 PoC（WSL2 `W` 与 N3710 Debian 13.8 `V/H`）实测收口（`dev` `27e164b`）及 `POC-D24`/`POC-D25` 用户正式确认，在不改变 `ARCH-D01`～`06` 既有责任与安全边界的前提下，补充明确以下实现级架构口径（详表见 [IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md) 与 [IMPLEMENTATION_TRACEABILITY_MATRIX.md](IMPLEMENTATION_TRACEABILITY_MATRIX.md)）：
+
+1. **Omnia Debian 独立实现方式**：针对 `A01-4` 及原 §15 迁移边界，用户确认 `miozen/Omnia` 为自有项目，Debian 版本采用 **Go 全量重写后端 + Vue 3 重构前端**，严格以锁定 `Omnia dev`（`78ad0860bf6959a59dc4211dd4a5f732a0156388`）为业务功能与行为基准，彻底去除 OpenWrt（`procd`/UCI/`rpcd`/`ucode`/LuCI）运行依赖；重写技术实现而不重新定义原有业务功能。
+2. **Omnia 独立组件边界与公共集成契约**：Omnia 以独立进程（`nexvia-omnia`）、独立 DEB（`nexvia-omnia.deb`，随 ISO 本地组件仓提供但默认不装）、独立配置/数据目录（`/etc/nexvia-omnia/`、`/var/lib/nexvia-omnia/`）与独立备份（`D75`）交付；与 Nexvia 基础系统通过 `internal/contract/` 公共集成契约（方案 A `ns_proxy`/`px_in`/`px_out` + `tun0`、一级标流防回环、零 NAT66、多 WAN 严格绑定、基础 DNS 只读目录引用、D56/D79 故障语义、`/run/nexvia/omnia.sock` `0660` UDS `SO_PEERCRED` 统一 UI/API 代理）协作。
+3. **三方独立生命周期与双渠道核心**：Nexvia、Omnia、`sing-box` 三者独立版本管理、独立升级回退与兼容预检；安装 Omnia 时允许选择 `sing-box` 最新稳定版（推荐）或最新测试版，支持官方在线来源与 ISO 随附离线版本快照；Debian Stable 官方软件源优先（Node.js 沿用已验证的 Debian 13 官方 `20.19.2+dfsg-1+deb13u3`）。
