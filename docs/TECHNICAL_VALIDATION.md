@@ -15,13 +15,15 @@
     4. **Pre-Docker vs Post-Docker 决胜对比**：未装 Docker 时 `br_netfilter` 未加载，`br_nex_lan1` 桥接 Hairpin NAT 直接通过（`peer=10.20.10.1`）；安装 `docker.io`+`docker-cli`（Debian 13 `--no-install-recommends` 下须显式带 `docker-cli`）并启动 `dockerd` 后自动加载 `br_netfilter` 且 `bridge-nf-call-iptables=1`，导致桥接 Hairpin `masquerade` 被绕过（`peer` 变为原始源 `10.20.10.101` 并依赖 L2 netfilter 钩子解 NAT）；显式设置 `net.bridge.bridge-nf-call-iptables=0`（及 `ip6tables=0`）后立即恢复标准 Hairpin SNAT（`peer=10.20.10.1`），且 `inet nexvia_poc` 与 Docker `DOCKER`/`DOCKER-USER` 共存不冲突；
     5. `systemd-run --on-active` 默认 `AccuracySec=1min` 造成定时回退延迟，必须显式设置 `--timer-property=AccuracySec=1s`；`r8169` 不支持 `ethtool -p`（`Operation not supported`）。
 
-## 当前 PoC-02 G2 局部实测进展（分支 `poc/g2-tproxy`，仅 `W` 子项；`PoC-02V/H` 已下发待测）
-- 已将 `poc/g1-network` 合入 `dev`（`2198df2`，CI Run `49050331379` 通过）并从 `dev` 建立 `poc/g2-tproxy`；完成 `Omnia dev`（`78ad0860bf6959a59dc4211dd4a5f732a0156388`）、`sing-box v1.14.9` 及按用户确认切换的 **`v1.15.0-beta.1`**（静态 `go1.27.5` `CGO: disabled`、`Tags` 不再含 `with_gvisor`、`GPL-3.0-or-later`）核查，见 [INDEX.md](../evidence/poc-02/INDEX.md) 与 [latest.md](../evidence/poc-02/latest.md)。
+## 当前 PoC-02 G2 实测进展（分支 `poc/g2-tproxy`，含 `W` + N3710 `V/H` 联合实机）
+- 已将 `poc/g1-network` 合入 `dev`（`2198df2`，CI Run `49050331379` 通过）并从 `dev` 建立 `poc/g2-tproxy`；完成 `Omnia dev`（`78ad0860bf6959a59dc4211dd4a5f732a0156388`）、`sing-box v1.14.9` 及按用户确认切换的 **`v1.15.0-beta.1`**（静态 `go1.27.5` `CGO: disabled`、`Tags` 不再含 `with_gvisor`、`GPL-3.0-or-later`）核查，见 [INDEX.md](../evidence/poc-02/INDEX.md)、[latest.md](../evidence/poc-02/latest.md) 与 [poc-02vh.md](../evidence/poc-02/poc-02vh.md)。
 - 在 7 命名空间 `unshare -Urn` + 官方 `sing-box v1.15.0-beta.1` 实包验证（`POC02-W-20261213T014138Z`；同日 `v1.14.9` 对照见 `POC02-W-20261213T013114Z`）完成 `T02-01`～`09` 与 `T02-12` 共 10 项 22 条用例（9 项 `W-PASS`、1 项 `PARTIAL`：`T02-08` 桥接 Hairpin 因 WSL2 宿主 `br_netfilter=1` 保留原始源 IP `10.10.10.102`，零 TUN 泄漏；宿主不变性 `True`）：
   1. **方案 A vs B 冲突实证（`T02-03`）**：共享网空方案 B 下 `sing-box` `auto_redirect` 会生成 `meta mark & 0x00002023 | 0x00002023`（覆盖高位 WAN 标记）、劫持 `dport 53` 至 `172.18.0.2` 并插入 `ip rule 32768`；方案 A（独立 `ns_proxy` netns + `px_in`/`px_out`）彻底隔离冲突同时在 `tun0` 内仍看到原始 LAN 源 IP（`10.10.10.101` / `[2001:db8:100:10::101]`）；
   2. **修复关键规则盲区（`T02-01` / `T02-07`）**：必须将 `ff00::/8` IPv6 组播（NS/RA）及 `169.254.0.0/16` 等纳入一级保护免分流，否则终端 NDP 流量会误入 `divert_v6`；单 `/64` `IA_PD` 可在方案 A 由路由 `px_out` 分配 `/128` 宿主路由 GUA 并以链路本地下一跳实现零 NAT66（仍待物理宽带与链上 NDP 场景 `H+P` 复测）；
   3. **D56/D79 与安全隔离（`T02-04` / `T02-06` / `T02-08` / `T02-09` / `T02-12`）**：验证 TUN 存活节点全灭不回退直连 vs 核心 `SIGKILL` 仅触发单族直连并保留人工暂停、严格 WAN2 断线不越权、WAN2 入站 `ct mark` 回程零入 TUN、即时 ACL 断流无全局 `conntrack` 刷新、入站 `SO_MARK` 清理、1380B PMTU/PTB 与 5000 CIDR 集原子加载（52.48ms；64KB×10 直连 3.31ms vs 方案 A TUN 5.76ms）。
-- **尚未覆盖并保持追踪**：G2 `V`/`H` 实机联合测试（`sing-box v1.14.9` + `systemd-networkd` + `nft_fib_inet` + `bridge-nf-call-iptables=0` + 双线）、真实运营商单 `/64` 与 QUIC `P` 场景、J4125（i226/16GB）双机验证以及 G3～G5 全部剩余项均仍待实测，未开始正式业务代码。
+- **N3710 Debian 13.8 实机 `PoC-02V/H` 联合验证全通过（`POC02-VH-20261213T020517Z`，`VH-G2-01`～`06` 6 组 8/8 用例 `PASS`，`MGMT invariance: True`）**：
+  - 实证 Debian 13 `nft_fib_inet` 原生可用（`fib_supported=true`、`sing-box` 无告警）、`systemd-networkd` `[RoutingPolicyRule] FirewallMark=` 重启保留；在 Docker 运行并设 `bridge-nf-call-iptables=0` 下实线闭环 **`T02-08` 桥接 Hairpin（`peer=10.20.10.1`）+ 入站 `ct mark` 零泄漏**；实线 `/56` `DHCPv6-PD` 委派方案 A 原生 GUA（`2001:db8:5600:ff::2`）零 NAT66；10k+4k 双栈 CIDR 原子加载 `200.14ms`（`9,756 KiB`）、实线 16 MiB 吞吐直连 `103.6 Mbps` vs 方案 A `105.8 Mbps`；真实 `pppd` PPPoE（MTU 1492）下 PMTU、即时 ACL 断流与 D56/D79 故障语义全部成立。
+- **尚未覆盖并保持追踪**：真实运营商宽带单 `/64` 与外网 QUIC（`P`）、无外网冷重启自治、J4125（i226/16GB）双机验证以及 G3～G5 全部剩余项均仍待实测，未开始正式业务代码。
 
 ## 验证任务（未执行，不是方案选型）
 | 编号 | 验证范围 | 对应验收 |
