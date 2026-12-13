@@ -536,4 +536,36 @@ PoC-00B 导入路径可选择：（A）本地 WSL 解压并校验工程包、Git
 
 ### 23.3 剩余待办（不误标闭环）
 - 仍需后续阶段补证：**无外网/无组件冷重启开机自治**（需实机 reboot 验证，归入后续 G1 收尾 / G5）、**运行态容器发布端口防 WAN 绕过实测**（`T03-07`）、**真实运营商宽带 PPPoE/单 `/64` 与 `/56` PD/多终端兼容性**（`P`）、以及 **J4125（Intel i226 / 16GB）第二生产硬件全套兼容验证**（`H(双机)`）。
-- 建议下一阶段路径：**授权将 `poc/g1-network` 合并回 `dev` 做集成回归**，然后进入 **G2 隔离与分流实测（锁定 `Omnia dev` + `sing-box` `veth`/TUN 防回环与 `A/B` 对比）**。
+- 已于 `dev`（`2198df2`）完成 `poc/g1-network` 合并与回归，并经分支 `poc/g2-tproxy` 开展 G2 `W` 阶段验证（见 §24）。
+
+---
+
+## 24. PoC-02 G2 上游版本/许可核查、方案 A/B 实测对比与 `W` 阶段结论（2026-12-13）
+
+在完成 `poc/g1-network` 合入 `dev`（`2198df2`）、集成回归及远程 CI 通过（Run `49050331379`）后，从 `dev` 建立 `poc/g2-tproxy` 分支开展 **PoC-02 G2 上游基线核查与 `W` 阶段隔离实测**（不改变需求/架构、不修改 `Omnia` 原仓、不提前冻结正式选型、不编写业务代码）。
+
+### 24.1 G2 上游版本、构建与许可证台账（实查记录，仍不冻结正式选型）
+
+| 制品 / 上游 | 实查来源 / Commit / Tag | 校验哈希 / 构建属性 | 许可状况与边界提醒 |
+|---|---|---|---|
+| `miozen/Omnia`（`dev`） | Commit `78ad0860bf6959a59dc4211dd4a5f732a0156388`（2026-12-02）；`profiles/main-profile.json` blob `a292ada8e961362958062864d0c9e883e19f5f66` | `luci-app-omnia/Makefile` 0.1.0-1；原生含扩展元数据 `x_rule` 与运行时占位组 `"🍭 手动选择"` | 仓库根目录**无 `LICENSE` 文件**（API `license=None`）；须由作者在正式集成/交付前补充明确许可文本；实测剥离 `x_rule` 并补齐 `"🍭 手动选择"` 后通过 `sing-box 1.14.9 check`（`rc=0`，含 `dns_mode: hijack`） |
+| `SagerNet/sing-box`（候选核心） | 发布 Tag `v1.14.9`（2026-12-11，`rev 45705f2`）；静态包 `sing-box-1.14.9-linux-amd64.tar.gz` | 包 SHA256 `24cadd90f6907ea0c5786a7dd61a3bfc1aa6b6fd0c4455fcf8737b57f6018f33`；二进制 SHA256 `82b7f19e7e5b381d317d4396c1e5d7849ac123ba2719ca4feb9cf1a627befc0f`（`go1.26.11` / `CGO: disabled`，含 `with_gvisor` 等 tag） | `GPL-3.0-or-later`；通过独立进程/命名空间运行并经 Unix Socket/REST 控制，避免与主管理二进制静态链接耦合 |
+| 国内 IP / 规则集候选 | `gaoyifan/china-operator-ip`、`carrnot/china-ip-list`；`SagerNet/sing-geoip`、`SagerNet/sing-geosite` | 上游源码结构与根目录文件实查 | 前两者 `MIT`；`sing-geoip` / `sing-geosite` `LICENSE` 为 `GPL-3.0-or-later`（G5 打包/分发须按组件边界单独归档来源与许可） |
+
+### 24.2 `sing-box 1.14.9` 实操方案 A vs 方案 B 隔离实证与内核发现
+
+在 [run_g2_w.py](../poc/g2/run_g2_w.py) + [lab.py](../poc/g2/lab.py) 的 `unshare -Urn` 七命名空间隔离环境实测（`POC02-W-20261213T013114Z`，`10` 项 `22` 条断言全命中，`Host invariance: True`）：
+1. **方案 B（共享宿主 netns 运行 `sing-box` `auto_route=true` + `auto_redirect=true`）实测冲突（`T02-03`）**：
+   - 实查 `sing-box 1.14.9` 生成的 `table inet sing-box` 含 `meta mark set meta mark & 0x00002023 | 0x00002023`（按位掩码会清零高位多 WAN `fwmark` 如 `0x100`/`0x200`）、劫持 `th dport 53` 重定向至 `172.18.0.2`（冲突 LAN `dnsmasq` 53），并在 `ip rule` 插入 `9000/9001/9002/32768`。若采用方案 B 必须关闭/深度改造 `auto_redirect` 或严格隔离 mark/DNS 钩子。
+2. **方案 A（独立 `ns_proxy` netns + `px_in`/`px_out` 双 veth）实测优先性（`T02-01`～`09`、`T02-12`）**：
+   - 宿主 `ns_dut` 零 `table inet sing-box`、零 `32768` 规则、LAN `dnsmasq` 与多 WAN 策略表完全独立；
+   - 通过 `px_in` 不做前置 SNAT，`sing-box` `tun0` 内实日志仍准确观察到原始 LAN 终端源 IP（`10.10.10.101` 与 `[2001:db8:100:10::101]`），并正确代理 TCP 与 UDP（5.31ms）且外层 `px_out` 经 `WAN1`/`WAN2` 零回环出站；
+   - **暴露并修复的关键路由边界**：
+     1. 必须将 IPv6 组播 `ff00::/8` 与 IPv4 链路本地/组播/广播列入一级 `post_dnat_classify` 保护规则，否则 LAN 终端发出 ICMPv6 Neighbor Solicitation 等 `ff02::/16` 报文会落入 `divert_v6`（已修复并验证 `cnt_px_divert_v6_delta=0`）；
+     2. WSL2 内核缺失 `nft_fib_inet` 模块（`fib daddr type local` 报 `No such file or directory`，`sing-box` 自身日志亦报相同 `WARN` 并退化为地址集排除），`W` 环境以显式接口 IP 集合替代并在 Debian 13 `V`/`H` 实测 `nft_fib_inet` 行为；
+     3. **`T02-01`～`09`、`T02-12` 实测数据**：`D56`/`D79`（TUN 正常但节点全灭仍进 TUN 且零泄漏直连 vs `SIGKILL` 仅触发单族直连并保留人工暂停对象 `10.10.10.102`）、并发崩溃+WAN2 抖动+CN 集替换无残留、严格 WAN2 阻断不越权回退 WAN1、`/56` PD（子 `/64` `2001:db8:100:ff::2`）与单 `/64` `IA_PD` 代理网口 `/128`（`2001:db8:300::2`）零 NAT66、WAN2 DNAT 与 IPv6 入站回程 `ct mark` 零进 TUN、ACL 即时阻断已建立代理流且不中断无关客户端、客户端 `SO_MARK=0x10` 伪造防护、1380B 瓶颈 PMTU/ICMPv6 PTB 与 5000 条 CIDR 集加载（52.48ms；64KB×10 直连 3.31ms vs 方案 A TUN 5.76ms）。
+   - ** honest `PARTIAL` 说明（`T02-08`）**：因 WSL2 宿主 `br_netfilter=1` 不可在无特权命名空间改为 `0`，`br_lan1` 桥接 Hairpin 可达且零入 TUN（`cnt_px_divert=0`），但目标侧见到原始源 `10.10.10.102`；该特性已于 `PoC-01V/H` 在 N3710 Debian 13 证实设为 `0` 即可恢复 `10.10.10.1`，将在 G2 N3710 `V`/`H` 实机联合测试中与 `sing-box` 一起复验。
+
+### 24.3 后续 G2 `V`/`H` 实机收敛待办
+1. 在 N3710 Debian 13 实机上部署已锁定静态 `sing-box v1.14.9`（及核验 `Omnia dev` 剥离 `x_rule` 转换逻辑），与 `systemd-networkd` + `pppd` + `DHCPv6-PD` + `bridge-nf-call-iptables=0` 联合复测 G2 `V`/`H`（含 `nft_fib_inet` 实测、`T02-08` 真实 Hairpin 回程、双物理线路与 N3710 吞吐/CPU 基线）；
+2. 补齐 G2 全套后按独立审查授权进入 G3（DNS/PaoPaoDNS/Docker/Sub-Store/cloudflared）或双硬件性能与 `P` 真实宽带验收。
