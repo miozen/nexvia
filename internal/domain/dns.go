@@ -16,9 +16,10 @@ type UpstreamDNS struct {
 	IsPrimary bool   `json:"is_primary"`
 }
 
-// LocalDNSRecord models DNS-05.
+// LocalDNSRecord models DNS-05 (A, AAAA, or CNAME).
 type LocalDNSRecord struct {
 	Name  string `json:"name"`
+	Type  string `json:"type,omitempty"` // A | AAAA | CNAME (optional; defaults to address record)
 	Value string `json:"value"`
 }
 

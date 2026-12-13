@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Nexvia Management API
-  version: 0.4.0-r1a
+  version: 0.5.0-r1b
   description: |
     Authoritative REST API contract for Nexvia unprivileged web gateway (nexvia-api).
     Enforces HttpOnly/SameSite=Strict/Secure session cookies, X-CSRF-Token on mutations,
@@ -111,6 +111,18 @@ paths:
       responses:
         "200":
           description: Trial confirmed
+  /api/v1/network/interfaces/locate:
+    post:
+      summary: Blink physical NIC LED via ethtool -p (NET-01, operator/superadmin + CSRF)
+      responses:
+        "200":
+          description: Locate result (including hardware unsupported notice)
+  /api/v1/network/dhcp/leases:
+    get:
+      summary: Read active dnsmasq DHCP leases from Linux host (NET-05)
+      responses:
+        "200":
+          description: Active leases list
   /api/v1/audit:
     get:
       summary: Read redacted operation audit log (LOG-04)

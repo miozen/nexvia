@@ -45,12 +45,30 @@ type PortForwardRule struct {
 	HairpinNAT  bool   `json:"hairpin_nat"` // Default false per FEATURE_MAP SEC-04
 }
 
+// NATRule models SEC-03 custom SNAT or NAT-exempt rules (zero NAT66).
+type NATRule struct {
+	Name    string `json:"name"`
+	SrcCIDR string `json:"src_cidr"`
+	OutWAN  string `json:"out_wan"`
+	Action  string `json:"action"` // masquerade | snat | exempt
+	SNATIP  string `json:"snat_ip,omitempty"`
+}
+
 // SecurityConfig models SEC-01..07.
 type SecurityConfig struct {
 	WANDefaultDrop   bool              `json:"wan_default_drop"`
 	CrossLANIsolated bool              `json:"cross_lan_isolated"`
+	AutoIPv4NAT      *bool             `json:"auto_ipv4_nat,omitempty"` // defaults to true when nil
 	ACLRules         []ACLRule         `json:"acl_rules,omitempty"`
+	NATRules         []NATRule         `json:"nat_rules,omitempty"`
 	PortForwards     []PortForwardRule `json:"port_forwards,omitempty"`
+}
+
+func (s SecurityConfig) IsAutoIPv4NATEnabled() bool {
+	if s.AutoIPv4NAT == nil {
+		return true
+	}
+	return *s.AutoIPv4NAT
 }
 
 func (s SecurityConfig) Validate(obj ObjectCatalog) error {
@@ -65,6 +83,11 @@ func (s SecurityConfig) Validate(obj ObjectCatalog) error {
 			if _, ok := obj.IPGroups[r.SrcGroup]; !ok {
 				return fmt.Errorf("ACL rule %q references unknown src_group %q", r.Name, r.SrcGroup)
 			}
+		}
+	}
+	for _, nr := range s.NATRules {
+		if nr.Action != "masquerade" && nr.Action != "snat" && nr.Action != "exempt" {
+			return fmt.Errorf("NAT rule %q has invalid action %q", nr.Name, nr.Action)
 		}
 	}
 	for _, pf := range s.PortForwards {

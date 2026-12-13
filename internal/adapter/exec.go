@@ -40,6 +40,9 @@ type SystemPaths struct {
 	NftablesDir string // /etc/nftables.d
 	UnboundDir  string // /etc/unbound/unbound.conf.d
 	DnsmasqDir  string // /etc/dnsmasq.d
+	DnsdistDir  string // /etc/dnsdist
+	PPPPeersDir string // /etc/ppp/peers
+	PPPDir      string // /etc/ppp
 	SysctlDir   string // /etc/sysctl.d
 }
 
@@ -50,6 +53,9 @@ func DefaultDebianPaths() SystemPaths {
 		NftablesDir: "/etc/nftables.d",
 		UnboundDir:  "/etc/unbound/unbound.conf.d",
 		DnsmasqDir:  "/etc/dnsmasq.d",
+		DnsdistDir:  "/etc/dnsdist",
+		PPPPeersDir: "/etc/ppp/peers",
+		PPPDir:      "/etc/ppp",
 		SysctlDir:   "/etc/sysctl.d",
 	}
 }
@@ -152,6 +158,35 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 	}
 	targets[dmPath] = RenderDnsmasq(cfg)
 
+	var ddPath string
+	if a.Paths.DnsdistDir != "" {
+		ddPath, err = safeJoin(a.Paths.DnsdistDir, "dnsdist.conf")
+		if err != nil {
+			return ApplyReport{}, err
+		}
+		targets[ddPath] = RenderDnsdist(cfg)
+	}
+
+	secretFiles := map[string]bool{}
+	pppoe := RenderPPPoE(cfg)
+	if a.Paths.PPPPeersDir != "" && len(pppoe.Peers) > 0 {
+		for name, content := range pppoe.Peers {
+			pp, err := safeJoin(a.Paths.PPPPeersDir, name)
+			if err != nil {
+				return ApplyReport{}, err
+			}
+			targets[pp] = content
+		}
+		if a.Paths.PPPDir != "" {
+			cp, err := safeJoin(a.Paths.PPPDir, "chap-secrets")
+			if err != nil {
+				return ApplyReport{}, err
+			}
+			targets[cp] = pppoe.ChapSecrets
+			secretFiles[cp] = true
+		}
+	}
+
 	sysPath, err := safeJoin(a.Paths.SysctlDir, "90-nexvia.conf")
 	if err != nil {
 		return ApplyReport{}, err
@@ -162,14 +197,15 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		AppliedAtUTC: time.Now().UTC().Format(time.RFC3339),
 	}
 
-	// Pre-flight nftables syntax check in a private staging file before touching live paths.
+	// Pre-flight syntax checks in a private staging directory before touching live paths.
 	if a.ApplySystem {
+		stageDir, err := os.MkdirTemp("", "nexvia-preflight-*")
+		if err != nil {
+			return rep, fmt.Errorf("create preflight dir: %w", err)
+		}
+		defer os.RemoveAll(stageDir)
+
 		if _, err := runner.LookPath("nft"); err == nil {
-			stageDir, err := os.MkdirTemp("", "nexvia-preflight-*")
-			if err != nil {
-				return rep, fmt.Errorf("create preflight dir: %w", err)
-			}
-			defer os.RemoveAll(stageDir)
 			stagedNft := filepath.Join(stageDir, "nexvia_base.nft")
 			if err := os.WriteFile(stagedNft, []byte(targets[nftPath]), 0o600); err != nil {
 				return rep, err
@@ -178,6 +214,28 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 				return rep, fmt.Errorf("nft preflight failed: %w: %s", err, strings.TrimSpace(string(out)))
 			}
 			rep.CommandsRun = append(rep.CommandsRun, "nft -c -f <staged>")
+		}
+		if _, err := runner.LookPath("dnsmasq"); err == nil {
+			stagedDM := filepath.Join(stageDir, "dnsmasq.conf")
+			if err := os.WriteFile(stagedDM, []byte(targets[dmPath]), 0o600); err != nil {
+				return rep, err
+			}
+			if out, err := runner.Run(ctx, "dnsmasq", "--test", "--conf-file="+stagedDM); err != nil {
+				return rep, fmt.Errorf("dnsmasq preflight failed: %w: %s", err, strings.TrimSpace(string(out)))
+			}
+			rep.CommandsRun = append(rep.CommandsRun, "dnsmasq --test <staged>")
+		}
+		if ddPath != "" {
+			if _, err := runner.LookPath("dnsdist"); err == nil {
+				stagedDD := filepath.Join(stageDir, "dnsdist.conf")
+				if err := os.WriteFile(stagedDD, []byte(targets[ddPath]), 0o600); err != nil {
+					return rep, err
+				}
+				if out, err := runner.Run(ctx, "dnsdist", "--check-config", "-C", stagedDD); err != nil {
+					return rep, fmt.Errorf("dnsdist preflight failed: %w: %s", err, strings.TrimSpace(string(out)))
+				}
+				rep.CommandsRun = append(rep.CommandsRun, "dnsdist --check-config <staged>")
+			}
 		}
 	}
 	rep.PreflightOK = true
@@ -221,9 +279,13 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		rep.RolledBack = true
 	}
 
-	// Atomically write all rendered files.
+	// Atomically write all rendered files (0600 for secret files like chap-secrets).
 	for _, p := range keys {
-		if err := store.AtomicWriteFile(p, []byte(targets[p]), 0o644); err != nil {
+		perm := os.FileMode(0o644)
+		if secretFiles[p] {
+			perm = 0o600
+		}
+		if err := store.AtomicWriteFile(p, []byte(targets[p]), perm); err != nil {
 			restoreSnaps()
 			return rep, fmt.Errorf("atomic write %s: %w", p, err)
 		}
@@ -264,7 +326,7 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		}
 	}
 
-	for _, unit := range []string{"unbound.service", "dnsmasq.service"} {
+	for _, unit := range []string{"unbound.service", "dnsdist.service", "dnsmasq.service"} {
 		if isSystemdUnitActive(ctx, runner, unit) {
 			if out, err := runner.Run(ctx, "systemctl", "reload-or-restart", unit); err != nil {
 				restoreSnaps()
@@ -373,6 +435,31 @@ func ReadRuntimeState(ctx context.Context, runner CommandRunner) RuntimeState {
 		st.Services[unit] = val
 	}
 	return st
+}
+
+// LocateInterface blinks a physical NIC LED via ethtool -p (NET-01 / D16).
+// When hardware/driver does not support LED locate (e.g. r8169), it returns
+// supported=false with an explicit message rather than faking success.
+func LocateInterface(ctx context.Context, runner CommandRunner, ifaceName string, seconds int) (supported bool, detail string, err error) {
+	if runner == nil {
+		runner = OSRunner{}
+	}
+	if seconds <= 0 || seconds > 10 {
+		seconds = 3
+	}
+	if _, err := runner.LookPath("ethtool"); err != nil {
+		return false, "ethtool not installed", nil
+	}
+	out, runErr := runner.Run(ctx, "ethtool", "-p", ifaceName, strconv.Itoa(seconds))
+	msg := strings.TrimSpace(string(out))
+	if runErr != nil {
+		low := strings.ToLower(msg)
+		if strings.Contains(low, "operation not supported") || strings.Contains(low, "not supported") {
+			return false, "硬件/驱动不支持网卡定位灯（建议采用单口插拔识别物理口）", nil
+		}
+		return false, msg, fmt.Errorf("ethtool -p %s failed: %w", ifaceName, runErr)
+	}
+	return true, fmt.Sprintf("接口 %s 定位灯已闪烁 %d 秒", ifaceName, seconds), nil
 }
 
 func readProcUptime() int64 {

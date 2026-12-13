@@ -38,6 +38,9 @@ func resolvePaths(renderDir string) adapter.SystemPaths {
 		NftablesDir: filepath.Join(renderDir, "nftables.d"),
 		UnboundDir:  filepath.Join(renderDir, "unbound.conf.d"),
 		DnsmasqDir:  filepath.Join(renderDir, "dnsmasq.d"),
+		DnsdistDir:  filepath.Join(renderDir, "dnsdist"),
+		PPPPeersDir: filepath.Join(renderDir, "ppp", "peers"),
+		PPPDir:      filepath.Join(renderDir, "ppp"),
 		SysctlDir:   filepath.Join(renderDir, "sysctl.d"),
 	}
 }
