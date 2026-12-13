@@ -10,6 +10,7 @@ import (
 
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/ipc"
+	"github.com/miozen/nexvia/internal/omnia/convert"
 )
 
 // Daemon implements Nexvia's frozen v1.0.0 contract over /run/nexvia/omnia.sock (0660 UDS).
@@ -39,11 +40,13 @@ func (d *Daemon) Server() *ipc.Server {
 		SocketPath:  d.SocketPath,
 		AllowedUIDs: map[uint32]bool{uid: true},
 		Handlers: map[string]ipc.Handler{
-			"health":           d.handleHealth,
-			"apply_handoff":    d.handleApplyHandoff,
-			"select_singbox":   d.handleSelectSingBox,
-			"validate_profile": d.handleValidateProfile,
-			"backup_data":      d.handleBackupData,
+			"health":               d.handleHealth,
+			"apply_handoff":        d.handleApplyHandoff,
+			"select_singbox":       d.handleSelectSingBox,
+			"validate_profile":     d.handleValidateProfile,
+			"convert_subscription": d.handleConvertSubscription,
+			"list_nodes":           d.handleListNodes,
+			"backup_data":          d.handleBackupData,
 		},
 	}
 }
@@ -134,6 +137,49 @@ func (d *Daemon) handleValidateProfile(ctx context.Context, peer ipc.PeerCred, r
 		"x_rule_preserved_cnt": len(preserved),
 		"singbox_checked":      checked,
 	}, nil
+}
+
+func (d *Daemon) handleConvertSubscription(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Source    string                 `json:"source"`
+		Raw       string                 `json:"raw"`
+		Operators convert.OperatorConfig `json:"operators"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, fmt.Errorf("decode convert_subscription: %w", err)
+	}
+	if p.Source == "" {
+		p.Source = "subscription"
+	}
+	res, err := convert.Convert(p.Raw, p.Source, p.Operators)
+	if err != nil {
+		return nil, err
+	}
+	checked := false
+	if d.SingBoxBin != "" {
+		cfgBytes, err := convert.RenderSingBoxCheckConfig(res.Nodes)
+		if err != nil {
+			return nil, err
+		}
+		if err := CheckWithSingBox(ctx, d.SingBoxBin, cfgBytes); err != nil {
+			return nil, fmt.Errorf("sing-box check converted outbounds failed: %w", err)
+		}
+		checked = true
+	}
+	if err := d.Store.SaveNodes(p.Source, res.Nodes); err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"source":          p.Source,
+		"node_count":      len(res.Nodes),
+		"outbound_count":  len(res.Outbounds),
+		"singbox_checked": checked,
+		"nodes":           res.Nodes,
+	}, nil
+}
+
+func (d *Daemon) handleListNodes(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	return d.Store.LoadNodes()
 }
 
 func (d *Daemon) handleBackupData(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

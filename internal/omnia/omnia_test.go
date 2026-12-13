@@ -80,7 +80,26 @@ func TestOmniaDaemonContractSingBoxChannelsAndBackup(t *testing.T) {
 		t.Fatalf("validate_profile failed: %+v err=%v", rVal, err)
 	}
 
-	// 5. D75 independent backup
+	// 5. OM-2: convert_subscription + list_nodes persistence
+	subReq, _ := json.Marshal(map[string]any{
+		"source": "sub-demo",
+		"raw":    "trojan://pass1@hk1.example.test:443?sni=hk1.example.test#HK-Node-1\nvless://11111111-2222-3333-4444-555555555555@jp1.example.test:443?security=tls&sni=jp1.example.test#JP-Node-2",
+		"operators": map[string]any{
+			"deduplicate":     true,
+			"auto_tag_region": true,
+			"sort_by_name":    true,
+		},
+	})
+	rConv, err := ipc.Call(sock, ipc.Request{Action: "convert_subscription", Payload: subReq}, 2*time.Second)
+	if err != nil || !rConv.OK || !strings.Contains(string(rConv.Data), `"node_count":2`) {
+		t.Fatalf("convert_subscription failed: %+v err=%v", rConv, err)
+	}
+	rList, err := ipc.Call(sock, ipc.Request{Action: "list_nodes"}, 2*time.Second)
+	if err != nil || !rList.OK || !strings.Contains(string(rList.Data), `"HK-Node-1"`) {
+		t.Fatalf("list_nodes failed: %+v err=%v", rList, err)
+	}
+
+	// 6. D75 independent backup
 	rBk, err := ipc.Call(sock, ipc.Request{Action: "backup_data", Target: "bk1.json"}, 2*time.Second)
 	if err != nil || !rBk.OK {
 		t.Fatalf("backup_data failed: %+v err=%v", rBk, err)

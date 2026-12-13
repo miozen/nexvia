@@ -14,10 +14,11 @@ import (
 	"time"
 
 	"github.com/miozen/nexvia/internal/contract"
+	"github.com/miozen/nexvia/internal/omnia/convert"
 	"github.com/miozen/nexvia/internal/store"
 )
 
-const OmniaVersion = "0.1.0-om1"
+const OmniaVersion = "0.2.0-om2"
 
 // State is persisted independently under /var/lib/nexvia-omnia/state.json (never in Nexvia config.db).
 type State struct {
@@ -35,6 +36,46 @@ type DataStore struct {
 }
 
 func (d *DataStore) StatePath() string { return filepath.Join(d.DataDir, "state.json") }
+func (d *DataStore) NodesPath() string { return filepath.Join(d.DataDir, "nodes.json") }
+
+// NodeSnapshot persists converted subscription nodes independently under /var/lib/nexvia-omnia/nodes.json.
+type NodeSnapshot struct {
+	UpdatedUTC string           `json:"updated_utc"`
+	Source     string           `json:"source"`
+	Nodes      []convert.NodeIR `json:"nodes"`
+}
+
+func (d *DataStore) SaveNodes(source string, nodes []convert.NodeIR) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	snap := NodeSnapshot{
+		UpdatedUTC: time.Now().UTC().Format(time.RFC3339),
+		Source:     source,
+		Nodes:      nodes,
+	}
+	b, err := json.MarshalIndent(snap, "", "  ")
+	if err != nil {
+		return err
+	}
+	return store.AtomicWriteFile(d.NodesPath(), b, 0o600)
+}
+
+func (d *DataStore) LoadNodes() (NodeSnapshot, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	b, err := os.ReadFile(d.NodesPath())
+	if os.IsNotExist(err) {
+		return NodeSnapshot{Nodes: []convert.NodeIR{}}, nil
+	}
+	if err != nil {
+		return NodeSnapshot{}, err
+	}
+	var snap NodeSnapshot
+	if err := json.Unmarshal(b, &snap); err != nil {
+		return NodeSnapshot{}, err
+	}
+	return snap, nil
+}
 
 func (d *DataStore) Load() (State, error) {
 	d.mu.Lock()
