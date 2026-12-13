@@ -1,13 +1,13 @@
 # Nexvia 工程开发与维护规范
 
-版本：DEV v0.06｜2026-12-12｜PoC-00C-W 分支规范与 66 项环境分级对齐（延续 DEV v0.05 规则）
-权威依据：PRODUCT_REQUIREMENTS V0.75、UI v0.39、ARCH v0.07、TECH v0.06、POC_PLAN v0.11、DECISIONS。文档设计不代表技术已经实测或发布。
+版本：DEV v0.07｜2026-12-13｜`IMPLEMENTATION-REV` 工程蓝图收敛、并行 Worktree 规范与三方生命周期对齐（延续 DEV v0.06 规则）
+权威依据：PRODUCT_REQUIREMENTS V0.75、UI v0.39、ARCH v0.07（含 §17 附注）、TECH v0.06、IMPLEMENTATION_BLUEPRINT v2.0、IMPLEMENTATION_TRACEABILITY_MATRIX、DECISIONS（POC-D01～D25）。
 
 ## 1. 工程边界和目标
 
 同一 Debian Stable amd64 产品支持 N3710 小马 V1（8GB/64GB/4×Realtek 千兆）与 J4125（8GB/16GB/4×Intel i226）。基础 ISO 离线安装即提供自有 Web 管理、DHCP/PPPoE/静态/IPv6、独立基础 DNS/DHCP/安全/路由；所有附加组件默认未安装。产品架构和业务行为以既有确认决策为准。Omnia 原仓只读迁移参考，保持原业务语义，实际迁移时锁定 dev SHA、核心和许可，不能把原 OpenWrt 插件整套安装到 Debian。
 
-正式产品名 Nexvia；GitHub 仓库 `miozen/nexvia`（`main`/`dev` 已初始化，可见性待用户确认），WSL 建议路径 `~/projects/nexvia`。不得擅自变更仓库可见性、提前安装/擦盘 N3710、修改现用 J4125 或实施业务代码。
+正式产品名 Nexvia；GitHub 仓库 `miozen/nexvia`（`main`/`dev` 已初始化，`public` 可见性已由用户确认），WSL 建议路径 `~/projects/nexvia`。G1～G5 PoC 已收口并合入 `dev`（`27e164b`）；在 M1 正式开发授权前不得提前编写业务代码、擦盘或变更生产 J4125。
 
 ## 2. 工作环境及目录
 
@@ -25,13 +25,14 @@
 - docs/：产品、UI、架构、技术、验收、决策、PoC、DEVELOPMENT、CURRENT_PLAN、HANDOFF、LOCAL_ENV_AUDIT 及来源
 - docs/prototypes/：历史及最新静态 HTML 原型与相应说明；docs/history/ 保留原始历史产品文档
 - poc/：按 PoC stage 保存隔离实验配置、合成 fixture、验证说明；evidence/（或阶段内 evidence）保存脱敏证据
-- backend/、frontend/、packaging/、scripts/、tests/、.github/workflows/ 按实际开发/验证需要增加，不提前创建空业务框架
+- cmd/、internal/、api/、web/、packaging/：按 [IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md) §2 与 M1～M5 / OM-1～OM-5 阶段按需创建，不提前建空业务框架
+- scripts/、tests/、.github/workflows/：自动化文档检查、单测、契约测试与 CI 流程
 
 源码、文档、工具锁、脚本及非秘密测试证据进入 Git；数据、日志、编译缓存、测试产物、真实配置及秘密不入库。证据中可匿名化 MAC/IP/账户；不可将真实机场订阅、token、密钥、PPPoE 密码、Cloudflare 凭证和含真实流量的抓包提交。禁止直接控制 Windows/生产机网络。
 
 ## 3. Git 与 GitHub
 
-1. 采用**单仓库、模块化架构**：`main` 为稳定基线/发布入口，`dev` 为开发集成分支。按独立技术验证、完整业务模块或开发任务从 `dev` 建立临时分支，命名采用 `poc/*`、`feature/*`、`fix/*`、`release/*`、`hotfix/*`；**不为每个页面或小功能强制创建独立分支，不提前创建全部分支**。临时分支通过独立测试、CI、审查及验收后，按授权合并至 `dev` 并执行集成回归测试；稳定候选经对应验收后 `dev → main`。多电脑、多 AI 工具接力同一任务时，继续使用同一任务分支。**Git 分支隔离不得替代业务模块的架构隔离**。前期仅按阶段推进，不创建假发布标签，绝不更改 Omnia 原仓规则。
+1. 采用**单仓库、模块化架构**：`main` 为稳定基线/发布入口，`dev` 为开发集成分支。按独立技术验证、完整业务模块或开发任务从 `dev` 建立临时分支，命名采用 `poc/*`、`feature/*`、`fix/*`、`release/*`、`hotfix/*`；**不为每个页面或小功能强制创建独立分支，不提前创建全部分支**。在 M1 基础系统架构与 `internal/contract/` 公共集成契约冻结后，Omnia 迁移专项（`OM-1`～`OM-5`，分支 `feature/omnia-*`）支持由不同 AI 在独立分支或 `git worktree` 中与基础系统并行开发，最终统一合入 `dev` 并执行全量集成回归；稳定候选经对应验收后 `dev → main`。多电脑、多 AI 工具接力同一任务时，继续使用同一任务分支。**Git 分支隔离不得替代业务模块的架构隔离**。绝不更改 Omnia 原仓规则。
 2. 初始化前核验仓库是否已存在、目标 owner/name、可见性、本地路径、现有状态；未授权不创建、推送、合并或改保护规则。已确认的操作无需重复授权；提交前检查 diff 和秘密。分支保护/CI required checks 以实际账号能力为准；不支持时用人工 PR 和审查纪律，不宣称服务端保护已生效。
 3. 不执行未授权的 reset --hard、clean -fd、force push、删除分支/标签、覆盖未提交工作。不把他人未提交内容当自己的改动。合理小提交；提交标题能辨识范围，如 docs: record PoC baseline；阶段 ID 写入任务/提交说明。
 4. Git 是同步后的工程事实源。一份已确认的设计文档在 docs 中维护，Library 保存历史/交付而非并行工作树。每次交接记录实际 branch、commit、dirty、remote、push/CI 状态；只有已提交并推送才标跨设备同步可用，另行列真实验收是否完成。
@@ -39,7 +40,7 @@
 
 ## 4. 依赖与构建治理
 
-技术栈仍是 TECH v0.06 候选，G1～G4 关键风险通过后锁定相关实现。依赖记录包括用途、版本/commit、源 URL、架构/build tags、制品 SHA256/签名、许可和再分发、已知漏洞、测试 ID。系统包记录 release codename、APT 来源及版本；Go SDK/模块 (go.mod/go.sum)、Node/包管理器与 lockfile、SQLite 驱动等待对应阶段真实锁定。固定容器 digest/基础包版本；生产更新安全性优先，旧版本只用于受控复现。不安装全套候选工具作为 PoC-00A 前置，不引入未知脚本或无校验二进制。许可证/Omnia 完整迁移仍待核实。
+技术栈已基于 G1～G5 PoC 实证于 [IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md) §1 冻结：遵循 **Debian Stable 官方软件源优先原则**（含 Debian 13 官方 `Node.js 20.19.2+dfsg-1+deb13u3`，不做额外专项升级 PoC），Go 1.27.5 静态无 cgo 二进制与 `modernc.org/sqlite`/`age` 均锁 `go.mod`/`go.sum` 与 SPDX 许可；**Nexvia、Omnia、`sing-box`（稳定版推荐/测试版、在线官方/ISO 离线快照）三方独立管理版本生命周期、兼容预检与回退**；`nexvia-omnia.deb` 随 ISO 本地组件仓提供但默认不装，安装/更新后自动清理缓存以守住 J4125 16GB 磁盘余量。
 
 构建可重复、目标架构明确；实际制品含 commit/dirty标识、构建环境、依赖清单、hash。临时开发允许 dirty build，正式阶段证据与 Release 必须来自固定洁净提交。从 WSL 调试程序不意味着正式 Debian 包可在目标运行；核实 ABI/cgo/系统依赖。产品安装包、Debian APT 更新、可选组件版本及 Docker 镜像独立生命周期。
 

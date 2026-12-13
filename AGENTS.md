@@ -1,6 +1,6 @@
 # AGENTS.md — Nexvia AI 工程规则
 
-正式项目名 Nexvia；GitHub 仓库 `miozen/nexvia`（`main` 稳定、`dev` 集成），建议 WSL 路径 `~/projects/nexvia`；当前处于 PoC-00C-W 工程基线阶段，仅允许已授权的准备工作，不允许据此自动开始业务代码、更改仓库可见性或实体路由器初始化。
+正式项目名 Nexvia；GitHub 仓库 `miozen/nexvia`（`main` 稳定、`dev` 集成，`public` 已确认），建议 WSL 路径 `~/projects/nexvia`；G1～G5 全部 PoC 已合入 `dev`（`27e164b`）收口，当前处于 M0 工程蓝图最终收敛阶段（`IMPLEMENTATION-REV`，分支 `feature/m0-blueprint`），仅允许已授权的文档收敛与研发准备，未获 M1 授权前不自动开始业务代码或实体路由器生产切换。
 
 ## 每次会话开始
 1. 读 docs/CURRENT_PLAN.md、docs/HANDOFF.md、docs/DECISIONS.md、docs/DEVELOPMENT.md、docs/POC_PLAN.md。
@@ -11,13 +11,13 @@
 ## 不可擅改
 - Debian Stable amd64 自治底座；独立 Omnia/sing-box TUN 模块，真实接入失败与节点失败区分。D56/D79/D80、基础 DNS/组件 DNS、运行/安装更新独立出站、双栈安全、WAN/ACL、独立回退为已确认边界。
 - N3710 先隔离实验后生产，J4125 当前生产不可用于破坏性测试；两台最终同一产品、分别验收。WSL2（`W`）优先开展适用局部验证，标准 Debian 虚拟机（`V`）按需引入，N3710（`H`）不再阻塞全部本地 `W` 前置验证但仍保留为后续实验及生产目标；模拟环境通过不等于物理机或生产验收通过。
-- 原 Omnia dev 只读参考，实施时锁 SHA、许可及现行核心，不自动修改原项目或增添代理策略。
+- 原 `miozen/Omnia` `dev`（`78ad0860bf6959a59dc4211dd4a5f732a0156388`）只读作为业务功能及行为迁移基准；Debian 版本采用 Go 全量重写后端、Vue 重构前端，去除 OpenWrt 运行依赖而不重新定义原有业务功能，作为独立可选组件（独立进程/DEB/数据/备份/生命周期，随 ISO 本地组件仓提供但默认不装），Nexvia / Omnia / `sing-box`（稳定版推荐/测试版、在线/离线快照）三方独立管理版本生命周期；不修改原 Omnia 仓库。
 - 基础 ISO 离线可完成安装和管理/普通联网；可选组件默认未装；不需要重新刷 ISO进行日常 WSL/SSH 开发。
 - 业务需求与架构变更需明确依据和授权；预留不擅自实现，不能用技术便利性绕过安全、取消 IPv6 或要求可选组件常驻。
 - 禁止提前安装/擦盘 N3710、切换 J4125、改 WSL/Windows 网络或开公网管理。此后也要按具体阶段授权、控制台/备份/恢复及最小权限执行。
 
 ## 实施与质量
-- 单仓库、模块化架构；`main` 稳定、`dev` 开发集成。按独立技术验证、完整业务模块或开发任务从 `dev` 建立临时分支，命名采用 `poc/*`、`feature/*`、`fix/*`、`release/*`、`hotfix/*`；不为每个页面或小功能强制建分支，不提前创建全部分支；临时分支经独立测试、CI、审查及验收后按授权合入 `dev` 并做集成回归；多电脑/多 AI 接力同一任务继续使用同一任务分支；Git 分支隔离不得替代业务模块的架构隔离。确认授权后才创建远程仓、push、merge、release。禁止未授权重置、清理、强推、删分支、覆盖既有数据。
+- 单仓库、模块化架构；`main` 稳定、`dev` 开发集成。按独立技术验证、完整业务模块或开发任务从 `dev` 建立临时分支，命名采用 `poc/*`、`feature/*`、`fix/*`、`release/*`、`hotfix/*`；不为每个页面或小功能强制建分支，不提前创建全部分支；在基础系统架构及 `internal/contract/` 公共集成契约冻结后，Omnia 迁移专项（`OM-1`～`OM-5`，分支 `feature/omnia-*`）支持由不同 AI 在独立分支或 `git worktree` 中与基础系统并行开发，最终统一合入 `dev` 并做全量集成回归；多电脑/多 AI 接力同一任务继续使用同一任务分支；Git 分支隔离不得替代业务模块的架构隔离。确认授权后才创建远程仓、push、merge、release。禁止未授权重置、清理、强推、删分支、覆盖既有数据。
 - 源码/配置/依赖按版本和 hash 可复现。任何真实凭据、订阅、敏感日志/抓包不得提交。测试前隔离，回退先准备；不将测试成功、实测通过、可发布、已上线混同。
 - 66 项主验收沿 TECH §12.5，环境分级见 `docs/POC_VALIDATION_MATRIX.md`（`W`/`V`/`H`/`P`），不改编号或假称 PASS。CI 与局部 `W`/`V` 模拟均不证明物理机或真实宽带通过，缺环境记录阻塞；正式阶段依据洁净 commit/制品 hash 验收。
 - 阶段完成先测试并检查 diff，再更新 CURRENT_PLAN/HANDOFF；有新决定更新 DECISIONS。`SHA256SUMS`（追溯初始导入提交 `1c896eb`）与 `docs/history/*` 作为历史导入基线原样保留、不因日常文档更新而重新生成；`DECISIONS`、`TECHNICAL_SELECTION`、`TECHNICAL_VALIDATION`、`ARCHITECTURE`、`DEVELOPMENT`、`POC_PLAN`、`AGENTS` 等现行文档按规范持续维护。如未推送不得标跨机同步就绪。报告六部分：目标、实际修改、验证、风险/未决、文档/Git、下一步/人工验收。
