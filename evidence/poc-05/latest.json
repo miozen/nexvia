@@ -1,0 +1,166 @@
+{
+  "run_id": "POC05-W-20261213T120059Z",
+  "timestamp_utc": "2026-12-13T12:00:59.285620+00:00",
+  "environment": "WSL2 W (dpkg-deb + tarfile + Python3 + 66-item traceability audit)",
+  "items": [
+    {
+      "id": "T05-01",
+      "status": "W-PASS",
+      "evidence": {
+        "reproducible_deb_sha256_match": true,
+        "deb_sha256": "936446e0194b2b33a093294de77b1b5cf78b8f8163028e9884e6e9b8a8361ce0",
+        "preseed_disk_confirm_preserved": true,
+        "base_excludes_optional_components": true
+      }
+    },
+    {
+      "id": "T05-02",
+      "status": "DEFERRED_VH",
+      "evidence": {
+        "reason": "UEFI/Legacy boot, multi-disk erase protection, and physical NIC driver/firmware have no WSL2 W sub-item; verified read-only on N3710 PoC-05V/H and retained for VM + dual-hardware ISO install."
+      }
+    },
+    {
+      "id": "T05-03",
+      "status": "W-PASS",
+      "evidence": {
+        "default_lan": "10.10.10.1/24",
+        "no_default_password": true,
+        "subnet_conflict_detected": true,
+        "unbound_ports_silent": true,
+        "optional_components_absent": true
+      }
+    },
+    {
+      "id": "T05-04",
+      "status": "W-PASS",
+      "evidence": {
+        "capped_backoff_sec": [
+          2,
+          4,
+          8,
+          16,
+          30,
+          30
+        ],
+        "manual_disabled_respected_on_boot": true
+      }
+    },
+    {
+      "id": "T05-05",
+      "status": "W-PASS",
+      "evidence": {
+        "expired_non_idempotent_skipped": true,
+        "idempotent_ran_once": true,
+        "security_rules_degraded": false
+      }
+    },
+    {
+      "id": "T05-06",
+      "status": "W-PASS",
+      "evidence": {
+        "bad_signature_rejected": true,
+        "old_kernel_retained": true
+      }
+    },
+    {
+      "id": "T05-07",
+      "status": "W-PASS",
+      "evidence": {
+        "pure_ui_zero_forwarding_drop": true,
+        "failed_control_upgrade_rolled_back_to_v1": true
+      }
+    },
+    {
+      "id": "T05-08",
+      "status": "W-PASS",
+      "evidence": {
+        "bad_offline_import_rejected": true,
+        "omnia_pid_unchanged_on_cf_reconnect": true
+      }
+    },
+    {
+      "id": "T05-09",
+      "status": "W-PASS",
+      "evidence": {
+        "wrong_arch_arm64_rejected": true,
+        "low_disk_16gb_budget_rejected": true,
+        "interrupted_reported_unknown": true,
+        "last_good_preserved": true
+      }
+    },
+    {
+      "id": "T05-10",
+      "status": "W-PASS",
+      "evidence": {
+        "retention_count": 7,
+        "last_good_preserved_on_partial_failure": true,
+        "plaintext_secret_leak": false
+      }
+    },
+    {
+      "id": "T05-11",
+      "status": "W-PASS",
+      "evidence": {
+        "traversal_rejected": "path_traversal:../../etc/passwd",
+        "symlink_rejected": "link_rejected:escape_link",
+        "hardlink_rejected": "link_rejected:hard_escape",
+        "fifo_rejected": "special_node_rejected:bad_fifo",
+        "clean_archive_accepted": true,
+        "heterogeneous_nic_rebind_ok": true,
+        "restore_order": [
+          "base_network_firewall",
+          "optional_components"
+        ]
+      }
+    },
+    {
+      "id": "T05-12",
+      "status": "W-PASS",
+      "evidence": {
+        "works_offline_without_web": true,
+        "firewall_remains_strict": true,
+        "manual_emergency_no_auto_exit": true
+      }
+    },
+    {
+      "id": "T05-13",
+      "status": "W-PASS",
+      "evidence": {
+        "normal_delta": 500,
+        "reset_delta_non_negative": 120,
+        "missing_source_state": "UNKNOWN",
+        "pruned_log_budget_mb": 256
+      }
+    },
+    {
+      "id": "T05-14",
+      "status": "W-PASS",
+      "evidence": {
+        "bounded_capture_sec": 30,
+        "bounded_capture_pkts": 1000,
+        "deduped_alerts": 1,
+        "notification_redacted": "Alert: bot_token=***REDACTED*** webhook_secret=***REDACTED***"
+      }
+    },
+    {
+      "id": "T05-15",
+      "status": "W-AUDIT",
+      "evidence": {
+        "total_matrix_ids": 66,
+        "completed_prior_gates_evidence": [
+          "poc-01",
+          "poc-02",
+          "poc-03",
+          "poc-04"
+        ],
+        "remaining_production_gates": [
+          "real_broadband_P",
+          "real_browser_ui_render",
+          "physical_power_cut_and_offline_iso_install",
+          "j4125_dual_hardware_acceptance"
+        ]
+      }
+    }
+  ]
+}

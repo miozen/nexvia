@@ -620,3 +620,18 @@ PoC-00B 导入路径可选择：（A）本地 WSL 解压并校验工程包、Git
   4. `VH-G4-04`：实证真实 `systemd-run --on-active=2s --timer-property=AccuracySec=1s` 独立定时器在 Web 进程被 `SIGKILL` 后仍独立完成 `last_good` 回退并清除未确认标记；
   5. `VH-G4-05` & `VH-G4-06`：在 2 个并发管理 Go 探测（SQLite WAL + Argon2id + age）负载下，物理铜缆 `enp1s0 ↔ enp2s0` 4 MiB 转发保持稳定（`325.8 Mbps`），清理后 `enp4s0` 管理口不变且无残留 netns。
 - **G4 剩余追踪范围**：真实浏览器多分辨率（1440×900/1280×720/窄屏）渲染验收（留待正式 Vue 前端实现期）、实体硬断电与 J4125（i226 / 16GB）双机复测；下一步待授权合并 `poc/g4-security-ops` 回 `dev` 后进入 **G5（`PoC-05`：交付、离线 ISO/DEB 构建清单、救援与运维前置验证）**。
+
+---
+
+## 27. PoC-05 G5 交付运维验证与 G1～G5 全量 PoC 收口（`W` + N3710 `V/H`，2026-12-13）
+
+已按授权将 `poc/g4-security-ops`（`adb4490`）合入 `dev`（合并提交 `b4ff8d6`，`G1+G2+G3+G4` 全套回归 PASS，CI `49106732767` `success`），并在任务分支 `poc/g5-delivery-ops` 完成 **G5（`POC_VALIDATION_MATRIX.md` §6 全部 15 项：`T05-01`～`15`）** 的 `W` 与 N3710 `V/H` 实测（详见 [INDEX.md](../evidence/poc-05/INDEX.md)）。
+
+### 27.1 WSL2 `W` 与 N3710 `PoC-05V/H` 实测成果
+- **WSL2 `W`（`POC05-W-20261213T120059Z`）**：13 项 `W-PASS`（可复现 `dpkg-deb` 与 preseed 选盘确认守卫、首启向导与人工停服保留、NTP/任务互斥与 APT 签名守卫、纯 UI 零断流切换与控制/schema 回退、离线导入/错架构/16GB 空间阈值、7 份备份保留、真实恶意 `tar.gz` 拦截、离线应急救援、64 位计数/256MB 日志预算/有限抓包与脱敏）+ `T05-02`（`DEFERRED_VH`）+ `T05-15`（`W-AUDIT` 66 项全量追溯审计通过）。
+- **N3710 `PoC-05V/H`（`POC05-VH-20261213T120129Z`，[poc-05vh.md](../evidence/poc-05/poc-05vh.md)）**：**`VH-G5-01`～`06` 全部 6 组 `PASS`，`MGMT invariance: True`**——实证 Debian 13 `dpkg-deb 1.22.22` 可复现构建（SHA256 `bfade1ba...`）、`dpkg --dry-run` 拒绝 `arm64`、原子版本符号链回退、N3710 硬件只读盘点（`UEFI`、`sda 59G`、`vmlinuz-6.12.117+deb13-amd64`、4×`r8169`）、APT `trixie` 源与篡改离线包拒绝、ext4 暂存区拦截真实恶意 `tar.gz`、`journalctl` 占用 `31.6 MiB < 256 MiB` 及物理链路有限抓包（`tcpdump -c 3`）零残留。
+
+### 27.2 G1～G5 全量 PoC 收口结论与下阶段准入
+- 至此，G1～G5 全部 5 组 PoC 均已完成 WSL2（`W`）与 N3710 Debian 13.8 实机（`V/H`）技术可行性实证（[poc-01](../evidence/poc-01/INDEX.md)～[poc-05](../evidence/poc-05/INDEX.md)）。
+- 仍须在正式研发与发布阶段补齐的实测项保持诚实追踪：真实运营商宽带/单 `/64`/外网 QUIC（`P`）、正式 Vue 前端多分辨率真实浏览器验收、完整离线 ISO 实机安装与物理硬断电/冷重启、以及 J4125（Intel i226 / 16GB）双机兼容与生产验收。
+- 下一步建议：按授权合并 `poc/g5-delivery-ops` 至 `dev`，随后进入 **正式技术选型冻结评审、核心模块目录骨架设计及 `Omnia` OpenWrt→Debian 独立迁移方案专题确认**，再启动正式业务开发。
