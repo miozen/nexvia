@@ -27,6 +27,7 @@ STAGE_FILES = [
     "run_poc02_vh.py",
     "prep_poc03_root.sh",
     "run_poc03_vh.py",
+    "run_poc04_vh.py",
 ]
 
 
@@ -112,7 +113,7 @@ def main() -> int:
     remote_cmd = (
         f"cd {REMOTE_STAGING} && "
         "sha256sum -c SHA256SUMS.staging && "
-        "chmod +x probe_lab.py prep_host_root.sh dhcpv6_pd_sim.py run_poc01_vh.py run_poc02_vh.py prep_poc03_root.sh run_poc03_vh.py && "
+        "chmod +x probe_lab.py prep_host_root.sh dhcpv6_pd_sim.py run_poc01_vh.py run_poc02_vh.py prep_poc03_root.sh run_poc03_vh.py run_poc04_vh.py && "
         "bash prep_host_root.sh --dry-run && "
         "python3 probe_lab.py "
         f"--json-out ~/nexvia-lab/evidence/{args.baseline_name}.json "
