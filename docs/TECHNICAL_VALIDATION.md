@@ -1,7 +1,20 @@
 # 待技术验证及产品收尾清单
 
 基线：原始《私人软路由_产品需求与决策记录.md》V0.74，D01–D80；整理版 V0.75（2026-12-11）。不新增需求、不冻结、不选型。
-环境分级索引：TECH §12.5 全部 66 项专项验证已按 `W`（WSL2 隔离）/ `V`（标准 Debian VM）/ `H`（物理机）/ `P`（真实宽带/生产等效）完成分级，见 `docs/POC_VALIDATION_MATRIX.md`；局部 `W`/`V` 模拟通过不替代 `H`/`P` 及 TV01–12 实机验收。
+环境分级索引：TECH §12.5 全部 66 项专项验证已按 `W`（WSL2 隔离）/ `V`（标准 Debian VM，可由标准 Debian 实机承担）/ `H`（物理机单机或双机）/ `P`（真实宽带/生产等效）完成分级与去重，见 [POC_VALIDATION_MATRIX.md](POC_VALIDATION_MATRIX.md)；局部 `W`/`V` 模拟通过不替代 `H`/`P` 及 TV01–12 实机验收。
+
+## 当前 PoC-01B-W 局部实测进展（分支 `poc/g1-network`，仅 `W` 子项）
+- 已在无特权 `unshare -Ur`/`unshare -n` 隔离环境完成 G1 全部 10 项及 G2 2 项前置验证的 `W` 级实包验证（12 项共计 42 条用例：41 条 `PASS`、1 条 `BLOCKED`；`T01-01`/`T03-01`/`T01-06`/`T01-02`/`T01-03` 为 `W-PASS`，`T01-04`/`T01-05`/`T01-07`/`T01-08`/`T01-09`/`T01-10`/`T01-11` 为 `PARTIAL`），历史与最新证据索引见 [INDEX.md](../evidence/poc-01/INDEX.md) 与 [latest-w-report.md](../evidence/poc-01/latest-w-report.md)（PoC-01A 基线保留于 [poc-01a-g1-w-report.md](../evidence/poc-01/poc-01a-g1-w-report.md)）。
+- **关键技术发现（影响 TV01 / TV07 / TV08）**：WSL2 宿主因启用 Docker 而全局加载 `br_netfilter`（`net.bridge.bridge-nf-call-iptables=1`），导致 Linux 网桥（`br_lan1`）上的 L2 桥接帧进入 L3 `conntrack`/`nat` 钩子并干扰同口 Hairpin DNAT 回程；`T01-09` 已通过独立三层口 `d_lan_hp` 验证 DNAT+Hairpin（`PASS`），同时将 `br_lan1` 桥接 Hairpin 如实标记为 `BLOCKED`（整项 `PARTIAL`）。
+- **后续标准 Debian 实机/VM（`V`/`H`）收敛任务清单**：（1）`systemd-networkd` 网络配置与持久化（替代临时脚本）；（2）`pppd` PPPoE 拨号、重连清理与 MTU/MSS/PMTU；（3）IPv6 `DHCPv6-PD`（单 `/64` 与 `/56`、前缀变化与旧前缀弃用）；（4）默认 LAN 桥接环境一致性；（5）`br_netfilter`（`bridge-nf-call-iptables=0` 等）与桥接 Hairpin NAT 共存验证；（6）Docker 安装前后网络/ACL 行为对照；（7）无外网及无组件条件开机自治与故障/断电恢复（包括 120s 独立恢复）。
+- **PoC-01V/H N3710 Debian 13 实机验证进展（2026-12-13）**：已完成 `nexvia-lab`（Debian 13.8 / `6.12.117+deb13-amd64` / `enp1s0↔enp2s0` 实线千兆对插，保留 `enp4s0` 管理通道不变）Pre-Docker（[poc-01vh-pre-docker.md](../evidence/poc-00c-h/poc-01vh-pre-docker.md)，6 项 12/12 用例 **PASS**）与 Post-Docker（[poc-01vh-post-docker.md](../evidence/poc-00c-h/poc-01vh-post-docker.md)，5/5 用例 **PASS**）：
+  - **关键实机结论（直接对应 TV01 / TV02 / TV07 / TV08 / TV09）**：
+    1. `systemd-networkd` `RouteTable=201` 重启会清理外部手工 `ip rule`，必须将规则声明于 `.network` 的 `[RoutingPolicyRule]`（且避免把本机 LAN 源回包误指进 WAN 表）；
+    2. `pppd`（`rp-pppoe.so`）实线 PPPoE 拨号、MTU `1492`、SYN MSS `1452`、拨号并发访问光猫及重拨零残留成立；
+    3. `systemd-networkd` `/56` `DHCPv6-PD`、`br_lan1` RA/SLAAC 原生 IPv6 及前缀变更 `deprecated` 成立；
+    4. **Pre-Docker vs Post-Docker 决胜对比**：未装 Docker 时 `br_netfilter` 未加载，`br_nex_lan1` 桥接 Hairpin NAT 直接通过（`peer=10.20.10.1`）；安装 `docker.io`+`docker-cli`（Debian 13 `--no-install-recommends` 下须显式带 `docker-cli`）并启动 `dockerd` 后自动加载 `br_netfilter` 且 `bridge-nf-call-iptables=1`，导致桥接 Hairpin `masquerade` 被绕过（`peer` 变为原始源 `10.20.10.101` 并依赖 L2 netfilter 钩子解 NAT）；显式设置 `net.bridge.bridge-nf-call-iptables=0`（及 `ip6tables=0`）后立即恢复标准 Hairpin SNAT（`peer=10.20.10.1`），且 `inet nexvia_poc` 与 Docker `DOCKER`/`DOCKER-USER` 共存不冲突；
+    5. `systemd-run --on-active` 默认 `AccuracySec=1min` 造成定时回退延迟，必须显式设置 `--timer-property=AccuracySec=1s`；`r8169` 不支持 `ethtool -p`（`Operation not supported`）。
+- 其余 53 项、12 AT、12 TV 全部未执行，以上已测 13 项仍待 J4125（`H(双机)`）、冷启断电及适用 `P` 真实宽带闭环，不得标为全项 PASS。
 
 ## 验证任务（未执行，不是方案选型）
 | 编号 | 验证范围 | 对应验收 |

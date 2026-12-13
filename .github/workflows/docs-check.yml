@@ -5,6 +5,11 @@ on:
     branches:
       - main
       - dev
+      - poc/*
+      - feature/*
+      - fix/*
+      - release/*
+      - hotfix/*
   pull_request:
     branches:
       - main

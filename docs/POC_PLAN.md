@@ -1,8 +1,8 @@
 # 私人软路由 PoC 验证计划与环境基线
 
-版本：PoC v0.12｜2026-12-12｜PoC-00C-W 本地实验能力探测、66 项 W/V/H/P 分级与 PoC-01 首批规划；N3710 暂缓
+版本：PoC v0.16｜2026-12-13｜PoC-01V/H N3710 Debian 13 实机 G1 验证与 Docker 前后对照完成（`poc/g1-network`）
 依据：PRODUCT_REQUIREMENTS V0.75；UI v0.39；ARCH v0.07；TECH v0.06 §12；DECISIONS D01–80；原 AT01–12/TV01–12。
-性质：独立实验计划和事实记录；不更改产品/UI/架构，不冻结生产栈，不是实测达标证明。未进行业务开发；66 项 T 测试均未执行。
+性质：独立实验计划和事实记录；不更改产品/UI/架构，不冻结生产栈，不是实测达标证明。未进行业务开发；13 项已完成 `W` 及/或 N3710 `V/H` 局部验证（均 `PARTIAL`，其余 53 项 `NOT RUN`，仍待 J4125 双设备兼容、冷启动及真实 `P` 宽带验收）。
 
 ## 1. PoC-00 目标与结论
 
@@ -422,3 +422,118 @@ PoC-00B 导入路径可选择：（A）本地 WSL 解压并校验工程包、Git
 5. **证据保存与清理恢复机制**：
    - 隔离验证脚本与合成配置存放于 `poc/g1/`，脱敏结果记录按 run ID 存放于 `evidence/poc-01/`（仅记规则、路由、脱敏日志、子项判定 `W-PASS`/`BLOCKED`/`FAIL`，严禁提交私钥/凭据/含真实流量的原始抓包）。
    - 每个脚本使用 `trap` 终止子命名空间与后台 `dnsmasq`/测试服务，进程退出即自动销毁所有虚拟 `veth`/`bridge`/命名空间；验证前后核对宿主 `ip route`、`nft list ruleset`（如无变化）、`sysctl net.ipv6.conf.all.forwarding` 未被修改。
+
+
+## 20. PoC-01A 首批 G1 W 子项实测记录与技术发现（2026-12-12｜分支 `poc/g1-network`）
+
+在任务分支 `poc/g1-network` 完成 PoC-01A 实施：修正 `docs/POC_VALIDATION_MATRIX.md` 环境去重约束（标准 Debian 实机可承担适用 `V` 级验证、非硬件依赖项不强制双物理机逐项重复），构建可重复无特权 `unshare -Ur`/`unshare -n` 隔离套件（`poc/g1/`），并在先加载默认安全拒绝防火墙的前提下执行首批 6 项 `W` 子项真实报文验证：
+
+1. **执行结果（6 项 `W-PASS`，23/23 正负向用例通过，详见 `evidence/poc-01/poc-01a-g1-w-report.md`）**：
+   - `T01-01`（4 用例 `W-PASS`）：LAN1→WAN HTTP 转发、自动 Masquerade（WAN 观测源 `198.51.100.2`）、授权 LAN1 访问管理测试口 `8443`、未授权 WAN 访问（`198.51.100.2:8443` / `10.10.10.1:8443` / `:22`）全部阻断、无可选组件网口/监听运行。
+   - `T03-01`（5 用例 `W-PASS`）：`dnsmasq` 2.90 IPv4/IPv6（`10.10.10.1:53` / `[fd10:10:10::1]:53`）本地域 A/AAAA 与 `NXDOMAIN`、模拟上游转发 A/AAAA、上游日志验证 `*.home.arpa` 零泄漏、上游故障时外部失败而本地域可用、上游恢复后解析自动恢复。
+   - `T01-06`（5 用例 `W-PASS`）：真实 `AF_PACKET` DHCPv4 DORA 握手、Option 3/6/15/42 下发、池内静态保留（`.150`）自动排除动态地址（获 `.151`）、池外静态（`.50`）、黑名单拒绝（`:99`）、多 LAN 隔离（`10.10.10.x` vs `10.10.20.x`）、配置变更重启租约保留及白名单模式（`dhcp-ignore=tag:!known`）。
+   - `T01-02`（3 用例 `W-PASS`）与 `T01-03`（2 用例 `W-PASS`）：多 `veth`/多桥、默认跨 LAN 隔离、显式 ACL 精细放行（仅放通 `:9001`、阻断 `:9002` 与反向）、LAN1 扩展网段 `10.10.11.0/24` 网关与 NAT、VLAN `br_vlan`（`vlan_filtering=1`）Access PVID 10/20 ↔ Trunk Tagged 10/20 转发，以及 L2 广播帧与 L3 跨段零泄漏。
+   - `T01-09`（4 用例 `W-PASS`）：ACL 首条匹配与已建立/新连接即时阻断（`acl_pre_deny` 插于 `ct established,related` 之前，阻断端口 `9100` 已建立流与新连接同时保持无关 `9101` 流，撤规则后恢复）、自动 SNAT vs 自定义 NAT 豁免（`198.51.101.10` 保持原源 `10.10.10.101`）、DNAT + Hairpin NAT 默认关闭/开启开关（纯 L3 接口 `d_lan_hp`）、IPv6 未授权入站拒绝与必要 ICMPv6/出站回程/授权入站放行。
+2. **重要实测发现（不隐瞒环境差异）**：
+   - `dnsmasq` 默认发送 DHCPOFFER 前执行 1–3 秒 ICMP 冲突探测（`no-ping` 可跳过，生产建议保留冲突检测）；配置标签须使用 `set:<tag>` 赋值、`tag:<tag>` 匹配，且配置文件禁用 `no-ping` 写法为 `no-ping` 而非 `dhcp-no-ping`。
+   - 宿主加载 `br_netfilter`（Docker 默认开启 `net.bridge.bridge-nf-call-iptables=1`）会拦截 Linux 网桥上的 L2 桥接帧并破坏桥接口的 L3 DNAT Hairpin；因此本套件 Hairpin 开关在独立非桥接 L3 口验证，并将 `bridge-nf-call-*=0` 与 Docker 共存作为 `V`/`H` 必测项留存追踪。
+3. **重复运行、异常清理与宿主不变性**：
+   - 已执行多次重复运行（均 35s 左右通过）；对 `run_g1_w.py` 注入 `SIGTERM` 异常中止验证，`unshare --kill-child=SIGTERM` 与进程组回收将全部临时命名空间与 `/tmp/nexvia_g1_lab_*` 清理干净（`leftover: []`）。
+   - 实验前后核对宿主 IPv4/IPv6 路由、转发 sysctl 及 `/etc/resolv.conf` 均完全未变；宿主 `nft list ruleset` 因非 root 权限返回 `Operation not permitted`（如实标为不可核实，且实验中所有 `nft` 操作均在子命名空间内部执行）。
+
+---
+
+## 21. PoC-01B-W 实测收敛与后续 Debian 实机验证计划（2026-12-12｜分支 `poc/g1-network`）
+
+基于 PoC-01A 审查基线 `2710590`，完成 **PoC-01B-W**（`Run ID: POC01B-W-20261212T140703Z` 与 `POC01B-W-20261212T140747Z` 两次独立全量连续通过，历史索引见 `evidence/poc-01/INDEX.md`）：
+
+### 21.1 PoC-01A 独立审查意见修正
+1. **负向测试补齐正向对照**：在 `T01-01`（`:22` 正常拒绝 vs `:8443` LAN1 授权 200）、`T03-01`（上游查询日志记录非本地域的同时本地域零泄漏 + 上游 `dnsmasq` 进程存活校验）、`T01-06`（黑名单拒绝同时校验 `dnsmasq` 进程存活）、`T01-02`/`T01-05`（LAN2 访自身网关 `rc=0` 对照跨 LAN/光猫阻断）、`T01-09`（IPv6 入站测试前先验证 WAN IPv6 路由可达）全面补齐正向对照，排除服务未启动或无路由造成的假阴性。
+2. **VLAN 广播隔离正向对照**：`T01-03` 在发 L2 广播帧探测 `ns_v20` 零接收的同时，在同 VLAN 接口 `v_vtrk.10` 同步抓包确认收到 ≥3 帧广播包，消除接收端失效假阴性。
+3. **宿主机不变性硬失败**：`run_g1_w.py` 将可核实的宿主变化（IPv4/IPv6 路由、转发 sysctl、`/etc/resolv.conf` 及可读写状态的 `nftables`）纳入返回码 `1` 硬失败条件；非 root 不可读项继续如实标记。
+4. **Run ID 与历史证据保留**：每次运行生成独立 `evidence/poc-01/runs/<run_id>/` 与 `INDEX.md` 增量索引，保留 PoC-01A 基线与历次运行记录，不再覆盖旧证据。
+5. **诚实区分 Hairpin 状态**：`T01-09` 区分独立三层接口 `d_lan_hp` Hairpin NAT（`PASS`）与桥接 `br_lan1` 在宿主 `br_netfilter=1` 下的未解决状态（`BLOCKED`），整项状态由原 `W-PASS` 修正为 `PARTIAL`。
+
+### 21.2 剩余 G1 及 G2 前置 `W` 子项实测结论（共 12 项 42 条用例：41 PASS + 1 BLOCKED）
+1. **回归通过（6 项）**：`T01-01`、`T03-01`、`T01-06`、`T01-02`、`T01-03` 保持 `W-PASS`；`T01-09`（5 用例：4 `PASS` + 1 `BLOCKED`）记为 `PARTIAL`。
+2. **G1 剩余 `W` 子项（4 项均 `PARTIAL`）**：
+   - `T01-04`（3 用例 `PASS`）：WAN 静态（`198.51.100.2`）↔ DHCP 租约（`.30`）双向切换无僵尸地址/路由、link down 路由回收恢复、MTU 1492 下 `nftables rt mtu` 将 WAN 侧实包 TCP SYN MSS 由 `1460` 钳制至 `1452`。
+   - `T01-05`（3 用例 `PASS`）：LAN1 经 `d_modem` 独立接口直通光猫管理端（`192.168.100.1:8089`，观测源 `192.168.100.2`）、未授权 LAN2 阻断（含 LAN2 网关可达对照）、光猫网段与 LAN 重叠及双光猫同地址预检拦截。
+   - `T01-07`（3 用例 `PASS`）：原生 IPv6 转发无 NAT66、`dnsmasq --enable-ra` 发出 `fe80::` 源 RA（`PIO fd10:10:10::/64` + `RDNSS`）并完成终端 SLAAC、上游非直连双栈端点下 IPv4/IPv6 单协议族失效双向不互相拖垮。
+   - `T01-10`（2 用例 `PASS`）：`nft -c -f` 拒绝损坏候选且保持现有管理口 `8444` 200；误配锁定 LAN1 管理后触发规则快照原子回滚恢复 LAN1 `200`，同时保持 WAN `8444` 拒绝与跨 LAN 隔离规则不被误删。
+3. **G2 前置 `W` 子项（2 项均 `PARTIAL`，不视为进入 G2）**：
+   - `T01-08`（3 用例 `PASS`）：双 WAN（`wan0`/`wan1`）独立路由表 + `fwmark` 精确出站、`wan1` 失效下绑定出接口探测失败且严格表 `prohibit` 禁止越权回退 `wan0`、授权主备故障切换（`wan0`→`wan1`）与恢复回切。
+   - `T01-11`（4 用例 `PASS`）：`10,000` IPv4 `/24` + `5,000` IPv6 `/48` 双栈 `interval set`（`auto-merge`）~65ms 加载并准确命中/放过非 CN IP；`v1 -> v2` 原子替换；损坏语法与 `0.0.0.0/0` 全网段候选拦截并保留内核旧版；清空 `cn4` 后 IPv4 退回普通转发同时 IPv6 `cn6` 不受影响。
+
+### 21.3 收敛后的标准 Debian 实机验证清单（优先由 N3710 裸机承担适用 `V`/`H`）
+以下 7 类能力受限于 WSL2 共享内核/Ubuntu 宿主演示边界，必须在标准 Debian 13 目标环境完成实测（后续获擦盘与控制台授权后，**优先由 N3710 隔离裸机承担适用的 `V`/`H` 验证，不默认额外创建虚拟机**）：
+1. **`systemd-networkd` 网络配置及持久化**：`wan`/`lan`/VLAN/多口绑定由 `.network`/`.netdev` 声明式托管、热更新无残余与重启恢复一致性。
+2. **PPPoE**：`pppd` + `systemd-networkd` 真实拨号、并发访问光猫、反复断线重拨清理、真实运营商 MTU/MSS/PMTU。
+3. **IPv6 `DHCPv6-PD`**：单 `/64` 与大前缀（如 `/56`）获取、向下游 LAN 委派、重拨前缀变化与旧前缀 `preferred_lft=0` 弃用。
+4. **默认 LAN 桥接环境**：默认多口网桥与 `dnsmasq` DHCP/RA/`systemd-resolved` 端口治理在 Debian 启动时序下的协同。
+5. **`br_netfilter` 与桥接 Hairpin NAT 问题**：在标准 Debian 关闭 `net.bridge.bridge-nf-call-iptables=0`（及 `ip6tables`/`arptables`）后复测 `br_lan1` 桥接 Hairpin NAT 与桥转发兼容性。
+6. **Docker 安装前后网络行为对照**：安装/启动 Docker 前后 `nftables` 基础门禁、跨 LAN 隔离、ACL 及桥接 Hairpin 的对照检查（确保 Docker 规则不越权绕过防火墙）。
+7. **基础网络启动及故障恢复**：断电复电开机自启、无外网/无可选组件自治、120 秒独立管理恢复进程（跨配置/DB/服务崩溃）及本地控制台救援。
+
+---
+
+## 22. PoC-00C-H N3710 实验机准备、隔离拓扑与 G0-V/H 准入（2026-12-13）
+
+在用户授权启动 **PoC-00C-H** 后，沿 `poc/g1-network` 核对 `PoC-01B-W` 基线（`2260479`，`dev` `4bc5bc2` 保持未合并），经独立 SSH 密钥（`id_ed25519_nexvia`）连接 N3710 裸机（`nexvia-lab` / `10.10.10.107`）完成只读能力核查、物理网口映射、防生产网段重叠拓扑设计、恢复机制制备及首轮 SSH/SCP hash 往返部署，详细设计与脱敏基线见 `poc/n3710/README.md` 与 `evidence/poc-00c-h/nexvia-lab-baseline.md`：
+
+### 22.1 实测硬件、软件与纯净基线状态
+- **系统与硬件**：`Debian GNU/Linux 13 (trixie)` `13.8`，内核 `6.12.117+deb13-amd64`；N3710 4 核 / `7848 MiB` RAM / 59 GiB SATA（根分区可用 `50.1 GiB`）；APT `/etc/apt/sources.list.d/debian.list` 有效；`openssh-server`、`systemd 257.13-1~deb13u1`、`iproute2 6.15.0-1`、`nftables 1.1.3-1`、`ifupdown`、`dhcpcd-base` 已装。
+- **纯净基线对比 WSL2**：`docker.io` / `docker-compose` 未装、`br_netfilter` 未加载、`systemd-resolved` 未装、`systemd-networkd` 预装但处于 `disabled`/`inactive`；无特权 `unshare -Urn` 实测通过（`veth` + `bridge vlan_filtering=1` + `nft`），`/dev/net/tun` 存在，内核已启用 `NF_TABLES`/`NFT_NAT`/`NFT_CT`/`BRIDGE_VLAN_FILTERING`/`VLAN_8021Q`/`PPP`/`PPPOE`/`IP_MULTIPLE_TABLES`/`IPV6_MULTIPLE_TABLES`。
+- **APT 最小前置工具（候选核验可用、未预装 Docker）**：`dnsmasq-base`、`ppp`、`conntrack`、`tcpdump`、`ethtool`、`curl`、`jq`、`chrony`。
+
+### 22.2 物理网口映射与 `10.10.10.0/24` 重叠防泄漏隔离规则
+- **物理网口清单**（全部 `r8169` `[10ec:8168] rev 07`，均带 3 个 LED sysfs 节点）：
+  - `enp4s0`（`0000:04:00.0`，MAC `00:e1:90:10:10:11`）：当前唯一 `UP` 网口，接生产 J4125 LAN 获取 `10.10.10.107/24`；划定为**专用 SSH 管理口 + APT 受控通道**，严禁加入 `br_lan*` 网桥或绑定 `dnsmasq` DHCP/RA。
+  - `enp1s0`（`0000:01:00.0`，MAC `00:e1:90:10:10:0e`）：`DOWN`，划定为**实验 WAN1**（隔离上游模拟 ISP/PPPoE/IPv6-PD/光猫）。
+  - `enp2s0`（`0000:02:00.0`，MAC `00:e1:90:10:10:0f`）：`DOWN`，划定为**实验 LAN1（`br_lan1`）**，仅接物理隔离测试终端/交换机。
+  - `enp3s0`（`0000:03:00.0`，MAC `00:e1:90:10:10:10`）：`DOWN`，划定为**实验 LAN2 / VLAN Trunk / WAN2**。
+- **网段重叠保护**：并发保留 `enp4s0` 管理时，实验 LAN1 优先采用独立隔离路由域/命名空间或不重叠实验段；涉及默认 `10.10.10.1/24` 独占验证时切换独立管理点并经本地控制台兜底，严禁向生产网泄漏 DHCP/RA 或改动 J4125。
+
+### 22.3 恢复机制、实机硬件发现与 G0-V/H 准入核查结论
+- 已制备并完成 SHA256 往返校验的脚本位于 `poc/n3710/`：`probe_lab.py`（只读采集与脱敏）、`prep_host_root.sh`（基线快照 `/var/backups/nexvia-baseline/`、最小非 Docker 装包、`nexvia-lab-rollback` 与基于 `systemd-run --on-active=120s` 的独立 120 秒回退保护）、`deploy_roundtrip.py`（SSH/SCP 往返）。
+- **特权准备执行结果（用户已实机运行 `sudo bash ~/nexvia-lab/staging/prep_host_root.sh --prepare`）**：
+  - 成功生成 `/var/backups/nexvia-baseline/baseline-deb13-20261212T161942Z.tar.gz`（含 `.sha256` 与 `latest.tar.gz`）；
+  - 成功安装 8 个最小包（`chrony 4.6.1-3+deb13u2` 替代 `systemd-timesyncd`、`conntrack 1:1.4.8-2`、`curl 8.14.1-2+deb13u7`、`dnsmasq-base 2.91-1+deb13u2`、`ethtool 1:6.14.2-1`、`jq 1.7.1-6+deb13u4`、`ppp 2.5.2-1+1`、`tcpdump 4.99.5-2`），`docker.io=NOT_INSTALLED`、`br_netfilter=NOT_LOADED`、`enp4s0` 管理通道完好；
+  - 已部署 `/usr/local/sbin/nexvia-lab-rollback` 与 `/usr/local/sbin/nexvia-lab-timed-apply`。
+- **实机硬件发现（`TV01` / `T01-02`）**：对 `enp1s0`/`enp2s0`/`enp3s0` 执行 `sudo ethtool -p <iface> 10` 均返回 `Cannot identify NIC: Operation not supported`，确认 N3710 `4×r8169`（`10ec:8168` rev 07 / `6.12.117+deb13-amd64`）驱动不支持 `ETHTOOL_PHYS_ID` 闪灯定位，符合 `TECH §3.1` 与 `T01-02`“不支持明确展示”规则；后续物理贴签改用逐口插线观察 `carrier=1`（`prep_host_root.sh --identify-by-link`）或 sysfs LED 试探。
+- **G0-V/H 实时检查状态（二次探针复核）**：
+  - `G0-H-01`（Debian 13.8、4×r8169、SSH 通道）：**PASS**；
+  - `G0-H-02`（内核能力与 `unshare -Urn`）：**PASS**；
+  - `G0-H-03`（Docker 安装前纯净 Debian 基线，未加载 `br_netfilter`）：**PASS**；
+  - `G0-H-04`（8 个最小非 Docker 工具安装到位）：**PASS**；
+  - `G0-H-05`（基线快照与 120s 回退落盘）：**已实机确认完成**（非 root 探针因 `/var/backups/nexvia-baseline` 为 `0750 root:root` 报 `INSTALLED_DIR_0750_NON_ROOT`，用户已实测确认备份包及回退脚本均已生成）；
+  - `G0-H-06`（`enp1s0`/`enp2s0`/`enp3s0` 物理接线与链路贴签）：**PENDING_WIRING**（当前三口仍未接线）。
+
+### 22.4 PoC-01V/H 后续验证任务与顺序
+已按本节规划完成 N3710 `enp1s0 ↔ enp2s0` 物理对插并执行 Pre-Docker 与 Post-Docker 实机验证，详细结果见 §23。
+
+---
+
+## 23. PoC-01V/H N3710 标准 Debian 13 实机与 Docker 前后对照实测结论（2026-12-13）
+
+在用户完成 N3710 `enp1s0 ↔ enp2s0` 物理对插（`enp4s0` 全程保留为 `10.10.10.107/24` 专用 SSH 管理与 APT 通道，彻底隔离 `10.10.10.0/24` 生产网）后，于 `poc/g1-network` 运行 [run_poc01_vh.py](../poc/n3710/run_poc01_vh.py) 完成 Pre-Docker 与 Post-Docker 两阶段实机验证：
+
+### 23.1 Pre-Docker 纯净 Debian 13 实测（6 项 `VH-01～06`，12/12 用例全部 `PASS`，见 `evidence/poc-00c-h/poc-01vh-pre-docker.md`）
+1. **`VH-01`（`T01-02`/`T01-04`）**：`enp1s0 ↔ enp2s0` 真铜缆千兆全双工协商（`1000Mb/s`），对端断连/恢复 `carrier` 精准跟随（`0 -> 1`），并实证 `r8169` 不支持 `ethtool -p`（`Operation not supported`）。
+2. **`VH-02`（`T01-01`/`T01-02`/`T01-03`/`T01-06`）**：`systemd-networkd` 257.13 托管 `enp1s0` DHCPv4（`RouteTable=201` + `[RoutingPolicyRule]`）+ `dnsmasq` 2.91（无 `systemd-resolved` 冲突）经 `br_nex_lan1`→物理线 SNAT 出网与 `systemctl restart systemd-networkd` 重启恢复全部通过（`table_201` 恢复、`after_restart_ok: true`）；实证 `systemd-networkd` 重启会清除外部手工 `ip rule`，且 `From=10.20.10.0/24` 会误劫持本机 `dnsmasq` 回包，因此必须用 `[RoutingPolicyRule] IncomingInterface=`；同机完成 `bridge vlan_filtering=1`（VID 10/20 通，跨 VLAN `10->20` 丢包）。
+3. **`VH-03`（`T01-04`/`T01-05`）**：模拟对端 `pppoe-server`（`4.0-1`）+ 真实 `pppd`（`rp-pppoe.so`）连续两轮拨号 `ppp0`（`MTU 1492`）、`tcpdump` 实包抓包确认 TCP SYN MSS 由 `nftables rt mtu` 钳制为 `1452`、拨号并发经底层 `enp1s0`（`192.168.100.2`）访问模拟光猫（`192.168.100.1:8089`），断开 `pppd` 后无残留接口与路由。
+4. **`VH-04`（`T01-07`）**：结合 RFC 8415 模拟对端 [dhcpv6_pd_sim.py](../poc/n3710/dhcpv6_pd_sim.py)，`systemd-networkd` 经物理网线获取 `/56` `DHCPv6-PD`（`2001:db8:5600::/56`）并向下游 `br_nex_lan1` 委派 `2001:db8:5600:1::/64`、发出 RA 完成终端 SLAAC 原生出网（无 NAT66）；随后轮换前缀至 `2001:db8:5700::/56`，客户端自动获得 `2001:db8:5700:1:...` 并把旧前缀 `5600:1:...` 标为 `deprecated`（实证需等待 IPv6 DAD `tentative` 结束并区分 `table inet` `meta nfproto ipv4 masquerade`）。
+5. **`VH-05` Pre-Docker（`T01-09`）**：未装 Docker 且未加载 `br_netfilter` 时，`br_nex_lan1` 双桥口 DNAT 与同口 Hairpin NAT 直接成功（`hairpin_peer=10.20.10.1`），解除原 WSL2 `BLOCKED` 阻塞；`conntrack -D` 精确清除目标连接 `9100` 同时保留 `9101`。
+6. **`VH-06`（`T01-10`）**：使用 `--timer-property=AccuracySec=1s` 实证独立 `systemd-run` 回退机制清理 `nexvia_*` 表、重置 `ip_forward=0`；并记录 `systemd-run` 默认 `AccuracySec=1min` 会延迟定时的实测陷阱（另注：Pre-Docker 结尾因机上初代 `nexvia-lab-rollback` 调用 `systemctl restart networking.service` 触发 `enp4s0` `dhcpcd` 重续短暂超 10s，导致退出瞬时 `mgmt_invariance` 记 `False`，紧随核查确认 `enp4s0` 已立即恢复 `10.10.10.107/24` 且未影响后续操作）。
+
+### 23.2 Post-Docker 安装前后对照实测（`VH-POST-DOCKER`，5/5 用例 `PASS`，见 `evidence/poc-00c-h/poc-01vh-post-docker.md`）
+1. **Debian 13 打包依赖发现**：使用 `--no-install-recommends` 安装 `docker.io`（`26.1.5+dfsg1-9+deb13u1+b1`）时仅安装 `dockerd`/`containerd`，`docker` CLI 位于 `Recommends` 的 `docker-cli` 包中，实施与组件目录需显式并列指定 `docker.io` + `docker-cli`。
+2. **`br_netfilter` 决胜对照（解决 `TV01`/`TV07`/`TV08`）**：
+   - 安装并启动 `dockerd` + 创建 `nexvia_test_net` 后，内核立刻加载 `br_netfilter` 并自动设置 `net.bridge.bridge-nf-call-iptables=1`；
+   - **默认 `=1` 时**：`br_nex_lan1` Hairpin 请求返回 `peer=10.20.10.101`（绕过了 `br_nex_lan1` 上的 Hairpin `masquerade`，依赖 `br_netfilter` 在 L2 帧上强行做 L3 conntrack 反转换）；
+   - **显式设为 `net.bridge.bridge-nf-call-iptables=0`（及 `ip6tables=0`）后**：Hairpin SNAT 立即恢复与 Pre-Docker 完全一致的行为（`peer=10.20.10.1`），二层桥内流量不再被 `br_netfilter` 误截获；
+   - **规则共存**：`table inet nexvia_poc` 与 Docker 通过 `iptables-nft` 建立的 `DOCKER`、`DOCKER-USER` 规则共存且互不清空（`MGMT invariance: True`）。
+
+### 23.3 剩余待办（不误标闭环）
+- 仍需后续阶段补证：**无外网/无组件冷重启开机自治**（需实机 reboot 验证，归入后续 G1 收尾 / G5）、**运行态容器发布端口防 WAN 绕过实测**（`T03-07`）、**真实运营商宽带 PPPoE/单 `/64` 与 `/56` PD/多终端兼容性**（`P`）、以及 **J4125（Intel i226 / 16GB）第二生产硬件全套兼容验证**（`H(双机)`）。
+- 建议下一阶段路径：**授权将 `poc/g1-network` 合并回 `dev` 做集成回归**，然后进入 **G2 隔离与分流实测（锁定 `Omnia dev` + `sing-box` `veth`/TUN 防回环与 `A/B` 对比）**。
