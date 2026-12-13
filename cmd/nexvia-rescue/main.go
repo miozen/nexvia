@@ -1,6 +1,6 @@
 // Command nexvia-rescue is Nexvia's standalone 120s rollback supervisor and
-// offline local console rescue binary. It has ZERO dependency on nexvia-api,
-// SQLite, Web UI, Docker, Omnia, or internet connectivity.
+// offline local console rescue binary (SYS-11). It has ZERO dependency on
+// nexvia-api, SQLite, Web UI, Docker, Omnia, or internet connectivity.
 package main
 
 import (
@@ -8,19 +8,29 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/miozen/nexvia/internal/backup"
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/store"
 	"github.com/miozen/nexvia/internal/tx"
 )
 
-const version = "0.1.0-m1"
+const version = "0.4.0-m4"
+
+func manualEmergencyPath(artDir string) string {
+	return filepath.Join(artDir, "manual_emergency.flag")
+}
 
 func main() {
 	artDir := flag.String("artifact-dir", "/var/lib/nexvia/last-good", "Standalone verified last-good artifact directory")
-	mode := flag.String("mode", "status", "Mode: status | watch-trial | boot-reconcile | emergency-restore")
+	mode := flag.String("mode", "status", "Mode: status | watch-trial | boot-reconcile | emergency-restore | emergency-enter | emergency-exit | decrypt-verify")
 	waitMs := flag.Int("wait-ms", 120000, "Monotonic wait duration in ms for watch-trial mode")
+	backupFile := flag.String("backup-file", "", "Path to .age encrypted backup file (for decrypt-verify)")
+	passFile := flag.String("passphrase-file", "", "Path to file containing backup passphrase (for decrypt-verify)")
+	stagingDir := flag.String("staging-dir", "", "Safe staging directory for decrypt-verify extraction")
 	showVersion := flag.Bool("version", false, "Print version")
 	flag.Parse()
 
@@ -30,6 +40,8 @@ func main() {
 	}
 
 	art := store.ArtifactStore{Dir: *artDir}
+	_, manualEmergErr := os.Stat(manualEmergencyPath(*artDir))
+	inManualEmergency := manualEmergErr == nil
 
 	switch *mode {
 	case "status":
@@ -40,15 +52,36 @@ func main() {
 		}
 		_, trialErr := os.Stat(art.TrialMarkerPath())
 		out, _ := json.MarshalIndent(map[string]any{
-			"service":        "nexvia-rescue",
-			"version":        version,
-			"last_good_ver":  env.Version,
-			"last_good_sha":  env.SHA256,
-			"trial_pending":  trialErr == nil,
+			"service":          "nexvia-rescue",
+			"version":          version,
+			"last_good_ver":    env.Version,
+			"last_good_sha":    env.SHA256,
+			"trial_pending":    trialErr == nil,
+			"manual_emergency": inManualEmergency,
 		}, "", "  ")
 		fmt.Println(string(out))
 
+	case "emergency-enter":
+		if err := os.MkdirAll(*artDir, 0o700); err != nil {
+			fmt.Fprintf(os.Stderr, "emergency-enter failed: %v\n", err)
+			os.Exit(1)
+		}
+		payload := fmt.Sprintf("manual_emergency=true\nentered_at=%s\n", time.Now().UTC().Format(time.RFC3339))
+		if err := store.AtomicWriteFile(manualEmergencyPath(*artDir), []byte(payload), 0o600); err != nil {
+			fmt.Fprintf(os.Stderr, "emergency-enter write failed: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("manual_emergency=true (will NOT auto-exit on timer or boot-reconcile)")
+
+	case "emergency-exit":
+		_ = os.Remove(manualEmergencyPath(*artDir))
+		fmt.Println("manual_emergency=false (operator explicitly exited emergency mode)")
+
 	case "watch-trial":
+		if inManualEmergency {
+			fmt.Println("watch-trial skipped: manual_emergency=true (preserved)")
+			return
+		}
 		time.Sleep(time.Duration(*waitMs) * time.Millisecond)
 		restored, env, err := tx.ReconcileUnconfirmedOnBoot(art)
 		if err != nil {
@@ -57,20 +90,9 @@ func main() {
 		}
 		fmt.Printf("watch-trial completed: restored=%v version=%d\n", restored, env.Version)
 
-	case "boot-reconcile", "emergency-restore":
-		if *mode == "emergency-restore" {
-			env, err := art.LoadVerifiedLastGood()
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "emergency-restore failed: %v\n", err)
-				os.Exit(1)
-			}
-			b, _ := json.MarshalIndent(env, "", "  ")
-			if err := store.AtomicWriteFile(art.ActivePath(), b, 0o600); err != nil {
-				fmt.Fprintf(os.Stderr, "write active failed: %v\n", err)
-				os.Exit(1)
-			}
-			_ = os.Remove(art.TrialMarkerPath())
-			fmt.Printf("emergency-restore succeeded: version=%d sha256=%s\n", env.Version, env.SHA256)
+	case "boot-reconcile":
+		if inManualEmergency {
+			fmt.Println("boot-reconcile preserved manual_emergency=true (no auto-exit)")
 			return
 		}
 		restored, env, err := tx.ReconcileUnconfirmedOnBoot(art)
@@ -79,6 +101,54 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("boot-reconcile completed: restored=%v version=%d\n", restored, env.Version)
+
+	case "emergency-restore":
+		env, err := art.LoadVerifiedLastGood()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "emergency-restore failed: %v\n", err)
+			os.Exit(1)
+		}
+		b, _ := json.MarshalIndent(env, "", "  ")
+		if err := store.AtomicWriteFile(art.ActivePath(), b, 0o600); err != nil {
+			fmt.Fprintf(os.Stderr, "write active failed: %v\n", err)
+			os.Exit(1)
+		}
+		_ = os.Remove(art.TrialMarkerPath())
+		fmt.Printf("emergency-restore succeeded: version=%d sha256=%s\n", env.Version, env.SHA256)
+
+	case "decrypt-verify":
+		if *backupFile == "" || *passFile == "" || *stagingDir == "" {
+			fmt.Fprintln(os.Stderr, "decrypt-verify requires -backup-file, -passphrase-file, and -staging-dir")
+			os.Exit(2)
+		}
+		enc, err := os.ReadFile(*backupFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "read backup failed: %v\n", err)
+			os.Exit(1)
+		}
+		passBytes, err := os.ReadFile(*passFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "read passphrase failed: %v\n", err)
+			os.Exit(1)
+		}
+		tgz, err := backup.DecryptArchive(enc, strings.TrimSpace(string(passBytes)))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "decrypt failed: %v\n", err)
+			os.Exit(1)
+		}
+		manifest, files, err := backup.SafeExtractTarGz(tgz, *stagingDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "safe extract failed: %v\n", err)
+			os.Exit(1)
+		}
+		out, _ := json.MarshalIndent(map[string]any{
+			"verified":        true,
+			"scope":           manifest.Scope,
+			"source_hostname": manifest.SourceHostname,
+			"nic_roles":       manifest.NICRoles,
+			"file_count":      len(files),
+		}, "", "  ")
+		fmt.Println(string(out))
 
 	default:
 		fmt.Fprintf(os.Stderr, "unknown mode %q\n", *mode)
