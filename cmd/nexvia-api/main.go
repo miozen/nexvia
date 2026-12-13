@@ -19,14 +19,17 @@ import (
 	"time"
 
 	"github.com/miozen/nexvia/internal/auth"
+	"github.com/miozen/nexvia/internal/components"
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/ipc"
+	"github.com/miozen/nexvia/internal/ops"
 )
 
-const version = "0.2.0-m2"
+const version = "0.3.0-m3"
 
 type Server struct {
 	Auth          *auth.Manager
+	Components    *components.Manager
 	CtlSocketPath string
 	OmniaSocket   string
 	WebDir        string
@@ -46,7 +49,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/config/trial-apply", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("begin_trial")))
 	mux.HandleFunc("/api/v1/config/confirm", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("confirm_trial")))
 	mux.HandleFunc("/api/v1/audit", s.requireAuth(false, nil, s.handleAudit))
+	mux.HandleFunc("/api/v1/components", s.requireAuth(false, nil, s.handleComponents))
 	mux.HandleFunc("/api/v1/components/omnia/status", s.requireAuth(false, nil, s.handleOmniaStatus))
+	mux.HandleFunc("/api/v1/ops/diagnostics/subnet", s.requireAuth(false, nil, s.handleSubnetCalc))
 
 	if s.WebDir != "" {
 		fs := http.FileServer(http.Dir(s.WebDir))
@@ -285,6 +290,24 @@ func (s *Server) omniaInstalled() bool {
 	return err == nil
 }
 
+func (s *Server) handleComponents(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	mgr := s.Components
+	if mgr == nil {
+		mgr = components.NewManager()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"components": mgr.List()})
+}
+
+func (s *Server) handleSubnetCalc(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	cidr := r.URL.Query().Get("cidr")
+	info, err := ops.CalculateSubnet(cidr)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
 func (s *Server) handleOmniaStatus(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
 	installed := s.omniaInstalled()
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -319,6 +342,7 @@ func main() {
 
 	srv := &Server{
 		Auth:          mgr,
+		Components:    components.NewManager(),
 		CtlSocketPath: *ctlSock,
 		WebDir:        *webDir,
 		CookieSecure:  *cookieSecure,
