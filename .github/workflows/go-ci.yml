@@ -1,4 +1,4 @@
-name: Go M1 Build & Race Tests
+name: Go & Web Build & Tests
 
 on:
   push:
@@ -28,4 +28,31 @@ jobs:
         run: |
           CGO_ENABLED=0 GOARCH=amd64 GOOS=linux go build -trimpath -ldflags="-s -w" -o /tmp/nexvia-ctl ./cmd/nexvia-ctl
           CGO_ENABLED=0 GOARCH=amd64 GOOS=linux go build -trimpath -ldflags="-s -w" -o /tmp/nexvia-rescue ./cmd/nexvia-rescue
-          sha256sum /tmp/nexvia-ctl /tmp/nexvia-rescue
+          CGO_ENABLED=0 GOARCH=amd64 GOOS=linux go build -trimpath -ldflags="-s -w" -o /tmp/nexvia-api ./cmd/nexvia-api
+          sha256sum /tmp/nexvia-ctl /tmp/nexvia-rescue /tmp/nexvia-api
+
+  web-build-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & Production Build
+        run: |
+          npm run typecheck
+          npm run build
+
+      - name: Verify zero external CDN references in built SPA
+        run: |
+          ! grep -rnE '(src|href)="https?://' dist/
