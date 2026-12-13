@@ -1,30 +1,27 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-13，PoC-01V/H（N3710 标准 Debian 13.8 Pre-Docker 与 Post-Docker 对照实机验证）全部完成，等待独立审查与合并 `dev` 授权后进入 G2
+版本：2026-12-13，已完成 **PoC-02 G2（`W` + N3710 `V/H` `sing-box v1.15.0-beta.1` 全套实测）**，待授权将 `poc/g2-tproxy` 合并至 `dev` 并进入 G3（DNS 与组件独立）
 
 ## 当前任务
 
-已在分支 `poc/g1-network` 完成 **PoC-01V/H（N3710 Debian 13.8 实机验证）**：
-1. 在保持 `enp4s0`（`10.10.10.107/24`）专用 SSH 管理口且不干扰 J4125 生产网的前提下，利用用户对插的 `enp1s0 ↔ enp2s0` 物理铜缆运行 [run_poc01_vh.py](../poc/n3710/run_poc01_vh.py) 完成 **Pre-Docker 纯净 Debian 实测（6 项 `VH-01～06`，12/12 用例 `PASS`）**：
-   - 物理千兆协商/断连感知与 `r8169` `ethtool -p` 不支持实查（`VH-01`）；
-   - `systemd-networkd` 257.13 `RouteTable=201` + `[RoutingPolicyRule]` 重启恢复、`dnsmasq` 53 解析与 `bridge vlan_filtering=1`（`VH-02`）；
-   - 真实 `pppd` PPPoE 拨号 ×2（MTU `1492`、SYN MSS `1452`）、拨号并发光猫访问与断开零残留（`VH-03`）；
-   - `systemd-networkd` `/56` `DHCPv6-PD`、`br_nex_lan1` RA/SLAAC 原生 IPv6 及前缀变更 `deprecated`（`VH-04`）；
-   - 无 `br_netfilter` 下 `br_nex_lan1` 原生桥接 Hairpin NAT（`peer=10.20.10.1`）与 `conntrack -D` 精确清流（`VH-05`）；
-   - 独立 `systemd-run`（`AccuracySec=1s`）超时自动回退（`VH-06`）；
-2. 完成 **Post-Docker 安装前后网络行为对照（5/5 用例 `PASS`）**：证实安装 `docker.io` + `docker-cli` 并启用后自动加载 `br_netfilter`（`bridge-nf-call-iptables=1`）导致桥接 Hairpin `masquerade` 被绕过（`peer=10.20.10.101`），显式设为 `0` 后立即恢复（`peer=10.20.10.1`）并与 Docker `DOCKER`/`DOCKER-USER` 共存（`MGMT invariance: True`）。
+已在分支 `poc/g2-tproxy`（基于 `dev` `2198df2`）全面完成 **PoC-02 G2 阶段**：
+1. **已落盘决策确认（`POC-D17`～`POC-D19`）**：
+   - `miozen/nexvia` 保持 `public`（用户确认）；`miozen/Omnia` 归属用户，后续阶段按独立设计迁移适配 Debian（当前原仓仍只读不改）；代码质量与回归由独立自动化检查、CI 与实机检验把关；
+   - 测试核心采用 `SagerNet/sing-box` `v1.15.0-beta.1`（`go1.27.5` `CGO: disabled`，构建 `Tags` 不含 `with_gvisor`；生产最终锁版留待 G5）。
+2. **`W` 隔离全套与 `V/H` N3710 实机联合测试全部达成**：
+   - `W`（`POC02-W-20261213T014138Z`，[latest.md](../evidence/poc-02/latest.md)）：`T02-01`～`09`、`T02-12` 10 项 22 条断言命中（9 `W-PASS` + 1 `PARTIAL` `T02-08`，宿主不变性 `True`）；
+   - **`V/H` N3710 实机（`POC02-VH-20261213T020517Z`，[poc-02vh.md](../evidence/poc-02/poc-02vh.md)）**：`VH-G2-01`～`06` 全部 **6 组 8/8 用例 `PASS`，`MGMT invariance: True`**——关闭 `T02-08` `PARTIAL`（Docker 下设 `bridge-nf-call-iptables=0` 恢复 `hairpin_peer=10.20.10.1` + `ct mark` 零入 TUN），验证 Debian 13 `nft_fib_inet`、`systemd-networkd` `FirewallMark=` 重启保留、`/56` `DHCPv6-PD` 方案 A 零 NAT66（`2001:db8:5600:ff::2`）、14,000 条 CIDR 原子加载（`200.14ms` / `9,756 KiB`）、真铜缆 16 MiB 吞吐直连 `103.6 Mbps` vs 方案 A `105.8 Mbps` 及 `pppd` PPPoE（MTU 1492）下 PMTU/即时 ACL 断流/D56-D79。
 
 ## 状态
 
-- [x] 产品需求 V0.75、UI v0.39、ARCH v0.07、TECH v0.06 文档基线；保留未决与未测试边界。
-- [x] PoC-00A / PoC-00B / PoC-00B-R / PoC-00C-W / PoC-01A / PoC-01B-W：WSL2 隔离 G1 全量 `W` 与 G2 前置 12 项 42 用例完成。
-- [x] PoC-00C-H & PoC-01V/H（N3710 Debian 13.8）：实机硬件核查、最小工具与恢复脚本落盘、`enp1s0↔enp2s0` Pre-Docker（12/12 PASS）与 Post-Docker（5/5 PASS）验证完成（`POC-D15`、`POC-D16`）。
-- [ ] **`poc/g1-network` 独立审查及授权合并回 `dev` 并做集成回归**（当前等待审查授权）。
-- [ ] 仓库可见性最终确认：当前远端 `miozen/nexvia` 仍为 Public（`private: false`），待用户确认。
-- [ ] **下一阶段（待授权进入 G2）**：**PoC-02（双级分流与 `sing-box`/TUN 隔离）**——锁定 `Omnia dev` 提交与 `sing-box` 版本/许可，在 `poc/g2-tproxy`（或合并 `dev` 后的新任务分支）对照方案 A/B（`auto_route`/`auto_redirect`、防回环、`D56`/`D79` 整体/节点故障区分、10k+ CN 库联合分流）。
-- [ ] 尚未覆盖且保持追踪：无外网冷重启自治、运行态容器入站 ACL 实测（`T03-07`）、真实运营商 `P` 场景、J4125（i226/16GB）`H(双机)` 验收；其余 53 项 `NOT RUN`，未开始正式业务代码。
+- [x] 产品需求 V0.75、UI v0.39、ARCH v0.07、TECH v0.06 文档基线；`miozen/nexvia` 保持 `public`（已确认）。
+- [x] PoC-00A / PoC-00B / PoC-00B-R / PoC-00C-W / PoC-01A / PoC-01B-W / PoC-00C-H / PoC-01V/H 完成并合入 `dev`（`2198df2`）。
+- [x] **PoC-02 G2 上游核查、`W` 实测（`v1.14.9` & `v1.15.0-beta.1`）与 N3710 `PoC-02V/H` 6/6 全量 PASS（`POC-D17`～`POC-D19`）**。
+- [ ] **`poc/g2-tproxy` 合入 `dev` 集成回归**（待用户确认放行）。
+- [ ] **下一阶段（待授权进入 G3）**：**PoC-03（DNS 与组件独立）**——涵盖 `T01-12`、`T02-10`/`11`、`T03-02`～`12`（系统独立基础 DNS / `dnsmasq` / `Unbound`/`dnsdist`、PaoPaoDNS、Sub-Store、`cloudflared`、DDNS 与 Docker 运行/更新独立出站及 `sing-box` 引用无循环）。
+- [ ] 尚未覆盖且保持追踪：真实宽带 `P`（单 `/64`/多终端/真实外网）、无外网冷重启自治、全部 G3/G4/G5 与 J4125（i226 / 16GB）双机验证；未开始正式业务代码。
 
 ## 精确下一步
 
-1. 等待用户对分支 `poc/g1-network` 的 `PoC-01A`/`PoC-01B-W`/`PoC-00C-H`/`PoC-01V/H` 全部改动与脱敏证据进行审查，并授权将 `poc/g1-network` 合并回 `dev`；
-2. 授权启动 **G2（PoC-02：`Omnia dev` 锁定与 `sing-box` TUN 隔离验证）**。在未获明确授权前，不自动合并 `dev`、不触碰 J4125、不编写正式业务代码。
+1. 等待用户授权将 `poc/g2-tproxy` 合并至 `dev` 并做集成回归（`check_docs.py` + `unittest` + `poc/g1`/`g2` `W` 回归）；
+2. 授权启动 **G3（PoC-03：DNS 与独立组件隔离，分支 `poc/g3-dns-components`）**。未获授权前不自动合并 `dev`、不改 N3710/J4125、不写业务代码。

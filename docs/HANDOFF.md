@@ -1,23 +1,21 @@
 # Nexvia — HANDOFF
 
 日期：2026-12-13
-阶段：PoC-01V/H（N3710 标准 Debian 13.8 Pre-Docker 与 Post-Docker 对照实机验证全部完成，等待独立审查与合并 `dev` 授权）。
+阶段：**PoC-02 G2 阶段（`W` + N3710 Debian 13.8 `V/H`）全部实测通过**（分支 `poc/g2-tproxy`，等待合入 `dev` 及进入 G3 授权）。
 
 ## 事实及证据
-- **分支与累计验证**：`poc/g1-network`（基于 `dev` `4bc5bc2`，尚未合入 `dev`）累计完成 WSL2 `PoC-01A`/`01B-W`（12 项 42 用例）及 N3710 `PoC-00C-H`/`PoC-01V/H`（Pre-Docker 6 项 12/12 PASS + Post-Docker 5/5 PASS），覆盖 `POC_VALIDATION_MATRIX.md` 中全部 G1 10 项、`T01-08`/`11`（G2 前置 `W`）与 `T03-07`（Docker 规则共存，G3 前置）。
-- **PoC-01V/H Pre-Docker 实测（`evidence/poc-00c-h/poc-01vh-pre-docker.md`）**：
-  - 物理连接：N3710 `enp1s0 ↔ enp2s0` 铜缆对插（`1000Mb/s`），`enp4s0` 全程维持 `10.10.10.107/24` SSH/APT 不入桥、不发 DHCP/RA。
-  - `VH-01～06` 全通过：`r8169` 断连感知与 `ethtool -p` 不支持（`Operation not supported`）；`systemd-networkd` `RouteTable=201` + `[RoutingPolicyRule] IncomingInterface=` 重启恢复与 `dnsmasq` 53/VLAN 隔离；`pppd` 真 PPPoE 两轮拨号（MTU `1492`、抓包 SYN MSS `1452`、拨号并发访问 `192.168.100.1` 光猫、断开零残留）；`systemd-networkd` `/56` `DHCPv6-PD`（`2001:db8:5600:1::/64`）SLAAC 原生出网及前缀轮换（`5700:1::/64`）+ 旧前缀 `deprecated`；未加载 `br_netfilter` 下 `br_nex_lan1` 原生桥接 Hairpin NAT（`peer=10.20.10.1`）+ `conntrack -D` 精确清流；`systemd-run --timer-property=AccuracySec=1s` 独立回退（Pre-Docker 结尾因旧 `nexvia-lab-rollback` 重启 `networking.service` 使 `enp4s0` 短暂重续超 10s 致退出 `mgmt_invariance=False`，随后即恢复 `10.10.10.107/24`）。
-- **PoC-01V/H Post-Docker 对照实测（`evidence/poc-00c-h/poc-01vh-post-docker.md`）**：
-  - Debian 13 `--no-install-recommends` 安装 `docker.io`（`26.1.5+dfsg1-9+deb13u1+b1`）须显式并装 `docker-cli`；
-  - 启用 `dockerd` + `nexvia_test_net` 后自动加载 `br_netfilter` 且 `bridge-nf-call-iptables=1`，导致桥接 Hairpin `masquerade` 被绕过（`peer=10.20.10.101`）；设为 `net.bridge.bridge-nf-call-iptables=0`（及 `ip6tables=0`）后立即恢复 `peer=10.20.10.1`，且 `inet nexvia_poc` 与 Docker `DOCKER`/`DOCKER-USER` 规则独立共存（`MGMT invariance: True`）。
-- **剩余边界**：仍未执行无外网冷重启自治、运行态容器入站端口测试、真实宽带 `P` 场景与 J4125（i226 / 16GB）`H(双机)` 验收；其余 53 项 `NOT RUN`；未改 J4125 或编写正式业务代码。
+- **用户关键确认（`POC-D18`）**：`miozen/nexvia` 保持 `public`；`miozen/Omnia` 归属用户本人（后续专题讨论 OpenWrt→Debian 独立迁移方案，当前原仓只读不改）；测试焦点采用 `SagerNet/sing-box v1.15.0-beta.1`（`go1.27.5 CGO=disabled`，`Tags` 不含 `with_gvisor`；tar SHA256 `de79d0b54d1e633072b97500d914ee22917cbe5cd328b01a1d2a74dc6cc1d686`，bin SHA256 `25e220f3011b780cb7b042d3f975bbac5358e2acadf0f657eb414d3347180645`）。
+- **WSL2 `W` 隔离证据（[latest.md](../evidence/poc-02/latest.md)）**：`POC02-W-20261213T014138Z`（`v1.15.0-beta.1`；`v1.14.9` 留档于 `POC02-W-20261213T013114Z`），`T02-01`～`09`、`T02-12` 10 项 22 用例命中（9 `W-PASS` + 1 `PARTIAL` `T02-08`，宿主不变性 `True`）。
+- **N3710 `PoC-02V/H` 实机联合证据（[poc-02vh.md](../evidence/poc-02/poc-02vh.md)）**：
+  - `POC02-VH-20261213T020517Z`（`enp1s0↔enp2s0` 真铜缆、`6.12.117+deb13-amd64`）：`VH-G2-01`～`06` **全部 6 组 8/8 用例 `PASS`，`MGMT invariance: True`**；
+  - 核心实证：Debian 13 `nft_fib_inet` 原生可用且 `sing-box` 无告警；`systemd-networkd` `[RoutingPolicyRule] FirewallMark=` 重启保留；Docker 开启并设 `bridge-nf-call-iptables=0` 下闭环 **`T02-08` 桥接 Hairpin（`peer=10.20.10.1`）与入站 `ct mark` 零入 TUN**；`/56` PD 方案 A 原生 GUA（`2001:db8:5600:ff::2`）零 NAT66；10k+4k CIDR 原子加载 `200.14ms`（`9,756 KiB`）、实线 16 MiB 直连 `103.6 Mbps` vs 方案 A `105.8 Mbps`；真实 `pppd` PPPoE（MTU 1492）下 PMTU、即时 ACL 与 D56/D79 故障语义成立。
+  - N3710 实验后只读核查确认：`ip netns` 清空、`enp4s0` `UP`（`10.10.10.107/24`）、`ip_forward=0`、`bridge-nf-call-iptables=1` 全量复原。
+- **剩余边界**：真实宽带/单 `/64`/多终端（`P`）、无外网冷重启、J4125（i226 / 16GB）双机验证以及 G3～G5 全部剩余项待测；未写产品业务代码。
 
 ## Git 状态
-- 仓库与路径：`miozen/nexvia`（`origin` = `git@github.com:miozen/nexvia.git`），工作树 `~/projects/nexvia`。
-- 仓库可见性提醒：`miozen/nexvia` 仍为 `public`（`private: false`），待用户确认。
-- 分支基线：`main`/`origin/main` = `1c896eb`；`dev`/`origin/dev` = `4bc5bc2`；当前任务分支 `poc/g1-network`（最新 commit 与远程/CI 状态以本轮六部分汇报为准）。
+- 仓库与路径：`miozen/nexvia`（`origin` = `git@github.com:miozen/nexvia.git`，`public`），工作树 `~/projects/nexvia`。
+- 分支基线：`main`/`origin/main` = `1c896eb`；`dev`/`origin/dev` = `2198df2`；`poc/g1-network` = `a67056a`；当前任务分支 `poc/g2-tproxy`（最新提交与 CI 状态见本轮六部分汇报）。
 
 ## 当前阻塞及下一步
-1. 用户审查 `poc/g1-network` 全量 G1 `W` + N3710 `V/H` 实机证据，授权合并至 `dev` 并做集成回归；
-2. 授权启动 **G2（PoC-02）**：锁定 `Omnia dev` 提交与 `sing-box` 版本，在标准 Debian 上开展 `veth`/TUN 防回环与方案 A/B 对照实测。
+1. 用户授权将 `poc/g2-tproxy` 合并至 `dev` 并做集成回归；
+2. 授权启动 **G3（PoC-03：DNS 与独立组件隔离，分支 `poc/g3-dns-components`）**。
