@@ -29,7 +29,8 @@ jobs:
           CGO_ENABLED=0 GOARCH=amd64 GOOS=linux go build -trimpath -ldflags="-s -w" -o /tmp/nexvia-ctl ./cmd/nexvia-ctl
           CGO_ENABLED=0 GOARCH=amd64 GOOS=linux go build -trimpath -ldflags="-s -w" -o /tmp/nexvia-rescue ./cmd/nexvia-rescue
           CGO_ENABLED=0 GOARCH=amd64 GOOS=linux go build -trimpath -ldflags="-s -w" -o /tmp/nexvia-api ./cmd/nexvia-api
-          sha256sum /tmp/nexvia-ctl /tmp/nexvia-rescue /tmp/nexvia-api
+          CGO_ENABLED=0 GOARCH=amd64 GOOS=linux go build -trimpath -ldflags="-s -w" -o /tmp/nexvia-omnia ./cmd/nexvia-omnia
+          sha256sum /tmp/nexvia-ctl /tmp/nexvia-rescue /tmp/nexvia-api /tmp/nexvia-omnia
 
   web-build-check:
     runs-on: ubuntu-latest
