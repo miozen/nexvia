@@ -63,6 +63,11 @@
             :installed="Boolean(overview?.omnia_installed)"
             :contract-version="overview?.contract_version || '1.0.0'"
           />
+          <BaseRoutingPanel
+            v-else-if="R1B_MENU_IDS.includes(activeId)"
+            :active-id="activeId"
+            :readonly="session.role === 'readonly'"
+          />
           <template v-else-if="activeId === 'OVW-01'">
             <el-card shadow="never" style="margin-bottom: 16px">
               <template #header>
@@ -109,8 +114,8 @@
             <el-alert
               type="warning"
               :closable="false"
-              title="该业务页面尚未实现（按 IMPL-REV 分批补齐计划安排在 R1-B / R2 / R3 / R4 落地）"
-              description="R1-A 仅交付真实执行基础、120s 回退、持久化初始化与 LAN HTTPS 首次访问闭环，不以概览占位冒充已完成业务页面。"
+              title="该业务页面尚未实现（按 IMPL-REV 分批补齐计划安排在 R1-C / R2 / R3 / R4 落地）"
+              description="R1-A / R1-B 已交付真实执行基础、首次初始化与最小基础路由业务页（NET-01/02/03/05、SEC-01/03、DNS-01/03/05），不以概览占位冒充未实现页面。"
             />
           </el-card>
         </el-main>
@@ -124,7 +129,10 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { NAV_GROUPS } from './core/nav'
 import { apiRequest, setCSRFToken, type SessionInfo } from './core/api'
 import InitWizard from './core/InitWizard.vue'
+import BaseRoutingPanel from './core/BaseRoutingPanel.vue'
 import OmniaMount from './modules/omnia/OmniaMount.vue'
+
+const R1B_MENU_IDS = ['NET-01', 'NET-02', 'NET-03', 'NET-05', 'SEC-01', 'SEC-03', 'DNS-01', 'DNS-03', 'DNS-05']
 
 const bootLoading = ref(true)
 const initialized = ref(true)

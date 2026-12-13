@@ -6,6 +6,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"regexp"
 	"strings"
@@ -23,29 +24,43 @@ const (
 
 // WANConfig models NET-02.
 type WANConfig struct {
-	Name          string  `json:"name"`
-	Interface     string  `json:"interface"`
-	Mode          WANMode `json:"mode"`
-	StaticCIDR    string  `json:"static_cidr,omitempty"`
-	Gateway       string  `json:"gateway,omitempty"`
-	MTU           int     `json:"mtu"`
-	MSSClamp      int     `json:"mss_clamp"`
-	RouteTable    int     `json:"route_table"`
-	ModemMgmtCIDR string  `json:"modem_mgmt_cidr,omitempty"`
-	EnableIPv6PD  bool    `json:"enable_ipv6_pd"`
+	Name          string   `json:"name"`
+	Interface     string   `json:"interface"`
+	Mode          WANMode  `json:"mode"`
+	StaticCIDR    string   `json:"static_cidr,omitempty"`
+	Gateway       string   `json:"gateway,omitempty"`
+	PPPoEUser     string   `json:"pppoe_user,omitempty"`
+	PPPoEPass     string   `json:"pppoe_pass,omitempty"`
+	PPPoEService  string   `json:"pppoe_service,omitempty"`
+	DNSServers    []string `json:"dns_servers,omitempty"`
+	MTU           int      `json:"mtu"`
+	MSSClamp      int      `json:"mss_clamp"`
+	RouteTable    int      `json:"route_table"`
+	ModemMgmtCIDR string   `json:"modem_mgmt_cidr,omitempty"`
+	EnableIPv6PD  bool     `json:"enable_ipv6_pd"`
+}
+
+// DHCPStaticLease models NET-05 static MAC->IP reservations.
+type DHCPStaticLease struct {
+	MAC      string `json:"mac"`
+	IP       string `json:"ip"`
+	Hostname string `json:"hostname,omitempty"`
 }
 
 // LANConfig models NET-03 / NET-04 / NET-05.
 type LANConfig struct {
-	Name           string   `json:"name"`
-	BridgeName     string   `json:"bridge_name"`
-	Members        []string `json:"members"`
-	CIDR           string   `json:"cidr"`
-	ExtraCIDRs     []string `json:"extra_cidrs,omitempty"`
-	IPv6PrefixHint string   `json:"ipv6_prefix_hint,omitempty"`
-	DHCPStart      string   `json:"dhcp_start,omitempty"`
-	DHCPEnd        string   `json:"dhcp_end,omitempty"`
-	IsManagement   bool     `json:"is_management"`
+	Name           string            `json:"name"`
+	BridgeName     string            `json:"bridge_name"`
+	Members        []string          `json:"members"`
+	CIDR           string            `json:"cidr"`
+	ExtraCIDRs     []string          `json:"extra_cidrs,omitempty"`
+	IPv6PrefixHint string            `json:"ipv6_prefix_hint,omitempty"`
+	DHCPEnabled    bool              `json:"dhcp_enabled,omitempty"`
+	DHCPStart      string            `json:"dhcp_start,omitempty"`
+	DHCPEnd        string            `json:"dhcp_end,omitempty"`
+	DHCPLeaseTime  string            `json:"dhcp_lease_time,omitempty"`
+	StaticLeases   []DHCPStaticLease `json:"static_leases,omitempty"`
+	IsManagement   bool              `json:"is_management"`
 }
 
 // VLANConfig models NET-06.
@@ -101,7 +116,20 @@ func (c BaseConfig) Validate() error {
 			if err != nil {
 				return fmt.Errorf("invalid WAN static_cidr %q: %w", w.StaticCIDR, err)
 			}
+			if w.Gateway != "" {
+				if _, err := netip.ParseAddr(w.Gateway); err != nil {
+					return fmt.Errorf("invalid WAN gateway %q: %w", w.Gateway, err)
+				}
+			}
 			seenPrefixes = append(seenPrefixes, p.Masked())
+		}
+		if w.ModemMgmtCIDR != "" {
+			if _, err := netip.ParsePrefix(w.ModemMgmtCIDR); err != nil {
+				return fmt.Errorf("invalid WAN modem_mgmt_cidr %q: %w", w.ModemMgmtCIDR, err)
+			}
+		}
+		if w.PPPoEUser != "" && !isSafeToken(w.PPPoEUser) {
+			return fmt.Errorf("unsafe PPPoE username in WAN %q", w.Name)
 		}
 		if w.RouteTable <= 0 {
 			return fmt.Errorf("WAN %q route_table must be > 0", w.Name)
@@ -123,6 +151,30 @@ func (c BaseConfig) Validate() error {
 			}
 		}
 		seenPrefixes = append(seenPrefixes, masked)
+		for _, m := range l.Members {
+			if !ifaceNameRe.MatchString(m) {
+				return fmt.Errorf("invalid LAN %q member interface %q", l.Name, m)
+			}
+		}
+		if l.DHCPStart != "" || l.DHCPEnd != "" {
+			sAddr, err1 := netip.ParseAddr(l.DHCPStart)
+			eAddr, err2 := netip.ParseAddr(l.DHCPEnd)
+			if err1 != nil || err2 != nil {
+				return fmt.Errorf("invalid DHCP range %q - %q in LAN %q", l.DHCPStart, l.DHCPEnd, l.Name)
+			}
+			if !masked.Contains(sAddr) || !masked.Contains(eAddr) {
+				return fmt.Errorf("DHCP range %s-%s outside LAN %q subnet %s", sAddr, eAddr, l.Name, masked)
+			}
+		}
+		for _, sl := range l.StaticLeases {
+			if _, err := net.ParseMAC(sl.MAC); err != nil {
+				return fmt.Errorf("invalid static lease MAC %q in LAN %q", sl.MAC, l.Name)
+			}
+			ipAddr, err := netip.ParseAddr(sl.IP)
+			if err != nil || !masked.Contains(ipAddr) {
+				return fmt.Errorf("static lease IP %q outside LAN %q subnet %s", sl.IP, l.Name, masked)
+			}
+		}
 		if l.IsManagement {
 			hasMgmt = true
 		}

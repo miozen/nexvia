@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,7 +30,7 @@ import (
 	"github.com/miozen/nexvia/internal/tx"
 )
 
-const version = "0.2.0-r1a"
+const version = "0.3.0-r1b"
 
 func main() {
 	sockPath := flag.String("socket", "/run/nexvia/ctl.sock", "Unix Domain Socket path (0660)")
@@ -118,6 +119,48 @@ func main() {
 					"runtime":    rt,
 					"boundaries": artStore.BoundaryState(),
 				}, nil
+			},
+			"locate_interface": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Interface string `json:"interface"`
+					Seconds   int    `json:"seconds"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				supported, detail, err := adapter.LocateInterface(ctx, applier.Runner, p.Interface, p.Seconds)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{
+					"interface": p.Interface,
+					"supported": supported,
+					"detail":    detail,
+				}, nil
+			},
+			"read_dhcp_leases": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				type Lease struct {
+					ExpiresAt string `json:"expires_at"`
+					MAC       string `json:"mac"`
+					IP        string `json:"ip"`
+					Hostname  string `json:"hostname"`
+				}
+				leases := []Lease{}
+				raw, err := os.ReadFile("/var/lib/misc/dnsmasq.leases")
+				if err == nil {
+					for _, line := range strings.Split(string(raw), "\n") {
+						fields := strings.Fields(line)
+						if len(fields) >= 4 {
+							leases = append(leases, Lease{
+								ExpiresAt: fields[0],
+								MAC:       fields[1],
+								IP:        fields[2],
+								Hostname:  fields[3],
+							})
+						}
+					}
+				}
+				return map[string]any{"leases": leases}, nil
 			},
 			"commit_base_config": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
@@ -241,6 +284,9 @@ func resolvePaths(renderDir string) adapter.SystemPaths {
 		NftablesDir: filepath.Join(renderDir, "nftables.d"),
 		UnboundDir:  filepath.Join(renderDir, "unbound.conf.d"),
 		DnsmasqDir:  filepath.Join(renderDir, "dnsmasq.d"),
+		DnsdistDir:  filepath.Join(renderDir, "dnsdist"),
+		PPPPeersDir: filepath.Join(renderDir, "ppp", "peers"),
+		PPPDir:      filepath.Join(renderDir, "ppp"),
 		SysctlDir:   filepath.Join(renderDir, "sysctl.d"),
 	}
 }

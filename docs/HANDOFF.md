@@ -1,32 +1,31 @@
 # Nexvia — HANDOFF
 
 日期：2026-12-13
-阶段：**已完成 `R1-A：真实执行基础与首次访问`（分支 `feature/r1a-exec-foundation`），具备进入 `R1-B：最小基础路由运行闭环` 的准入条件**。
+阶段：**`R1-A` 已合入 `dev`（`3bdae7f`）；本轮在 `feature/r1b-min-base-routing` 完成 `R1-B：最小基础路由运行闭环` 并通过洁净 Debian 13 DEB E2E，具备合入 `dev` 并进入 `R1-C：完整基础网络能力` 的准入条件**。
 
-## R1-A 实际成果与可核实证据
+## R1-B 实际成果与可核实证据
 
-- **核心工程落地**：
-  - `internal/ipc/ipc.go`：新增 `AllowedGIDs` 与 `SocketGroup`（`root:nexvia` `0660` UDS `SO_PEERCRED` 合法身份白名单）。
-  - `internal/adapter/exec.go` + `exec_test.go`：实现真实 Linux `SystemApplier`（`nft -c -f` 预检、原子写 `/etc/{systemd/network,nftables.d,unbound/unbound.conf.d,dnsmasq.d,sysctl.d}`、失败自动快照回滚、实读 `/proc`/netlink/systemd 运行态）。
-  - `internal/store/store.go`、`internal/tx/tx.go`、`cmd/nexvia-ctl/main.go`、`cmd/nexvia-rescue/main.go`：落地候选/已应用/已验证/最近有效四态边界（真实应用成功前绝不覆盖 `last_good`），`begin_trial` 触发独立 `systemd-run`/分离 `nexvia-rescue` 看门狗，超时或重启由 `nexvia-rescue` 真实重渲染并重载 Linux 配置。
-  - `internal/auth/{auth.go,store.go,tls.go,persistent_test.go}`、`cmd/nexvia-api/main.go`、`web/src/core/InitWizard.vue`、`web/src/App.vue`：落地 SQLite WAL 持久用户/会话/审计/初始化状态、自签 ECDSA P-256 LAN HTTPS 证书、拒绝 `0.0.0.0`/`::` 绑定、静态 SPA 挂载及首次初始化向导与实时运行态展示。
-  - `packaging/deb/build_debs.sh`、`packaging/deb/verify_r1a_debian_e2e.sh`：补齐 `nexvia-base` Debian 13 依赖闭环、`postinst` 创建非特权 `nexvia` 系统用户/组、`nexvia-api.service` 非特权硬化（`User=nexvia`/`NoNewPrivileges=yes`/`CapabilityBoundingSet=`/`-web-dir`/`-tls-auto`）与 `nexvia-rescue-boot.service`。
+- **核心工程落地（后端真实渲染/执行 + REST API + 真实 Vue 3 配置表单同步闭环）**：
+  - `internal/domain/{network.go,policy_security.go,dns.go}`：补齐 WAN PPPoE 凭据/静态网关/光猫 CIDR 校验、LAN 成员口/DHCP 地址池范围/静态保留 MAC+IP 校验、`NATRule`（`exempt`/`snat`/`masquerade`）与 `LocalDNSRecord`（`A`/`AAAA`/`CNAME`）。
+  - `internal/adapter/{render.go,exec.go,render_test.go}`：补齐 LAN `.netdev` 建桥与成员口绑定、WAN DHCP/PPPoE/Static `.network`、`/etc/ppp/peers/nexvia-*` 与 `0600` `/etc/ppp/chap-secrets`、`dnsmasq` 按 LAN DHCP 池/静态保留/CNAME、`dnsdist` 2.1.4 配置、`nftables` 自定义 NAT + `ppp*` MSS/NAT，并在 `SystemApplier.Apply` 中真实执行 `nft -c -f`、`dnsmasq --test`、`dnsdist --check-config` 预检及 `ethtool -p` 网卡定位（不支持硬件如 `r8169` 明确提示）。
+  - `cmd/nexvia-ctl/main.go`、`cmd/nexvia-api/main.go`、`api/openapi.yaml`：新增 `POST /api/v1/network/interfaces/locate`、`GET /api/v1/network/dhcp/leases`，首次初始化默认生成 `.100–.199` DHCP 地址池。
+  - `web/src/core/{types.ts,BaseRoutingPanel.vue}`、`web/src/App.vue`：落地 9 个真实业务配置页面（`NET-01`/`02`/`03`/`05`、`SEC-01`/`03`、`DNS-01`/`03`/`05`）与 120s 试生效倒计时确认弹窗，零硬编码样例、零外部 CDN。
 - **实测验证证据**：
-  - Go `-race` 测试（`golang:1.26-bookworm`）：`go test -race -count=1 ./internal/... ./cmd/...` 全部 17 个 Go 包 **PASS**（含 3 项新增 R1-A 测试）。
+  - Go `-race` 测试（`golang:1.26-bookworm`）：全部 17 个 Go 包 **PASS**（含 `TestR1BMinBaseRoutingRenderers`）。
   - Vue 3 离线构建：`npm run typecheck && npm run build` + 零外部 CDN 检查 **PASS**。
-  - 制品构建：`nexvia-base_0.6.0-r1a_amd64.deb`（`7.8M`，SHA256 `b601f90caf56ef181b72b1b85826a6689bf9c10b2cfbf74b026ea429d3754beb`）、`nexvia-omnia_0.3.0_amd64.deb`（`2.8M`，SHA256 `c03aafeacbe3d4a7f9934b59ecd0249866a805f20e3d3c84d3529c054934261f`）。
-  - **洁净 Debian 13 容器实装 E2E**（`debian:trixie` + `--cap-add=NET_ADMIN`）：`packaging/deb/verify_r1a_debian_e2e.sh` **PASS**（`R1A_CLEAN_DEBIAN13_DEB_E2E: PASS`）——验证了真实 `apt-get install` 依赖闭环、零 Omnia/Docker、`uid=nexvia` 跑 `nexvia-api` over HTTPS、`nft -c -f` + `nft -f` 真实加载、首次初始化写入 `/etc/`、重启持久化登录、以及 2s 独立 `nexvia-rescue` 真实恢复 `/etc/systemd/network/20-nexvia-br_lan1.network` 回 `10.10.10.1/24`。
-  - 文档完整性校验：`scripts/check_docs.py --mode all` 与 `tests/test_check_docs.py`（10/10）**PASS**。
-- **尚未完成的真实范围（不夸大）**：
-  - 实体物理机（N3710/J4125）正式产品验收仍为 `0/89`（仅完成洁净 Debian 13 容器级 DEB 实装 E2E，不等于物理机验收通过）。
-  - 基础路由业务能力（WAN DHCP/PPPoE/静态、LAN 网桥 `.netdev` 与成员口、DHCP 池、NAT/ACL/DNS 真实配置表单与页面）尚未进入完成态，安排在 **`R1-B：最小基础路由运行闭环`**。
+  - DEB 制品：`nexvia-base_0.7.0-r1b_amd64.deb`（`7.8M`，SHA256 `817925bd7be4864ac9db047c7c297b087ed9a1ba2ad1665d433ff1111803b7f8`）、`nexvia-omnia_0.3.0_amd64.deb`（`2.8M`，SHA256 `ece11a69da41bce0730740e238aa150a1b242fb82030cff375fcad2962c797ae`）。
+  - **洁净 Debian 13 容器实装 E2E**（`debian:trixie` + `--cap-add=NET_ADMIN`）：`packaging/deb/verify_r1b_debian_e2e.sh` **PASS（`R1B_CLEAN_DEBIAN13_DEB_E2E: PASS`）**——验证真实 `nft -c -f`、`dnsmasq --test`、`dnsdist --check-config`、`sysctl -p`、`nft -f` 实装、11 个 `/etc/` 配置文件与 `0600` `chap-secrets` 落盘、`GET /config/base`、`/network/dhcp/leases` 与 `/network/interfaces/locate`。
+  - 文档校验：`scripts/check_docs.py --mode all` 与 `tests/test_check_docs.py`（10/10）**PASS**。
+- **尚未完成的范围（不夸大）**：
+  - 物理机（N3710/J4125）真实宽带拨号、物理网桥转发与冷启动自启仍待实机验收（`待实机`）；
+  - 双栈 IPv6-PD、VLAN、静态路由、多 WAN 主备与线路分流、自定义 ACL、端口映射 DNAT/Hairpin、ARP/NDP 邻居、访问限制、高级安全及 DNS 策略/安全安排在 **`R1-C：完整基础网络能力`**。
 
 ## Git 状态
 
 - 仓库：`miozen/nexvia`（`origin` = `git@github.com:miozen/nexvia.git`），工作树 `~/projects/nexvia`。
-- 分支：`feature/r1a-exec-foundation`（基于 `dev` `2946560`），提交与远程推送状态见本轮汇报第五部分。
+- `dev`/`origin/dev` = `3bdae7f`（已合入 `R1-A`）；当前分支 `feature/r1b-min-base-routing`（提交与推送状态见本轮汇报第五部分）。
 
 ## 下一步与准入结论
 
-- **`R1-B` 准入结论**：**READY**（R1-A 真实执行框架、四态边界、120s 真实回退、持久化初始化、非特权权限隔离、LAN HTTPS 与洁净 Debian 13 DEB 闭环均已实测通过）。
-- **唯一推荐下一步**：经审查将 `feature/r1a-exec-foundation` 合入 `dev` 后，切出 `feature/r1b-min-base-routing` 启动 **`R1-B：最小基础路由运行闭环`**；不提前切 release 分支，不擦盘 N3710，不操作 J4125。
+- **`R1-C` 准入结论**：**READY**。
+- **唯一推荐下一步（待授权）**：将 `feature/r1b-min-base-routing` 合入 `dev` 后切出 `feature/r1c-full-base-network` 启动 **`R1-C：完整基础网络能力`**（或按需先在隔离 N3710 对 `nexvia-base_0.7.0-r1b_amd64.deb` 开展最小基础路由实机预演）；不提前切 release 分支，不擦盘 N3710，不操作 J4125。

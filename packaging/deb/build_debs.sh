@@ -8,7 +8,7 @@ umask 022
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${1:-/tmp/nexvia-r1a-debs}"
-BASE_VER="${NEXVIA_BASE_VER:-0.6.0-r1a}"
+BASE_VER="${NEXVIA_BASE_VER:-0.7.0-r1b}"
 OMNIA_VER="${NEXVIA_OMNIA_VER:-0.3.0}"
 PREBUILT_BIN_DIR="${NEXVIA_PREBUILT_BIN_DIR:-}"
 
@@ -148,7 +148,7 @@ if ! getent passwd nexvia >/dev/null 2>&1; then
   adduser --system --ingroup nexvia --no-create-home --home /nonexistent --shell /usr/sbin/nologin nexvia >/dev/null
 fi
 
-mkdir -p /var/lib/nexvia/last-good /var/lib/nexvia-api /run/nexvia /etc/nftables.d /etc/unbound/unbound.conf.d
+mkdir -p /var/lib/nexvia/last-good /var/lib/nexvia-api /run/nexvia /etc/nftables.d /etc/unbound/unbound.conf.d /etc/dnsdist /etc/ppp/peers
 chown root:nexvia /var/lib/nexvia /run/nexvia
 chmod 0750 /var/lib/nexvia /run/nexvia
 chown root:root /var/lib/nexvia/last-good
