@@ -99,7 +99,30 @@ func TestOmniaDaemonContractSingBoxChannelsAndBackup(t *testing.T) {
 		t.Fatalf("list_nodes failed: %+v err=%v", rList, err)
 	}
 
-	// 6. D75 independent backup
+	// 6. OM-3: profile_save, profile_activate, ruleset_sync, diagnostics, notify_test
+	pSave, _ := json.Marshal(map[string]any{
+		"id":         "main",
+		"name":       "Main Profile",
+		"raw_config": json.RawMessage(`{"route":{"rules":[{"x_rule":"r1","outbound":"direct"}]}}`),
+	})
+	if r, err := ipc.Call(sock, ipc.Request{Action: "profile_save", Payload: pSave}, 2*time.Second); err != nil || !r.OK {
+		t.Fatalf("profile_save failed: %+v err=%v", r, err)
+	}
+	if r, err := ipc.Call(sock, ipc.Request{Action: "profile_activate", Payload: []byte(`{"id":"main"}`)}, 2*time.Second); err != nil || !r.OK {
+		t.Fatalf("profile_activate failed: %+v err=%v", r, err)
+	}
+	rsReq, _ := json.Marshal(map[string]any{"tag": "geosite-cn", "format": "source", "payload": `{"version":2,"rules":[{"domain_suffix":[".cn"]}]}`})
+	if r, err := ipc.Call(sock, ipc.Request{Action: "ruleset_sync", Payload: rsReq}, 2*time.Second); err != nil || !r.OK {
+		t.Fatalf("ruleset_sync failed: %+v err=%v", r, err)
+	}
+	if r, err := ipc.Call(sock, ipc.Request{Action: "diagnostics", Payload: []byte(`{"base_wan_reachable":true,"omnia_process_up":true,"proxy_node_reachable":false}`)}, 2*time.Second); err != nil || !r.OK || !strings.Contains(string(r.Data), "TUN_HEALTHY_NODES_DEAD") {
+		t.Fatalf("diagnostics failed: %+v err=%v", r, err)
+	}
+	if r, err := ipc.Call(sock, ipc.Request{Action: "notify_test", Payload: []byte(`{"key":"k1","severity":"warn","message":"fail password=abc123"}`)}, 2*time.Second); err != nil || !r.OK || strings.Contains(string(r.Data), "abc123") {
+		t.Fatalf("notify_test failed: %+v err=%v", r, err)
+	}
+
+	// 7. D75 independent backup
 	rBk, err := ipc.Call(sock, ipc.Request{Action: "backup_data", Target: "bk1.json"}, 2*time.Second)
 	if err != nil || !rBk.OK {
 		t.Fatalf("backup_data failed: %+v err=%v", rBk, err)

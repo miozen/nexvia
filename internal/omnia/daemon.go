@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/ipc"
 	"github.com/miozen/nexvia/internal/omnia/convert"
+	omniart "github.com/miozen/nexvia/internal/omnia/runtime"
 )
 
 // Daemon implements Nexvia's frozen v1.0.0 contract over /run/nexvia/omnia.sock (0660 UDS).
@@ -18,6 +20,9 @@ type Daemon struct {
 	SocketPath string
 	SingBoxBin string
 	Store      *DataStore
+	Profiles   *omniart.ProfileManager
+	RuleSets   *omniart.RuleSetManager
+	Notify     *omniart.NotifyDispatcher
 
 	mu         sync.Mutex
 	faultState contract.FaultState
@@ -30,6 +35,9 @@ func NewDaemon(sockPath, dataDir, singBoxBin string) *Daemon {
 		SocketPath: sockPath,
 		SingBoxBin: singBoxBin,
 		Store:      &DataStore{DataDir: dataDir},
+		Profiles:   &omniart.ProfileManager{DataDir: dataDir},
+		RuleSets:   &omniart.RuleSetManager{DataDir: dataDir},
+		Notify:     omniart.NewNotifyDispatcher(5 * time.Minute),
 		faultState: contract.FaultNone,
 	}
 }
@@ -46,6 +54,11 @@ func (d *Daemon) Server() *ipc.Server {
 			"validate_profile":     d.handleValidateProfile,
 			"convert_subscription": d.handleConvertSubscription,
 			"list_nodes":           d.handleListNodes,
+			"profile_save":         d.handleProfileSave,
+			"profile_activate":     d.handleProfileActivate,
+			"ruleset_sync":         d.handleRuleSetSync,
+			"diagnostics":          d.handleDiagnostics,
+			"notify_test":          d.handleNotifyTest,
 			"backup_data":          d.handleBackupData,
 		},
 	}
@@ -180,6 +193,82 @@ func (d *Daemon) handleConvertSubscription(ctx context.Context, peer ipc.PeerCre
 
 func (d *Daemon) handleListNodes(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 	return d.Store.LoadNodes()
+}
+
+func (d *Daemon) handleProfileSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		ID        string          `json:"id"`
+		Name      string          `json:"name"`
+		RawConfig json.RawMessage `json:"raw_config"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	return d.Profiles.SaveProfile(p.ID, p.Name, p.RawConfig)
+}
+
+func (d *Daemon) handleProfileActivate(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	checked := false
+	rec, err := d.Profiles.ActivateProfile(p.ID, func(rendered []byte) error {
+		if d.SingBoxBin == "" {
+			return nil
+		}
+		if err := CheckWithSingBox(ctx, d.SingBoxBin, rendered); err != nil {
+			return err
+		}
+		checked = true
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"active_id": rec.ID, "name": rec.Name, "singbox_checked": checked}, nil
+}
+
+func (d *Daemon) handleRuleSetSync(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Tag            string `json:"tag"`
+		Format         string `json:"format"`
+		Payload        string `json:"payload"`
+		ExpectedSHA256 string `json:"expected_sha256,omitempty"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	return d.RuleSets.SyncRuleSet(p.Tag, p.Format, []byte(p.Payload), p.ExpectedSHA256)
+}
+
+func (d *Daemon) handleDiagnostics(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		BaseWANReachable   bool `json:"base_wan_reachable"`
+		OmniaProcessUp     bool `json:"omnia_process_up"`
+		ProxyNodeReachable bool `json:"proxy_node_reachable"`
+	}
+	if len(req.Payload) > 0 {
+		_ = json.Unmarshal(req.Payload, &p)
+	} else {
+		p.BaseWANReachable, p.OmniaProcessUp, p.ProxyNodeReachable = true, true, true
+	}
+	return omniart.DiagnoseFault(p.BaseWANReachable, p.OmniaProcessUp, p.ProxyNodeReachable), nil
+}
+
+func (d *Daemon) handleNotifyTest(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Key      string `json:"key"`
+		Severity string `json:"severity"`
+		Message  string `json:"message"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	ev, emitted := d.Notify.Emit(p.Key, p.Severity, p.Message, time.Now().UTC())
+	return map[string]any{"emitted": emitted, "event": ev}, nil
 }
 
 func (d *Daemon) handleBackupData(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
