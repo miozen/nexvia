@@ -601,3 +601,22 @@ PoC-00B 导入路径可选择：（A）本地 WSL 解压并校验工程包、Git
 3. **`VH-G3-03`（`T02-10`/`T02-11`/`T03-06`/`T03-08`/`T03-11`）**：真实 `dnsmasq 2.91 --nftset` 填充内核 `dom_direct_v4` 协同 `sing-box` TUN 分流；真实 `Sub-Store 2.44.51`（`Node.js 20.19`，`127.0.0.1:3001`）与 `TUN` 在 Docker 容器停机期间零中断；运行直连 vs 更新代理双出站成立且死代理零降级，活跃 `dockerd` + `TUN` 共存。
 4. **`VH-G3-04` & `VH-G3-05` & `VH-G3-06`（`T03-03`/`T03-09`/`T03-10`/`T03-12`/`T01-10`）**：真实 `chrony 4.6.1` 在线同步、物理链路 SNTP 探测与 `openssl` 偏斜证书严格拒绝；真实 `cloudflared 2026.12.0` 校验执行与直连不扰动 `sing-box` PID、`DDNS` 严格 `WAN2` 出站（`203.0.113.2`）与 `CGNAT` 检测；测试结束全量清理容器/网络/进程/规则/临时配置，`enp4s0` 管理口零变化。
 5. **G3 剩余未闭环范围**：真实运营商宽带/外网 `cloudflared` QUIC 隧道并发与真实 `ddns-go` 外网更新（`P`）、无外网冷重启自治、J4125（Intel i226 / 16GB）双机验证以及 G4/G5 全项；下一步待授权将 `poc/g3-dns-components` 合入 `dev` 后推进 **G4（可观测、安全治理与更新/回滚前置验证）**。
+
+---
+
+## 26. PoC-04 G4 平台、存储、安全与 120s 保护验证（`W` + N3710 `V/H`，2026-12-13）
+
+已按授权将 `poc/g3-dns-components`（`88cd54d`）合入 `dev`（合并提交 `a08a366`，`G1+G2+G3` 全套回归 PASS，CI `49105032426` `success`），并在任务分支 `poc/g4-security-ops` 完成 **G4（`POC_VALIDATION_MATRIX.md` §5 全部 15 项：`T02-13`、`T04-01`～`14`）** 的 `W` 与 N3710 `V/H` 实测（详见 [INDEX.md](../evidence/poc-04/INDEX.md)）。
+
+### 26.1 WSL2 `W` 阶段 15 项实测成果（`POC04-W-20261213T114933Z`）
+- 采用官方 **Go `1.27.5`（`CGO_ENABLED=0 GOARCH=amd64 GOOS=linux`）** 构建静态无依赖二进制 `nexvia-g4-probe`（`12,038,304` 字节，`not a dynamic executable`，SHA256 `db93d656236a40b4612c8450b4685419672044255d38a0bde5f5321ad31055cf`），依赖全部为 `BSD-3-Clause` 许可（`modernc.org/sqlite v1.64.0`、`filippo.io/age v1.4.0`、`golang.org/x/crypto/argon2`、`golang.org/x/sys/unix`）；
+- **15/15 全部 `W-PASS`**，涵盖静态构建与驱动核查（`T04-01`）、3 套 UI 原型零外链 CDN/77 导航/OpenAPI 3.1 契约（`T04-02`）、SQLite WAL + `synchronous=FULL` + 16 并发读/单写者 + `PRAGMA max_page_count` 真实 `SQLITE_FULL` + 监控库损坏隔离（`T04-03`）、`VACUUM INTO` 在线备份 + 迁移失败回滚 + `age` 加密（`T04-04`）、UDS `SO_PEERCRED` + 白名单防穿越/注入 + 日志零泄密（`T04-05`）、`Argon2id`/`HttpOnly+SameSite+Secure`/CSRF/3 角色 RBAC/最后超管保护/伪造头拒绝（`T04-06`）、乐观锁与动态 WAN 合并（`T04-07`）、跨资源局部回退与 `UNKNOWN` 报告（`T04-08`）、独立进程 120s 试生效保护抗 Web `SIGKILL` 与断电未确认恢复（`T02-13`/`T04-09`/`T04-10`）、`fsync+rename` + 幂等 + 单调时钟（`T04-11`）、Omnia `x_rule` 适配过 `sing-box 1.15 check`（`T04-12`）、有界 worker 与断线重连查结果（`T04-13`）及 `go test -race` + `check_docs.py` + `unittest` 交接演练（`T04-14`）。
+
+### 26.2 N3710 `PoC-04V/H` 实机联合测试结论（`POC04-VH-20261213T115056Z`）
+- **`VH-G4-01`～`06` 全部 6 组 `PASS`，`MGMT invariance: True`**（见 [poc-04vh.md](../evidence/poc-04/poc-04vh.md)）：
+  1. `VH-G4-01`：无 cgo 静态 Go 1.27.5 二进制在 N3710 Debian 13.8 离线原生通过全部 12 项核心探测（耗时 `9.25s`）；
+  2. `VH-G4-02`：WSL2 生成的 `age` 加密备份在 N3710 跨机解密成功且明文 SHA256 严格一致（`3f8e2113...`）；
+  3. `VH-G4-03`：实证 Debian 13 `systemd-run`（`User=nobody`、`NoNewPrivileges=yes`、`CapabilityBoundingSet=`）零能力沙箱并验证越权连接 `0600` 控制 UDS 被内核拒绝；
+  4. `VH-G4-04`：实证真实 `systemd-run --on-active=2s --timer-property=AccuracySec=1s` 独立定时器在 Web 进程被 `SIGKILL` 后仍独立完成 `last_good` 回退并清除未确认标记；
+  5. `VH-G4-05` & `VH-G4-06`：在 2 个并发管理 Go 探测（SQLite WAL + Argon2id + age）负载下，物理铜缆 `enp1s0 ↔ enp2s0` 4 MiB 转发保持稳定（`325.8 Mbps`），清理后 `enp4s0` 管理口不变且无残留 netns。
+- **G4 剩余追踪范围**：真实浏览器多分辨率（1440×900/1280×720/窄屏）渲染验收（留待正式 Vue 前端实现期）、实体硬断电与 J4125（i226 / 16GB）双机复测；下一步待授权合并 `poc/g4-security-ops` 回 `dev` 后进入 **G5（`PoC-05`：交付、离线 ISO/DEB 构建清单、救援与运维前置验证）**。
