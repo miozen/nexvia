@@ -1,0 +1,15 @@
+# Nexvia PoC-03V/H G3 实机验证报告 (POC03-VH-20261213T113339Z)
+
+- 时间 (UTC)：2026-12-13T11:34:33.280014+00:00
+- 实机环境：`Linux nexvia-lab 6.12.117+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.117-1 (2026-11-12) x86_64 GNU/Linux`（物理铜缆 `enp1s0 <-> enp2s0`，管理口 `enp4s0` 隔离）
+- `sliamb/paopaodns:latest` Digest：`["public.ecr.aws/sliamb/paopaodns@sha256:df0f5689934b3ebb757b7bce0590cd27b97ba23173908eb7205587859012e5c4"]`
+- 管理口不变性 (`MGMT invariance`)：`True`
+
+| 套件 | 覆盖验收项 | 状态 | 实测摘要 |
+|---|---|---|---|
+| **VH-G3-01** | T01-12,T03-02,T03-04 | `PASS` | `{"local_lan_a": ["10.20.10.1"], "local_zero_leak": true, "dot_verified": true, "cname_dualstack_ok": true, "dnsdist_failover_ok": true, "dot_no_downgrade": true}` |
+| **VH-G3-02** | T03-02,T03-05,T03-07,T03-12 | `PASS` | `{"paopao_repo_digests": "[\"public.ecr.aws/sliamb/paopaodns@sha256:df0f5689934b3ebb757b7bce0590cd27b97ba23173908eb7205587859012e5c4\"]", "paopao_up": true, "paopao_reply_rcode": 3, "no_wildcard_53": true, "wan_ports_exposed": {"22": false, "53": false, "1081": false, "3001": false, "5304": false, "5353": false, "5354": false, "7889": false}, "container_stop_failover_ok": true, "paopao_recovered": true, "singbox_fakeip_check_rc": 0}` |
+| **VH-G3-03** | T02-10,T02-11,T03-06,T03-08,T03-11 | `PASS` | `{"singbox_pid": 516738, "nftset_populated": true, "direct_ok": true, "tun_ok": true, "substore_sha256_match": true, "substore_ok": true, "substore_wan_blocked": true, "t02_11_tun_and_substore_ok_during_container_stop": true, "docker_and_tun_coexist": true, "dual_outbound_ok": true, "no_downgrade_on_dead_proxy": true}` |
+| **VH-G3-04** | T03-03 | `PASS` | `{"chrony_active": true, "chrony_synced": true, "sntp_over_physical_wire_ok": true, "sntp_offset_sec": 0.339, "tls_skew_rejected": true, "tls_post_sync_ok": true}` |
+| **VH-G3-05** | T03-09,T03-10 | `PASS` | `{"cloudflared_version": "cloudflared version 2026.12.0 (built 2026-12-03-14:52 UTC)", "cloudflared_sha256_match": true, "cf_direct_ok": true, "omnia_pid_unchanged": true, "ddns_wan2_seen_ip": "203.0.113.2", "ddns_wan2_ok": true, "cgnat_detected": true}` |
+| **VH-G3-06** | T03-12,T01-10 | `PASS` | `{"mgmt_invariant": true, "leftover_netns": [], "leftover_docker": "", "pre_mgmt": {"operstate": "UP", "addrs": [["inet", "10.10.10.107", 24], ["inet6", "<redacted-gua-128>", 128], ["inet6", "<redacted-gua-64>", 64]], "route_v4": ["10.10.10.0/24 proto dhcp scope link src 10.10.10.107 metric 1005", "default via 10.10.10.1 proto dhcp src 10.10.10.107 metric 1005"], "ip_forward": "0", "ip6_forward": "0", "bridge_nf_v4": "1", "bridge_nf_v6": "0", "chrony": "active", "docker": "active"}, "post_mgmt": {"operstate": "UP", "addrs": [["inet", "10.10.10.107", 24], ["inet6", "<redacted-gua-128>", 128], ["inet6", "<redacted-gua-64>", 64]], "route_v4": ["10.10.10.0/24 proto dhcp scope link src 10.10.10.107 metric 1005", "default via 10.10.10.1 proto dhcp src 10.10.10.107 metric 1005"], "ip_forward": "0", "ip6_forward": "0", "bridge_nf_v4": "1", "bridge_nf_v6": "0", "chrony": "active", "docker": "active"}}` |

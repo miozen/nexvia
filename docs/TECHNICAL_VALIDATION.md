@@ -23,7 +23,11 @@
   3. **D56/D79 与安全隔离（`T02-04` / `T02-06` / `T02-08` / `T02-09` / `T02-12`）**：验证 TUN 存活节点全灭不回退直连 vs 核心 `SIGKILL` 仅触发单族直连并保留人工暂停、严格 WAN2 断线不越权、WAN2 入站 `ct mark` 回程零入 TUN、即时 ACL 断流无全局 `conntrack` 刷新、入站 `SO_MARK` 清理、1380B PMTU/PTB 与 5000 CIDR 集原子加载（52.48ms；64KB×10 直连 3.31ms vs 方案 A TUN 5.76ms）。
 - **N3710 Debian 13.8 实机 `PoC-02V/H` 联合验证全通过（`POC02-VH-20261213T020517Z`，`VH-G2-01`～`06` 6 组 8/8 用例 `PASS`，`MGMT invariance: True`）**：
   - 实证 Debian 13 `nft_fib_inet` 原生可用（`fib_supported=true`、`sing-box` 无告警）、`systemd-networkd` `[RoutingPolicyRule] FirewallMark=` 重启保留；在 Docker 运行并设 `bridge-nf-call-iptables=0` 下实线闭环 **`T02-08` 桥接 Hairpin（`peer=10.20.10.1`）+ 入站 `ct mark` 零泄漏**；实线 `/56` `DHCPv6-PD` 委派方案 A 原生 GUA（`2001:db8:5600:ff::2`）零 NAT66；10k+4k 双栈 CIDR 原子加载 `200.14ms`（`9,756 KiB`）、实线 16 MiB 吞吐直连 `103.6 Mbps` vs 方案 A `105.8 Mbps`；真实 `pppd` PPPoE（MTU 1492）下 PMTU、即时 ACL 断流与 D56/D79 故障语义全部成立。
-- **尚未覆盖并保持追踪**：真实运营商宽带单 `/64` 与外网 QUIC（`P`）、无外网冷重启自治、J4125（i226/16GB）双机验证以及 G3～G5 全部剩余项均仍待实测，未开始正式业务代码。
+- **尚未覆盖并保持追踪**：真实运营商宽带单 `/64` 与外网 QUIC（`P`）、无外网冷重启自治、J4125（i226/16GB）双机验证以及 G4～G5 全部剩余项均仍待实测，未开始正式业务代码。
+- **G3（`PoC-03` DNS 与组件独立）分支 `poc/g3-dns-components` 上游核查、`W` 全套实测与 N3710 `PoC-03V/H` 实机联合验证全通过（`POC-D20`～`POC-D21`）**：
+  - 核查上游许可与版本：`PaoPaoDNS`（`GPL-3.0`，官方 `public.ecr.aws/sliamb/paopaodns@sha256:df0f5689...`，重映射至 `127.0.0.1:5353`）、`Sub-Store`（`AGPL-3.0`，`2.44.51`，仅外部进程/容器隔离）、`cloudflared`（`Apache-2.0`，`2026.12.0`）、`ddns-go`（`MIT`，`v6.18.2`）及 Debian `trixie` 原生 `unbound 1.26.3-0+deb13u1` / `dnsdist 2.1.4-1~deb13u1` / `nodejs 20.19.2+dfsg-1+deb13u3`。
+  - **WSL2 `W`（`POC03-W-20261213T053642Z`）**：`T01-12`、`T02-10`、`T02-11`、`T03-02`～`12` 全部 14/14 `W-PASS`（宿主不变性 `True`）。
+  - **N3710 Debian 13.8 实机 `PoC-03V/H`（`POC03-VH-20261213T113339Z`，[poc-03vh.md](../evidence/poc-03/poc-03vh.md)）**：`VH-G3-01`～`06` 全部 **6 组 `PASS`，`MGMT invariance: True`**，实证 Debian 13 `unbound` AppArmor `/etc/unbound/` 路径约束、真实物理链路 DoT/CNAME/`dnsdist` 切换、真实 Docker `PaoPaoDNS` 容器停启恢复与 WAN 零暴露、真实 `dnsmasq --nftset` + `sing-box` TUN + `Sub-Store 2.44.51` + `chrony 4.6.1` + `cloudflared 2026.12.0` 与双出站无降级。
 
 ## 验证任务（未执行，不是方案选型）
 | 编号 | 验证范围 | 对应验收 |

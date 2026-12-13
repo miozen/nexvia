@@ -574,3 +574,30 @@ PoC-00B 导入路径可选择：（A）本地 WSL 解压并校验工程包、Git
 4. **`VH-G2-04`（`T01-11`/`T02-12`）**：原子加载 **10,000 IPv4 + 4,000 IPv6 CIDR** 耗时 **`200.14 ms`**、可用内存开销 **`9,756 KiB`**；N3710 真铜缆 16 MiB 传输对比直连 `103.6 Mbps`（33.5% CPU）vs 方案 A `105.8 Mbps`（33.3% CPU）（Python HTTP 单流基线，未现 TUN 性能劣势）。
 5. **`VH-G2-05` & `VH-G2-06`（`T02-04`/`05`/`09`/`12`/`T01-10`）**：真实 `pppd` PPPoE（`ppp0` MTU 1492）+ `tun0` 64KB PMTU、`acl_pre_deny` 即时切断活跃代理 TCP 流、D56/D79 节点全灭不回退 vs `SIGKILL` 单族回退且保持暂停客户端，测试结束清理彻底（`enp4s0`、`ip_forward=0`、`bridge-nf-call-iptables=1` 全量复原）。
 6. **G2 剩余未闭环范围**：真实运营商单 `/64` 与 QUIC/复杂外网（`P`）、无外网冷重启自治、`sing-box` 1.15 正式版发布锁定（G5），以及 J4125（Intel i226 / 16GB）双机验证；下一步待授权合并 `poc/g2-tproxy` 回 `dev` 后进入 **G3（`PoC-03`: DNS 与独立组件隔离）**。
+
+---
+
+## 25. PoC-03 G3 上游核查、W 阶段全项实测与 N3710 `PoC-03V/H` 规划（2026-12-13）
+
+已按授权将 `poc/g2-tproxy`（`9c9f13f`）合入 `dev`（合并提交 `8df0e66`，集成回归 `check_docs.py` + `unittest` + `poc/g1` + `poc/g2` 全部通过，CI `49055154991` `success`），并在新建分支 `poc/g3-dns-components` 上完成 **G3（`POC_VALIDATION_MATRIX.md` §4 全部 14 项：`T01-12`、`T02-10`、`T02-11`、`T03-02`～`12`）** 的上游基线核查与 `W` 阶段隔离实测。
+
+### 25.1 上游与 Debian 13 组件核查结论
+1. **`kkkgo/PaoPaoDNS`**：`GPL-3.0`，仓库无 Release tag（官方 `docker-compose.yaml` 使用 `sliamb/paopaodns:latest`、`IPV6=no`，默认端口 `53/5304/7889`）；Nexvia 可选集成时必须锁定容器镜像 digest 并显式重映射至宿主私有回环端口（如 `127.0.0.1:5353`），严禁裸占 `0.0.0.0:53`。
+2. **`sub-store-org/Sub-Store`**：`AGPL-3.0`（强传染性），最新 Release `2.44.51`（`2026-12-12T13:30:19Z`，`sub-store.bundle.js` digest `sha256:4df04188177e01dc81ae1111bd489fd31931fccc23f24b35bb368418c5ab42e0`）；只能作为独立容器或隔离进程提供 HTTP API，严禁与 Nexvia 核心源码混编。
+3. **`cloudflare/cloudflared`**：`Apache-2.0`，最新 Release `2026.12.0`（`2026-12-03T15:00:24Z`，`cloudflared-linux-amd64` `sha256:55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef`、`.deb` `sha256:463f9762f77350d19cccfa2e8a518f7d69465af9532ef68427c6d1f740c5417d`）；Debian 13 `trixie` 官方源无该包。
+4. **`jeessy2/ddns-go` & Debian `trixie` 原生 DNS 包**：`ddns-go`（`MIT`，`v6.18.2`、`2026-12-11T11:56:39Z`）；N3710 Debian 13 `trixie` 官方源可安装 `unbound`（`1.26.3-0+deb13u1`）与 `dnsdist`（`2.1.4-1~deb13u1`）。
+
+### 25.2 WSL2 `W` 阶段 14 项实测成果（[INDEX.md](../evidence/poc-03/INDEX.md)）
+在 6 命名空间 `unshare -Urn` 拓扑（`ns_wan1` / `ns_wan2` / `ns_dut` / `ns_proxy` / `ns_svc` / `ns_cli1`）结合系统 `dnsmasq 2.90`（`--nftset`）、官方 `sing-box v1.15.0-beta.1` 与本地 `Node.js v20` 完成全套测试（[run_g3_w.py](../poc/g3/run_g3_w.py)）：
+1. **14/14 全部 `W-PASS`（`POC03-W-20261213T053642Z`，连续两次运行通过且 `Host invariance: True`）**：涵盖系统独立基础 DNS 故障转移与加密/私网不降级（`T01-12`）、`dnsmasq --nftset` 动态集协同分流与共享 CDN IP 边界告警（`T02-10`）、组件故障下 `TUN` 零中断与 `Node.js` `Sub-Store` 独立回退（`T02-11`）、`PaoPaoDNS` 切换及回切（`T03-02`）、偏斜时钟拒绝校时后 TLS 建连（`T03-03`）、`CNAME`/`A`/`AAAA`/未知记录 `ECH` 不降级直连（`T03-04`）、`PaoPaoDNS` 经 `ns_proxy` 独立解析无循环且 `Omnia` `fake-ip` 配置通过 `sing-box check`（`T03-05`）、组件运行与更新双出站且更新失败不降级直连（`T03-06`）、WAN 侧 `22/53/1081/3001/5353/8443` 零暴露（`T03-07`）、多组件按任务独立选路（`T03-08`）、`cloudflared` 直连保活与 `Omnia` PID 不变（`T03-09`）、`DDNS` 指定 `WAN2` 出站非代理 IP 与 `CGNAT` 检测（`T03-10`）、无可用节点拉取阻塞且零直连泄漏（`T03-11`）及组件雪崩恢复自治（`T03-12`）。
+2. **发现并记录的关键工程约束**：
+   - `dnsmasq --nftset` 仅在接收 `--server` 上游响应时填充 `nftables` `flags timeout` 集合，静态 `--address=/.../` 本地记录不会触发 `nftset`；
+   - `sing-box v1.15.0-beta.1` 配置存在非 `local` DNS 服务器时，必须显式声明 `route.default_domain_resolver`（否则 `sing-box check` 直接报错拒绝加载）。
+
+### 25.3 N3710 `PoC-03V/H` 实机联合测试结论与剩余待办（2026-12-13）
+已于 N3710（`nexvia-lab`、`6.12.117+deb13-amd64`、物理铜缆 `enp1s0↔enp2s0`、`enp4s0` 隔离不变）完成 `prep_poc03_root.sh`（安装 `unbound 1.26.3-0+deb13u1`、`dnsdist 2.1.4-1~deb13u1`、`nodejs 20.19.2+dfsg-1+deb13u3` 并禁用默认 53 服务，经官方 `public.ecr.aws/sliamb/paopaodns:latest` 拉取并记录 `sha256:df0f5689...`）与 `run_poc03_vh.py`（Run ID `POC03-VH-20261213T113339Z`，见 [poc-03vh.md](../evidence/poc-03/poc-03vh.md)），**`VH-G3-01`～`06` 全部 6 组 `PASS`，`MGMT invariance: True`**：
+1. **`VH-G3-01`（`T01-12`/`T03-02`/`T03-04`）**：实证 Debian 13 默认启用 `unbound` AppArmor 约束（`/etc/apparmor.d/usr.sbin.unbound`），配置文件与 DoT 证书须置于 `/etc/unbound/`；在真实物理链路完成 `.lan` 零泄漏、真实 DoT TLS 验证与失败零明文降级、`CNAME` 双栈追查及 `dnsdist` 主备切换。
+2. **`VH-G3-02`（`T03-02`/`T03-05`/`T03-07`/`T03-12`）**：实证在 Docker Hub 受限时可通过官方 `public.ecr.aws/sliamb/paopaodns:latest` 拉取；容器仅映射 `127.0.0.1:5353`（零占用 `0.0.0.0:53`、WAN 侧 `22/53/1081/3001/5304/5353/5354/7889` 全零暴露），容器 `docker stop`/`start` 下 `dnsdist` 自动切备至 `unbound` 并恢复，`sing-box v1.15.0-beta.1` `fake-ip` 配置通过校验。
+3. **`VH-G3-03`（`T02-10`/`T02-11`/`T03-06`/`T03-08`/`T03-11`）**：真实 `dnsmasq 2.91 --nftset` 填充内核 `dom_direct_v4` 协同 `sing-box` TUN 分流；真实 `Sub-Store 2.44.51`（`Node.js 20.19`，`127.0.0.1:3001`）与 `TUN` 在 Docker 容器停机期间零中断；运行直连 vs 更新代理双出站成立且死代理零降级，活跃 `dockerd` + `TUN` 共存。
+4. **`VH-G3-04` & `VH-G3-05` & `VH-G3-06`（`T03-03`/`T03-09`/`T03-10`/`T03-12`/`T01-10`）**：真实 `chrony 4.6.1` 在线同步、物理链路 SNTP 探测与 `openssl` 偏斜证书严格拒绝；真实 `cloudflared 2026.12.0` 校验执行与直连不扰动 `sing-box` PID、`DDNS` 严格 `WAN2` 出站（`203.0.113.2`）与 `CGNAT` 检测；测试结束全量清理容器/网络/进程/规则/临时配置，`enp4s0` 管理口零变化。
+5. **G3 剩余未闭环范围**：真实运营商宽带/外网 `cloudflared` QUIC 隧道并发与真实 `ddns-go` 外网更新（`P`）、无外网冷重启自治、J4125（Intel i226 / 16GB）双机验证以及 G4/G5 全项；下一步待授权将 `poc/g3-dns-components` 合入 `dev` 后推进 **G4（可观测、安全治理与更新/回滚前置验证）**。
