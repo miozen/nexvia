@@ -1,21 +1,23 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-13，已完成 **M2（`feature/m2-platform-web`：`nexvia-api` + `internal/auth` + OpenAPI 3.1 + `web/` Vue 3 离线零 CDN SPA）** 并通过 `go test -race`、Vite 离线构建与 N3710 Debian 13.8 非特权端到端联调，待授权合入 `dev` 后推进 **M3** 及/或并行 **`OM-1`**
+版本：2026-12-13，已通过独立分支与 `git worktree` 并行完成 **M3：可选组件管理中心、扩展服务与监控/诊断/日志运维**（`feature/m3-components-ops`）与 **OM-1：Omnia 独立代理组件 Go 核心守护进程与 `sing-box` 生命周期底座**（`feature/omnia-core-contract`），并通过本地 `go test -race` 与 N3710 实机联合端到端校验
 
-## 当前任务
+## 当前任务（并行双线均已完成，`M3-D01`）
 
-已在分支 `feature/m2-platform-web`（基于 `dev` `1636fbd`）完成 M2 交付（`M2-D01`）：
-1. **非特权 Web/REST 网关与鉴权**：`internal/auth`（`Argon2id`、3 固定角色、最后超管保护、登录限频、`readonly` 遮蔽、脱敏审计）、`api/openapi.yaml`（OpenAPI 3.1.1）与 `cmd/nexvia-api`（`6.9M` 静态二进制，`HttpOnly/SameSite=Strict/Secure` + CSRF + 忽略伪造头 + UDS 代理 `nexvia-ctl`）。
-2. **Vue 3 + Element Plus 离线 SPA（`web/`）**：覆盖 12 大类 91 项标准中文导航、动态 `OmniaMount.vue` 独立挂载位、`vue-tsc --noEmit` 与 `vite build` 零错、扫描确认 `dist/` 零外链 CDN。
-3. **N3710 Debian 13.8 非特权实机联调**：`nexvia-api` + `web/dist/` + `nexvia-ctl` UDS 全链路实测通过（`M2_N3710_E2E: PASS`，`MGMT invariance: True`）。
+1. **M3：可选组件管理中心、扩展服务与监控/诊断/日志运维**（分支 `feature/m3-components-ops`）：
+   - 实现 `internal/components`（6 个可选组件默认未装、J4125 16GB 空间守卫、缓存自动清理、运行/更新双出站零降级、CGNAT 识别）、`internal/ops`（64 位计数防负值、有限抓包、双栈子网计算、256 MiB 日志预算、告警去重脱敏、任务互斥）并接入 `nexvia-api 0.3.0-m3`；
+   - 落地用户强制规范至 [AGENTS.md](../AGENTS.md) 与 [DEVELOPMENT.md](DEVELOPMENT.md)：所有任务引用须同时写明任务代号与完整中文任务名称。
+2. **OM-1：Omnia 独立代理组件 Go 核心守护进程与 `sing-box` 生命周期底座**（分支 `feature/omnia-core-contract`）：
+   - 实现独立二进制 `cmd/nexvia-omnia`（`0.1.0-om1`，`7.5M` 纯静态无 OpenWrt 依赖）与 `internal/omnia`（`/var/lib/nexvia-omnia/` 独立存储、`D75` 独立备份、`/run/nexvia/omnia.sock` UDS 契约服务端、`sing-box` 稳定版[推荐]/测试版与官方在线/ISO 离线快照双选及真实 `sing-box check` 预检）。
+3. **N3710 实机联合端到端校验**：实测 `nexvia-api 0.3.0-m3` + `nexvia-omnia 0.1.0-om1` + 真实 `sing-box v1.15.0-beta.1` 全链路通过（`M3_OM1_N3710_E2E: PASS`，`MGMT invariance: True`）。
 
 ## 状态
 
-- [x] G1～G5 PoC（`dev` `27e164b`）、M0 蓝图（`dev` `405b829`）、M1 控制面与 `internal/contract` v1.0.0（`dev` `1636fbd`）均已合入 `dev`。
-- [x] **M2（`feature/m2-platform-web`）：`internal/auth`、`api/openapi.yaml`、`cmd/nexvia-api`、`web/` Vue 3 离线 SPA、双端 CI 与 N3710 非特权联调通过（`M2-D01`）**。
-- [ ] **待用户授权放行**：将 `feature/m2-platform-web` 合入 `dev`，并按需推进 **M3（`feature/m3-components-ops`：组件管理中心、Docker 治理、扩展组件、监控诊断日志告警）** 及/或并行启动 **`OM-1`（`feature/omnia-core-contract`：Omnia Go 重写核心）**。
+- [x] G1～G5 PoC（`27e164b`）、M0 工程蓝图（`405b829`）、M1 基础网络控制面（`1636fbd`）、M2 平台 Web 网关与 Vue 3 离线 SPA（`69999ff`）均已合入 `dev`。
+- [x] **M3：可选组件管理中心、扩展服务与监控/诊断/日志运维**（`feature/m3-components-ops`）与 **OM-1：Omnia 独立代理组件 Go 核心守护进程与 `sing-box` 生命周期底座**（`feature/omnia-core-contract`）双线交付并通过 N3710 实机校验。
+- [ ] **待用户授权放行**：将 `feature/m3-components-ops` 与 `feature/omnia-core-contract` 依次合入 `dev` 并做集成回归，随后并行推进 **M4：系统升级回退、`age` 加密备份/跨机恢复与离线控制台救援** + **OM-2：Omnia Go 订阅转换引擎（`convert/`）与节点管理重写**。
 
 ## 精确下一步
 
-1. 等待用户授权将 `feature/m2-platform-web` 合入 `dev`；
-2. 切出 `feature/m3-components-ops` 推进 M3（或并行切出 `feature/omnia-core-contract` 推进 OM-1）。未获授权前不自动合并 `dev`。
+1. 等待用户授权将 `feature/m3-components-ops` 与 `feature/omnia-core-contract` 合入 `dev` 并执行全量集成回归；
+2. 授权并行启动 **M4：系统升级回退、`age` 加密备份/跨机恢复与离线控制台救援**（`feature/m4-upgrade-rescue`）与 **OM-2：Omnia Go 订阅转换引擎与节点管理重写**（`feature/omnia-convert-engine`）。
