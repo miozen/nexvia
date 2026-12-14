@@ -104,6 +104,9 @@ func ParseAndValidateCIDRs(raw string) (v4 []string, v6 []string, err error) {
 		if parseErr != nil {
 			return nil, nil, fmt.Errorf("OBJ-08: invalid CIDR at line %d: %q", idx+1, s)
 		}
+		if pfx.Bits() == 0 {
+			return nil, nil, fmt.Errorf("OBJ-08: default route prefix %q is forbidden in domestic IP library", s)
+		}
 		canon := pfx.Masked().String()
 		if pfx.Addr().Is4() {
 			if !seen4[canon] {
@@ -128,6 +131,13 @@ func ParseAndValidateCIDRs(raw string) (v4 []string, v6 []string, err error) {
 // Import validates a raw CIDR payload, writes an immutable snapshot, activates it,
 // and prunes older snapshots beyond MaxRetainedVersions (3).
 func (m *Manager) Import(raw, source, outbound string) (VersionMeta, error) {
+	return m.ImportWithActivate(raw, source, outbound, nil)
+}
+
+// ImportWithActivate serializes candidate validation, kernel/nftables activation (activateFn),
+// catalog switch, and history pruning under a single lock (V02).
+// If activateFn fails, the candidate is discarded and ActiveID + retained snapshots remain untouched.
+func (m *Manager) ImportWithActivate(raw, source, outbound string, activateFn func(Snapshot) error) (VersionMeta, error) {
 	v4, v6, err := ParseAndValidateCIDRs(raw)
 	if err != nil {
 		return VersionMeta{}, err
@@ -167,8 +177,15 @@ func (m *Manager) Import(raw, source, outbound string) (VersionMeta, error) {
 	if err := store.AtomicWriteFile(m.snapPath(id), snapBytes, 0o600); err != nil {
 		return VersionMeta{}, err
 	}
+	if activateFn != nil {
+		if err := activateFn(snap); err != nil {
+			_ = os.Remove(m.snapPath(id))
+			return VersionMeta{}, fmt.Errorf("OBJ-08 activation failed (active version preserved): %w", err)
+		}
+	}
 	cat, err := m.loadCatalogLocked()
 	if err != nil {
+		_ = os.Remove(m.snapPath(id))
 		return VersionMeta{}, err
 	}
 	cat.Versions = append(cat.Versions, meta)
@@ -186,6 +203,12 @@ func (m *Manager) Import(raw, source, outbound string) (VersionMeta, error) {
 
 // Rollback switches ActiveID to an existing retained snapshot version.
 func (m *Manager) Rollback(targetVersionID string) (VersionMeta, error) {
+	return m.RollbackWithActivate(targetVersionID, nil)
+}
+
+// RollbackWithActivate verifies snapshot integrity, executes activateFn BEFORE switching ActiveID,
+// and preserves the current active version if activation fails (V02).
+func (m *Manager) RollbackWithActivate(targetVersionID string, activateFn func(Snapshot) error) (VersionMeta, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cat, err := m.loadCatalogLocked()
@@ -194,8 +217,21 @@ func (m *Manager) Rollback(targetVersionID string) (VersionMeta, error) {
 	}
 	for _, v := range cat.Versions {
 		if v.VersionID == targetVersionID {
-			if _, err := os.Stat(m.snapPath(targetVersionID)); err != nil {
+			raw, err := os.ReadFile(m.snapPath(targetVersionID))
+			if err != nil {
 				return VersionMeta{}, fmt.Errorf("snapshot file missing for %s: %w", targetVersionID, err)
+			}
+			var snap Snapshot
+			if err := json.Unmarshal(raw, &snap); err != nil {
+				return VersionMeta{}, fmt.Errorf("corrupt snapshot %s: %w", targetVersionID, err)
+			}
+			if err := verifySnapshotSHA(snap); err != nil {
+				return VersionMeta{}, err
+			}
+			if activateFn != nil {
+				if err := activateFn(snap); err != nil {
+					return VersionMeta{}, fmt.Errorf("OBJ-08 rollback activation failed (current version preserved): %w", err)
+				}
 			}
 			cat.ActiveID = targetVersionID
 			if err := m.saveCatalogLocked(cat); err != nil {
@@ -207,7 +243,20 @@ func (m *Manager) Rollback(targetVersionID string) (VersionMeta, error) {
 	return VersionMeta{}, fmt.Errorf("OBJ-08: version %q not found in retained history", targetVersionID)
 }
 
-// ActiveSnapshot loads the currently active domestic CIDR snapshot.
+func verifySnapshotSHA(snap Snapshot) error {
+	payloadBytes, _ := json.Marshal(struct {
+		V4 []string `json:"v4"`
+		V6 []string `json:"v6"`
+	}{V4: snap.IPv4, V6: snap.IPv6})
+	sum := sha256.Sum256(payloadBytes)
+	got := hex.EncodeToString(sum[:])
+	if snap.Meta.SHA256 != "" && got != snap.Meta.SHA256 {
+		return fmt.Errorf("OBJ-08: snapshot %s sha256 mismatch (got %s, want %s)", snap.Meta.VersionID, got, snap.Meta.SHA256)
+	}
+	return nil
+}
+
+// ActiveSnapshot loads and SHA256-verifies the currently active domestic CIDR snapshot.
 func (m *Manager) ActiveSnapshot() (Snapshot, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -226,27 +275,28 @@ func (m *Manager) ActiveSnapshot() (Snapshot, error) {
 	if err := json.Unmarshal(b, &snap); err != nil {
 		return Snapshot{}, err
 	}
+	if err := verifySnapshotSHA(snap); err != nil {
+		return Snapshot{}, err
+	}
 	return snap, nil
 }
 
-// RenderNftablesSets generates a standalone nftables file defining cn_ip_v4 and cn_ip_v6
-// interval sets inside table inet nexvia_cn_ip for atomic loading.
+// RenderNftablesSets generates an atomic nftables update targeting the SAME table
+// (`table inet nexvia_base`) consumed by Level-1 classification chains (L02).
 func RenderNftablesSets(snap Snapshot) string {
 	var b strings.Builder
 	b.WriteString("#!/usr/sbin/nft -f\n")
-	b.WriteString("table inet nexvia_cn_ip\n")
-	b.WriteString("flush table inet nexvia_cn_ip\n\n")
-	b.WriteString("table inet nexvia_cn_ip {\n")
-	b.WriteString("    set cn_ip_v4 {\n        type ipv4_addr\n        flags interval\n")
-	if len(snap.IPv4) > 0 {
-		b.WriteString("        elements = { " + strings.Join(snap.IPv4, ", ") + " }\n")
-	}
-	b.WriteString("    }\n\n")
-	b.WriteString("    set cn_ip_v6 {\n        type ipv6_addr\n        flags interval\n")
-	if len(snap.IPv6) > 0 {
-		b.WriteString("        elements = { " + strings.Join(snap.IPv6, ", ") + " }\n")
-	}
-	b.WriteString("    }\n")
+	b.WriteString("table inet nexvia_base {\n")
+	b.WriteString("    set cn_ip_v4 {\n        type ipv4_addr\n        flags interval\n    }\n")
+	b.WriteString("    set cn_ip_v6 {\n        type ipv6_addr\n        flags interval\n    }\n")
 	b.WriteString("}\n")
+	b.WriteString("flush set inet nexvia_base cn_ip_v4\n")
+	if len(snap.IPv4) > 0 {
+		b.WriteString("add element inet nexvia_base cn_ip_v4 { " + strings.Join(snap.IPv4, ", ") + " }\n")
+	}
+	b.WriteString("flush set inet nexvia_base cn_ip_v6\n")
+	if len(snap.IPv6) > 0 {
+		b.WriteString("add element inet nexvia_base cn_ip_v6 { " + strings.Join(snap.IPv6, ", ") + " }\n")
+	}
 	return b.String()
 }

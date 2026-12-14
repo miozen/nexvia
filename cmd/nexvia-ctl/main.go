@@ -37,7 +37,7 @@ import (
 	"github.com/miozen/nexvia/internal/upgrade"
 )
 
-const version = "0.9.0-prf2"
+const version = "0.10.0-prf3"
 
 func main() {
 	sockPath := flag.String("socket", "/run/nexvia/ctl.sock", "Unix Domain Socket path (0660)")
@@ -81,8 +81,8 @@ func main() {
 	} else {
 		reapplyIPList := func() {
 			if snap, err := ipListMgr.ActiveSnapshot(); err == nil {
-				if ok := applyIPListNft(context.Background(), applier, paths.NftablesDir, snap); !ok {
-					log.Printf("WARN boot reapply OBJ-08 iplist failed or skipped (apply_system=%v)", *applySystem)
+				if err := applyIPListNft(context.Background(), applier, paths.NftablesDir, snap); err != nil {
+					log.Printf("WARN boot reapply OBJ-08 iplist failed (apply_system=%v): %v", *applySystem, err)
 				}
 			}
 		}
@@ -245,13 +245,14 @@ func main() {
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
-				meta, err := ipListMgr.Import(p.Raw, p.Source, p.Outbound)
+				// V02: Serialize validation -> kernel nft activation -> catalog switch; failure preserves old active version!
+				meta, err := ipListMgr.ImportWithActivate(p.Raw, p.Source, p.Outbound, func(snap iplist.Snapshot) error {
+					return applyIPListNft(ctx, applier, paths.NftablesDir, snap)
+				})
 				if err != nil {
 					return nil, err
 				}
-				snap, _ := ipListMgr.ActiveSnapshot()
-				nftApplied := applyIPListNft(ctx, applier, paths.NftablesDir, snap)
-				return map[string]any{"meta": meta, "nft_applied": nftApplied}, nil
+				return map[string]any{"meta": meta, "nft_applied": *applySystem}, nil
 			},
 			"iplist_rollback": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
@@ -260,13 +261,13 @@ func main() {
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
-				meta, err := ipListMgr.Rollback(p.VersionID)
+				meta, err := ipListMgr.RollbackWithActivate(p.VersionID, func(snap iplist.Snapshot) error {
+					return applyIPListNft(ctx, applier, paths.NftablesDir, snap)
+				})
 				if err != nil {
 					return nil, err
 				}
-				snap, _ := ipListMgr.ActiveSnapshot()
-				nftApplied := applyIPListNft(ctx, applier, paths.NftablesDir, snap)
-				return map[string]any{"meta": meta, "nft_applied": nftApplied}, nil
+				return map[string]any{"meta": meta, "nft_applied": *applySystem}, nil
 			},
 			"maintenance_rollback": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				env, err := artStore.LoadVerifiedLastGood()
@@ -550,6 +551,7 @@ func main() {
 			},
 			"policy_diagnose": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
+					SrcIP string `json:"src_ip,omitempty"`
 					DstIP string `json:"dst_ip"`
 				}
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
@@ -558,6 +560,16 @@ func main() {
 				addr, err := netip.ParseAddr(strings.TrimSpace(p.DstIP))
 				if err != nil {
 					return nil, fmt.Errorf("invalid dst_ip %q: %w", p.DstIP, err)
+				}
+				var srcAddr netip.Addr
+				hasSrc := false
+				if strings.TrimSpace(p.SrcIP) != "" {
+					sa, sErr := netip.ParseAddr(strings.TrimSpace(p.SrcIP))
+					if sErr != nil {
+						return nil, fmt.Errorf("invalid src_ip %q: %w", p.SrcIP, sErr)
+					}
+					srcAddr = sa
+					hasSrc = true
 				}
 				cfg, _ := cfgStore.CurrentConfig()
 				var snapPtr *iplist.Snapshot
@@ -579,30 +591,41 @@ func main() {
 						omniaRunning = hr.Running
 					}
 				}
+				emergActive := adapter.EffectiveEmergencyDirect(cfg.Policy, time.Now().UTC())
 				decision := "DIRECT_WAN"
 				matchedRule := "default_direct"
 				if addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsMulticast() {
 					decision = "LOCAL_OR_LAN_EXEMPT"
 					matchedRule = "rfc1918_local_exempt"
-				} else if cfg.Policy.EmergencyDirect {
+				} else if emergActive {
 					decision = "EMERGENCY_DIRECT_BYPASS"
 					matchedRule = "emergency_direct_enabled"
 				} else {
 					customMatched := false
 					for _, cp := range cfg.Policy.CustomPaths {
-						if !cp.Enabled || cp.DstCIDR == "" {
+						if !cp.Enabled || (cp.SrcCIDR == "" && cp.DstCIDR == "") {
 							continue
 						}
-						if pfx, err := netip.ParsePrefix(cp.DstCIDR); err == nil && pfx.Contains(addr) {
-							customMatched = true
-							matchedRule = "custom_path:" + cp.Name
-							if cp.Action == "proxy_tun" {
-								decision = "PROXY_TUN_FWMARK_0x10"
-							} else {
-								decision = "DIRECT_WAN"
+						if cp.SrcCIDR != "" {
+							spfx, err := netip.ParsePrefix(cp.SrcCIDR)
+							if err != nil || !hasSrc || !spfx.Contains(srcAddr) {
+								continue
 							}
-							break
 						}
+						if cp.DstCIDR != "" {
+							dpfx, err := netip.ParsePrefix(cp.DstCIDR)
+							if err != nil || !dpfx.Contains(addr) {
+								continue
+							}
+						}
+						customMatched = true
+						matchedRule = "custom_path:" + cp.Name
+						if cp.Action == "proxy_tun" {
+							decision = "PROXY_TUN_FWMARK_0x10"
+						} else {
+							decision = "DIRECT_WAN"
+						}
+						break
 					}
 					if !customMatched {
 						if addr.Is4() && cfg.Policy.EnableLevel1CNv4 && !inCN {
@@ -617,15 +640,21 @@ func main() {
 						}
 					}
 				}
-				fallbackToDirect := hr.ShouldFallbackLevel1ToDirect(addr.Is6())
+				fallbackToDirect := !omniaInstalled || hr.ShouldFallbackLevel1ToDirect(addr.Is6())
+				effectiveDecision := decision
+				if decision == "PROXY_TUN_FWMARK_0x10" && fallbackToDirect {
+					effectiveDecision = "DIRECT_WAN_D56_FALLBACK"
+				}
 				return map[string]any{
-					"dst_ip":             addr.String(),
-					"in_cn_ip_set":       inCN,
-					"decision":           decision,
-					"matched_rule":       matchedRule,
-					"emergency_direct":   cfg.Policy.EmergencyDirect,
-					"omnia_installed":    omniaInstalled,
-					"omnia_running":      omniaRunning,
+					"src_ip":              strings.TrimSpace(p.SrcIP),
+					"dst_ip":              addr.String(),
+					"in_cn_ip_set":        inCN,
+					"decision":            effectiveDecision,
+					"planned_decision":    decision,
+					"matched_rule":        matchedRule,
+					"emergency_direct":    emergActive,
+					"omnia_installed":     omniaInstalled,
+					"omnia_running":       omniaRunning,
 					"d56_fallback_direct": fallbackToDirect,
 				}, nil
 			},
@@ -641,6 +670,30 @@ func main() {
 					return nil, err
 				}
 				return compExec.Configure(ctx, p.ID, p.Config)
+			},
+			"component_control": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					ID     string `json:"id"`
+					Action string `json:"action"` // start | stop | restart
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return compExec.ControlService(ctx, p.ID, p.Action)
+			},
+			"component_outbound_check": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					ID        string `json:"id"`
+					IsUpdater bool   `json:"is_updater"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				pol, state, err := compExec.ResolveTaskOutbound(ctx, p.ID, p.IsUpdater)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"id": p.ID, "is_updater": p.IsUpdater, "outbound": pol, "state": state}, nil
 			},
 			"component_install": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
@@ -695,6 +748,19 @@ func main() {
 				if err := p.Config.Validate(); err != nil {
 					return nil, err
 				}
+				// L02: Reject enabling Level-1 CN split for a family without a valid active OBJ-08 library
+				if p.Config.Policy.EnableLevel1CNv4 || p.Config.Policy.EnableLevel1CNv6 {
+					snap, sErr := ipListMgr.ActiveSnapshot()
+					if sErr != nil {
+						return nil, fmt.Errorf("level1_iplist_required: cannot enable Level-1 CN split without an active OBJ-08 IP library: %w", sErr)
+					}
+					if p.Config.Policy.EnableLevel1CNv4 && len(snap.IPv4) == 0 {
+						return nil, errors.New("level1_iplist_required: active OBJ-08 library has 0 IPv4 CIDRs")
+					}
+					if p.Config.Policy.EnableLevel1CNv6 && len(snap.IPv6) == 0 {
+						return nil, errors.New("level1_iplist_required: active OBJ-08 library has 0 IPv6 CIDRs")
+					}
+				}
 				// 1. Stage candidate first (never touch last_good before real apply succeeds).
 				if _, err := artStore.SaveCandidate(p.Config); err != nil {
 					return nil, err
@@ -703,6 +769,12 @@ func main() {
 				applyRep, err := applier.Apply(ctx, p.Config)
 				if err != nil {
 					return nil, err
+				}
+				// L02: Re-populate same-table cn_ip_v4/v6 sets into table inet nexvia_base immediately after base nft reload
+				if snap, sErr := ipListMgr.ActiveSnapshot(); sErr == nil {
+					if ipErr := applyIPListNft(ctx, applier, paths.NftablesDir, snap); ipErr != nil {
+						return nil, fmt.Errorf("reapply OBJ-08 sets into nexvia_base failed: %w", ipErr)
+					}
 				}
 				// 3. Commit authoritative version to SQLite WAL.
 				ver, err := cfgStore.CommitConfig(p.ExpectedVersion, req.OpID, p.Config)
@@ -857,28 +929,38 @@ func resolvePaths(renderDir string) adapter.SystemPaths {
 	}
 }
 
-func applyIPListNft(ctx context.Context, applier *adapter.SystemApplier, nftDir string, snap iplist.Snapshot) bool {
+func applyIPListNft(ctx context.Context, applier *adapter.SystemApplier, nftDir string, snap iplist.Snapshot) error {
 	if nftDir == "" {
-		return false
+		return errors.New("nftables directory not configured")
 	}
 	nftContent := iplist.RenderNftablesSets(snap)
 	target := filepath.Join(nftDir, "nexvia_cn_ip.nft")
-	if err := store.AtomicWriteFile(target, []byte(nftContent), 0o644); err != nil {
-		return false
-	}
 	if !applier.ApplySystem {
-		return false
+		return store.AtomicWriteFile(target, []byte(nftContent), 0o644)
 	}
 	if _, err := applier.Runner.LookPath("nft"); err != nil {
-		return false
+		return fmt.Errorf("required binary nft missing: %w", err)
 	}
-	if _, err := applier.Runner.Run(ctx, "nft", "-c", "-f", target); err != nil {
-		return false
+	// V02: Stage & preflight nft -c -f BEFORE overwriting target file on disk
+	stageDir, err := os.MkdirTemp("", "nexvia-iplist-stage-*")
+	if err != nil {
+		return err
 	}
-	if _, err := applier.Runner.Run(ctx, "nft", "-f", target); err != nil {
-		return false
+	defer os.RemoveAll(stageDir)
+	staged := filepath.Join(stageDir, "nexvia_cn_ip.nft")
+	if err := os.WriteFile(staged, []byte(nftContent), 0o644); err != nil {
+		return err
 	}
-	return true
+	if out, err := applier.Runner.Run(ctx, "nft", "-c", "-f", staged); err != nil {
+		return fmt.Errorf("nft preflight failed: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	if err := store.AtomicWriteFile(target, []byte(nftContent), 0o644); err != nil {
+		return err
+	}
+	if out, err := applier.Runner.Run(ctx, "nft", "-f", target); err != nil {
+		return fmt.Errorf("nft apply failed: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // armWatchdog launches an independent rollback supervisor BEFORE Linux apply (A02).
