@@ -23,15 +23,18 @@ import (
 	"time"
 
 	"github.com/miozen/nexvia/internal/adapter"
+	"github.com/miozen/nexvia/internal/backup"
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/domain"
 	"github.com/miozen/nexvia/internal/ipc"
 	"github.com/miozen/nexvia/internal/iplist"
+	"github.com/miozen/nexvia/internal/ops"
 	"github.com/miozen/nexvia/internal/store"
 	"github.com/miozen/nexvia/internal/tx"
+	"github.com/miozen/nexvia/internal/upgrade"
 )
 
-const version = "0.5.0-r2"
+const version = "0.6.0-r3"
 
 func main() {
 	sockPath := flag.String("socket", "/run/nexvia/ctl.sock", "Unix Domain Socket path (0660)")
@@ -59,6 +62,10 @@ func main() {
 
 	artStore := store.ArtifactStore{Dir: filepath.Join(*stateDir, "last-good")}
 	ipListMgr := &iplist.Manager{Dir: filepath.Join(*stateDir, "iplist")}
+	opsStore := &ops.OpsStateStore{Dir: filepath.Join(*stateDir, "ops")}
+	backupRet := backup.RetentionStore{Dir: filepath.Join(*stateDir, "backups")}
+	upgMgr := upgrade.Manager{StateDir: filepath.Join(*stateDir, "upgrade")}
+	diagPool := ops.NewBoundedPool(2)
 	trialCoord := tx.NewTrialCoordinator(artStore)
 
 	// On boot/startup, reconcile any leftover unconfirmed trial marker by
@@ -241,6 +248,255 @@ func main() {
 					_ = os.Remove(flagPath)
 				}
 				return map[string]any{"manual_emergency": p.Enter}, nil
+			},
+			"read_conntrack": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				lines, note := ops.ReadConntrack(ctx, 100)
+				return map[string]any{"entries": lines, "count": len(lines), "note": note}, nil
+			},
+			"diag_ping": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Target string `json:"target"`
+					Iface  string `json:"iface"`
+					Count  int    `json:"count"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				out, err := ops.RunPing(ctx, p.Target, p.Iface, p.Count)
+				return map[string]any{"output": out, "ok": err == nil, "error": errString(err)}, nil
+			},
+			"diag_traceroute": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Target string `json:"target"`
+					Iface  string `json:"iface"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				out, err := ops.RunTraceroute(ctx, p.Target, p.Iface)
+				return map[string]any{"output": out, "ok": err == nil, "error": errString(err)}, nil
+			},
+			"diag_dns": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Domain string `json:"domain"`
+					Server string `json:"server"`
+					Type   string `json:"type"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return ops.RunDNSLookup(ctx, p.Domain, p.Server, p.Type), nil
+			},
+			"diag_capture": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Iface   string `json:"iface"`
+					Seconds int    `json:"seconds"`
+					Packets int    `json:"packets"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				var out string
+				var capErr error
+				done := make(chan struct{})
+				if err := diagPool.TryRun(func() {
+					defer close(done)
+					out, capErr = ops.RunBoundedCapture(ctx, p.Iface, p.Seconds, p.Packets)
+				}); err != nil {
+					return nil, err
+				}
+				<-done
+				return map[string]any{"output": out, "ok": capErr == nil, "error": errString(capErr)}, nil
+			},
+			"diag_health": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return map[string]any{"checks": ops.RunRouterHealthCheck(ctx, artStore)}, nil
+			},
+			"diag_wol": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					MAC       string `json:"mac"`
+					Broadcast string `json:"broadcast"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if err := ops.SendWOL(p.MAC, p.Broadcast); err != nil {
+					return nil, err
+				}
+				return map[string]any{"sent": true, "mac": p.MAC}, nil
+			},
+			"diag_iplookup": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					IP string `json:"ip"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				var snapPtr *iplist.Snapshot
+				if snap, err := ipListMgr.ActiveSnapshot(); err == nil {
+					snapPtr = &snap
+				}
+				return ops.LookupIPInLibrary(p.IP, snapPtr)
+			},
+			"read_logs": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Scope string `json:"scope"`
+					Limit int    `json:"limit"`
+				}
+				_ = json.Unmarshal(req.Payload, &p)
+				lines, note := ops.ReadJournalLogs(ctx, p.Scope, p.Limit)
+				return map[string]any{"scope": p.Scope, "lines": lines, "note": note, "budget_mib": ops.MaxLogBudgetMiB}, nil
+			},
+			"ops_state_get": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return opsStore.Load(), nil
+			},
+			"ops_alert_ack": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					ID string `json:"id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				st := opsStore.Load()
+				for i := range st.Alerts {
+					if st.Alerts[i].ID == p.ID {
+						st.Alerts[i].Acknowledged = true
+					}
+				}
+				if err := opsStore.Save(st); err != nil {
+					return nil, err
+				}
+				return st, nil
+			},
+			"ops_notify_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var nc ops.NotifyChannelConfig
+				if err := json.Unmarshal(req.Payload, &nc); err != nil {
+					return nil, err
+				}
+				st := opsStore.Load()
+				st.NotifyChannel = nc
+				if err := opsStore.Save(st); err != nil {
+					return nil, err
+				}
+				return st.NotifyChannel, nil
+			},
+			"ops_schedules_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Schedules []ops.ScheduledTask `json:"schedules"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				st := opsStore.Load()
+				st.Schedules = p.Schedules
+				if err := opsStore.Save(st); err != nil {
+					return nil, err
+				}
+				return map[string]any{"schedules": st.Schedules}, nil
+			},
+			"sys_apt_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return ops.ReadAPTAndKernelStatus(ctx), nil
+			},
+			"sys_upgrade_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				res := adapter.ReadHostResources()
+				return map[string]any{
+					"ctl_version":       version,
+					"contract_version":  contract.ContractVersion,
+					"upgrade_state":     upgMgr.DetectInterrupted(),
+					"root_free_mib":     res.RootFreeMiB,
+					"min_margin_mib":    upgrade.MinFreeMarginBytes / (1024 * 1024),
+					"auto_reboot":       false,
+				}, nil
+			},
+			"backup_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				entries, _ := os.ReadDir(backupRet.Dir)
+				type item struct {
+					Name      string `json:"name"`
+					SizeBytes int64  `json:"size_bytes"`
+					ModUTC    string `json:"mod_utc"`
+				}
+				out := []item{}
+				for _, e := range entries {
+					if !e.IsDir() && strings.HasSuffix(e.Name(), ".age") {
+						if fi, err := e.Info(); err == nil {
+							out = append(out, item{Name: e.Name(), SizeBytes: fi.Size(), ModUTC: fi.ModTime().UTC().Format(time.RFC3339)})
+						}
+					}
+				}
+				return map[string]any{"backups": out, "max_retention": backup.MaxRetentionCopies}, nil
+			},
+			"backup_create": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Passphrase string `json:"passphrase"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				files := map[string][]byte{}
+				if lg, err := os.ReadFile(artStore.LastGoodPath()); err == nil {
+					files["last_good.json"] = lg
+				}
+				cfg, err := cfgStore.CurrentConfig()
+				if err == nil {
+					b, _ := json.MarshalIndent(cfg, "", "  ")
+					files["base_config.json"] = b
+				}
+				host, _ := os.Hostname()
+				nicRoles := map[string]string{}
+				for _, w := range cfg.WANs {
+					nicRoles[w.Name] = w.Interface
+				}
+				for _, l := range cfg.LANs {
+					if len(l.Members) > 0 {
+						nicRoles[l.Name] = l.Members[0]
+					}
+				}
+				man := backup.Manifest{
+					SchemaVersion:      1,
+					Scope:              "base",
+					SourceHostname:     host,
+					NICRoles:           nicRoles,
+					OptionalComponents: []string{"omnia", "paopaodns", "substore", "cloudflared", "ddns", "docker"},
+				}
+				enc, sha, err := backup.CreateEncryptedArchive(man, files, p.Passphrase)
+				if err != nil {
+					return nil, err
+				}
+				name := fmt.Sprintf("nexvia-base-%s.tar.gz.age", time.Now().UTC().Format("20060102T150405Z"))
+				savedPath, err := backupRet.SaveWithRetention(name, enc)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"name": name, "path": savedPath, "sha256": sha, "size_bytes": len(enc)}, nil
+			},
+			"backup_verify": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Name       string `json:"name"`
+					Passphrase string `json:"passphrase"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if p.Name == "" || strings.ContainsAny(p.Name, "/\\") || strings.Contains(p.Name, "..") {
+					return nil, errors.New("invalid backup name")
+				}
+				enc, err := os.ReadFile(filepath.Join(backupRet.Dir, p.Name))
+				if err != nil {
+					return nil, err
+				}
+				tgz, err := backup.DecryptArchive(enc, p.Passphrase)
+				if err != nil {
+					return nil, err
+				}
+				stage, err := os.MkdirTemp("", "nexvia-bkp-verify-*")
+				if err != nil {
+					return nil, err
+				}
+				defer os.RemoveAll(stage)
+				man, extracted, err := backup.SafeExtractTarGz(tgz, stage)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"verified": true, "manifest": man, "file_count": len(extracted)}, nil
 			},
 			"commit_base_config": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
@@ -446,6 +702,13 @@ func armWatchdog(rescueBin, artDir, renderDir string, applySystem bool, trialID 
 		return "failed"
 	}
 	return fmt.Sprintf("detached-pid:%d", cmd.Process.Pid)
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 func stopWatchdog(trialID string) {

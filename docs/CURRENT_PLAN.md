@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-14（**`R1-A`/`R1-B`/`R1-C` 均已合入 `dev`（`1d89b31`）；`R2：对象管理、系统概览聚合、基础设置与权限运维页面闭环` 已在 `feature/r2-objects-overview-sys` 完成并过洁净 Debian 13 DEB E2E**）
+版本：2026-12-14（**`R1-A`～`R2` 均已合入 `dev`（`ccfd12e`）；`R3：监控、诊断、日志告警与系统升级/备份真实执行闭环` 已在 `feature/r3-ops-upgrade-backup` 完成并过洁净 Debian 13 DEB E2E**）
 
 > **状态基线**：经 `IMPL-REV` 审查确认，早期合入的 M1～M5 与 OM-1～OM-5 仅构成工程骨架与局部模块，不等于完整可替代爱快的正式产品。按修正后的 `R1-A`～`R5` 补齐计划，本轮已在任务分支 `feature/r1a-exec-foundation` 完成 **`R1-A：真实执行基础与首次访问`** 并通过洁净 Debian 13（`trixie`）DEB 实装 E2E 验证。详细 91 项状态矩阵见 [IMPL_REV_AUDIT.md](IMPL_REV_AUDIT.md)。
 
@@ -19,12 +19,14 @@
   - 同步实现后端真实渲染/预检/执行、REST API 与真实 Vue 3 业务表单（[BaseRoutingPanel.vue](../web/src/core/BaseRoutingPanel.vue)）：`NET-01`/`02`/`03`/`05`、`SEC-01`/`03`、`DNS-01`/`03`/`05` 及 120s 试生效前端倒计时确认弹窗；通过 17 个 Go 包 `-race`、Vue 3 零 CDN 构建及洁净 Debian 13 DEB E2E（`R1B_CLEAN_DEBIAN13_DEB_E2E: PASS`）。
 - [x] **R1-C：完整基础网络能力**（已合入 `dev` `1d89b31`）：
   - 同步实现 `NET-04`/`06`/`07`/`08`、`POL-02`/`03`、`SEC-02`/`04`/`05`/`06`/`07`、`DNS-04`/`06` 真实 Linux 渲染/执行、REST API 与 12 个真实 Vue 3 业务页面，通过 17 个 Go 包 `-race`、Vue 3 构建及洁净 Debian 13 DEB E2E（`R1C_CLEAN_DEBIAN13_DEB_E2E: PASS`）。
-- [x] **R2：对象管理、系统概览聚合、基础设置与权限运维页面闭环**（分支 `feature/r2-objects-overview-sys`，待合入 `dev`）：
+- [x] **R2：对象管理、系统概览聚合、基础设置与权限运维页面闭环**（已合入 `dev` `ccfd12e`）：
   - 完成 `OBJ-01`～`07` 全对象校验与持久化、`OBJ-08`（`internal/iplist` 双栈国内 CIDR 库 3 份留存/坏包拒绝/原子回退/`nftables` `cn_ip_v4`+`cn_ip_v6` 内核加载）、`OVW-01`～`09` 真实聚合（`/api/v1/overview/full`）、`SYS-01`（`chrony` NTP 落盘）、`SYS-02`（实读 CPU/内存/磁盘/UEFI/网卡驱动）、`SYS-09`（完整用户管理 UI）、`SYS-11`（在线 `last_good` 恢复与人工应急开关）；
   - 验证通过：18 个 Go 包 `-race` 全绿、Vue 3 零 CDN 构建全绿、洁净 `debian:trixie` 容器真实 `nexvia-base_0.9.0-r2_amd64.deb` 安装与 E2E 全绿（`R2_CLEAN_DEBIAN13_DEB_E2E: PASS`）。
+- [x] **R3：监控、诊断、日志告警与系统升级/备份真实执行闭环**（分支 `feature/r3-ops-upgrade-backup`，待合入 `dev`）：
+  - 完成 `MON-01`～`05`（真实接口流量/`conntrack`/终端/分流/资源服务监控）、`DIA-01`～`09` 与 `DNS-07`（真实 `ping`/`traceroute`/DNS 查询/有界 `tcpdump` 抓包/只读路由体检/WOL 魔术包/双栈子网/`OBJ-08` 本地 IP 查询）、`LOG-01`～`06`（`journald` 256 MiB 脱敏查询/SQLite 审计/告警/通知渠道）、`SYS-05`/`06`/`08`/`10`（APT 与内核保留状态、升级中断态与磁盘余量、真实 `age` 加密基础备份创建与解密核验、计划任务持久化）；
+  - 验证通过：18 个 Go 包 `-race` 全绿、Vue 3 零 CDN 构建全绿、洁净 `debian:trixie` 容器真实 `nexvia-base_0.10.0-r3_amd64.deb` 安装与 E2E 全绿（`R3_CLEAN_DEBIAN13_DEB_E2E: PASS`）。
 
 ## 2. 后续分批补齐计划
 
-- [ ] **R3：监控、诊断、日志告警与系统升级/备份真实执行闭环**（**当前唯一推荐下一阶段**）：`MON-01`～`05`、`DIA-01`～`09`、`LOG-01`～`06`、`SYS-05`/`06`/`08`/`10` 真实 Linux 采集/执行、API 与前端页面。
-- [ ] **R4：一级分流协同、组件管理中心、扩展服务与 Omnia 完整迁移全栈闭环**：**`POL-01`/`04`/`05`/`06`**、`SYS-03`/`04`、`DNS-02`、`EXT-01`～`03` 及 **Omnia 完整功能迁移（`PRO-01`～`10`：真实 `sing-box` 守护、`ns_proxy`/`tun0`、远程订阅/规则集、API 代理与去样例化 UI）**。
+- [ ] **R4：一级分流协同、组件管理中心、扩展服务与 Omnia 完整迁移全栈闭环**（**当前唯一推荐下一阶段**）：**`POL-01`/`04`/`05`/`06`**、`SYS-03`/`04`、`DNS-02`、`EXT-01`～`03` 及 **Omnia 完整功能迁移（`PRO-01`～`10`：真实 `sing-box` 守护、`ns_proxy`/`tun0`、远程订阅/规则集、API 代理与去样例化 UI）**。
 - [ ] **R5：最终 DEB/ISO 交付与双机产品验收**：修复 `preseed` 选盘确认与默认关闭 SSH、合成 Debian 13 离线 ISO、完成 J4125 16GB 空间压测与 N3710/J4125 双机正式产品验收（当前不提前切 release 分支、不擦盘 N3710、不操作 J4125）。

@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Nexvia Management API
-  version: 0.7.0-r2
+  version: 0.8.0-r3
   description: |
     Authoritative REST API contract for Nexvia unprivileged web gateway (nexvia-api).
     Enforces HttpOnly/SameSite=Strict/Secure session cookies, X-CSRF-Token on mutations,
@@ -177,6 +177,107 @@ paths:
       responses:
         "200":
           description: Emergency flag updated
+  /api/v1/monitoring/conntrack:
+    get:
+      summary: Read bounded Linux conntrack connection tuples (MON-03)
+      responses:
+        "200":
+          description: Conntrack entries
+  /api/v1/ops/diagnostics/ping:
+    post:
+      summary: Run bounded ICMP ping (DIA-01)
+      responses:
+        "200":
+          description: Ping output
+  /api/v1/ops/diagnostics/traceroute:
+    post:
+      summary: Run bounded traceroute/tracepath (DIA-02)
+      responses:
+        "200":
+          description: Traceroute output
+  /api/v1/ops/diagnostics/dns:
+    post:
+      summary: Run real DNS lookup diagnostic (DIA-03 / DNS-07)
+      responses:
+        "200":
+          description: DNS query result
+  /api/v1/ops/diagnostics/capture:
+    post:
+      summary: Run bounded tcpdump packet capture (DIA-04, superadmin + CSRF)
+      responses:
+        "200":
+          description: Redacted capture output
+  /api/v1/ops/diagnostics/health:
+    get:
+      summary: Run read-only router health check (DIA-06)
+      responses:
+        "200":
+          description: Health check findings
+  /api/v1/ops/diagnostics/wol:
+    post:
+      summary: Send Wake-on-LAN Magic Packet (DIA-07)
+      responses:
+        "200":
+          description: Magic packet sent
+  /api/v1/ops/diagnostics/iplookup:
+    get:
+      summary: Local IP lookup against active OBJ-08 domestic CIDR snapshot (DIA-09)
+      responses:
+        "200":
+          description: Lookup result
+  /api/v1/logs:
+    get:
+      summary: Read redacted bounded journald logs by scope (LOG-01..03)
+      responses:
+        "200":
+          description: Log lines
+  /api/v1/logs/alerts:
+    get:
+      summary: Read persisted alerts and notification channel config (LOG-05..06)
+      responses:
+        "200":
+          description: Alerts and notify config
+  /api/v1/system/apt/status:
+    get:
+      summary: Read Debian APT sources and installed kernels (SYS-05)
+      responses:
+        "200":
+          description: APT/kernel status
+  /api/v1/system/upgrade/status:
+    get:
+      summary: Read product upgrade state and disk margin (SYS-06)
+      responses:
+        "200":
+          description: Upgrade status
+  /api/v1/system/backups:
+    get:
+      summary: List retained age-encrypted base backups (SYS-08)
+      responses:
+        "200":
+          description: Backup list
+  /api/v1/system/backups/create:
+    post:
+      summary: Create age-encrypted base backup with 7-copy retention (SYS-08, superadmin + CSRF)
+      responses:
+        "200":
+          description: Backup created
+  /api/v1/system/backups/verify:
+    post:
+      summary: Decrypt and safe-extract verify an age backup archive (SYS-08, superadmin + CSRF)
+      responses:
+        "200":
+          description: Backup verified
+  /api/v1/system/schedules:
+    get:
+      summary: Read scheduled tasks (SYS-10)
+      responses:
+        "200":
+          description: Scheduled tasks
+    post:
+      summary: Save scheduled tasks (SYS-10)
+      responses:
+        "200":
+          description: Saved
   /api/v1/audit:
     get:
       summary: Read redacted operation audit log (LOG-04)

@@ -8,7 +8,7 @@ umask 022
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${1:-/tmp/nexvia-r1a-debs}"
-BASE_VER="${NEXVIA_BASE_VER:-0.9.0-r2}"
+BASE_VER="${NEXVIA_BASE_VER:-0.10.0-r3}"
 OMNIA_VER="${NEXVIA_OMNIA_VER:-0.3.0}"
 PREBUILT_BIN_DIR="${NEXVIA_PREBUILT_BIN_DIR:-}"
 
@@ -172,7 +172,7 @@ Section: net
 Priority: optional
 Architecture: amd64
 Maintainer: Nexvia Project <nexvia@local>
-Depends: nftables, dnsmasq-base, unbound, dnsdist, ppp, chrony, iproute2, conntrack, ethtool, tcpdump, adduser
+Depends: nftables, dnsmasq-base, unbound, dnsdist, ppp, chrony, iproute2, iputils-ping, conntrack, ethtool, tcpdump, adduser
 Description: Nexvia Debian 13 Autonomous Router Base System
  Standalone Debian 13 (trixie) amd64 router control plane, unprivileged HTTPS
  Web gateway, and offline rescue supervisor. Contains zero optional components.
