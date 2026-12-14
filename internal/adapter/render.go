@@ -266,6 +266,8 @@ func RenderNftables(cfg domain.BaseConfig) string {
 	var b strings.Builder
 	b.WriteString("table inet nexvia_base {\n")
 	b.WriteString("    set dom_direct_v4 {\n        type ipv4_addr\n        flags timeout\n        timeout 300s\n    }\n\n")
+	b.WriteString("    set cn_ip_v4 {\n        type ipv4_addr\n        flags interval\n    }\n\n")
+	b.WriteString("    set cn_ip_v6 {\n        type ipv6_addr\n        flags interval\n    }\n\n")
 	if cfg.Security.ConnLimitPerIP > 0 {
 		b.WriteString("    set connlimit_v4 {\n        type ipv4_addr\n        flags dynamic\n    }\n\n")
 	}
@@ -376,12 +378,68 @@ func RenderNftables(cfg domain.BaseConfig) string {
 	}
 	b.WriteString("    }\n\n")
 
+	if !cfg.Policy.EmergencyDirect && cfg.Policy.EnableLevel1CNv4 {
+		b.WriteString("    chain level1_mark_v4 {\n")
+		b.WriteString("        ip daddr @cn_ip_v4 return\n")
+		b.WriteString("        meta mark set 0x10\n")
+		b.WriteString("    }\n\n")
+	}
+	if !cfg.Policy.EmergencyDirect && cfg.Policy.EnableLevel1CNv6 {
+		b.WriteString("    chain level1_mark_v6 {\n")
+		b.WriteString("        ip6 daddr @cn_ip_v6 return\n")
+		b.WriteString("        meta mark set 0x10\n")
+		b.WriteString("    }\n\n")
+	}
+
 	b.WriteString("    chain prerouting_divert {\n")
 	b.WriteString("        type filter hook prerouting priority mangle; policy accept;\n")
 	b.WriteString("        ct mark 0x40 accept\n")
 	b.WriteString("        ip6 daddr ff00::/8 accept\n")
+	b.WriteString("        ip6 daddr { ::1/128, fc00::/7, fe80::/10 } accept\n")
 	b.WriteString("        ip daddr { 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255 } accept\n")
+	b.WriteString("        ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } accept\n")
 	b.WriteString("        ip daddr @dom_direct_v4 accept\n")
+	if !cfg.Policy.EmergencyDirect {
+		// POL-04 custom path rules (evaluated before default Level-1 CN IP split)
+		for _, cp := range cfg.Policy.CustomPaths {
+			if !cp.Enabled {
+				continue
+			}
+			var parts []string
+			if cp.SrcCIDR != "" {
+				if p, err := netip.ParsePrefix(cp.SrcCIDR); err == nil {
+					fam := "ip"
+					if p.Addr().Is6() {
+						fam = "ip6"
+					}
+					parts = append(parts, fmt.Sprintf("%s saddr %s", fam, p.String()))
+				}
+			}
+			if cp.DstCIDR != "" {
+				if p, err := netip.ParsePrefix(cp.DstCIDR); err == nil {
+					fam := "ip"
+					if p.Addr().Is6() {
+						fam = "ip6"
+					}
+					parts = append(parts, fmt.Sprintf("%s daddr %s", fam, p.String()))
+				}
+			}
+			if len(parts) > 0 {
+				if cp.Action == "proxy_tun" {
+					fmt.Fprintf(&b, "        %s meta mark set 0x10 accept\n", strings.Join(parts, " "))
+				} else {
+					fmt.Fprintf(&b, "        %s accept\n", strings.Join(parts, " "))
+				}
+			}
+		}
+		// POL-01 dual-stack Level-1 CN IP split (marks non-CN traffic with fwmark 0x10 for px_in)
+		if cfg.Policy.EnableLevel1CNv4 {
+			b.WriteString("        meta nfproto ipv4 jump level1_mark_v4\n")
+		}
+		if cfg.Policy.EnableLevel1CNv6 {
+			b.WriteString("        meta nfproto ipv6 jump level1_mark_v6\n")
+		}
+	}
 	b.WriteString("    }\n\n")
 
 	// SEC-04 DNAT prerouting chain

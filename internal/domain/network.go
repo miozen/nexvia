@@ -235,6 +235,9 @@ func (c BaseConfig) Validate() error {
 	if err := c.Objects.Validate(); err != nil {
 		return err
 	}
+	if err := c.Policy.Validate(); err != nil {
+		return err
+	}
 	if err := c.Security.Validate(c.Objects); err != nil {
 		return err
 	}

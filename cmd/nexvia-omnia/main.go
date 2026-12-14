@@ -18,6 +18,7 @@ import (
 
 func main() {
 	sockPath := flag.String("socket", contract.OmniaSocketPath, "Unix Domain Socket path (0660)")
+	sockGroup := flag.String("socket-group", "nexvia", "Optional group name allowed to connect to omnia UDS (0660)")
 	dataDir := flag.String("data-dir", contract.OmniaDataDir, "Independent Omnia data directory (D75)")
 	singBoxBin := flag.String("singbox-bin", "", "Optional sing-box binary path for check validation")
 	showVersion := flag.Bool("version", false, "Print version and contract version")
@@ -29,6 +30,7 @@ func main() {
 	}
 
 	d := omnia.NewDaemon(*sockPath, *dataDir, *singBoxBin)
+	d.SocketGroup = *sockGroup
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 

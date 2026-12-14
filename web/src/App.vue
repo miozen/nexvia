@@ -62,6 +62,7 @@
             :active-id="activeId"
             :installed="Boolean(overview?.omnia_installed)"
             :contract-version="overview?.contract_version || '1.0.0'"
+            :role="session.role"
           />
           <OverviewPanel
             v-else-if="activeId.startsWith('OVW-')"
@@ -106,13 +107,23 @@
             :active-id="activeId"
             :readonly="session.role === 'readonly'"
           />
+          <PolicyControlPanel
+            v-else-if="R4_POL_MENU_IDS.includes(activeId)"
+            :active-id="activeId"
+            :readonly="session.role === 'readonly'"
+          />
+          <ComponentsExtPanel
+            v-else-if="R4_COMP_MENU_IDS.includes(activeId)"
+            :active-id="activeId"
+            :role="session.role"
+          />
           <el-card v-else shadow="never">
             <template #header>{{ activeTitle }}</template>
             <el-alert
-              type="warning"
+              type="info"
               :closable="false"
-              title="该业务页面尚未实现（按 IMPL-REV 分批补齐计划安排在 R4 落地）"
-              description="R1-A ~ R3 已交付完整基础网络、安全、DNS、对象管理、系统概览、监控、诊断、日志告警及升级备份业务页面；一级分流协同、组件中心、扩展服务与 Omnia 实连按 R4 落地。"
+              title="该菜单为首版规划预留项（EXT-04 远程组网 / EXT-05 简单流控）"
+              description="按 V0.75 产品需求与 91 项追溯矩阵，该项首版不实现。"
             />
           </el-card>
         </el-main>
@@ -135,12 +146,16 @@ import LogsAlertsPanel from './core/LogsAlertsPanel.vue'
 import SystemOpsPanel from './core/SystemOpsPanel.vue'
 import BaseRoutingPanel from './core/BaseRoutingPanel.vue'
 import FullBaseNetworkPanel from './core/FullBaseNetworkPanel.vue'
+import PolicyControlPanel from './core/PolicyControlPanel.vue'
+import ComponentsExtPanel from './core/ComponentsExtPanel.vue'
 import OmniaMount from './modules/omnia/OmniaMount.vue'
 
 const R1B_MENU_IDS = ['NET-01', 'NET-02', 'NET-03', 'NET-05', 'SEC-01', 'SEC-03', 'DNS-01', 'DNS-03', 'DNS-05']
 const R1C_MENU_IDS = ['NET-04', 'NET-06', 'NET-07', 'NET-08', 'POL-02', 'POL-03', 'SEC-02', 'SEC-04', 'SEC-05', 'SEC-06', 'SEC-07', 'DNS-04', 'DNS-06']
 const R2_SYS_MENU_IDS = ['SYS-01', 'SYS-02', 'SYS-09', 'SYS-11']
 const R3_SYS_MENU_IDS = ['SYS-05', 'SYS-06', 'SYS-08', 'SYS-10']
+const R4_POL_MENU_IDS = ['POL-01', 'POL-04', 'POL-05', 'POL-06']
+const R4_COMP_MENU_IDS = ['SYS-03', 'SYS-04', 'DNS-02', 'EXT-01', 'EXT-02', 'EXT-03']
 
 const bootLoading = ref(true)
 const initialized = ref(true)

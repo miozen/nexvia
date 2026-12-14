@@ -31,7 +31,7 @@ import (
 	"github.com/miozen/nexvia/internal/ops"
 )
 
-const version = "0.8.0-r3"
+const version = "0.9.0-r4"
 
 type Server struct {
 	Auth          *auth.Manager
@@ -91,6 +91,30 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/system/backups/create", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("backup_create")))
 	mux.HandleFunc("/api/v1/system/backups/verify", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("backup_verify")))
 	mux.HandleFunc("/api/v1/system/schedules", s.handleSchedules)
+	mux.HandleFunc("/api/v1/policy/diagnose", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("policy_diagnose")))
+	mux.HandleFunc("/api/v1/components/configure", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("component_configure")))
+	mux.HandleFunc("/api/v1/components/install", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("component_install")))
+	mux.HandleFunc("/api/v1/components/uninstall", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("component_uninstall")))
+	// Omnia independent component UDS proxy layer (PRO-01..10)
+	mux.HandleFunc("/api/v1/omnia/health", s.requireAuth(false, nil, s.proxyOmniaGet("health")))
+	mux.HandleFunc("/api/v1/omnia/runtime", s.requireAuth(false, nil, s.proxyOmniaGet("runtime_status")))
+	mux.HandleFunc("/api/v1/omnia/singbox/control", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("singbox_control")))
+	mux.HandleFunc("/api/v1/omnia/singbox/select", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyOmniaPost("select_singbox")))
+	mux.HandleFunc("/api/v1/omnia/handoff", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyOmniaPost("apply_handoff")))
+	mux.HandleFunc("/api/v1/omnia/subscriptions", s.handleOmniaDual("subscriptions_list", "subscription_save"))
+	mux.HandleFunc("/api/v1/omnia/subscriptions/fetch", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("subscription_fetch")))
+	mux.HandleFunc("/api/v1/omnia/subscriptions/convert", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("convert_subscription")))
+	mux.HandleFunc("/api/v1/omnia/nodes", s.requireAuth(false, nil, s.proxyOmniaGet("list_nodes")))
+	mux.HandleFunc("/api/v1/omnia/policy-groups", s.handleOmniaDual("policy_groups_list", "policy_groups_save"))
+	mux.HandleFunc("/api/v1/omnia/profiles", s.handleOmniaDual("profiles_list", "profile_save"))
+	mux.HandleFunc("/api/v1/omnia/profiles/activate", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("profile_activate")))
+	mux.HandleFunc("/api/v1/omnia/rulesets", s.requireAuth(false, nil, s.proxyOmniaGet("rulesets_list")))
+	mux.HandleFunc("/api/v1/omnia/rulesets/sync", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("ruleset_sync")))
+	mux.HandleFunc("/api/v1/omnia/dns", s.handleOmniaDual("dns_get", "dns_save"))
+	mux.HandleFunc("/api/v1/omnia/diagnostics", s.handleOmniaDual("diagnostics", "diagnostics"))
+	mux.HandleFunc("/api/v1/omnia/notify", s.handleOmniaDual("notify_get", "notify_save"))
+	mux.HandleFunc("/api/v1/omnia/notify/test", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("notify_test")))
+	mux.HandleFunc("/api/v1/omnia/backup", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyOmniaPost("backup_data")))
 
 	if s.WebDir != "" {
 		fs := http.FileServer(http.Dir(s.WebDir))
@@ -632,11 +656,88 @@ func (s *Server) omniaInstalled() bool {
 }
 
 func (s *Server) handleComponents(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if s.CtlSocketPath != "" {
+		if resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: "components_list"}, 5*time.Second); err == nil && resp.OK {
+			writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+			return
+		}
+	}
 	mgr := s.Components
 	if mgr == nil {
 		mgr = components.NewManager()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"components": mgr.List()})
+}
+
+func (s *Server) omniaSocketPath() string {
+	if s.OmniaSocket != "" {
+		return s.OmniaSocket
+	}
+	return contract.OmniaSocketPath
+}
+
+func (s *Server) proxyOmniaGet(action string) func(http.ResponseWriter, *http.Request, *auth.Session) {
+	return func(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+		if r.Method != http.MethodGet {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+			return
+		}
+		if !s.omniaInstalled() {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "omnia_not_installed"})
+			return
+		}
+		resp, err := ipc.Call(s.omniaSocketPath(), ipc.Request{Action: action}, 10*time.Second)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "omnia_unavailable"})
+			return
+		}
+		if !resp.OK {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": resp.Error})
+			return
+		}
+		writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+	}
+}
+
+func (s *Server) proxyOmniaPost(action string) func(http.ResponseWriter, *http.Request, *auth.Session) {
+	return func(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+			return
+		}
+		if !s.omniaInstalled() {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "omnia_not_installed"})
+			return
+		}
+		var raw json.RawMessage
+		_ = json.NewDecoder(r.Body).Decode(&raw)
+		resp, err := ipc.Call(s.omniaSocketPath(), ipc.Request{Action: action, Payload: raw}, 20*time.Second)
+		if err != nil {
+			s.Auth.RecordAudit(sess.Username, sess.Role, "omnia:"+action, "UNAVAILABLE", err.Error())
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "omnia_unavailable"})
+			return
+		}
+		if !resp.OK {
+			s.Auth.RecordAudit(sess.Username, sess.Role, "omnia:"+action, "REJECTED", resp.Error)
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": resp.Error})
+			return
+		}
+		s.Auth.RecordAudit(sess.Username, sess.Role, "omnia:"+action, "OK", "")
+		writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+	}
+}
+
+func (s *Server) handleOmniaDual(getAction, postAction string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			s.requireAuth(false, nil, s.proxyOmniaGet(getAction))(w, r)
+		case http.MethodPost:
+			s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost(postAction))(w, r)
+		default:
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		}
+	}
 }
 
 func (s *Server) handleSubnetCalc(w http.ResponseWriter, r *http.Request, sess *auth.Session) {

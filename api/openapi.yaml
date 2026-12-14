@@ -290,3 +290,160 @@ paths:
       responses:
         "200":
           description: Installed/uninstalled contract status
+  /api/v1/policy/diagnose:
+    post:
+      summary: Trace destination IP against POL-01/04/06 Level-1 split, OBJ-08 CN IP set, and Omnia boundary
+      responses:
+        "200":
+          description: Path decision and D56/D79 fault isolation result
+  /api/v1/components/configure:
+    post:
+      summary: Configure optional component settings, Docker sysctl, and POL-05 dual outbound (superadmin)
+      responses:
+        "200":
+          description: Persisted and applied component config
+  /api/v1/components/install:
+    post:
+      summary: Install optional component from local offline DEB repo with disk headroom check (superadmin)
+      responses:
+        "200":
+          description: Component installed and staging cache cleaned
+  /api/v1/components/uninstall:
+    post:
+      summary: Uninstall optional component via dpkg and clean staging cache (superadmin)
+      responses:
+        "200":
+          description: Component uninstalled
+  /api/v1/omnia/health:
+    get:
+      summary: Omnia UDS contract health report (PRO-01; 503 if not installed)
+      responses:
+        "200":
+          description: Omnia health report
+  /api/v1/omnia/runtime:
+    get:
+      summary: Omnia runtime status including real sing-box supervisor and counts (PRO-01/02)
+      responses:
+        "200":
+          description: Runtime status
+  /api/v1/omnia/singbox/control:
+    post:
+      summary: Start, stop, reload, manual_pause, or resume managed sing-box process (PRO-02)
+      responses:
+        "200":
+          description: Process state
+  /api/v1/omnia/singbox/select:
+    post:
+      summary: Select sing-box stable/beta and online/offline snapshot lifecycle (PRO-02, superadmin)
+      responses:
+        "200":
+          description: Lifecycle metadata
+  /api/v1/omnia/handoff:
+    post:
+      summary: Apply traffic handoff & dual-stack TUN contract spec (PRO-02, superadmin)
+      responses:
+        "200":
+          description: Handoff applied
+  /api/v1/omnia/subscriptions:
+    get:
+      summary: List Omnia remote subscriptions (PRO-03)
+      responses:
+        "200":
+          description: Subscriptions list
+    post:
+      summary: Save Omnia remote subscription record (PRO-03)
+      responses:
+        "200":
+          description: Subscription saved
+  /api/v1/omnia/subscriptions/fetch:
+    post:
+      summary: Fetch remote subscription URL via configured direct_wan or strict_proxy outbound (PRO-03)
+      responses:
+        "200":
+          description: Subscription synced
+  /api/v1/omnia/subscriptions/convert:
+    post:
+      summary: Convert inline URI/Base64/Clash/sing-box subscription into nodes (PRO-03/04)
+      responses:
+        "200":
+          description: Converted nodes
+  /api/v1/omnia/nodes:
+    get:
+      summary: List persisted Omnia proxy nodes (PRO-04)
+      responses:
+        "200":
+          description: Nodes list
+  /api/v1/omnia/policy-groups:
+    get:
+      summary: List Omnia strategy groups (PRO-05)
+      responses:
+        "200":
+          description: Policy groups
+    post:
+      summary: Save Omnia strategy groups (PRO-05)
+      responses:
+        "200":
+          description: Saved policy groups
+  /api/v1/omnia/profiles:
+    get:
+      summary: List Omnia profiles (PRO-06)
+      responses:
+        "200":
+          description: Profiles list
+    post:
+      summary: Save Omnia profile with x_rule preservation (PRO-06)
+      responses:
+        "200":
+          description: Profile saved
+  /api/v1/omnia/profiles/activate:
+    post:
+      summary: Activate Omnia profile after sing-box check preflight (PRO-06)
+      responses:
+        "200":
+          description: Profile activated
+  /api/v1/omnia/rulesets:
+    get:
+      summary: List Omnia local rulesets (PRO-07)
+      responses:
+        "200":
+          description: Rulesets list
+  /api/v1/omnia/rulesets/sync:
+    post:
+      summary: Validate and atomically sync an Omnia ruleset with last-good protection (PRO-07)
+      responses:
+        "200":
+          description: Ruleset synced
+  /api/v1/omnia/dns:
+    get:
+      summary: Get Omnia internal proxy DNS config (PRO-08)
+      responses:
+        "200":
+          description: Proxy DNS config
+    post:
+      summary: Save Omnia internal proxy DNS config (PRO-08)
+      responses:
+        "200":
+          description: Saved Proxy DNS config
+  /api/v1/omnia/diagnostics:
+    get:
+      summary: Live probe Omnia process, Clash API, and TUN fault classification (PRO-09)
+      responses:
+        "200":
+          description: Diagnostics report
+  /api/v1/omnia/notify:
+    get:
+      summary: Get Omnia notification & refresh schedule config (PRO-10)
+      responses:
+        "200":
+          description: Notify config
+    post:
+      summary: Save Omnia notification & refresh schedule config (PRO-10)
+      responses:
+        "200":
+          description: Saved notify config
+  /api/v1/omnia/backup:
+    post:
+      summary: Export independent D75 Omnia JSON backup (superadmin)
+      responses:
+        "200":
+          description: Backup file and SHA256
