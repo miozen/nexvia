@@ -31,7 +31,7 @@ import (
 	"github.com/miozen/nexvia/internal/ops"
 )
 
-const version = "0.5.0-r1b"
+const version = "0.6.0-r1c"
 
 type Server struct {
 	Auth          *auth.Manager
@@ -60,6 +60,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/config/confirm", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("confirm_trial")))
 	mux.HandleFunc("/api/v1/network/interfaces/locate", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("locate_interface")))
 	mux.HandleFunc("/api/v1/network/dhcp/leases", s.requireAuth(false, nil, s.handleDHCPLeases))
+	mux.HandleFunc("/api/v1/network/routes", s.requireAuth(false, nil, s.proxyCtlGet("read_routes")))
+	mux.HandleFunc("/api/v1/security/neighbors", s.requireAuth(false, nil, s.proxyCtlGet("read_neighbors")))
 	mux.HandleFunc("/api/v1/audit", s.requireAuth(false, nil, s.handleAudit))
 	mux.HandleFunc("/api/v1/components", s.requireAuth(false, nil, s.handleComponents))
 	mux.HandleFunc("/api/v1/components/omnia/status", s.requireAuth(false, nil, s.handleOmniaStatus))
@@ -508,6 +510,29 @@ func (s *Server) proxyCtl(action string) func(http.ResponseWriter, *http.Request
 			return
 		}
 		s.Auth.RecordAudit(sess.Username, sess.Role, action, "OK", "op_id="+opID)
+		writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+	}
+}
+
+func (s *Server) proxyCtlGet(action string) func(http.ResponseWriter, *http.Request, *auth.Session) {
+	return func(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+		if r.Method != http.MethodGet {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+			return
+		}
+		if s.CtlSocketPath == "" {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "ctl_socket_not_configured"})
+			return
+		}
+		resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: action}, 5*time.Second)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "control_plane_unavailable"})
+			return
+		}
+		if !resp.OK {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": resp.Error})
+			return
+		}
 		writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
 	}
 }

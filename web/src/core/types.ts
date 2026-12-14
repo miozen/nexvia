@@ -13,6 +13,9 @@ export interface WANConfig {
   route_table: number
   modem_mgmt_cidr?: string
   enable_ipv6_pd: boolean
+  ipv6_pd_hint?: string
+  health_probe_target?: string
+  health_interval_sec?: number
 }
 
 export interface DHCPStaticLease {
@@ -27,6 +30,8 @@ export interface LANConfig {
   members: string[]
   cidr: string
   extra_cidrs?: string[]
+  enable_ipv6_ra?: boolean
+  ipv6_subnet_id?: string
   ipv6_prefix_hint?: string
   dhcp_enabled?: boolean
   dhcp_start?: string
@@ -36,12 +41,73 @@ export interface LANConfig {
   is_management: boolean
 }
 
+export interface VLANConfig {
+  parent_iface: string
+  vid: number
+  mode: 'access' | 'trunk'
+  pvid?: number
+  lan_name: string
+}
+
+export interface StaticRoute {
+  destination: string
+  gateway?: string
+  interface: string
+  metric: number
+}
+
+export interface LineRule {
+  name: string
+  src_group?: string
+  dst_group?: string
+  src_cidr?: string
+  dst_cidr?: string
+  target_wan: string
+  strict: boolean
+}
+
+export interface ACLRule {
+  name: string
+  src_group?: string
+  dst_group?: string
+  src_cidr?: string
+  dst_cidr?: string
+  proto?: string
+  dst_port?: number
+  action: 'accept' | 'drop' | 'reject'
+}
+
 export interface NATRule {
   name: string
   src_cidr: string
   out_wan: string
   action: 'masquerade' | 'snat' | 'exempt'
   snat_ip?: string
+}
+
+export interface PortForwardRule {
+  name: string
+  wan_name: string
+  proto: 'tcp' | 'udp'
+  ext_port: number
+  int_ip: string
+  int_port: number
+  hairpin_nat: boolean
+}
+
+export interface StaticNeighbor {
+  interface: string
+  ip: string
+  mac: string
+  remark?: string
+}
+
+export interface AccessRestriction {
+  name: string
+  client_ip?: string
+  block_wan: boolean
+  block_domains?: string[]
+  enabled: boolean
 }
 
 export interface UpstreamDNS {
@@ -59,14 +125,25 @@ export interface LocalDNSRecord {
   value: string
 }
 
+export interface DNSResolvePolicy {
+  name: string
+  domain: string
+  upstream?: string
+  direct_nftset: boolean
+}
+
 export interface BaseConfig {
   version: number
   wans: WANConfig[]
   lans: LANConfig[]
+  vlans?: VLANConfig[]
+  static_routes?: StaticRoute[]
   policy: {
     enable_level1_cn_v4: boolean
     enable_level1_cn_v6: boolean
     default_wan: string
+    backup_wans?: string[]
+    line_rules?: LineRule[]
     preserve_nat66_zero: boolean
     disable_bridge_nf: boolean
   }
@@ -74,7 +151,12 @@ export interface BaseConfig {
     wan_default_drop: boolean
     cross_lan_isolated: boolean
     auto_ipv4_nat?: boolean
+    acl_rules?: ACLRule[]
     nat_rules?: NATRule[]
+    port_forwards?: PortForwardRule[]
+    static_neighbors?: StaticNeighbor[]
+    access_restrictions?: AccessRestriction[]
+    conn_limit_per_ip?: number
   }
   dns: {
     local_domain: string
@@ -82,8 +164,12 @@ export interface BaseConfig {
     unbound_config_dir: string
     upstreams: UpstreamDNS[]
     local_records?: LocalDNSRecord[]
+    resolve_policies?: DNSResolvePolicy[]
     nftset_direct_domains?: string[]
     no_plaintext_fallback: boolean
+    rebind_protection?: boolean
+    enable_dnssec?: boolean
+    block_external_dns53?: boolean
   }
 }
 

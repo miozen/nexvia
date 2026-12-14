@@ -130,3 +130,91 @@ func TestR1BMinBaseRoutingRenderers(t *testing.T) {
 		t.Fatalf("nftables missing custom NAT exempt or ppp masquerade:\n%s", nft)
 	}
 }
+
+func TestR1CFullBaseNetworkRenderersAndValidation(t *testing.T) {
+	cfg := domain.BaseConfig{
+		Version: 3,
+		WANs: []domain.WANConfig{
+			{Name: "wan1", Interface: "enp1s0", Mode: domain.WANModeDHCP, RouteTable: 201, EnableIPv6PD: true, IPv6PDHint: "::/56", HealthProbeTarget: "223.5.5.5", HealthIntervalSec: 10},
+			{Name: "wan2", Interface: "enp3s0", Mode: domain.WANModeStatic, StaticCIDR: "203.0.113.2/24", Gateway: "203.0.113.1", RouteTable: 202},
+		},
+		LANs: []domain.LANConfig{
+			{Name: "lan1", BridgeName: "br_lan1", Members: []string{"enp2s0"}, CIDR: "10.10.10.1/24", EnableIPv6RA: true, IPv6SubnetID: "0x1", IsManagement: true},
+		},
+		VLANs: []domain.VLANConfig{
+			{ParentIface: "enp2s0", VID: 20, Mode: "trunk", LANName: "lan1"},
+		},
+		StaticRoutes: []domain.StaticRoute{
+			{Destination: "192.168.50.0/24", Gateway: "10.10.10.254", Interface: "br_lan1", Metric: 100},
+		},
+		Policy: domain.PolicyConfig{
+			DefaultWAN:        "wan1",
+			BackupWANs:        []string{"wan2"},
+			LineRules:         []domain.LineRule{{Name: "strict-wan2", SrcCIDR: "10.10.10.50/32", TargetWAN: "wan2", Strict: true}},
+			PreserveNAT66Zero: true,
+			DisableBridgeNF:   true,
+		},
+		Security: domain.SecurityConfig{
+			WANDefaultDrop:     true,
+			CrossLANIsolated:   true,
+			ACLRules:           []domain.ACLRule{{Name: "block-telnet", SrcCIDR: "10.10.10.0/24", Proto: "tcp", DstPort: 23, Action: "drop"}},
+			PortForwards:       []domain.PortForwardRule{{Name: "https-nas", WANName: "wan1", Proto: "tcp", ExtPort: 8443, IntIP: "10.10.10.50", IntPort: 443, HairpinNAT: true}},
+			StaticNeighbors:    []domain.StaticNeighbor{{Interface: "br_lan1", IP: "10.10.10.50", MAC: "aa:bb:cc:dd:ee:01"}},
+			AccessRestrictions: []domain.AccessRestriction{{Name: "kid-limit", ClientIP: "10.10.10.80", BlockWAN: true, BlockDomains: []string{"ads.example.test"}, Enabled: true}},
+			ConnLimitPerIP:     256,
+		},
+		DNS: domain.BaseDNSConfig{
+			LocalDomain:         "lan",
+			ListenAddrs:         []string{"10.10.10.1"},
+			UnboundConfigDir:    "/etc/unbound/nexvia",
+			Upstreams:           []domain.UpstreamDNS{{Name: "dot1", Address: "1.1.1.1", Port: 853, DoT: true, TLSName: "cloudflare-dns.com"}},
+			ResolvePolicies:     []domain.DNSResolvePolicy{{Name: "cn-direct", Domain: "corp.cn", Upstream: "223.5.5.5", DirectNFTSet: true}},
+			NoPlaintextFallback: true,
+			EnableDNSSEC:        true,
+			BlockExternalDNS53:  true,
+		},
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("valid R1-C config failed validation: %v", err)
+	}
+
+	// D79/R08 conflict check: manual default route rejected when DefaultWAN is set
+	badDefault := cfg
+	badDefault.StaticRoutes = append(badDefault.StaticRoutes, domain.StaticRoute{Destination: "0.0.0.0/0", Gateway: "10.10.10.254", Interface: "br_lan1"})
+	if err := badDefault.Validate(); err == nil {
+		t.Fatal("expected manual 0.0.0.0/0 route to conflict with policy.default_wan")
+	}
+
+	netd := RenderNetworkd(cfg)
+	if !strings.Contains(netd["12-nexvia-vlan-enp2s0-20.netdev"], "Kind=vlan") || !strings.Contains(netd["16-nexvia-vlan-enp2s0-20.network"], "Bridge=br_lan1") {
+		t.Fatalf("missing VLAN netdev/bridge binding")
+	}
+	if !strings.Contains(netd["25-nexvia-wan-wan1.network"], "PrefixDelegationHint=::/56") {
+		t.Fatalf("missing WAN DHCPv6-PD hint")
+	}
+	lanNet := netd["20-nexvia-br_lan1.network"]
+	for _, want := range []string{"IPv6SendRA=yes", "SubnetId=0x1", "Table=202", "Type=blackhole", "Destination=192.168.50.0/24", "LinkLayerAddress=aa:bb:cc:dd:ee:01"} {
+		if !strings.Contains(lanNet, want) {
+			t.Fatalf("LAN networkd missing %q:\n%s", want, lanNet)
+		}
+	}
+
+	nft := RenderNftables(cfg)
+	for _, want := range []string{"ip saddr 10.10.10.0/24 tcp dport 23 drop", "dnat ip to 10.10.10.50:443", "ip daddr 10.10.10.50 tcp dport 443 masquerade", "ct count over 256", "th dport 53 drop", "ip saddr 10.10.10.80 oifname \"enp1s0\" drop"} {
+		if !strings.Contains(nft, want) {
+			t.Fatalf("nftables missing %q:\n%s", want, nft)
+		}
+	}
+
+	dm := RenderDnsmasq(cfg)
+	for _, want := range []string{"stop-dns-rebind", "server=/ads.example.test/", "server=/corp.cn/223.5.5.5", "nftset=/corp.cn/4#inet#nexvia_base#dom_direct_v4"} {
+		if !strings.Contains(dm, want) {
+			t.Fatalf("dnsmasq missing %q:\n%s", want, dm)
+		}
+	}
+
+	ub := RenderUnbound(cfg)
+	if !strings.Contains(ub, `module-config: "validator iterator"`) || !strings.Contains(ub, "auto-trust-anchor-file") {
+		t.Fatalf("unbound missing DNSSEC config:\n%s", ub)
+	}
+}

@@ -23,15 +23,34 @@ type LocalDNSRecord struct {
 	Value string `json:"value"`
 }
 
+// DNSResolvePolicy models DNS-04 first-match domain resolution rules.
+type DNSResolvePolicy struct {
+	Name         string `json:"name"`
+	Domain       string `json:"domain"`
+	Upstream     string `json:"upstream,omitempty"` // optional upstream IP#port
+	DirectNFTSet bool   `json:"direct_nftset"`      // populate dom_direct_v4 via --nftset
+}
+
 // BaseDNSConfig models DNS-01/03..06 (AppArmor-compliant /etc/unbound/ paths).
 type BaseDNSConfig struct {
-	LocalDomain        string           `json:"local_domain"` // e.g. "lan"
-	ListenAddrs        []string         `json:"listen_addrs"` // Bound strictly to LAN IPs, never 0.0.0.0
-	UnboundConfigDir   string           `json:"unbound_config_dir"`
-	Upstreams          []UpstreamDNS    `json:"upstreams"`
-	LocalRecords       []LocalDNSRecord `json:"local_records,omitempty"`
-	NFTSetDirectDomain []string         `json:"nftset_direct_domains,omitempty"`
-	NoPlaintextFallback bool            `json:"no_plaintext_fallback"`
+	LocalDomain         string             `json:"local_domain"` // e.g. "lan"
+	ListenAddrs         []string           `json:"listen_addrs"` // Bound strictly to LAN IPs, never 0.0.0.0
+	UnboundConfigDir    string             `json:"unbound_config_dir"`
+	Upstreams           []UpstreamDNS      `json:"upstreams"`
+	LocalRecords        []LocalDNSRecord   `json:"local_records,omitempty"`
+	ResolvePolicies     []DNSResolvePolicy `json:"resolve_policies,omitempty"`
+	NFTSetDirectDomain  []string           `json:"nftset_direct_domains,omitempty"`
+	NoPlaintextFallback bool               `json:"no_plaintext_fallback"`
+	RebindProtection    *bool              `json:"rebind_protection,omitempty"` // DNS-06: defaults to true
+	EnableDNSSEC        bool               `json:"enable_dnssec,omitempty"`     // DNS-06
+	BlockExternalDNS53  bool               `json:"block_external_dns53,omitempty"`
+}
+
+func (d BaseDNSConfig) IsRebindProtectionEnabled() bool {
+	if d.RebindProtection == nil {
+		return true
+	}
+	return *d.RebindProtection
 }
 
 func (d BaseDNSConfig) Validate() error {

@@ -30,7 +30,7 @@ import (
 	"github.com/miozen/nexvia/internal/tx"
 )
 
-const version = "0.3.0-r1b"
+const version = "0.4.0-r1c"
 
 func main() {
 	sockPath := flag.String("socket", "/run/nexvia/ctl.sock", "Unix Domain Socket path (0660)")
@@ -161,6 +161,12 @@ func main() {
 					}
 				}
 				return map[string]any{"leases": leases}, nil
+			},
+			"read_routes": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return adapter.ReadRoutes(ctx, applier.Runner), nil
+			},
+			"read_neighbors": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return adapter.ReadNeighbors(ctx, applier.Runner), nil
 			},
 			"commit_base_config": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {

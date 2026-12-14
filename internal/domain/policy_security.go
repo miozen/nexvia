@@ -3,6 +3,8 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 )
 
 // LineRule models POL-03 strict/fallback WAN routing rules.
@@ -10,6 +12,8 @@ type LineRule struct {
 	Name      string `json:"name"`
 	SrcGroup  string `json:"src_group,omitempty"`
 	DstGroup  string `json:"dst_group,omitempty"`
+	SrcCIDR   string `json:"src_cidr,omitempty"`
+	DstCIDR   string `json:"dst_cidr,omitempty"`
 	TargetWAN string `json:"target_wan"`
 	Strict    bool   `json:"strict"`
 }
@@ -30,8 +34,28 @@ type ACLRule struct {
 	Name     string `json:"name"`
 	SrcGroup string `json:"src_group,omitempty"`
 	DstGroup string `json:"dst_group,omitempty"`
+	SrcCIDR  string `json:"src_cidr,omitempty"`
+	DstCIDR  string `json:"dst_cidr,omitempty"`
 	Proto    string `json:"proto,omitempty"` // tcp | udp | icmp | any
-	Action   string `json:"action"`          // accept | drop | reject
+	DstPort  int    `json:"dst_port,omitempty"`
+	Action   string `json:"action"` // accept | drop | reject
+}
+
+// StaticNeighbor models SEC-05 static ARP/NDP bindings.
+type StaticNeighbor struct {
+	Interface string `json:"interface"`
+	IP        string `json:"ip"`
+	MAC       string `json:"mac"`
+	Remark    string `json:"remark,omitempty"`
+}
+
+// AccessRestriction models SEC-06 quick client/domain restrictions.
+type AccessRestriction struct {
+	Name         string   `json:"name"`
+	ClientIP     string   `json:"client_ip,omitempty"`
+	BlockWAN     bool     `json:"block_wan"`
+	BlockDomains []string `json:"block_domains,omitempty"`
+	Enabled      bool     `json:"enabled"`
 }
 
 // PortForwardRule models SEC-04.
@@ -56,12 +80,15 @@ type NATRule struct {
 
 // SecurityConfig models SEC-01..07.
 type SecurityConfig struct {
-	WANDefaultDrop   bool              `json:"wan_default_drop"`
-	CrossLANIsolated bool              `json:"cross_lan_isolated"`
-	AutoIPv4NAT      *bool             `json:"auto_ipv4_nat,omitempty"` // defaults to true when nil
-	ACLRules         []ACLRule         `json:"acl_rules,omitempty"`
-	NATRules         []NATRule         `json:"nat_rules,omitempty"`
-	PortForwards     []PortForwardRule `json:"port_forwards,omitempty"`
+	WANDefaultDrop     bool                `json:"wan_default_drop"`
+	CrossLANIsolated   bool                `json:"cross_lan_isolated"`
+	AutoIPv4NAT        *bool               `json:"auto_ipv4_nat,omitempty"` // defaults to true when nil
+	ACLRules           []ACLRule           `json:"acl_rules,omitempty"`
+	NATRules           []NATRule           `json:"nat_rules,omitempty"`
+	PortForwards       []PortForwardRule   `json:"port_forwards,omitempty"`
+	StaticNeighbors    []StaticNeighbor    `json:"static_neighbors,omitempty"`
+	AccessRestrictions []AccessRestriction `json:"access_restrictions,omitempty"`
+	ConnLimitPerIP     int                 `json:"conn_limit_per_ip,omitempty"` // SEC-07: 0 = disabled
 }
 
 func (s SecurityConfig) IsAutoIPv4NATEnabled() bool {
@@ -94,6 +121,22 @@ func (s SecurityConfig) Validate(obj ObjectCatalog) error {
 		if pf.ExtPort < 1 || pf.ExtPort > 65535 || pf.IntPort < 1 || pf.IntPort > 65535 {
 			return fmt.Errorf("port forward %q has invalid port", pf.Name)
 		}
+		if pf.IntIP != "" {
+			if _, err := netip.ParseAddr(pf.IntIP); err != nil {
+				return fmt.Errorf("port forward %q has invalid int_ip %q", pf.Name, pf.IntIP)
+			}
+		}
+	}
+	for _, sn := range s.StaticNeighbors {
+		if _, err := netip.ParseAddr(sn.IP); err != nil {
+			return fmt.Errorf("static neighbor has invalid IP %q", sn.IP)
+		}
+		if _, err := net.ParseMAC(sn.MAC); err != nil {
+			return fmt.Errorf("static neighbor has invalid MAC %q", sn.MAC)
+		}
+	}
+	if s.ConnLimitPerIP < 0 {
+		return errors.New("conn_limit_per_ip must be >= 0")
 	}
 	return nil
 }

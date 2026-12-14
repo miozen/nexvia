@@ -22,22 +22,25 @@ const (
 	WANModeStatic WANMode = "static"
 )
 
-// WANConfig models NET-02.
+// WANConfig models NET-02 / NET-04 / POL-02.
 type WANConfig struct {
-	Name          string   `json:"name"`
-	Interface     string   `json:"interface"`
-	Mode          WANMode  `json:"mode"`
-	StaticCIDR    string   `json:"static_cidr,omitempty"`
-	Gateway       string   `json:"gateway,omitempty"`
-	PPPoEUser     string   `json:"pppoe_user,omitempty"`
-	PPPoEPass     string   `json:"pppoe_pass,omitempty"`
-	PPPoEService  string   `json:"pppoe_service,omitempty"`
-	DNSServers    []string `json:"dns_servers,omitempty"`
-	MTU           int      `json:"mtu"`
-	MSSClamp      int      `json:"mss_clamp"`
-	RouteTable    int      `json:"route_table"`
-	ModemMgmtCIDR string   `json:"modem_mgmt_cidr,omitempty"`
-	EnableIPv6PD  bool     `json:"enable_ipv6_pd"`
+	Name              string   `json:"name"`
+	Interface         string   `json:"interface"`
+	Mode              WANMode  `json:"mode"`
+	StaticCIDR        string   `json:"static_cidr,omitempty"`
+	Gateway           string   `json:"gateway,omitempty"`
+	PPPoEUser         string   `json:"pppoe_user,omitempty"`
+	PPPoEPass         string   `json:"pppoe_pass,omitempty"`
+	PPPoEService      string   `json:"pppoe_service,omitempty"`
+	DNSServers        []string `json:"dns_servers,omitempty"`
+	MTU               int      `json:"mtu"`
+	MSSClamp          int      `json:"mss_clamp"`
+	RouteTable        int      `json:"route_table"`
+	ModemMgmtCIDR     string   `json:"modem_mgmt_cidr,omitempty"`
+	EnableIPv6PD      bool     `json:"enable_ipv6_pd"`
+	IPv6PDHint        string   `json:"ipv6_pd_hint,omitempty"`        // e.g. "::/56" or "::/64"
+	HealthProbeTarget string   `json:"health_probe_target,omitempty"` // POL-02 probe IP
+	HealthIntervalSec int      `json:"health_interval_sec,omitempty"` // POL-02 interval
 }
 
 // DHCPStaticLease models NET-05 static MAC->IP reservations.
@@ -54,6 +57,8 @@ type LANConfig struct {
 	Members        []string          `json:"members"`
 	CIDR           string            `json:"cidr"`
 	ExtraCIDRs     []string          `json:"extra_cidrs,omitempty"`
+	EnableIPv6RA   bool              `json:"enable_ipv6_ra,omitempty"`
+	IPv6SubnetID   string            `json:"ipv6_subnet_id,omitempty"` // e.g. "0x1"
 	IPv6PrefixHint string            `json:"ipv6_prefix_hint,omitempty"`
 	DHCPEnabled    bool              `json:"dhcp_enabled,omitempty"`
 	DHCPStart      string            `json:"dhcp_start,omitempty"`
@@ -196,8 +201,17 @@ func (c BaseConfig) Validate() error {
 	}
 
 	for _, r := range c.StaticRoutes {
-		if _, err := netip.ParsePrefix(r.Destination); err != nil {
+		pfx, err := netip.ParsePrefix(r.Destination)
+		if err != nil {
 			return fmt.Errorf("invalid static route destination %q", r.Destination)
+		}
+		if pfx.Bits() == 0 && c.Policy.DefaultWAN != "" {
+			return fmt.Errorf("D79/R08 conflict: manual default route %q conflicts with policy default_wan %q", r.Destination, c.Policy.DefaultWAN)
+		}
+		if r.Gateway != "" {
+			if _, err := netip.ParseAddr(r.Gateway); err != nil {
+				return fmt.Errorf("invalid static route gateway %q", r.Gateway)
+			}
 		}
 	}
 
