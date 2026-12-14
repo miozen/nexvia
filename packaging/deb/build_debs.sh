@@ -8,8 +8,8 @@ umask 022
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${1:-/tmp/nexvia-r1a-debs}"
-BASE_VER="${NEXVIA_BASE_VER:-0.11.0-r4}"
-OMNIA_VER="${NEXVIA_OMNIA_VER:-0.4.0-r4}"
+BASE_VER="${NEXVIA_BASE_VER:-0.12.0-r5}"
+OMNIA_VER="${NEXVIA_OMNIA_VER:-0.5.0-r5}"
 PREBUILT_BIN_DIR="${NEXVIA_PREBUILT_BIN_DIR:-}"
 
 mkdir -p "$OUT_DIR"

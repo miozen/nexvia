@@ -1,21 +1,68 @@
 #!/usr/bin/env bash
-# Nexvia Debian 13 (trixie) amd64 Offline Custom ISO Recipe (M5).
-# Embeds preseed-nexvia.cfg and /opt/nexvia-repo/ (nexvia-base + optional nexvia-omnia)
-# into an official Debian 13 netinst/DVD ISO using xorriso (run on Debian 13 builder).
+# Nexvia Debian 13 (trixie) amd64 Offline Custom ISO Recipe (R5).
+# Embeds preseed-nexvia.cfg, injects preseed/file=/cdrom/preseed.cfg into GRUB & ISOLINUX,
+# and embeds /nexvia-repo/ (nexvia-base + optional nexvia-omnia) using xorriso.
 set -euo pipefail
 
 BASE_ISO="${1:?Usage: build_iso_recipe.sh <debian-13-amd64.iso> <repo-dir> <out-iso>}"
 REPO_DIR="${2:?Missing local repo dir}"
 OUT_ISO="${3:?Missing output ISO path}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PRESEED="$SCRIPT_DIR/preseed-nexvia.cfg"
+
+# Pre-build safety checks (SYS-07 interactive disk selection, D76/SYS-09 no default SSH)
+if grep -qE 'partman/confirm boolean true|confirm_write_new_label boolean true|partman/confirm_nooverwrite boolean true' "$PRESEED"; then
+  echo "ERROR: preseed violates SYS-07 (auto-confirm disk wipe is forbidden)" >&2
+  exit 1
+fi
+if grep -qE 'tasksel/first.*ssh-server' "$PRESEED"; then
+  echo "ERROR: preseed violates D76/SYS-09 (ssh-server must NOT be installed by default)" >&2
+  exit 1
+fi
 
 command -v xorriso >/dev/null 2>&1 || { echo "ERROR: xorriso not installed"; exit 1; }
 [ -f "$BASE_ISO" ] || { echo "ERROR: base ISO not found: $BASE_ISO"; exit 1; }
 [ -f "$REPO_DIR/repo-manifest.json" ] || { echo "ERROR: repo-manifest.json missing in $REPO_DIR"; exit 1; }
+[ -f "$REPO_DIR/SHA256SUMS" ] || { echo "ERROR: SHA256SUMS missing in $REPO_DIR"; exit 1; }
+
+(cd "$REPO_DIR" && sha256sum -c SHA256SUMS >/dev/null)
+
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+EXTRA_MAPS=()
+
+# Inject Nexvia preseed boot menu entry into UEFI GRUB config if present in base ISO
+if xorriso -osirrox on -indev "$BASE_ISO" -extract /boot/grub/grub.cfg "$WORK_DIR/grub.cfg" 2>/dev/null; then
+  chmod u+w "$WORK_DIR/grub.cfg"
+  cat <<'EOF' >> "$WORK_DIR/grub.cfg"
+
+menuentry 'Nexvia Debian 13 Offline Installer (Interactive Disk Selection)' {
+    set background_color=black
+    linux    /install.amd/vmlinuz vga=788 auto=false priority=high preseed/file=/cdrom/preseed.cfg --- quiet
+    initrd   /install.amd/initrd.gz
+}
+EOF
+  EXTRA_MAPS+=(-map "$WORK_DIR/grub.cfg" /boot/grub/grub.cfg)
+fi
+
+# Inject Nexvia preseed boot menu entry into Legacy BIOS ISOLINUX config if present in base ISO
+if xorriso -osirrox on -indev "$BASE_ISO" -extract /isolinux/txt.cfg "$WORK_DIR/txt.cfg" 2>/dev/null; then
+  chmod u+w "$WORK_DIR/txt.cfg"
+  cat <<'EOF' >> "$WORK_DIR/txt.cfg"
+
+label nexvia
+	menu label ^Nexvia Debian 13 Offline Installer (Interactive Disk Selection)
+	kernel /install.amd/vmlinuz
+	append vga=788 initrd=/install.amd/initrd.gz auto=false priority=high preseed/file=/cdrom/preseed.cfg --- quiet
+EOF
+  EXTRA_MAPS+=(-map "$WORK_DIR/txt.cfg" /isolinux/txt.cfg)
+fi
 
 xorriso -indev "$BASE_ISO" -outdev "$OUT_ISO" \
-  -map "$SCRIPT_DIR/preseed-nexvia.cfg" /preseed.cfg \
+  -map "$PRESEED" /preseed.cfg \
   -map "$REPO_DIR" /nexvia-repo \
+  "${EXTRA_MAPS[@]}" \
   -boot_image any replay
 
 sha256sum "$OUT_ISO" > "${OUT_ISO}.sha256"
