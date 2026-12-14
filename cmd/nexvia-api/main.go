@@ -7,6 +7,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -20,7 +21,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/miozen/nexvia/internal/auth"
 	"github.com/miozen/nexvia/internal/components"
@@ -871,6 +875,22 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	lc := net.ListenConfig{
+		Control: func(network, address string, c syscall.RawConn) error {
+			var ctrlErr error
+			_ = c.Control(func(fd uintptr) {
+				// Allow binding explicit management LAN IP (e.g. 10.10.10.1:8443) during early boot
+				// before systemd-networkd finishes bringing up br_lan1.
+				ctrlErr = unix.SetsockoptInt(int(fd), unix.SOL_IP, unix.IP_FREEBIND, 1)
+			})
+			return ctrlErr
+		},
+	}
+	ln, err := lc.Listen(context.Background(), "tcp", *listen)
+	if err != nil {
+		log.Fatalf("listen %s: %v", *listen, err)
+	}
+
 	if *tlsAuto || (*tlsCert != "" && *tlsKey != "") {
 		certPath := *tlsCert
 		keyPath := *tlsKey
@@ -886,14 +906,14 @@ func main() {
 		}
 		httpSrv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 		log.Printf("nexvia-api %s listening HTTPS on https://%s (web=%s, ctl=%s, uid=%d, contract=%s)", version, *listen, *webDir, *ctlSock, os.Getuid(), contract.ContractVersion)
-		if err := httpSrv.ListenAndServeTLS(certPath, keyPath); err != nil {
+		if err := httpSrv.ServeTLS(ln, certPath, keyPath); err != nil {
 			log.Fatalf("listen tls: %v", err)
 		}
 		return
 	}
 
 	log.Printf("nexvia-api %s listening HTTP on http://%s (web=%s, ctl=%s, uid=%d, contract=%s)", version, *listen, *webDir, *ctlSock, os.Getuid(), contract.ContractVersion)
-	if err := httpSrv.ListenAndServe(); err != nil {
+	if err := httpSrv.Serve(ln); err != nil {
 		log.Fatalf("listen: %v", err)
 	}
 }

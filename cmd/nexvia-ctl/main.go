@@ -80,6 +80,18 @@ func main() {
 		log.Printf("WARN boot reconcile: %v", err)
 	} else if restored {
 		log.Printf("boot reconciled unconfirmed trial -> restored & applied verified last-good v%d", env.Version)
+	} else if *applySystem {
+		// On clean boot, ensure verified last-good config & active OBJ-08 CN IP set are applied live.
+		if env, err := artStore.LoadVerifiedLastGood(); err == nil {
+			if _, applyErr := applier.Apply(context.Background(), env.Config); applyErr != nil {
+				log.Printf("WARN boot apply last-good v%d: %v", env.Version, applyErr)
+			} else {
+				log.Printf("boot applied verified last-good v%d to Linux subsystems", env.Version)
+			}
+		}
+		if snap, err := ipListMgr.ActiveSnapshot(); err == nil {
+			applyIPListNft(context.Background(), applier, paths.NftablesDir, snap)
+		}
 	}
 
 	uid := uint32(os.Getuid())

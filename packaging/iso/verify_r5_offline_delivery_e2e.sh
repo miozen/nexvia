@@ -30,6 +30,11 @@ cp -a "$REPO_DIR"/pool/. /var/lib/nexvia/local-repo/
 
 dpkg -i /opt/nexvia-repo/pool/nexvia-base_*_amd64.deb
 ! dpkg-query -W nexvia-omnia >/dev/null 2>&1
+test -f /lib/systemd/system/nexvia-dnsmasq.service
+test -f /lib/systemd/system/nexvia-pppoe@.service
+test -f /etc/systemd/network/10-nexvia-br_lan1.netdev
+grep -q 'NEXVIA_API_LISTEN="10.10.10.1:8443"' /etc/default/nexvia-api
+grep -q '/etc/nftables.d/\*.nft' /etc/nftables.conf
 
 echo "[R5 E2E] 4. Measuring J4125 16GB disk footprint (installed base + staged repo + optional Omnia)..."
 BASE_USED_MIB=$(du -sm /usr/local/sbin/nexvia-* /usr/share/nexvia /opt/nexvia-repo /var/lib/nexvia /var/lib/nexvia-api 2>/dev/null | awk '{sum+=$1} END {print sum+0}')
