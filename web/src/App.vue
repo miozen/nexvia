@@ -77,6 +77,25 @@
             :active-id="activeId"
             :role="session.role"
           />
+          <MonitoringPanel
+            v-else-if="activeId.startsWith('MON-')"
+            :active-id="activeId"
+          />
+          <DiagnosticsPanel
+            v-else-if="activeId.startsWith('DIA-') || activeId === 'DNS-07'"
+            :active-id="activeId"
+            :role="session.role"
+          />
+          <LogsAlertsPanel
+            v-else-if="activeId.startsWith('LOG-')"
+            :active-id="activeId"
+            :role="session.role"
+          />
+          <SystemOpsPanel
+            v-else-if="R3_SYS_MENU_IDS.includes(activeId)"
+            :active-id="activeId"
+            :role="session.role"
+          />
           <BaseRoutingPanel
             v-else-if="R1B_MENU_IDS.includes(activeId)"
             :active-id="activeId"
@@ -92,8 +111,8 @@
             <el-alert
               type="warning"
               :closable="false"
-              title="该业务页面尚未实现（按 IMPL-REV 分批补齐计划安排在 R3 / R4 落地）"
-              description="R1-A ~ R2 已交付基础网络、安全、DNS、对象管理（含 OBJ-08）、系统概览（OVW-01~09）及基础系统管理页面，监控/诊断/日志/升级备份/组件与 Omnia 实连按 R3/R4 落地。"
+              title="该业务页面尚未实现（按 IMPL-REV 分批补齐计划安排在 R4 落地）"
+              description="R1-A ~ R3 已交付完整基础网络、安全、DNS、对象管理、系统概览、监控、诊断、日志告警及升级备份业务页面；一级分流协同、组件中心、扩展服务与 Omnia 实连按 R4 落地。"
             />
           </el-card>
         </el-main>
@@ -110,6 +129,10 @@ import InitWizard from './core/InitWizard.vue'
 import OverviewPanel from './core/OverviewPanel.vue'
 import ObjectsPanel from './core/ObjectsPanel.vue'
 import SystemCorePanel from './core/SystemCorePanel.vue'
+import MonitoringPanel from './core/MonitoringPanel.vue'
+import DiagnosticsPanel from './core/DiagnosticsPanel.vue'
+import LogsAlertsPanel from './core/LogsAlertsPanel.vue'
+import SystemOpsPanel from './core/SystemOpsPanel.vue'
 import BaseRoutingPanel from './core/BaseRoutingPanel.vue'
 import FullBaseNetworkPanel from './core/FullBaseNetworkPanel.vue'
 import OmniaMount from './modules/omnia/OmniaMount.vue'
@@ -117,6 +140,7 @@ import OmniaMount from './modules/omnia/OmniaMount.vue'
 const R1B_MENU_IDS = ['NET-01', 'NET-02', 'NET-03', 'NET-05', 'SEC-01', 'SEC-03', 'DNS-01', 'DNS-03', 'DNS-05']
 const R1C_MENU_IDS = ['NET-04', 'NET-06', 'NET-07', 'NET-08', 'POL-02', 'POL-03', 'SEC-02', 'SEC-04', 'SEC-05', 'SEC-06', 'SEC-07', 'DNS-04', 'DNS-06']
 const R2_SYS_MENU_IDS = ['SYS-01', 'SYS-02', 'SYS-09', 'SYS-11']
+const R3_SYS_MENU_IDS = ['SYS-05', 'SYS-06', 'SYS-08', 'SYS-10']
 
 const bootLoading = ref(true)
 const initialized = ref(true)

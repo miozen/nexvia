@@ -31,7 +31,7 @@ import (
 	"github.com/miozen/nexvia/internal/ops"
 )
 
-const version = "0.7.0-r2"
+const version = "0.8.0-r3"
 
 type Server struct {
 	Auth          *auth.Manager
@@ -73,6 +73,24 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/components", s.requireAuth(false, nil, s.handleComponents))
 	mux.HandleFunc("/api/v1/components/omnia/status", s.requireAuth(false, nil, s.handleOmniaStatus))
 	mux.HandleFunc("/api/v1/ops/diagnostics/subnet", s.requireAuth(false, nil, s.handleSubnetCalc))
+	mux.HandleFunc("/api/v1/monitoring/conntrack", s.requireAuth(false, nil, s.proxyCtlGet("read_conntrack")))
+	mux.HandleFunc("/api/v1/ops/diagnostics/ping", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("diag_ping")))
+	mux.HandleFunc("/api/v1/ops/diagnostics/traceroute", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("diag_traceroute")))
+	mux.HandleFunc("/api/v1/ops/diagnostics/dns", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("diag_dns")))
+	mux.HandleFunc("/api/v1/ops/diagnostics/capture", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("diag_capture")))
+	mux.HandleFunc("/api/v1/ops/diagnostics/health", s.requireAuth(false, nil, s.proxyCtlGet("diag_health")))
+	mux.HandleFunc("/api/v1/ops/diagnostics/wol", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("diag_wol")))
+	mux.HandleFunc("/api/v1/ops/diagnostics/iplookup", s.requireAuth(false, nil, s.handleIPLookup))
+	mux.HandleFunc("/api/v1/logs", s.requireAuth(false, nil, s.handleLogs))
+	mux.HandleFunc("/api/v1/logs/alerts", s.requireAuth(false, nil, s.proxyCtlGet("ops_state_get")))
+	mux.HandleFunc("/api/v1/logs/alerts/ack", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("ops_alert_ack")))
+	mux.HandleFunc("/api/v1/logs/notify", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("ops_notify_save")))
+	mux.HandleFunc("/api/v1/system/apt/status", s.requireAuth(false, nil, s.proxyCtlGet("sys_apt_status")))
+	mux.HandleFunc("/api/v1/system/upgrade/status", s.requireAuth(false, nil, s.proxyCtlGet("sys_upgrade_status")))
+	mux.HandleFunc("/api/v1/system/backups", s.requireAuth(false, nil, s.proxyCtlGet("backup_list")))
+	mux.HandleFunc("/api/v1/system/backups/create", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("backup_create")))
+	mux.HandleFunc("/api/v1/system/backups/verify", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("backup_verify")))
+	mux.HandleFunc("/api/v1/system/schedules", s.handleSchedules)
 
 	if s.WebDir != "" {
 		fs := http.FileServer(http.Dir(s.WebDir))
@@ -629,6 +647,49 @@ func (s *Server) handleSubnetCalc(w http.ResponseWriter, r *http.Request, sess *
 		return
 	}
 	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleIPLookup(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	payload, _ := json.Marshal(map[string]string{"ip": r.URL.Query().Get("ip")})
+	resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: "diag_iplookup", Payload: payload}, 5*time.Second)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "control_plane_unavailable"})
+		return
+	}
+	if !resp.OK {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": resp.Error})
+		return
+	}
+	writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+}
+
+func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	scope := r.URL.Query().Get("scope")
+	if scope == "" {
+		scope = "system"
+	}
+	payload, _ := json.Marshal(map[string]any{"scope": scope, "limit": 80})
+	resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: "read_logs", Payload: payload}, 8*time.Second)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "control_plane_unavailable"})
+		return
+	}
+	if !resp.OK {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": resp.Error})
+		return
+	}
+	writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+}
+
+func (s *Server) handleSchedules(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.requireAuth(false, nil, s.proxyCtlGet("ops_state_get"))(w, r)
+	case http.MethodPost:
+		s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("ops_schedules_save"))(w, r)
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+	}
 }
 
 func (s *Server) handleOmniaStatus(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
