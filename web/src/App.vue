@@ -63,6 +63,20 @@
             :installed="Boolean(overview?.omnia_installed)"
             :contract-version="overview?.contract_version || '1.0.0'"
           />
+          <OverviewPanel
+            v-else-if="activeId.startsWith('OVW-')"
+            :active-id="activeId"
+          />
+          <ObjectsPanel
+            v-else-if="activeId.startsWith('OBJ-')"
+            :active-id="activeId"
+            :readonly="session.role === 'readonly'"
+          />
+          <SystemCorePanel
+            v-else-if="R2_SYS_MENU_IDS.includes(activeId)"
+            :active-id="activeId"
+            :role="session.role"
+          />
           <BaseRoutingPanel
             v-else-if="R1B_MENU_IDS.includes(activeId)"
             :active-id="activeId"
@@ -73,54 +87,13 @@
             :active-id="activeId"
             :readonly="session.role === 'readonly'"
           />
-          <template v-else-if="activeId === 'OVW-01'">
-            <el-card shadow="never" style="margin-bottom: 16px">
-              <template #header>
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                  <span>OVW-01 · 系统信息与配置状态边界</span>
-                  <el-button size="small" @click="loadDashboard">刷新实时状态</el-button>
-                </div>
-              </template>
-              <el-descriptions :column="2" border v-if="overview">
-                <el-descriptions-item label="主机名">{{ runtimeState?.runtime?.hostname || overview.hostname }}</el-descriptions-item>
-                <el-descriptions-item label="API 版本">{{ overview.api_version }}</el-descriptions-item>
-                <el-descriptions-item label="管理 LAN 网段">{{ overview.lan_prefix || '未配置' }}</el-descriptions-item>
-                <el-descriptions-item label="内核转发 (v4 / v6)">
-                  {{ runtimeState?.runtime?.ipv4_forward ?? 'UNKNOWN' }} / {{ runtimeState?.runtime?.ipv6_forward ?? 'UNKNOWN' }}
-                </el-descriptions-item>
-                <el-descriptions-item label="最近有效配置 (last_good)">
-                  {{ runtimeState?.boundaries?.has_last_good ? 'v' + runtimeState.boundaries.last_good_version : '暂无' }}
-                </el-descriptions-item>
-                <el-descriptions-item label="120s 试生效状态">
-                  {{ runtimeState?.boundaries?.trial_pending ? '试生效待确认' : '正常' }}
-                </el-descriptions-item>
-                <el-descriptions-item label="Omnia 状态">{{ overview.omnia_installed ? '已安装' : '未安装 (可选)' }}</el-descriptions-item>
-                <el-descriptions-item label="当前角色">{{ session.role }}</el-descriptions-item>
-              </el-descriptions>
-            </el-card>
-            <el-card shadow="never" v-if="runtimeState?.runtime?.interfaces">
-              <template #header>实时 Linux 网络接口（来自 nexvia-ctl 回读）</template>
-              <el-table :data="runtimeState.runtime.interfaces" size="small" border>
-                <el-table-column prop="name" label="接口" width="140" />
-                <el-table-column prop="mac" label="MAC" width="180" />
-                <el-table-column label="链路" width="90">
-                  <template #default="{ row }">
-                    <el-tag size="small" :type="row.up ? 'success' : 'info'">{{ row.up ? 'UP' : 'DOWN' }}</el-tag>
-                  </template>
-                </el-table-column>
-                <el-table-column label="IP 地址">
-                  <template #default="{ row }">{{ (row.addrs || []).join(', ') || '-' }}</template>
-                </el-table-column>
-              </el-table>
-            </el-card>
-          </template>
           <el-card v-else shadow="never">
             <template #header>{{ activeTitle }}</template>
             <el-alert
               type="warning"
               :closable="false"
-              title="该业务页面尚未实现（按 IMPL-REV 分批补齐计划安排在 R2 / R3 / R4 落地）"
-              description="R1-A / R1-B / R1-C 已交付完整基础网络与安全业务页面（NET-01~08、POL-02/03、SEC-01~07、DNS-01/03~06），其余运维与组件页面按后续批次落地。"
+              title="该业务页面尚未实现（按 IMPL-REV 分批补齐计划安排在 R3 / R4 落地）"
+              description="R1-A ~ R2 已交付基础网络、安全、DNS、对象管理（含 OBJ-08）、系统概览（OVW-01~09）及基础系统管理页面，监控/诊断/日志/升级备份/组件与 Omnia 实连按 R3/R4 落地。"
             />
           </el-card>
         </el-main>
@@ -134,12 +107,16 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { NAV_GROUPS } from './core/nav'
 import { apiRequest, setCSRFToken, type SessionInfo } from './core/api'
 import InitWizard from './core/InitWizard.vue'
+import OverviewPanel from './core/OverviewPanel.vue'
+import ObjectsPanel from './core/ObjectsPanel.vue'
+import SystemCorePanel from './core/SystemCorePanel.vue'
 import BaseRoutingPanel from './core/BaseRoutingPanel.vue'
 import FullBaseNetworkPanel from './core/FullBaseNetworkPanel.vue'
 import OmniaMount from './modules/omnia/OmniaMount.vue'
 
 const R1B_MENU_IDS = ['NET-01', 'NET-02', 'NET-03', 'NET-05', 'SEC-01', 'SEC-03', 'DNS-01', 'DNS-03', 'DNS-05']
 const R1C_MENU_IDS = ['NET-04', 'NET-06', 'NET-07', 'NET-08', 'POL-02', 'POL-03', 'SEC-02', 'SEC-04', 'SEC-05', 'SEC-06', 'SEC-07', 'DNS-04', 'DNS-06']
+const R2_SYS_MENU_IDS = ['SYS-01', 'SYS-02', 'SYS-09', 'SYS-11']
 
 const bootLoading = ref(true)
 const initialized = ref(true)

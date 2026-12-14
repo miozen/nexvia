@@ -132,12 +132,49 @@ export interface DNSResolvePolicy {
   direct_nftset: boolean
 }
 
+export interface DeviceEntry {
+  name: string
+  mac?: string
+  ip?: string
+  group?: string
+  remark?: string
+}
+
+export interface TimeGroup {
+  name: string
+  days: string[]
+  start_time: string
+  end_time: string
+  valid_from?: string
+  valid_to?: string
+}
+
+export interface ObjectCatalog {
+  devices?: DeviceEntry[]
+  device_groups?: Record<string, string[]>
+  ip_groups?: Record<string, string[]>
+  mac_groups?: Record<string, string[]>
+  domain_groups?: Record<string, string[]>
+  port_groups?: Record<string, string[]>
+  protocol_groups?: Record<string, string[]>
+  time_groups?: TimeGroup[]
+}
+
+export interface SystemSettings {
+  hostname?: string
+  timezone?: string
+  language?: string
+  ntp_servers?: string[]
+}
+
 export interface BaseConfig {
   version: number
+  system?: SystemSettings
   wans: WANConfig[]
   lans: LANConfig[]
   vlans?: VLANConfig[]
   static_routes?: StaticRoute[]
+  objects?: ObjectCatalog
   policy: {
     enable_level1_cn_v4: boolean
     enable_level1_cn_v6: boolean

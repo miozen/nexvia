@@ -31,7 +31,7 @@ import (
 	"github.com/miozen/nexvia/internal/ops"
 )
 
-const version = "0.6.0-r1c"
+const version = "0.7.0-r2"
 
 type Server struct {
 	Auth          *auth.Manager
@@ -52,6 +52,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/auth/logout", s.requireAuth(true, nil, s.handleLogout))
 	mux.HandleFunc("/api/v1/auth/me", s.requireAuth(false, nil, s.handleMe))
 	mux.HandleFunc("/api/v1/overview", s.requireAuth(false, nil, s.handleOverview))
+	mux.HandleFunc("/api/v1/overview/full", s.requireAuth(false, nil, s.handleOverviewFull))
 	mux.HandleFunc("/api/v1/runtime/status", s.requireAuth(false, nil, s.handleRuntimeStatus))
 	mux.HandleFunc("/api/v1/users", s.handleUsers)
 	mux.HandleFunc("/api/v1/users/", s.handleUserByName)
@@ -62,6 +63,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/network/dhcp/leases", s.requireAuth(false, nil, s.handleDHCPLeases))
 	mux.HandleFunc("/api/v1/network/routes", s.requireAuth(false, nil, s.proxyCtlGet("read_routes")))
 	mux.HandleFunc("/api/v1/security/neighbors", s.requireAuth(false, nil, s.proxyCtlGet("read_neighbors")))
+	mux.HandleFunc("/api/v1/objects/iplist", s.requireAuth(false, nil, s.proxyCtlGet("iplist_status")))
+	mux.HandleFunc("/api/v1/objects/iplist/import", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("iplist_import")))
+	mux.HandleFunc("/api/v1/objects/iplist/rollback", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("iplist_rollback")))
+	mux.HandleFunc("/api/v1/system/hardware", s.requireAuth(false, nil, s.proxyCtlGet("get_hardware_info")))
+	mux.HandleFunc("/api/v1/system/maintenance/rollback", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("maintenance_rollback")))
+	mux.HandleFunc("/api/v1/system/maintenance/emergency", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("maintenance_emergency")))
 	mux.HandleFunc("/api/v1/audit", s.requireAuth(false, nil, s.handleAudit))
 	mux.HandleFunc("/api/v1/components", s.requireAuth(false, nil, s.handleComponents))
 	mux.HandleFunc("/api/v1/components/omnia/status", s.requireAuth(false, nil, s.handleOmniaStatus))
@@ -387,6 +394,41 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request, sess *au
 		"ctl_connected":    ctlOK,
 		"initialized":      initSt.Initialized,
 		"lan_prefix":       initSt.LANPrefix,
+	})
+}
+
+func (s *Server) handleOverviewFull(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	hostname, _ := os.Hostname()
+	initSt := s.Auth.InitStatus()
+	mgr := s.Components
+	if mgr == nil {
+		mgr = components.NewManager()
+	}
+	callOpt := func(action string) json.RawMessage {
+		if s.CtlSocketPath == "" {
+			return json.RawMessage("null")
+		}
+		resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: action}, 4*time.Second)
+		if err != nil || !resp.OK || len(resp.Data) == 0 {
+			return json.RawMessage("null")
+		}
+		return resp.Data
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"hostname":         hostname,
+		"api_version":      version,
+		"contract_version": contract.ContractVersion,
+		"role":             sess.Role,
+		"initialized":      initSt.Initialized,
+		"lan_prefix":       initSt.LANPrefix,
+		"omnia_installed":  s.omniaInstalled(),
+		"components":       mgr.List(),
+		"audit_count":      len(s.Auth.AuditLog()),
+		"runtime_state":    callOpt("get_runtime_state"),
+		"resources":        callOpt("get_host_resources"),
+		"base_config":      callOpt("get_base_config"),
+		"dhcp_leases":      callOpt("read_dhcp_leases"),
+		"iplist":           callOpt("iplist_status"),
 	})
 }
 
