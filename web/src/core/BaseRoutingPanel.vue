@@ -150,7 +150,12 @@
         </div>
       </template>
       <el-card v-for="(l, idx) in cfg.lans" :key="idx" shadow="never" style="margin-bottom: 12px">
-        <template #header>{{ l.name }} ({{ l.cidr }})</template>
+        <template #header>
+          <div class="card-head">
+            <span>{{ l.name }} ({{ l.cidr }})</span>
+            <el-switch v-model="l.dhcp_enabled" :disabled="readonly" active-text="已启用 DHCP" inactive-text="已停用（保留池配置）" />
+          </div>
+        </template>
         <el-form label-width="110px" size="small" :disabled="readonly">
           <el-row :gutter="16">
             <el-col :span="8"><el-form-item label="起始地址"><el-input v-model="l.dhcp_start" placeholder="10.10.10.100" /></el-form-item></el-col>
@@ -183,6 +188,7 @@
       </el-card>
       <el-card shadow="never">
         <template #header>当前活跃 DHCP 租约（来自 `/var/lib/misc/dnsmasq.leases`）</template>
+        <el-alert v-if="leaseErr" :title="leaseErr" type="error" :closable="false" style="margin-bottom: 10px" />
         <el-table :data="leases" size="small" border empty-text="当前无活跃租约">
           <el-table-column prop="ip" label="IP" width="150" />
           <el-table-column prop="mac" label="MAC" width="170" />
@@ -346,6 +352,7 @@ const statusType = ref<'success' | 'warning' | 'error' | 'info'>('info')
 const cfg = ref<BaseConfig | null>(null)
 const interfaces = ref<InterfaceSnapshot[]>([])
 const leases = ref<DHCPLease[]>([])
+const leaseErr = ref('')
 
 const trialDialog = ref(false)
 const trialID = ref('')
@@ -414,10 +421,17 @@ async function reloadAll() {
 }
 
 async function loadLeases() {
+  leaseErr.value = ''
   try {
-    const res = await apiRequest<{ leases: DHCPLease[] }>('/api/v1/network/dhcp/leases')
+    const res = await apiRequest<{ leases: DHCPLease[]; read_ok?: boolean; read_error?: string }>('/api/v1/network/dhcp/leases')
+    if (res.read_ok === false) {
+      leaseErr.value = `读取 DHCP 租约失败：${res.read_error || '未知错误'}`
+      leases.value = []
+      return
+    }
     leases.value = res.leases || []
-  } catch {
+  } catch (e: any) {
+    leaseErr.value = `查询 DHCP 租约接口失败：${e?.message || '未知错误'}`
     leases.value = []
   }
 }

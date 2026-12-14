@@ -316,7 +316,7 @@ func ReadJournalLogs(ctx context.Context, scope string, limit int) ([]string, st
 	args := []string{"-n", strconv.Itoa(limit), "--no-pager", "-o", "short-iso"}
 	switch scope {
 	case "network":
-		args = append(args, "-u", "systemd-networkd", "-u", "dnsmasq", "-u", "nftables")
+		args = append(args, "-u", "systemd-networkd", "-u", "nexvia-dnsmasq", "-u", "nftables")
 	case "components":
 		args = append(args, "-u", "nexvia-omnia", "-u", "docker")
 	}

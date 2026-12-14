@@ -43,6 +43,13 @@ type WANConfig struct {
 	HealthIntervalSec int      `json:"health_interval_sec,omitempty"` // POL-02 interval
 }
 
+// DHCPPool models an additional per-LAN DHCP pool (N04).
+type DHCPPool struct {
+	Start     string `json:"start"`
+	End       string `json:"end"`
+	LeaseTime string `json:"lease_time,omitempty"`
+}
+
 // DHCPStaticLease models NET-05 static MAC->IP reservations.
 type DHCPStaticLease struct {
 	MAC      string `json:"mac"`
@@ -64,6 +71,11 @@ type LANConfig struct {
 	DHCPStart      string            `json:"dhcp_start,omitempty"`
 	DHCPEnd        string            `json:"dhcp_end,omitempty"`
 	DHCPLeaseTime  string            `json:"dhcp_lease_time,omitempty"`
+	DHCPPools      []DHCPPool        `json:"dhcp_pools,omitempty"`      // N04 multi-pool
+	DHCPExclusions []string          `json:"dhcp_exclusions,omitempty"` // N04 excluded IPs
+	DHCPMacAllow   []string          `json:"dhcp_mac_allow,omitempty"`  // N04 MAC allowlist
+	DHCPMacDeny    []string          `json:"dhcp_mac_deny,omitempty"`   // N04 MAC denylist
+	DHCPOptions    []string          `json:"dhcp_options,omitempty"`    // N04 custom DHCP options
 	StaticLeases   []DHCPStaticLease `json:"static_leases,omitempty"`
 	IsManagement   bool              `json:"is_management"`
 }
@@ -114,11 +126,20 @@ func (c BaseConfig) Validate() error {
 	}
 	hasMgmt := false
 	seenPrefixes := make([]netip.Prefix, 0, len(c.LANs)+len(c.WANs))
+	wanByName := map[string]bool{}
+	wanIfaces := map[string]string{}
+	lanByName := map[string]bool{}
+	lanMemberOwner := map[string]string{}
 
 	for _, w := range c.WANs {
 		if !ifaceNameRe.MatchString(w.Interface) {
 			return fmt.Errorf("invalid WAN interface %q", w.Interface)
 		}
+		if prevW, dup := wanIfaces[w.Interface]; dup {
+			return fmt.Errorf("interface conflict: %q assigned to both WAN %q and WAN %q", w.Interface, prevW, w.Name)
+		}
+		wanIfaces[w.Interface] = w.Name
+		wanByName[w.Name] = true
 		if w.Mode != WANModeDHCP && w.Mode != WANModePPPoE && w.Mode != WANModeStatic {
 			return fmt.Errorf("invalid WAN mode %q", w.Mode)
 		}
@@ -148,9 +169,18 @@ func (c BaseConfig) Validate() error {
 		if w.RouteTable <= 0 {
 			return fmt.Errorf("WAN %q route_table must be > 0", w.Name)
 		}
+		if w.HealthProbeTarget != "" {
+			if _, err := netip.ParseAddr(w.HealthProbeTarget); err != nil {
+				return fmt.Errorf("WAN %q invalid health_probe_target %q: %w", w.Name, w.HealthProbeTarget, err)
+			}
+		}
+		if w.HealthIntervalSec != 0 && w.HealthIntervalSec < 3 {
+			return fmt.Errorf("WAN %q health_interval_sec %d must be >= 3", w.Name, w.HealthIntervalSec)
+		}
 	}
 
 	for _, l := range c.LANs {
+		lanByName[l.Name] = true
 		if !ifaceNameRe.MatchString(l.BridgeName) {
 			return fmt.Errorf("invalid LAN bridge %q", l.BridgeName)
 		}
@@ -165,10 +195,42 @@ func (c BaseConfig) Validate() error {
 			}
 		}
 		seenPrefixes = append(seenPrefixes, masked)
+		lanSubnets := []netip.Prefix{masked}
+		// N02: Validate ExtraCIDRs and reject overlaps
+		for _, ec := range l.ExtraCIDRs {
+			ep, err := netip.ParsePrefix(ec)
+			if err != nil {
+				return fmt.Errorf("invalid LAN %q extra_cidr %q: %w", l.Name, ec, err)
+			}
+			em := ep.Masked()
+			for _, prev := range seenPrefixes {
+				if prev.Overlaps(em) {
+					return fmt.Errorf("extra_cidr conflict: %s overlaps %s", em, prev)
+				}
+			}
+			seenPrefixes = append(seenPrefixes, em)
+			lanSubnets = append(lanSubnets, em)
+		}
+		inLANSubnets := func(addr netip.Addr) bool {
+			for _, sub := range lanSubnets {
+				if sub.Contains(addr) {
+					return true
+				}
+			}
+			return false
+		}
 		for _, m := range l.Members {
 			if !ifaceNameRe.MatchString(m) {
 				return fmt.Errorf("invalid LAN %q member interface %q", l.Name, m)
 			}
+			// N02: Physical interface exclusivity across WAN and LANs
+			if wName, usedByWAN := wanIfaces[m]; usedByWAN {
+				return fmt.Errorf("interface conflict: %q is assigned to both WAN %q and LAN %q", m, wName, l.Name)
+			}
+			if prevLAN, usedByLAN := lanMemberOwner[m]; usedByLAN && prevLAN != l.Name {
+				return fmt.Errorf("interface conflict: %q is assigned to both LAN %q and LAN %q", m, prevLAN, l.Name)
+			}
+			lanMemberOwner[m] = l.Name
 		}
 		if l.DHCPStart != "" || l.DHCPEnd != "" {
 			sAddr, err1 := netip.ParseAddr(l.DHCPStart)
@@ -176,8 +238,26 @@ func (c BaseConfig) Validate() error {
 			if err1 != nil || err2 != nil {
 				return fmt.Errorf("invalid DHCP range %q - %q in LAN %q", l.DHCPStart, l.DHCPEnd, l.Name)
 			}
-			if !masked.Contains(sAddr) || !masked.Contains(eAddr) {
+			if !inLANSubnets(sAddr) || !inLANSubnets(eAddr) {
 				return fmt.Errorf("DHCP range %s-%s outside LAN %q subnet %s", sAddr, eAddr, l.Name, masked)
+			}
+		}
+		// N04: Validate additional DHCP pools, exclusions, and MAC lists
+		for _, pool := range l.DHCPPools {
+			sAddr, err1 := netip.ParseAddr(pool.Start)
+			eAddr, err2 := netip.ParseAddr(pool.End)
+			if err1 != nil || err2 != nil || !inLANSubnets(sAddr) || !inLANSubnets(eAddr) {
+				return fmt.Errorf("invalid DHCP pool %q-%q in LAN %q", pool.Start, pool.End, l.Name)
+			}
+		}
+		for _, ex := range l.DHCPExclusions {
+			if _, err := netip.ParseAddr(ex); err != nil {
+				return fmt.Errorf("invalid DHCP exclusion IP %q in LAN %q", ex, l.Name)
+			}
+		}
+		for _, mac := range append(append([]string(nil), l.DHCPMacAllow...), l.DHCPMacDeny...) {
+			if _, err := net.ParseMAC(mac); err != nil {
+				return fmt.Errorf("invalid DHCP MAC filter %q in LAN %q", mac, l.Name)
 			}
 		}
 		for _, sl := range l.StaticLeases {
@@ -185,7 +265,7 @@ func (c BaseConfig) Validate() error {
 				return fmt.Errorf("invalid static lease MAC %q in LAN %q", sl.MAC, l.Name)
 			}
 			ipAddr, err := netip.ParseAddr(sl.IP)
-			if err != nil || !masked.Contains(ipAddr) {
+			if err != nil || !inLANSubnets(ipAddr) {
 				return fmt.Errorf("static lease IP %q outside LAN %q subnet %s", sl.IP, l.Name, masked)
 			}
 		}
@@ -198,15 +278,58 @@ func (c BaseConfig) Validate() error {
 	}
 
 	seenVLAN := map[string]bool{}
+	parentPVID := map[string]int{}
 	for _, v := range c.VLANs {
+		if !ifaceNameRe.MatchString(v.ParentIface) {
+			return fmt.Errorf("invalid VLAN parent interface %q", v.ParentIface)
+		}
+		if wName, usedByWAN := wanIfaces[v.ParentIface]; usedByWAN {
+			return fmt.Errorf("VLAN conflict: parent interface %q is already assigned to WAN %q", v.ParentIface, wName)
+		}
 		if v.VID < 1 || v.VID > 4094 {
 			return fmt.Errorf("invalid VLAN VID %d", v.VID)
+		}
+		if v.Mode != "" && v.Mode != "access" && v.Mode != "trunk" {
+			return fmt.Errorf("invalid VLAN mode %q (must be access or trunk)", v.Mode)
+		}
+		if v.LANName != "" && !lanByName[v.LANName] {
+			return fmt.Errorf("VLAN %s.%d references unknown LAN %q", v.ParentIface, v.VID, v.LANName)
+		}
+		effPVID := v.PVID
+		if v.Mode == "access" && effPVID == 0 {
+			effPVID = v.VID
+		}
+		if effPVID != 0 {
+			if effPVID < 1 || effPVID > 4094 {
+				return fmt.Errorf("invalid VLAN PVID %d on %s", effPVID, v.ParentIface)
+			}
+			if prev, exists := parentPVID[v.ParentIface]; exists && prev != effPVID {
+				return fmt.Errorf("VLAN PVID conflict on %s: %d vs %d", v.ParentIface, prev, effPVID)
+			}
+			parentPVID[v.ParentIface] = effPVID
 		}
 		key := fmt.Sprintf("%s.%d", v.ParentIface, v.VID)
 		if seenVLAN[key] {
 			return fmt.Errorf("duplicate VLAN %s", key)
 		}
 		seenVLAN[key] = true
+	}
+
+	// L01: Validate policy WAN references when WANs are configured
+	if len(c.WANs) > 0 {
+		if c.Policy.DefaultWAN != "" && !wanByName[c.Policy.DefaultWAN] {
+			return fmt.Errorf("policy default_wan %q not found in wans", c.Policy.DefaultWAN)
+		}
+		for _, bw := range c.Policy.BackupWANs {
+			if !wanByName[bw] {
+				return fmt.Errorf("policy backup_wan %q not found in wans", bw)
+			}
+		}
+		for _, lr := range c.Policy.LineRules {
+			if lr.TargetWAN != "" && !wanByName[lr.TargetWAN] {
+				return fmt.Errorf("line rule %q references unknown target_wan %q", lr.Name, lr.TargetWAN)
+			}
+		}
 	}
 
 	for _, r := range c.StaticRoutes {

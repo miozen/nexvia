@@ -37,7 +37,7 @@ import (
 	"github.com/miozen/nexvia/internal/upgrade"
 )
 
-const version = "0.8.0-prf1"
+const version = "0.9.0-prf2"
 
 func main() {
 	sockPath := flag.String("socket", "/run/nexvia/ctl.sock", "Unix Domain Socket path (0660)")
@@ -118,6 +118,22 @@ func main() {
 		allowedGIDs[gid] = true
 	}
 
+	// L01: Per-WAN debounced health probe monitor
+	wanHealth := adapter.NewWANHealthMonitor(applier.Runner)
+	if *applySystem {
+		go func() {
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+			for range ticker.C {
+				if cur, err := cfgStore.CurrentConfig(); err == nil && len(cur.WANs) > 0 {
+					probeCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+					wanHealth.ProbeOnce(probeCtx, cur.WANs)
+					cancel()
+				}
+			}
+		}()
+	}
+
 	srv := &ipc.Server{
 		SocketPath:  *sockPath,
 		SocketGroup: *sockGroup,
@@ -155,6 +171,7 @@ func main() {
 				rt := adapter.ReadRuntimeState(ctx, applier.Runner)
 				return map[string]any{
 					"runtime":    rt,
+					"wan_health": wanHealth.Snapshot(),
 					"boundaries": artStore.BoundaryState(),
 				}, nil
 			},
@@ -185,20 +202,24 @@ func main() {
 				}
 				leases := []Lease{}
 				raw, err := os.ReadFile("/var/lib/misc/dnsmasq.leases")
-				if err == nil {
-					for _, line := range strings.Split(string(raw), "\n") {
-						fields := strings.Fields(line)
-						if len(fields) >= 4 {
-							leases = append(leases, Lease{
-								ExpiresAt: fields[0],
-								MAC:       fields[1],
-								IP:        fields[2],
-								Hostname:  fields[3],
-							})
-						}
+				if err != nil {
+					if os.IsNotExist(err) {
+						return map[string]any{"leases": leases, "read_ok": true, "note": "lease file not yet created (no active leases)"}, nil
+					}
+					return map[string]any{"leases": leases, "read_ok": false, "read_error": err.Error()}, nil
+				}
+				for _, line := range strings.Split(string(raw), "\n") {
+					fields := strings.Fields(line)
+					if len(fields) >= 4 {
+						leases = append(leases, Lease{
+							ExpiresAt: fields[0],
+							MAC:       fields[1],
+							IP:        fields[2],
+							Hostname:  fields[3],
+						})
 					}
 				}
-				return map[string]any{"leases": leases}, nil
+				return map[string]any{"leases": leases, "read_ok": true}, nil
 			},
 			"read_routes": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return adapter.ReadRoutes(ctx, applier.Runner), nil

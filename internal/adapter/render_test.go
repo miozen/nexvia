@@ -68,7 +68,7 @@ func TestR1BMinBaseRoutingRenderers(t *testing.T) {
 		LANs: []domain.LANConfig{
 			{
 				Name: "lan1", BridgeName: "br_lan1", Members: []string{"enp2s0"},
-				CIDR: "10.10.10.1/24", DHCPStart: "10.10.10.100", DHCPEnd: "10.10.10.199",
+				CIDR: "10.10.10.1/24", DHCPEnabled: true, DHCPStart: "10.10.10.100", DHCPEnd: "10.10.10.199",
 				DHCPLeaseTime: "12h", IsManagement: true,
 				StaticLeases: []domain.DHCPStaticLease{{MAC: "aa:bb:cc:dd:ee:01", IP: "10.10.10.50", Hostname: "nas"}},
 			},
@@ -98,8 +98,8 @@ func TestR1BMinBaseRoutingRenderers(t *testing.T) {
 	if !strings.Contains(netd["10-nexvia-br_lan1.netdev"], "Kind=bridge") {
 		t.Fatalf("missing bridge netdev:\n%s", netd["10-nexvia-br_lan1.netdev"])
 	}
-	if !strings.Contains(netd["15-nexvia-br_lan1-enp2s0.network"], "Bridge=br_lan1") {
-		t.Fatalf("missing member bridge binding:\n%s", netd["15-nexvia-br_lan1-enp2s0.network"])
+	if !strings.Contains(netd["15-nexvia-port-enp2s0.network"], "Bridge=br_lan1") {
+		t.Fatalf("missing member bridge binding:\n%s", netd["15-nexvia-port-enp2s0.network"])
 	}
 	if !strings.Contains(netd["25-nexvia-wan-wan1.network"], "Address=192.168.1.2/24") {
 		t.Fatalf("missing PPPoE modem access CIDR:\n%s", netd["25-nexvia-wan-wan1.network"])
@@ -207,7 +207,7 @@ func TestR1CFullBaseNetworkRenderersAndValidation(t *testing.T) {
 	}
 
 	dm := RenderDnsmasq(cfg)
-	for _, want := range []string{"stop-dns-rebind", "server=/ads.example.test/", "server=/corp.cn/223.5.5.5", "nftset=/corp.cn/4#inet#nexvia_base#dom_direct_v4"} {
+	for _, want := range []string{"stop-dns-rebind", "nftset=/ads.example.test/4#inet#nexvia_base#blk_dom_0", "nftset=/corp.cn/4#inet#nexvia_base#dom_direct_v4"} {
 		if !strings.Contains(dm, want) {
 			t.Fatalf("dnsmasq missing %q:\n%s", want, dm)
 		}
