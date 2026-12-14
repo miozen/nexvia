@@ -22,7 +22,7 @@
 | **其他可选扩展组件** | `PaoPaoDNS`（`public.ecr.aws/sliamb/paopaodns` 摘要锁版，`127.0.0.1:5353`）、`Sub-Store 2.44.51`（Debian 官方 `Node.js 20.19.2` 独立进程/容器，`127.0.0.1:3001`）、`cloudflared 2026.12.0`、`ddns-go v6.18.2`、`chrony 4.6.1` | `GPL-3.0` / `AGPL-3.0` / `Apache-2.0` / `MIT`（全外部隔离） | 均默认未安装；WAN 侧零端口暴露；运行/更新双出站且死代理零降级；不与核心代码混编 |
 | **管理后端与存储** | **Go `1.27.5`**（`CGO_ENABLED=0` 静态 amd64）+ `modernc.org/sqlite v1.64.0`（WAL/`synchronous=FULL`/监控分库）+ `filippo.io/age v1.4.0` + `Argon2id` + UDS `SO_PEERCRED` | 全套 `BSD-3-Clause` | 12MB 纯静态无依赖二进制离线运行、`go test -race` 零竞态、跨机 `age` 解密一致、管理负载下物理转发 325.8 Mbps |
 | **管理前端** | **Vue 3 + TypeScript + Vite + Element Plus**（全离线打包，零外部 CDN） | `MIT` | 3 套 UI 原型零外链 CDN、77 导航规格；真实多分辨率浏览器渲染纳入 M2 验收 |
-| **120s 保护与交付** | 独立 `systemd-run`（`AccuracySec=1s`）回退守护 + `dpkg-deb` 可复现 DEB + 离线定制 ISO（含本地组件仓、保留选盘确认） | Debian 原生 | 抗 Web `SIGKILL` 自动恢复、恶意 `tar.gz` 暂存区拦截、`journald < 256 MiB`、J4125 `16GB` 磁盘预算守卫 |
+| **120s 保护与交付** | 独立 `systemd-run`（`AccuracySec=1s`）回退守护 + `dpkg-deb` 可复现 DEB + 离线定制 ISO（含本地组件仓、保留选盘确认） | Debian 原生 | 抗 Web `SIGKILL` 自动恢复、恶意 `tar.gz` 暂存区拦截、`journald < 256 MiB`、通用文件系统容量/inode/峰值/恢复空间治理（`D81`） |
 
 ---
 
@@ -84,14 +84,16 @@ nexvia/
 - **彻底去 OpenWrt 化**：后端由 Go `1.27.5` 全量重写（替换全部 `ucode`、`procd`、UCI、`rpcd`），前端由 Vue 3 + Element Plus 重构（替换全部 10 个 LuCI JS 视图：`overview`/`panel`/`panel_settings`/`profile`/`resources`/`rulesets`/`selectors`/`subscriptions`/`diagnostics`/`notify`）。
 - **语义守恒原则**：**重写技术实现，不重新定义原有业务功能**——保留 `convert/` 订阅解析/IR/算子流水线、`main-profile.json` 及 `x_rule` 元信息、6 份默认配置、规则集同步与通知语义，并以原 `Omnia` 样本建立 Golden Fixture 回归测试。
 
-### 4.2 独立 DEB、ISO 本地组件仓与 J4125 `16GB` 空间治理
-1. **独立打包与随 ISO 离线交付**：
-   - `nexvia-omnia.deb` 独立打包，随 Nexvia 离线 ISO 放入**本地可选组件 APT 仓库**（如 `/var/lib/nexvia/local-repo/optional/`），**安装基础系统时默认不安装**；
+### 4.2 独立 DEB、ISO 本地组件仓与通用存储治理（`D81`）
+1. **双轨独立研发与验收（`D81`）**：
+   - Nexvia 基础系统主线负责基础路由、一级分流及与 Omnia 的公共接口契约；Omnia 内部业务（订阅/节点/策略组/Profile/规则集/内部 DNS/通知/独立运维）采用独立专题研发与验收轨道，不阻塞基础系统独立交付与实机验收（完整产品仍须通过 Omnia 独立验收及集成验收）。
+   - `nexvia-omnia.deb` 独立打包，随 Nexvia 离线 ISO 放入**本地可选组件 APT 仓库**，**安装基础系统时默认不安装**；
    - 支持通过 `SYS-03` 组件管理中心执行按需安装、卸载（可选保留/清理独立数据）、升级与回退恢复；
    - 本地仓库包含完整离线依赖、标准 `Packages.gz`/`Release` 索引及 SHA256/签名校验清单，确保无外网环境亦可完成校验安装。
-2. **安装缓存清理与 J4125 `16GB` 磁盘保护**：
-   - 组件安装/升级前强制校验根分区与 `/var` 可用空间（低于安全阈值即拒绝执行，保留有效恢复点）；
-   - 每次安装/升级/回退完成后自动清理临时暂存目录、已消费的 `.deb`/tarball 下载缓存及过期旧版本包（保留最近 1 个可回退版本），防止 16GB 磁盘被缓存撑爆。
+2. **安装缓存清理与通用文件系统存储治理（`D81`）**：
+   - 取消 J4125 `16GB` 硬盘作为产品设计/开发/打包/发布硬限制；保留基于实际文件系统容量、inode、升级写入峰值、恢复空间及安全余量的通用存储治理机制；
+   - 组件安装/升级前强制校验根分区与 `/var` 可用空间、inode 与写入峰值（低于安全阈值即拒绝执行，保留有效恢复点）；
+   - 每次安装/升级/回退完成后自动清理临时暂存目录、已消费的 `.deb`/tarball 下载缓存及过期旧版本包（保留最近 1 个可回退版本）。
 
 ### 4.3 `sing-box` 双渠道选择与三方独立生命周期
 1. **安装/升级可选双渠道与双来源**：
