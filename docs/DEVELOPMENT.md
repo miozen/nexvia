@@ -56,7 +56,7 @@
 
 PoC 对应 TECH §12.5：G1 10、G2 12、G3 14、G4 15、G5 15，总66项，目前均未执行。66 项按 `docs/POC_VALIDATION_MATRIX.md` 分级为 `W`（WSL2 隔离命名空间/单测）、`V`（标准 Debian 虚拟机）、`H`（物理机 N3710/J4125）与 `P`（真实宽带/生产等效）：WSL 优先开展适用局部验证（使用 `unshare -Ur`/`unshare -n` 等完全隔离环境，不改动宿主路由/防火墙/DNS/转发参数），标准 Debian VM 按需引入，N3710 不再阻塞全部本地前置验证但仍保留为后续实验与生产目标，J4125 保持生产不变；**模拟环境通过不等于物理机或生产验收通过**。CI 按实际阶段逐步增加 job；PoC-00B / PoC-00B-R 最小文档与基线完整性检查（`scripts/check_docs.py`、`tests/test_check_docs.py`、`.github/workflows/docs-check.yml`）将初始导入提交 `1c896eb` 的 `SHA256SUMS` 历史溯源校验与现行文档日常检查分离，不冒充业务测试。无测试脚本时不得打印伪造 PASS，不因环境限制删除测试。失败、部分通过、阻塞、未执行分别记录；只有适用场景真实证据完整才通过。CI artifacts 临时保留，正式 Release 按完整准入发布，所有发布物清单可验证。
 
-**正式产品真实功能闭环准出规范（`ENG-D01`，强制）**：任何正式产品阶段（`R1-A`～`R5`）申报完成前，必须同步在 [IMPL_REV_AUDIT.md](IMPL_REV_AUDIT.md) 更新受影响功能编号的真实状态，分别记录代码实现、API/UI 操作闭环、自动化测试、洁净 Debian 制品验证与物理机实机验收五类证据；**禁止以占位页面、硬编码样例数据、mock 接口、纯配置文件字符串断言或历史 G1～G5 PoC 证据冒充正式产品功能完成或实机验收通过**。
+**正式产品强制功能验收契约（`ENG-D01` / `ENG-D02`，强制）**：任何正式产品整改或研发阶段（`PRF-01`～`PRF-REV`）申报完成前，必须严格遵守 [IMPLEMENTATION_ACCEPTANCE_CONTRACT.md](IMPLEMENTATION_ACCEPTANCE_CONTRACT.md) 六级成熟度分级（L1 已建立功能骨架、L2 部分实现、L3 软件功能闭环、L4 标准 Debian 集成验证通过、L5 正式物理机验收通过、L6 生产验收通过），同步更新 [PRF_REMEDIATION_PLAN.md](PRF_REMEDIATION_PLAN.md) 与 [IMPL_REV_AUDIT.md](IMPL_REV_AUDIT.md)；**严禁通过字符串存在、配置保存成功、模拟响应、硬编码样例、辅助函数单测、历史 PoC 证据、失效的 Bash `! cmd` 断言或 CI 绿灯代替真实产品功能验收**；高风险操作须具备真实失败注入、恢复及三方状态一致性（Linux/SQLite/`last-good`）验证。
 
 ## 6. 联动部署与恢复
 
