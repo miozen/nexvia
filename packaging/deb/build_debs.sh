@@ -8,7 +8,7 @@ umask 022
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${1:-/tmp/nexvia-r1a-debs}"
-BASE_VER="${NEXVIA_BASE_VER:-0.12.0-r5}"
+BASE_VER="${NEXVIA_BASE_VER:-0.13.0-r5}"
 OMNIA_VER="${NEXVIA_OMNIA_VER:-0.5.0-r5}"
 PREBUILT_BIN_DIR="${NEXVIA_PREBUILT_BIN_DIR:-}"
 
@@ -38,6 +38,8 @@ mkdir -p "$BASE_STAGE/DEBIAN" \
          "$BASE_STAGE/lib/systemd/system" \
          "$BASE_STAGE/etc/default" \
          "$BASE_STAGE/etc/systemd/journald.conf.d" \
+         "$BASE_STAGE/etc/systemd/network" \
+         "$BASE_STAGE/etc/dnsmasq.d" \
          "$BASE_STAGE/etc/nftables.d" \
          "$BASE_STAGE/etc/unbound/unbound.conf.d" \
          "$BASE_STAGE/var/lib/nexvia/last-good" \
@@ -59,9 +61,67 @@ NEXVIA_CTL_ARGS="-socket /run/nexvia/ctl.sock -socket-group nexvia -state-dir /v
 EOF
 
 cat <<'EOF' > "$BASE_STAGE/etc/default/nexvia-api"
-# Managed defaults for nexvia-api (unprivileged HTTPS gateway; bind explicit LAN or loopback IP only, never 0.0.0.0)
-NEXVIA_API_LISTEN="127.0.0.1:8443"
+# Managed defaults for nexvia-api (unprivileged HTTPS gateway; bind explicit management LAN IP only, never 0.0.0.0)
+NEXVIA_API_LISTEN="10.10.10.1:8443"
 NEXVIA_API_EXTRA_ARGS=""
+EOF
+
+# Bootstrap management bridge (10.10.10.1/24) and dnsmasq config for first-boot LAN HTTPS onboarding
+cat <<'EOF' > "$BASE_STAGE/etc/systemd/network/10-nexvia-br_lan1.netdev"
+[NetDev]
+Name=br_lan1
+Kind=bridge
+EOF
+
+cat <<'EOF' > "$BASE_STAGE/etc/systemd/network/20-nexvia-br_lan1.network"
+[Match]
+Name=br_lan1
+
+[Network]
+Address=10.10.10.1/24
+ConfigureWithoutCarrier=yes
+EOF
+
+cat <<'EOF' > "$BASE_STAGE/etc/dnsmasq.d/nexvia.conf"
+# Bootstrap Nexvia DHCP/DNS config (overwritten by nexvia-ctl on first-boot init)
+bind-interfaces
+listen-address=10.10.10.1
+domain-needed
+bogus-priv
+stop-dns-rebind
+dhcp-range=10.10.10.100,10.10.10.199,12h
+EOF
+
+cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/nexvia-dnsmasq.service"
+[Unit]
+Description=Nexvia Managed dnsmasq (LAN DHCP & Local DNS)
+After=systemd-networkd.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/sbin/dnsmasq --test --conf-file=/etc/dnsmasq.d/nexvia.conf
+ExecStart=/usr/sbin/dnsmasq -k --conf-file=/etc/dnsmasq.d/nexvia.conf
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/nexvia-pppoe@.service"
+[Unit]
+Description=Nexvia PPPoE WAN Dialer (%i)
+After=systemd-networkd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/pppd call nexvia-%i nodetach
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
 EOF
 
 cat <<'EOF' > "$BASE_STAGE/etc/systemd/journald.conf.d/90-nexvia.conf"
@@ -156,10 +216,14 @@ chmod 0700 /var/lib/nexvia/last-good
 chown -R nexvia:nexvia /var/lib/nexvia-api
 chmod 0750 /var/lib/nexvia-api
 
+if [ -f /etc/nftables.conf ] && ! grep -q '/etc/nftables.d/\*.nft' /etc/nftables.conf; then
+  printf '\ninclude "/etc/nftables.d/*.nft"\n' >> /etc/nftables.conf
+fi
+
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload || true
-  systemctl enable nexvia-rescue-boot.service nexvia-ctl.service nexvia-api.service || true
-  systemctl restart nexvia-ctl.service nexvia-api.service || true
+  systemctl enable systemd-networkd.service nftables.service unbound.service dnsdist.service chrony.service nexvia-dnsmasq.service nexvia-rescue-boot.service nexvia-ctl.service nexvia-api.service || true
+  systemctl restart systemd-networkd.service nexvia-dnsmasq.service nexvia-ctl.service nexvia-api.service || true
 fi
 exit 0
 EOF

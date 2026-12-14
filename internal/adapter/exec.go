@@ -46,22 +46,24 @@ type SystemPaths struct {
 	DnsdistDir  string // /etc/dnsdist
 	PPPPeersDir string // /etc/ppp/peers
 	PPPDir      string // /etc/ppp
-	ChronyDir   string // /etc/chrony/conf.d
-	SysctlDir   string // /etc/sysctl.d
+	ChronyDir      string // /etc/chrony/conf.d
+	SysctlDir      string // /etc/sysctl.d
+	APIDefaultFile string // /etc/default/nexvia-api (optional; syncs explicit LAN IP)
 }
 
 // DefaultDebianPaths returns standard Debian 13 (trixie) managed config locations.
 func DefaultDebianPaths() SystemPaths {
 	return SystemPaths{
-		NetworkdDir: "/etc/systemd/network",
-		NftablesDir: "/etc/nftables.d",
-		UnboundDir:  "/etc/unbound/unbound.conf.d",
-		DnsmasqDir:  "/etc/dnsmasq.d",
-		DnsdistDir:  "/etc/dnsdist",
-		PPPPeersDir: "/etc/ppp/peers",
-		PPPDir:      "/etc/ppp",
-		ChronyDir:   "/etc/chrony/conf.d",
-		SysctlDir:   "/etc/sysctl.d",
+		NetworkdDir:    "/etc/systemd/network",
+		NftablesDir:    "/etc/nftables.d",
+		UnboundDir:     "/etc/unbound/unbound.conf.d",
+		DnsmasqDir:     "/etc/dnsmasq.d",
+		DnsdistDir:     "/etc/dnsdist",
+		PPPPeersDir:    "/etc/ppp/peers",
+		PPPDir:         "/etc/ppp",
+		ChronyDir:      "/etc/chrony/conf.d",
+		SysctlDir:      "/etc/sysctl.d",
+		APIDefaultFile: "/etc/default/nexvia-api",
 	}
 }
 
@@ -211,6 +213,37 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		targets[chrPath] = cb.String()
 	}
 
+	// Sync explicit management LAN listen IP to /etc/default/nexvia-api (never 0.0.0.0)
+	if a.Paths.APIDefaultFile != "" {
+		for _, l := range cfg.LANs {
+			if l.IsManagement && l.CIDR != "" {
+				if ip, _, err := net.ParseCIDR(l.CIDR); err == nil && ip != nil {
+					targets[a.Paths.APIDefaultFile] = fmt.Sprintf("# Managed by Nexvia (explicit management LAN IP only, never 0.0.0.0)\nNEXVIA_API_LISTEN=\"%s:8443\"\nNEXVIA_API_EXTRA_ARGS=\"\"\n", ip.String())
+				}
+				break
+			}
+		}
+	}
+
+	// Identify stale managed systemd-networkd files (*-nexvia-*.{netdev,network}) to prune cleanly.
+	stalePaths := []string{}
+	if entries, err := os.ReadDir(a.Paths.NetworkdDir); err == nil {
+		for _, e := range entries {
+			name := e.Name()
+			if e.IsDir() || !strings.Contains(name, "-nexvia-") {
+				continue
+			}
+			if !strings.HasSuffix(name, ".network") && !strings.HasSuffix(name, ".netdev") {
+				continue
+			}
+			full := filepath.Join(a.Paths.NetworkdDir, name)
+			if _, keep := targets[full]; !keep {
+				stalePaths = append(stalePaths, full)
+			}
+		}
+	}
+	sort.Strings(stalePaths)
+
 	rep := ApplyReport{
 		AppliedAtUTC: time.Now().UTC().Format(time.RFC3339),
 	}
@@ -265,7 +298,7 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 	}
 	sort.Strings(keys)
 
-	snaps := make([]fileSnapshot, 0, len(keys))
+	snaps := make([]fileSnapshot, 0, len(keys)+len(stalePaths))
 	for _, p := range keys {
 		st, statErr := os.Stat(p)
 		if statErr == nil {
@@ -276,6 +309,13 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 			snaps = append(snaps, fileSnapshot{path: p, existed: true, content: raw, mode: st.Mode().Perm()})
 		} else {
 			snaps = append(snaps, fileSnapshot{path: p, existed: false})
+		}
+	}
+	for _, p := range stalePaths {
+		if st, statErr := os.Stat(p); statErr == nil {
+			if raw, readErr := os.ReadFile(p); readErr == nil {
+				snaps = append(snaps, fileSnapshot{path: p, existed: true, content: raw, mode: st.Mode().Perm()})
+			}
 		}
 	}
 
@@ -309,6 +349,9 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		}
 		rep.FilesWritten = append(rep.FilesWritten, p)
 	}
+	for _, p := range stalePaths {
+		_ = os.Remove(p)
+	}
 
 	if !a.ApplySystem {
 		return rep, nil
@@ -334,8 +377,9 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		rep.CommandsRun = append(rep.CommandsRun, "nft -f "+nftPath)
 	}
 
+	hasSystemd := isSystemdRunning()
 	if _, err := runner.LookPath("networkctl"); err == nil {
-		if isSystemdUnitActive(ctx, runner, "systemd-networkd.service") {
+		if hasSystemd || isSystemdUnitActive(ctx, runner, "systemd-networkd.service") {
 			if out, err := runner.Run(ctx, "networkctl", "reload"); err != nil {
 				restoreSnaps()
 				return rep, fmt.Errorf("networkctl reload failed: %w: %s", err, strings.TrimSpace(string(out)))
@@ -344,8 +388,9 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		}
 	}
 
-	for _, unit := range []string{"unbound.service", "dnsdist.service", "dnsmasq.service"} {
-		if isSystemdUnitActive(ctx, runner, unit) {
+	// Reload or start core Debian 13 routing/DNS/NTP units (including nexvia-dnsmasq.service for dnsmasq-base).
+	for _, unit := range []string{"unbound.service", "dnsdist.service", "nexvia-dnsmasq.service", "chrony.service"} {
+		if hasSystemd || isSystemdUnitActive(ctx, runner, unit) {
 			if out, err := runner.Run(ctx, "systemctl", "reload-or-restart", unit); err != nil {
 				restoreSnaps()
 				return rep, fmt.Errorf("reload %s failed: %w: %s", unit, err, strings.TrimSpace(string(out)))
@@ -354,8 +399,42 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		}
 	}
 
+	// Dial/maintain PPPoE WANs via templated nexvia-pppoe@<wan>.service when systemd is active.
+	if hasSystemd {
+		for _, w := range cfg.WANs {
+			unit := fmt.Sprintf("nexvia-pppoe@%s.service", w.Name)
+			if w.Mode == domain.WANModePPPoE {
+				if out, err := runner.Run(ctx, "systemctl", "enable", "--now", unit); err != nil {
+					restoreSnaps()
+					return rep, fmt.Errorf("start %s failed: %w: %s", unit, err, strings.TrimSpace(string(out)))
+				}
+				rep.CommandsRun = append(rep.CommandsRun, "systemctl enable --now "+unit)
+			} else if isSystemdUnitActive(ctx, runner, unit) {
+				_, _ = runner.Run(ctx, "systemctl", "disable", "--now", unit)
+				rep.CommandsRun = append(rep.CommandsRun, "systemctl disable --now "+unit)
+			}
+		}
+		if cfg.System.Hostname != "" {
+			if _, err := runner.LookPath("hostnamectl"); err == nil {
+				_, _ = runner.Run(ctx, "hostnamectl", "set-hostname", cfg.System.Hostname)
+				rep.CommandsRun = append(rep.CommandsRun, "hostnamectl set-hostname "+cfg.System.Hostname)
+			}
+		}
+		if cfg.System.Timezone != "" {
+			if _, err := runner.LookPath("timedatectl"); err == nil {
+				_, _ = runner.Run(ctx, "timedatectl", "set-timezone", cfg.System.Timezone)
+				rep.CommandsRun = append(rep.CommandsRun, "timedatectl set-timezone "+cfg.System.Timezone)
+			}
+		}
+	}
+
 	rep.AppliedLive = true
 	return rep, nil
+}
+
+func isSystemdRunning() bool {
+	st, err := os.Stat("/run/systemd/system")
+	return err == nil && st.IsDir()
 }
 
 func isSystemdUnitActive(ctx context.Context, runner CommandRunner, unit string) bool {

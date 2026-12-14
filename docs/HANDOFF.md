@@ -1,33 +1,28 @@
 # Nexvia — HANDOFF
 
 日期：2026-12-14
-阶段：**`R1-A`～`R4` 均已合入 `dev`（`fc769d9`）；本轮在 `feature/r5-iso-delivery-prep` 完成 `R5：最终 DEB/ISO 交付与双机产品验收` 的离线交付准备阶段并通过洁净 Debian 13 离线交付 E2E，软件研发与离线打包交付链路已全部收口，进入 N3710 / J4125 物理机实机验收待授权阶段**。
+阶段：**`R1-A`～`R5` 交付准备均已合入 `dev`（`58f691c`）；本轮按用户要求对「基础替换爱快部分」开展逐行实机级源码复核，在 `fix/base-router-hardening` 分支补齐 7 项物理机运行期闭环缺口并通过全量 Go `-race` 与洁净 Debian 13 实装复验，已具备合入 `dev` 并进入 N3710 隔离实机验收的条件**。
 
-## R5 离线交付准备实际成果与可核实证据
+## 本轮基础路由实机级加固（7 项真实运行期缺口补齐）
 
-- **核心工程落地**：
-  - `packaging/iso/preseed-nexvia.cfg`：修复 `SYS-07` 选盘保护（`partman/confirm boolean false`、`confirm_write_new_label boolean false`、强制人工选盘确认），修复 `D76`/`SYS-09`（移除 `ssh-server`，默认仅装 `standard`），补齐全部基础路由依赖并在 `late_command` 仅安装 `nexvia-base`、将离线本地仓同步落盘至 `/opt/nexvia-repo` 与 `/var/lib/nexvia/local-repo`。
-  - `packaging/iso/build_iso_recipe.sh`：新增构建前安全门禁（阻断自动擦盘或默认 SSH 配置）与本地仓 `SHA256SUMS` 校验，自动向 UEFI GRUB（`/boot/grub/grub.cfg`）与 Legacy ISOLINUX（`/isolinux/txt.cfg`）注入 `Nexvia Debian 13 Offline Installer (Interactive Disk Selection)` 菜单项（`preseed/file=/cdrom/preseed.cfg`）。
-  - `internal/packaging/preseed_test.go`：将 `SYS-07` 与 `D76`/`SYS-09` 及 preseed 引导注入纳入 Go `-race` 长期回归单测。
-  - `packaging/iso/verify_r5_offline_delivery_e2e.sh`：洁净 Debian 13 离线本地仓交付与 J4125 16GB 空间核算 E2E 脚本。
-  - `docs/DUAL_MACHINE_ACCEPTANCE_RUNBOOK.md`：N3710（64GB 隔离实验）与 J4125（16GB 生产目标）双机离线 ISO 合成与分别实机验收操作手册。
-- **实测验证证据**：
-  - Go `-race` 测试（`internal/packaging`）：**PASS**（含 `TestPreseedAndISORecipeSecurityInvariants`）。
-  - R5 双 DEB 与离线本地仓制品（`/tmp/nexvia-r5-repo`，未入库）：
-    - `nexvia-base_0.12.0-r5_amd64.deb`（`9.2M`，SHA256 `8745f577398d326b225880076e357a8311ca328ee66622fcf83dca8ce0e96765`）
-    - `nexvia-omnia_0.5.0-r5_amd64.deb`（`3.8M`，SHA256 `ec1b59892db6acc7e69d0bda72d8404fc8bfc92cef14b000f8885aa656a090dc`）
-  - **洁净 Debian 13 离线交付 E2E**（`debian:trixie` + `--cap-add=NET_ADMIN`）：`packaging/iso/verify_r5_offline_delivery_e2e.sh` **PASS（`R5_CLEAN_DEBIAN13_OFFLINE_DELIVERY_E2E: PASS`）**——验证 `preseed` 安全红线、`SHA256SUMS`、`nexvia-base` 零可选组件安装、J4125 16GB 空间实测（`nexvia-base` + 离线本地仓共 **`57 MiB`**，留余量远超 1024 MiB 门槛）以及经 `SYS-03` 从 `/var/lib/nexvia/local-repo/` 离线安装 `nexvia-omnia`。
-  - 文档校验：`scripts/check_docs.py --mode all` 与 `tests/test_check_docs.py`（10/10）**PASS**。
-- **尚未完成的范围（诚实声明）**：
-  - 全部 89 项正式产品功能的物理机实机验收仍为 `待实机`；
-  - 尚未在物理构建机注入官方 `debian-13-amd64.iso` 生成最终 `.iso` 文件，尚未擦盘 N3710，未触碰 J4125，未切出 `release/*` 分支。
+1. **首启 LAN HTTPS 可达性与管理 IP 同步**：`nexvia-api` 默认监听由 `127.0.0.1:8443` 改为显式管理 LAN IP `10.10.10.1:8443`（仍禁止 `0.0.0.0`），引入 Linux `IP_FREEBIND` 解决开机早期网桥尚未就绪的绑定竞态；DEB 预置 `10-nexvia-br_lan1.netdev` / `20-nexvia-br_lan1.network` / 初始 `nexvia.conf`；`SystemApplier.Apply()` 在修改管理 LAN IP 时自动原子同步 `/etc/default/nexvia-api`。
+2. **`dnsmasq-base` 独立 systemd 守护单元**：Debian `dnsmasq-base` 不含 `dnsmasq.service`，已在 DEB 中补齐并启用专用 `nexvia-dnsmasq.service`，`SystemApplier` 改为重载 `nexvia-dnsmasq.service`。
+3. **PPPoE 真实拨号生命周期**：DEB 新增模板单元 `nexvia-pppoe@.service`（`pppd call nexvia-%i nodetach`），`SystemApplier` 对 PPPoE WAN 自动 `enable --now` 并在切换模式时自动停用旧拨号单元。
+4. **过期 `systemd-networkd` 配置清理与快照回滚**：删除 VLAN/WAN/辅助 LAN 时自动清理遗留 `*-nexvia-*.{netdev,network}` 且不触碰用户自定义文件，失败回滚时完整恢复。
+5. **正常重启后防火墙与 `OBJ-08` 国内库自动重装**：`postinst` 启用全套底层单元并向 `/etc/nftables.conf` 注入 `include "/etc/nftables.d/*.nft"`；`nexvia-ctl` 洁净开机时自动重装已验证 `last-good` 及激活的 `OBJ-08` `nexvia_cn_ip.nft`。
+6. **`SYS-01` 主机名/时区/`chrony` 真实生效**：`SystemApplier` 在 systemd 宿主机上调用 `hostnamectl`、`timedatectl` 与 `chrony.service` 重载。
+7. **停机服务拉起**：检测到 `/run/systemd/system` 时，对 `unbound`/`dnsdist`/`nexvia-dnsmasq`/`chrony` 强制执行 `reload-or-restart` 确保生效。
 
-## Git 状态
+## 实测验证证据
 
-- 仓库：`miozen/nexvia`（`origin` = `git@github.com:miozen/nexvia.git`），工作树 `~/projects/nexvia`。
-- `dev`/`origin/dev` = `fc769d9`（已合入 `R1-A`～`R4`）；当前分支 `feature/r5-iso-delivery-prep`（提交与推送状态见本轮汇报第五部分）。
+- Go `-race` 测试（`golang:1.26-bookworm`）：全部 18 个可测包 **PASS**（含新增 `internal/adapter/hardening_test.go` `TestSystemApplierPrunesStaleNetworkdAndSyncsMgmtIP`）。
+- 加固后双 DEB 制品（`/tmp/nexvia-r5b-repo`，未入库）：
+  - `nexvia-base_0.13.0-r5_amd64.deb`（`9.2M`，SHA256 `7ea5b63e36b570df6c05460cd7cd9c4a6fc8bc68cd7574443b7ef8c8615a97bf`）
+  - `nexvia-omnia_0.5.0-r5_amd64.deb`（`3.8M`，SHA256 `f05232d92c5f7b71afc97863ff44b93b080f2870c8c927a563942f98b4c5eb93`）
+- 洁净 Debian 13 离线交付 E2E：`packaging/iso/verify_r5_offline_delivery_e2e.sh` **PASS（`R5_CLEAN_DEBIAN13_OFFLINE_DELIVERY_E2E: PASS`，总占用 `57 MiB`）**。
+- 文档校验：`scripts/check_docs.py --mode all` 与 `tests/test_check_docs.py`（10/10）**PASS**。
 
-## 下一步与准入结论
+## Git 状态与下一步
 
-- **物理机验收准入结论**：**READY FOR LAB WINDOW（N3710 隔离实机验收就绪）**。
-- **唯一推荐下一步（待授权）**：将 `feature/r5-iso-delivery-prep` 合入 `dev` 并推送；随后在您指定并单独授权的维护窗口，按 `docs/DUAL_MACHINE_ACCEPTANCE_RUNBOOK.md` 合成离线 ISO 并先在隔离 **N3710（64GB）** 开展正式产品实机验收，全部通过并归档证据后再安排 **J4125（16GB）** 分别验收与切出 `release/*` 分支。
+- `dev`/`origin/dev` = `58f691c`；当前加固分支 `fix/base-router-hardening`（待授权合入 `dev`）。
+- **物理机验收仍为 `待实机`**：合入 `dev` 后，按 `docs/DUAL_MACHINE_ACCEPTANCE_RUNBOOK.md` 在您单独授权的维护窗口先对隔离 **N3710（64GB）** 执行离线 ISO 安装与全量实机验收，不触碰 J4125，不提前切 `release/*` 分支。
