@@ -85,9 +85,18 @@ type StaticRoute struct {
 	Metric      int    `json:"metric"`
 }
 
-// BaseConfig is the authoritative root configuration aggregate for M1.
+// SystemSettings models SYS-01 base host settings (hostname, timezone, chrony NTP).
+type SystemSettings struct {
+	Hostname   string   `json:"hostname,omitempty"`
+	Timezone   string   `json:"timezone,omitempty"`
+	Language   string   `json:"language,omitempty"`
+	NTPServers []string `json:"ntp_servers,omitempty"`
+}
+
+// BaseConfig is the authoritative root configuration aggregate.
 type BaseConfig struct {
 	Version      int64           `json:"version"`
+	System       SystemSettings  `json:"system,omitempty"`
 	WANs         []WANConfig     `json:"wans"`
 	LANs         []LANConfig     `json:"lans"`
 	VLANs        []VLANConfig    `json:"vlans,omitempty"`
@@ -215,6 +224,14 @@ func (c BaseConfig) Validate() error {
 		}
 	}
 
+	if c.System.Hostname != "" && !ifaceNameRe.MatchString(c.System.Hostname) {
+		return fmt.Errorf("SYS-01: invalid hostname %q", c.System.Hostname)
+	}
+	for _, ntp := range c.System.NTPServers {
+		if !isSafeToken(ntp) {
+			return fmt.Errorf("SYS-01: unsafe NTP server %q", ntp)
+		}
+	}
 	if err := c.Objects.Validate(); err != nil {
 		return err
 	}

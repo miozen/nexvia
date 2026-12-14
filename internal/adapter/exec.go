@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/miozen/nexvia/internal/domain"
 	"github.com/miozen/nexvia/internal/store"
+	"golang.org/x/sys/unix"
 )
 
 // CommandRunner executes fixed OS commands with explicit argument slices (zero shell).
@@ -44,6 +46,7 @@ type SystemPaths struct {
 	DnsdistDir  string // /etc/dnsdist
 	PPPPeersDir string // /etc/ppp/peers
 	PPPDir      string // /etc/ppp
+	ChronyDir   string // /etc/chrony/conf.d
 	SysctlDir   string // /etc/sysctl.d
 }
 
@@ -57,6 +60,7 @@ func DefaultDebianPaths() SystemPaths {
 		DnsdistDir:  "/etc/dnsdist",
 		PPPPeersDir: "/etc/ppp/peers",
 		PPPDir:      "/etc/ppp",
+		ChronyDir:   "/etc/chrony/conf.d",
 		SysctlDir:   "/etc/sysctl.d",
 	}
 }
@@ -193,6 +197,19 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		return ApplyReport{}, err
 	}
 	targets[sysPath] = RenderSysctl(cfg)
+
+	if a.Paths.ChronyDir != "" && len(cfg.System.NTPServers) > 0 {
+		chrPath, err := safeJoin(a.Paths.ChronyDir, "nexvia.conf")
+		if err != nil {
+			return ApplyReport{}, err
+		}
+		var cb strings.Builder
+		cb.WriteString("# Managed by Nexvia (SYS-01 chrony NTP)\n")
+		for _, s := range cfg.System.NTPServers {
+			fmt.Fprintf(&cb, "pool %s iburst\n", s)
+		}
+		targets[chrPath] = cb.String()
+	}
 
 	rep := ApplyReport{
 		AppliedAtUTC: time.Now().UTC().Format(time.RFC3339),
@@ -513,6 +530,197 @@ func LocateInterface(ctx context.Context, runner CommandRunner, ifaceName string
 		return false, msg, fmt.Errorf("ethtool -p %s failed: %w", ifaceName, runErr)
 	}
 	return true, fmt.Sprintf("接口 %s 定位灯已闪烁 %d 秒", ifaceName, seconds), nil
+}
+
+// NetDevCounter holds 64-bit RX/TX byte counters from /proc/net/dev (OVW-04).
+type NetDevCounter struct {
+	Interface string `json:"interface"`
+	RxBytes   uint64 `json:"rx_bytes"`
+	TxBytes   uint64 `json:"tx_bytes"`
+}
+
+// HostResources holds real Linux CPU, load, memory, and disk headroom (OVW-07).
+type HostResources struct {
+	CPUCores       int             `json:"cpu_cores"`
+	LoadAvg        string          `json:"load_avg"`
+	MemTotalMiB    uint64          `json:"mem_total_mib"`
+	MemAvailMiB    uint64          `json:"mem_avail_mib"`
+	RootTotalMiB   uint64          `json:"root_total_mib"`
+	RootFreeMiB    uint64          `json:"root_free_mib"`
+	VarFreeMiB     uint64          `json:"var_free_mib"`
+	Traffic        []NetDevCounter `json:"traffic"`
+	KernelRelease  string          `json:"kernel_release"`
+	OSPrettyName   string          `json:"os_pretty_name"`
+}
+
+// ReadHostResources reads live Linux resource telemetry without fabricating values.
+func ReadHostResources() HostResources {
+	res := HostResources{
+		CPUCores:      runtime.NumCPU(),
+		LoadAvg:       readFirstLine("/proc/loadavg", "UNKNOWN"),
+		KernelRelease: readFirstLine("/proc/sys/kernel/osrelease", "UNKNOWN"),
+		OSPrettyName:  readOSPrettyName(),
+		Traffic:       ReadNetDevCounters(),
+	}
+	res.MemTotalMiB, res.MemAvailMiB = readMemInfoMiB()
+	res.RootTotalMiB, res.RootFreeMiB = statfsMiB("/")
+	_, res.VarFreeMiB = statfsMiB("/var")
+	return res
+}
+
+// ReadNetDevCounters reads 64-bit interface byte counters from /proc/net/dev.
+func ReadNetDevCounters() []NetDevCounter {
+	raw, err := os.ReadFile("/proc/net/dev")
+	if err != nil {
+		return []NetDevCounter{}
+	}
+	var out []NetDevCounter
+	for _, line := range strings.Split(string(raw), "\n") {
+		idx := strings.IndexByte(line, ':')
+		if idx < 0 {
+			continue
+		}
+		name := strings.TrimSpace(line[:idx])
+		fields := strings.Fields(line[idx+1:])
+		if len(fields) < 9 {
+			continue
+		}
+		rx, _ := strconv.ParseUint(fields[0], 10, 64)
+		tx, _ := strconv.ParseUint(fields[8], 10, 64)
+		out = append(out, NetDevCounter{Interface: name, RxBytes: rx, TxBytes: tx})
+	}
+	return out
+}
+
+// NICDriverInfo captures read-only physical NIC driver details (SYS-02).
+type NICDriverInfo struct {
+	Name   string `json:"name"`
+	MAC    string `json:"mac,omitempty"`
+	Driver string `json:"driver"`
+	Up     bool   `json:"up"`
+}
+
+// HardwareInfo captures read-only host hardware details (SYS-02).
+type HardwareInfo struct {
+	Arch          string          `json:"arch"`
+	CPUModel      string          `json:"cpu_model"`
+	CPUCores      int             `json:"cpu_cores"`
+	MemTotalMiB   uint64          `json:"mem_total_mib"`
+	RootTotalMiB  uint64          `json:"root_total_mib"`
+	RootFreeMiB   uint64          `json:"root_free_mib"`
+	BootMode      string          `json:"boot_mode"` // UEFI | BIOS/Legacy
+	KernelRelease string          `json:"kernel_release"`
+	OSPrettyName  string          `json:"os_pretty_name"`
+	NICs          []NICDriverInfo `json:"nics"`
+}
+
+func ReadHardwareInfo() HardwareInfo {
+	memTotal, _ := readMemInfoMiB()
+	rootTotal, rootFree := statfsMiB("/")
+	bootMode := "BIOS/Legacy"
+	if _, err := os.Stat("/sys/firmware/efi"); err == nil {
+		bootMode = "UEFI"
+	}
+	info := HardwareInfo{
+		Arch:          runtime.GOARCH,
+		CPUModel:      readCPUModel(),
+		CPUCores:      runtime.NumCPU(),
+		MemTotalMiB:   memTotal,
+		RootTotalMiB:  rootTotal,
+		RootFreeMiB:   rootFree,
+		BootMode:      bootMode,
+		KernelRelease: readFirstLine("/proc/sys/kernel/osrelease", "UNKNOWN"),
+		OSPrettyName:  readOSPrettyName(),
+		NICs:          []NICDriverInfo{},
+	}
+	if ifaces, err := net.Interfaces(); err == nil {
+		for _, iface := range ifaces {
+			if iface.Flags&net.FlagLoopback != 0 {
+				continue
+			}
+			drv := "unknown"
+			if target, err := os.Readlink(filepath.Join("/sys/class/net", iface.Name, "device", "driver")); err == nil {
+				drv = filepath.Base(target)
+			}
+			info.NICs = append(info.NICs, NICDriverInfo{
+				Name:   iface.Name,
+				MAC:    iface.HardwareAddr.String(),
+				Driver: drv,
+				Up:     iface.Flags&net.FlagUp != 0,
+			})
+		}
+	}
+	return info
+}
+
+func readFirstLine(path, fallback string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return fallback
+	}
+	line := strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0])
+	if line == "" {
+		return fallback
+	}
+	return line
+}
+
+func readOSPrettyName() string {
+	b, err := os.ReadFile("/etc/os-release")
+	if err != nil {
+		return "UNKNOWN"
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(line, "PRETTY_NAME=") {
+			return strings.Trim(strings.TrimPrefix(line, "PRETTY_NAME="), `"`)
+		}
+	}
+	return "UNKNOWN"
+}
+
+func readCPUModel() string {
+	b, err := os.ReadFile("/proc/cpuinfo")
+	if err != nil {
+		return "UNKNOWN"
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(line, "model name") {
+			if idx := strings.IndexByte(line, ':'); idx >= 0 {
+				return strings.TrimSpace(line[idx+1:])
+			}
+		}
+	}
+	return "UNKNOWN"
+}
+
+func readMemInfoMiB() (totalMiB, availMiB uint64) {
+	b, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0, 0
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		v, _ := strconv.ParseUint(fields[1], 10, 64)
+		switch fields[0] {
+		case "MemTotal:":
+			totalMiB = v / 1024
+		case "MemAvailable:":
+			availMiB = v / 1024
+		}
+	}
+	return totalMiB, availMiB
+}
+
+func statfsMiB(path string) (totalMiB, freeMiB uint64) {
+	var st unix.Statfs_t
+	if err := unix.Statfs(path, &st); err != nil {
+		return 0, 0
+	}
+	bsize := uint64(st.Bsize)
+	return (st.Blocks * bsize) / (1024 * 1024), (st.Bavail * bsize) / (1024 * 1024)
 }
 
 func readProcUptime() int64 {

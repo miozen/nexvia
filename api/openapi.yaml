@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Nexvia Management API
-  version: 0.6.0-r1c
+  version: 0.7.0-r2
   description: |
     Authoritative REST API contract for Nexvia unprivileged web gateway (nexvia-api).
     Enforces HttpOnly/SameSite=Strict/Secure session cookies, X-CSRF-Token on mutations,
@@ -135,6 +135,48 @@ paths:
       responses:
         "200":
           description: Live ARP/NDP neighbors
+  /api/v1/overview/full:
+    get:
+      summary: Full real-time system overview aggregation (OVW-01..09)
+      responses:
+        "200":
+          description: Full overview payload
+  /api/v1/objects/iplist:
+    get:
+      summary: Query OBJ-08 domestic dual-stack IP library versions and active status
+      responses:
+        "200":
+          description: IP library catalog
+  /api/v1/objects/iplist/import:
+    post:
+      summary: Validate and atomically activate a new OBJ-08 dual-stack CIDR snapshot
+      responses:
+        "200":
+          description: Imported and activated
+  /api/v1/objects/iplist/rollback:
+    post:
+      summary: Roll back OBJ-08 IP library to a retained snapshot version
+      responses:
+        "200":
+          description: Rolled back
+  /api/v1/system/hardware:
+    get:
+      summary: Read host hardware, UEFI/BIOS, CPU, memory, disk, and NIC drivers (SYS-02)
+      responses:
+        "200":
+          description: Hardware info
+  /api/v1/system/maintenance/rollback:
+    post:
+      summary: Restore verified last_good configuration to Linux (SYS-11, superadmin + CSRF)
+      responses:
+        "200":
+          description: Restored
+  /api/v1/system/maintenance/emergency:
+    post:
+      summary: Enter or exit manual emergency mode (SYS-11, superadmin + CSRF)
+      responses:
+        "200":
+          description: Emergency flag updated
   /api/v1/audit:
     get:
       summary: Read redacted operation audit log (LOG-04)

@@ -26,11 +26,12 @@ import (
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/domain"
 	"github.com/miozen/nexvia/internal/ipc"
+	"github.com/miozen/nexvia/internal/iplist"
 	"github.com/miozen/nexvia/internal/store"
 	"github.com/miozen/nexvia/internal/tx"
 )
 
-const version = "0.4.0-r1c"
+const version = "0.5.0-r2"
 
 func main() {
 	sockPath := flag.String("socket", "/run/nexvia/ctl.sock", "Unix Domain Socket path (0660)")
@@ -57,6 +58,7 @@ func main() {
 	applier := adapter.NewSystemApplier(paths, *applySystem)
 
 	artStore := store.ArtifactStore{Dir: filepath.Join(*stateDir, "last-good")}
+	ipListMgr := &iplist.Manager{Dir: filepath.Join(*stateDir, "iplist")}
 	trialCoord := tx.NewTrialCoordinator(artStore)
 
 	// On boot/startup, reconcile any leftover unconfirmed trial marker by
@@ -167,6 +169,78 @@ func main() {
 			},
 			"read_neighbors": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return adapter.ReadNeighbors(ctx, applier.Runner), nil
+			},
+			"get_host_resources": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return adapter.ReadHostResources(), nil
+			},
+			"get_hardware_info": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return adapter.ReadHardwareInfo(), nil
+			},
+			"iplist_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return ipListMgr.Status()
+			},
+			"iplist_import": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Raw      string `json:"raw"`
+					Source   string `json:"source"`
+					Outbound string `json:"outbound"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				meta, err := ipListMgr.Import(p.Raw, p.Source, p.Outbound)
+				if err != nil {
+					return nil, err
+				}
+				snap, _ := ipListMgr.ActiveSnapshot()
+				nftApplied := applyIPListNft(ctx, applier, paths.NftablesDir, snap)
+				return map[string]any{"meta": meta, "nft_applied": nftApplied}, nil
+			},
+			"iplist_rollback": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					VersionID string `json:"version_id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				meta, err := ipListMgr.Rollback(p.VersionID)
+				if err != nil {
+					return nil, err
+				}
+				snap, _ := ipListMgr.ActiveSnapshot()
+				nftApplied := applyIPListNft(ctx, applier, paths.NftablesDir, snap)
+				return map[string]any{"meta": meta, "nft_applied": nftApplied}, nil
+			},
+			"maintenance_rollback": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				env, err := artStore.LoadVerifiedLastGood()
+				if err != nil {
+					return nil, err
+				}
+				rep, err := applier.Apply(ctx, env.Config)
+				if err != nil {
+					return nil, err
+				}
+				_, _ = artStore.SaveApplied(env.Config)
+				_ = os.Remove(artStore.TrialMarkerPath())
+				return map[string]any{"restored_version": env.Version, "sha256": env.SHA256, "apply_report": rep}, nil
+			},
+			"maintenance_emergency": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Enter bool `json:"enter"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				flagPath := filepath.Join(artStore.Dir, "manual_emergency.flag")
+				if p.Enter {
+					payload := fmt.Sprintf("manual_emergency=true\nentered_at=%s\n", time.Now().UTC().Format(time.RFC3339))
+					if err := store.AtomicWriteFile(flagPath, []byte(payload), 0o600); err != nil {
+						return nil, err
+					}
+				} else {
+					_ = os.Remove(flagPath)
+				}
+				return map[string]any{"manual_emergency": p.Enter}, nil
 			},
 			"commit_base_config": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
@@ -293,8 +367,33 @@ func resolvePaths(renderDir string) adapter.SystemPaths {
 		DnsdistDir:  filepath.Join(renderDir, "dnsdist"),
 		PPPPeersDir: filepath.Join(renderDir, "ppp", "peers"),
 		PPPDir:      filepath.Join(renderDir, "ppp"),
+		ChronyDir:   filepath.Join(renderDir, "chrony", "conf.d"),
 		SysctlDir:   filepath.Join(renderDir, "sysctl.d"),
 	}
+}
+
+func applyIPListNft(ctx context.Context, applier *adapter.SystemApplier, nftDir string, snap iplist.Snapshot) bool {
+	if nftDir == "" {
+		return false
+	}
+	nftContent := iplist.RenderNftablesSets(snap)
+	target := filepath.Join(nftDir, "nexvia_cn_ip.nft")
+	if err := store.AtomicWriteFile(target, []byte(nftContent), 0o644); err != nil {
+		return false
+	}
+	if !applier.ApplySystem {
+		return false
+	}
+	if _, err := applier.Runner.LookPath("nft"); err != nil {
+		return false
+	}
+	if _, err := applier.Runner.Run(ctx, "nft", "-c", "-f", target); err != nil {
+		return false
+	}
+	if _, err := applier.Runner.Run(ctx, "nft", "-f", target); err != nil {
+		return false
+	}
+	return true
 }
 
 // armWatchdog launches an independent rollback supervisor that survives nexvia-api crashes.

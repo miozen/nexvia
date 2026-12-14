@@ -1,0 +1,240 @@
+<template>
+  <div class="sys-panel">
+    <el-alert v-if="msg" :title="msg" :type="msgType" :closable="true" @close="msg = ''" style="margin-bottom: 12px" />
+
+    <!-- SYS-01 基础设置 -->
+    <el-card v-if="activeId === 'SYS-01' && cfg" shadow="never">
+      <template #header>
+        <div class="card-head">
+          <span>SYS-01 · 基础设置（主机名 / 时区 / chrony NTP）</span>
+          <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="saveSystemSettings">保存并应用</el-button>
+        </div>
+      </template>
+      <el-form label-width="160px" size="small" :disabled="readonly">
+        <el-form-item label="主机名"><el-input v-model="sysForm.hostname" placeholder="nexvia" /></el-form-item>
+        <el-form-item label="时区"><el-input v-model="sysForm.timezone" placeholder="Asia/Shanghai" /></el-form-item>
+        <el-form-item label="NTP 服务器（逗号分隔）"><el-input v-model="ntpText" placeholder="ntp.aliyun.com, time.cloudflare.com" /></el-form-item>
+      </el-form>
+    </el-card>
+
+    <!-- SYS-02 硬件环境 -->
+    <el-card v-else-if="activeId === 'SYS-02'" shadow="never">
+      <template #header>
+        <div class="card-head">
+          <span>SYS-02 · 硬件与系统环境（只读真实采集）</span>
+          <el-button size="small" @click="loadHardware">刷新硬件信息</el-button>
+        </div>
+      </template>
+      <el-descriptions :column="2" border size="small" v-if="hw" style="margin-bottom: 14px">
+        <el-descriptions-item label="架构 / 引导模式">{{ hw.arch }} / {{ hw.boot_mode }}</el-descriptions-item>
+        <el-descriptions-item label="CPU 型号">{{ hw.cpu_model }} ({{ hw.cpu_cores }} 核)</el-descriptions-item>
+        <el-descriptions-item label="内存总量">{{ hw.mem_total_mib }} MiB</el-descriptions-item>
+        <el-descriptions-item label="根分区（可用 / 总计）">{{ hw.root_free_mib }} MiB / {{ hw.root_total_mib }} MiB</el-descriptions-item>
+        <el-descriptions-item label="操作系统">{{ hw.os_pretty_name }}</el-descriptions-item>
+        <el-descriptions-item label="内核版本">{{ hw.kernel_release }}</el-descriptions-item>
+      </el-descriptions>
+      <el-table :data="hw?.nics || []" size="small" border>
+        <el-table-column prop="name" label="网口" width="130" />
+        <el-table-column prop="mac" label="MAC" width="170" />
+        <el-table-column prop="driver" label="内核驱动" width="150" />
+        <el-table-column label="状态">
+          <template #default="{ row }"><el-tag size="small" :type="row.up ? 'success' : 'info'">{{ row.up ? 'UP' : 'DOWN' }}</el-tag></template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
+    <!-- SYS-09 权限与访问管理 -->
+    <el-card v-else-if="activeId === 'SYS-09'" shadow="never">
+      <template #header>
+        <div class="card-head">
+          <span>SYS-09 · 权限与访问管理（Argon2id · 3 固定角色 RBAC · 最后超管保护）</span>
+          <el-button size="small" @click="loadUsers">刷新用户</el-button>
+        </div>
+      </template>
+      <el-form v-if="isSuperAdmin" :inline="true" size="small" style="margin-bottom: 14px" @submit.prevent="createUser">
+        <el-form-item label="账号"><el-input v-model="newUser.username" /></el-form-item>
+        <el-form-item label="密码(>=10位)"><el-input v-model="newUser.password" type="password" show-password /></el-form-item>
+        <el-form-item label="角色">
+          <el-select v-model="newUser.role" style="width: 130px">
+            <el-option label="superadmin" value="superadmin" />
+            <el-option label="operator" value="operator" />
+            <el-option label="readonly" value="readonly" />
+          </el-select>
+        </el-form-item>
+        <el-form-item><el-button type="primary" native-type="submit" :loading="saving">新增用户</el-button></el-form-item>
+      </el-form>
+      <el-table :data="users" size="small" border>
+        <el-table-column prop="username" label="用户名" />
+        <el-table-column prop="role" label="固定角色" width="140" />
+        <el-table-column label="操作" width="110" v-if="isSuperAdmin">
+          <template #default="{ row }">
+            <el-button size="small" type="danger" plain @click="deleteUser(row.username)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
+    <!-- SYS-11 维护与故障恢复 -->
+    <el-card v-else-if="activeId === 'SYS-11'" shadow="never">
+      <template #header>
+        <div class="card-head">
+          <span>SYS-11 · 维护与故障恢复（四态边界 · 真实 last_good 恢复 · 人工应急模式）</span>
+          <el-button size="small" @click="loadRuntime">刷新恢复点</el-button>
+        </div>
+      </template>
+      <el-descriptions :column="2" border size="small" v-if="boundaries" style="margin-bottom: 16px">
+        <el-descriptions-item label="已应用版本 (applied)">{{ boundaries.has_applied ? 'v' + boundaries.applied_version : '无' }}</el-descriptions-item>
+        <el-descriptions-item label="最近有效恢复点 (last_good)">{{ boundaries.has_last_good ? 'v' + boundaries.last_good_version : '无' }}</el-descriptions-item>
+        <el-descriptions-item label="last_good SHA256">{{ boundaries.last_good_sha256 || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="120s 试生效状态">{{ boundaries.trial_pending ? '待确认' : '正常' }}</el-descriptions-item>
+      </el-descriptions>
+      <div style="display: flex; gap: 10px" v-if="isSuperAdmin">
+        <el-button type="warning" size="small" :loading="saving" @click="triggerRollback">立即恢复最近有效配置 (last_good)</el-button>
+        <el-button type="danger" plain size="small" :loading="saving" @click="setEmergency(true)">进入人工应急模式</el-button>
+        <el-button type="success" plain size="small" :loading="saving" @click="setEmergency(false)">退出人工应急模式</el-button>
+      </div>
+    </el-card>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { apiRequest } from './api'
+import type { BaseConfig } from './types'
+
+const props = defineProps<{ activeId: string; role: string }>()
+const readonly = computed(() => props.role === 'readonly')
+const isSuperAdmin = computed(() => props.role === 'superadmin')
+
+const cfg = ref<BaseConfig | null>(null)
+const hw = ref<Record<string, any> | null>(null)
+const users = ref<any[]>([])
+const boundaries = ref<Record<string, any> | null>(null)
+const saving = ref(false)
+const msg = ref('')
+const msgType = ref<'success' | 'error' | 'info'>('info')
+
+const sysForm = reactive({ hostname: '', timezone: 'Asia/Shanghai' })
+const ntpText = ref('ntp.aliyun.com, time.cloudflare.com')
+const newUser = reactive({ username: '', password: '', role: 'operator' })
+
+async function loadConfig() {
+  const resp = await apiRequest<{ configured: boolean; config?: BaseConfig }>('/api/v1/config/base')
+  if (resp.configured && resp.config) {
+    cfg.value = resp.config
+    sysForm.hostname = resp.config.system?.hostname || ''
+    sysForm.timezone = resp.config.system?.timezone || 'Asia/Shanghai'
+    if (resp.config.system?.ntp_servers?.length) {
+      ntpText.value = resp.config.system.ntp_servers.join(', ')
+    }
+  }
+}
+
+async function saveSystemSettings() {
+  if (!cfg.value) return
+  saving.value = true
+  try {
+    cfg.value.system = {
+      hostname: sysForm.hostname.trim(),
+      timezone: sysForm.timezone.trim(),
+      ntp_servers: ntpText.value.split(',').map((s) => s.trim()).filter(Boolean),
+    }
+    const res = await apiRequest<{ version: number }>('/api/v1/config/base', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `ui-sys01-${Date.now()}` },
+      body: JSON.stringify({ expected_version: cfg.value.version, config: cfg.value }),
+    })
+    cfg.value.version = res.version
+    msgType.value = 'success'
+    msg.value = `SYS-01 基础设置已应用（chrony NTP 配置已落盘，v${res.version}）`
+  } catch (e: any) {
+    msgType.value = 'error'
+    msg.value = e?.message || '保存失败'
+  } finally {
+    saving.value = false
+  }
+}
+
+async function loadHardware() {
+  hw.value = await apiRequest<Record<string, any>>('/api/v1/system/hardware')
+}
+async function loadUsers() {
+  const res = await apiRequest<{ users: any[] }>('/api/v1/users')
+  users.value = res.users || []
+}
+async function createUser() {
+  saving.value = true
+  try {
+    await apiRequest('/api/v1/users', { method: 'POST', body: JSON.stringify(newUser) })
+    newUser.username = ''
+    newUser.password = ''
+    await loadUsers()
+    msgType.value = 'success'
+    msg.value = '用户创建成功（已持久化至 SQLite）'
+  } catch (e: any) {
+    msgType.value = 'error'
+    msg.value = e?.message || '创建失败'
+  } finally {
+    saving.value = false
+  }
+}
+async function deleteUser(name: string) {
+  try {
+    await apiRequest(`/api/v1/users/${encodeURIComponent(name)}`, { method: 'DELETE' })
+    await loadUsers()
+    msgType.value = 'success'
+    msg.value = `已删除用户 ${name}`
+  } catch (e: any) {
+    msgType.value = 'error'
+    msg.value = e?.message || '删除失败'
+  }
+}
+async function loadRuntime() {
+  const res = await apiRequest<any>('/api/v1/runtime/status')
+  boundaries.value = res.boundaries || null
+}
+async function triggerRollback() {
+  saving.value = true
+  try {
+    const res = await apiRequest<any>('/api/v1/system/maintenance/rollback', { method: 'POST', body: '{}' })
+    await loadRuntime()
+    msgType.value = 'success'
+    msg.value = `已真实恢复最近有效配置 v${res.restored_version}`
+  } catch (e: any) {
+    msgType.value = 'error'
+    msg.value = e?.message || '恢复失败'
+  } finally {
+    saving.value = false
+  }
+}
+async function setEmergency(enter: boolean) {
+  saving.value = true
+  try {
+    await apiRequest('/api/v1/system/maintenance/emergency', { method: 'POST', body: JSON.stringify({ enter }) })
+    msgType.value = 'info'
+    msg.value = enter ? '已进入人工应急模式（不会被定时器或重启自动退出）' : '已显式退出人工应急模式'
+  } catch (e: any) {
+    msgType.value = 'error'
+    msg.value = e?.message || '操作失败'
+  } finally {
+    saving.value = false
+  }
+}
+
+watch(() => props.activeId, () => {
+  if (props.activeId === 'SYS-02') loadHardware()
+  if (props.activeId === 'SYS-09') loadUsers()
+  if (props.activeId === 'SYS-11') loadRuntime()
+})
+
+onMounted(async () => {
+  if (props.activeId === 'SYS-01') await loadConfig()
+  if (props.activeId === 'SYS-02') await loadHardware()
+  if (props.activeId === 'SYS-09') await loadUsers()
+  if (props.activeId === 'SYS-11') await loadRuntime()
+})
+</script>
+
+<style scoped>
+.card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+</style>
