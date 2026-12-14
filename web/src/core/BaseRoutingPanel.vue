@@ -310,13 +310,18 @@
     </el-card>
 
     <!-- 120s 试生效倒计时确认弹窗 -->
-    <el-dialog v-model="trialDialog" title="120 秒高风险配置试生效保护" width="460px" :close-on-click-modal="false">
+    <el-dialog v-model="trialDialog" title="120 秒高风险配置试生效保护" width="480px" :close-on-click-modal="false">
       <p>新配置已应用到 Linux 内核与配置文件（<code>last_good</code> 尚未覆盖）。</p>
       <p><strong>剩余确认时间：{{ trialCountdown }} 秒</strong>（超时未确认将由独立 <code>nexvia-rescue</code> 自动回滚至最近有效配置）。</p>
       <el-alert type="warning" :closable="false" :title="`Trial ID: ${trialID} · 确认入口: ${trialEntry}`" style="margin: 12px 0" />
+      <el-form label-width="110px" size="small" style="margin-top: 12px" @submit.prevent="confirmTrial">
+        <el-form-item label="当前密码复核">
+          <el-input v-model="trialReauthPassword" type="password" show-password placeholder="请输入当前登录密码以完成二次认证" />
+        </el-form-item>
+      </el-form>
       <template #footer>
         <el-button @click="trialDialog = false">暂不确认（等待自动回滚）</el-button>
-        <el-button type="primary" :loading="saving" @click="confirmTrial">确认新配置并写入 last_good</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!trialReauthPassword" @click="confirmTrial">验证密码并写入 last_good</el-button>
       </template>
     </el-dialog>
   </div>
@@ -345,6 +350,8 @@ const leases = ref<DHCPLease[]>([])
 const trialDialog = ref(false)
 const trialID = ref('')
 const trialEntry = ref('')
+const trialCandidateSHA = ref('')
+const trialReauthPassword = ref('')
 const trialCountdown = ref(120)
 let timer: ReturnType<typeof setInterval> | null = null
 
@@ -510,19 +517,22 @@ async function startTrialApply() {
   saving.value = true
   statusMsg.value = ''
   const id = `ui-trial-${Date.now()}`
-  const entry = window.location.host || '10.10.10.1:8443'
+  const entry = window.location.host || '10.10.10.1:443'
   try {
-    await apiRequest('/api/v1/config/trial-apply', {
+    const res = await apiRequest<{ candidate_sha256?: string }>('/api/v1/config/trial-apply', {
       method: 'POST',
       body: JSON.stringify({
         trial_id: id,
         expected_entry: entry,
+        expected_version: cfg.value.version,
         timeout_seconds: 120,
         config: cfg.value,
       }),
     })
     trialID.value = id
     trialEntry.value = entry
+    trialCandidateSHA.value = res?.candidate_sha256 || ''
+    trialReauthPassword.value = ''
     trialCountdown.value = 120
     trialDialog.value = true
     if (timer) clearInterval(timer)
@@ -551,16 +561,17 @@ async function confirmTrial() {
       body: JSON.stringify({
         trial_id: trialID.value,
         auth_entry: trialEntry.value,
-        authenticated: true,
         expected_version: cfg.value.version,
-        config: cfg.value,
+        reauth_password: trialReauthPassword.value,
+        candidate_sha256: trialCandidateSHA.value,
       }),
     })
     if (timer) clearInterval(timer)
+    trialReauthPassword.value = ''
     trialDialog.value = false
     await reloadAll()
     statusType.value = 'success'
-    statusMsg.value = '120s 试生效已确认，新配置已固化为 last_good'
+    statusMsg.value = '120s 试生效已通过密码复核并确认，新配置已固化为 last_good'
   } catch (e: any) {
     statusType.value = 'error'
     statusMsg.value = `确认失败：${e?.message || '未知错误'}`

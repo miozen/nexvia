@@ -235,7 +235,7 @@ func (c BaseConfig) Validate() error {
 	if err := c.Objects.Validate(); err != nil {
 		return err
 	}
-	if err := c.Policy.Validate(); err != nil {
+	if err := c.Policy.Validate(c.Objects); err != nil {
 		return err
 	}
 	if err := c.Security.Validate(c.Objects); err != nil {
@@ -260,6 +260,95 @@ func (c BaseConfig) CanDeleteObject(groupName string) error {
 		}
 	}
 	return nil
+}
+
+// ValidateObjectReferenceRetention ensures deleting an IP group still referenced by ACL/LineRule is rejected (V01).
+func ValidateObjectReferenceRetention(prev, next BaseConfig) error {
+	for groupName := range prev.Objects.IPGroups {
+		if _, exists := next.Objects.IPGroups[groupName]; !exists {
+			if err := next.CanDeleteObject(groupName); err != nil {
+				return fmt.Errorf("object_in_use_conflict: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// IsHighRiskChange detects management-reachability or security-baseline changes requiring 120s trial-apply (A02).
+func IsHighRiskChange(prev, next BaseConfig) (bool, string) {
+	findMgmt := func(cfg BaseConfig) (LANConfig, bool) {
+		for _, l := range cfg.LANs {
+			if l.IsManagement {
+				return l, true
+			}
+		}
+		return LANConfig{}, false
+	}
+	pMgmt, pOK := findMgmt(prev)
+	nMgmt, nOK := findMgmt(next)
+	if pOK && nOK {
+		if pMgmt.CIDR != nMgmt.CIDR {
+			return true, "management LAN CIDR changed"
+		}
+		if pMgmt.BridgeName != nMgmt.BridgeName {
+			return true, "management LAN bridge changed"
+		}
+		if strings.Join(pMgmt.Members, ",") != strings.Join(nMgmt.Members, ",") {
+			return true, "management LAN physical members changed"
+		}
+	}
+	if prev.Security.CrossLANIsolated != next.Security.CrossLANIsolated {
+		return true, "cross-LAN isolation policy changed"
+	}
+	if strings.Join(prev.DNS.ListenAddrs, ",") != strings.Join(next.DNS.ListenAddrs, ",") {
+		return true, "DNS listen addresses changed"
+	}
+	return false, ""
+}
+
+// TouchesManagementScope returns true if operator attempts to alter superadmin-only management/security fields (A08).
+func TouchesManagementScope(prev, next BaseConfig) (bool, string) {
+	if hi, reason := IsHighRiskChange(prev, next); hi {
+		return true, reason
+	}
+	if prev.Security.WANDefaultDrop != next.Security.WANDefaultDrop {
+		return true, "wan_default_drop changed"
+	}
+	return false, ""
+}
+
+// RedactedSecretMarker is returned to non-superadmin/readonly callers instead of plaintext secrets (A08).
+const RedactedSecretMarker = "***REDACTED***"
+
+// SanitizedForRole returns a role-projected copy of BaseConfig with secrets masked for readonly (A08).
+func (c BaseConfig) SanitizedForRole(role string) BaseConfig {
+	out := c
+	if len(c.WANs) > 0 {
+		out.WANs = make([]WANConfig, len(c.WANs))
+		copy(out.WANs, c.WANs)
+		if role == "readonly" {
+			for i := range out.WANs {
+				if out.WANs[i].PPPoEPass != "" {
+					out.WANs[i].PPPoEPass = RedactedSecretMarker
+				}
+			}
+		}
+	}
+	return out
+}
+
+// RestoreRedactedSecrets preserves existing PPPoEPass when a caller echoes RedactedSecretMarker back (A08).
+func RestoreRedactedSecrets(prev, next BaseConfig) BaseConfig {
+	prevPass := map[string]string{}
+	for _, w := range prev.WANs {
+		prevPass[w.Name] = w.PPPoEPass
+	}
+	for i := range next.WANs {
+		if next.WANs[i].PPPoEPass == RedactedSecretMarker {
+			next.WANs[i].PPPoEPass = prevPass[next.WANs[i].Name]
+		}
+	}
+	return next
 }
 
 func isSafeToken(s string) bool {

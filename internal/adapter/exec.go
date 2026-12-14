@@ -72,9 +72,10 @@ type ApplyReport struct {
 	FilesWritten []string `json:"files_written"`
 	CommandsRun  []string `json:"commands_run"`
 	PreflightOK  bool     `json:"preflight_ok"`
-	AppliedLive  bool     `json:"applied_live"`
-	RolledBack   bool     `json:"rolled_back"`
-	AppliedAtUTC string   `json:"applied_at_utc"`
+	AppliedLive   bool     `json:"applied_live"`
+	RolledBack    bool     `json:"rolled_back"`
+	RollbackError string   `json:"rollback_error,omitempty"`
+	AppliedAtUTC  string   `json:"applied_at_utc"`
 }
 
 // SystemApplier renders, pre-flight checks, atomically writes, and applies
@@ -213,21 +214,43 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		targets[chrPath] = cb.String()
 	}
 
-	// Sync explicit management LAN listen IP to /etc/default/nexvia-api (never 0.0.0.0)
+	// Sync explicit management LAN listen IP (HTTPS 443 per PRODUCT_REQUIREMENTS §65 / A01, never 0.0.0.0)
+	var prevAPIDefault []byte
 	if a.Paths.APIDefaultFile != "" {
+		prevAPIDefault, _ = os.ReadFile(a.Paths.APIDefaultFile)
 		for _, l := range cfg.LANs {
 			if l.IsManagement && l.CIDR != "" {
 				if ip, _, err := net.ParseCIDR(l.CIDR); err == nil && ip != nil {
-					targets[a.Paths.APIDefaultFile] = fmt.Sprintf("# Managed by Nexvia (explicit management LAN IP only, never 0.0.0.0)\nNEXVIA_API_LISTEN=\"%s:8443\"\nNEXVIA_API_EXTRA_ARGS=\"\"\n", ip.String())
+					targets[a.Paths.APIDefaultFile] = fmt.Sprintf("# Managed by Nexvia (explicit management LAN IP only, never 0.0.0.0)\nNEXVIA_API_LISTEN=\"%s:443\"\nNEXVIA_API_EXTRA_ARGS=\"\"\n", ip.String())
 				}
 				break
 			}
 		}
 	}
 
-	// Identify stale managed systemd-networkd files (*-nexvia-*.{netdev,network}) to prune cleanly.
+	// Track explicit managed networkd file ownership manifest (A06) instead of broad substring matching.
+	manifestPath := filepath.Join(a.Paths.NetworkdDir, ".nexvia-managed-networkd.json")
+	newNetdNames := []string{}
+	for name := range RenderNetworkd(cfg) {
+		newNetdNames = append(newNetdNames, name)
+	}
+	sort.Strings(newNetdNames)
 	stalePaths := []string{}
-	if entries, err := os.ReadDir(a.Paths.NetworkdDir); err == nil {
+	if rawMan, err := os.ReadFile(manifestPath); err == nil {
+		var prevNames []string
+		if json.Unmarshal(rawMan, &prevNames) == nil {
+			for _, name := range prevNames {
+				if full, err := safeJoin(a.Paths.NetworkdDir, name); err == nil {
+					if _, keep := targets[full]; !keep {
+						if _, statErr := os.Stat(full); statErr == nil {
+							stalePaths = append(stalePaths, full)
+						}
+					}
+				}
+			}
+		}
+	} else if entries, err := os.ReadDir(a.Paths.NetworkdDir); err == nil {
+		// Legacy upgrade fallback before first manifest exists
 		for _, e := range entries {
 			name := e.Name()
 			if e.IsDir() || !strings.Contains(name, "-nexvia-") {
@@ -243,12 +266,14 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		}
 	}
 	sort.Strings(stalePaths)
+	manBytes, _ := json.MarshalIndent(newNetdNames, "", "  ")
+	targets[manifestPath] = string(manBytes) + "\n"
 
 	rep := ApplyReport{
 		AppliedAtUTC: time.Now().UTC().Format(time.RFC3339),
 	}
 
-	// Pre-flight syntax checks in a private staging directory before touching live paths.
+	// Pre-flight syntax checks in a private staging directory before touching live paths (A03: fail closed when ApplySystem=true).
 	if a.ApplySystem {
 		stageDir, err := os.MkdirTemp("", "nexvia-preflight-*")
 		if err != nil {
@@ -256,26 +281,30 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		}
 		defer os.RemoveAll(stageDir)
 
-		if _, err := runner.LookPath("nft"); err == nil {
-			stagedNft := filepath.Join(stageDir, "nexvia_base.nft")
-			if err := os.WriteFile(stagedNft, []byte(targets[nftPath]), 0o600); err != nil {
-				return rep, err
-			}
-			if out, err := runner.Run(ctx, "nft", "-c", "-f", stagedNft); err != nil {
-				return rep, fmt.Errorf("nft preflight failed: %w: %s", err, strings.TrimSpace(string(out)))
-			}
-			rep.CommandsRun = append(rep.CommandsRun, "nft -c -f <staged>")
+		if _, err := runner.LookPath("nft"); err != nil {
+			return rep, fmt.Errorf("required preflight binary missing: nft: %w", err)
 		}
-		if _, err := runner.LookPath("dnsmasq"); err == nil {
-			stagedDM := filepath.Join(stageDir, "dnsmasq.conf")
-			if err := os.WriteFile(stagedDM, []byte(targets[dmPath]), 0o600); err != nil {
-				return rep, err
-			}
-			if out, err := runner.Run(ctx, "dnsmasq", "--test", "--conf-file="+stagedDM); err != nil {
-				return rep, fmt.Errorf("dnsmasq preflight failed: %w: %s", err, strings.TrimSpace(string(out)))
-			}
-			rep.CommandsRun = append(rep.CommandsRun, "dnsmasq --test <staged>")
+		stagedNft := filepath.Join(stageDir, "nexvia_base.nft")
+		if err := os.WriteFile(stagedNft, []byte(targets[nftPath]), 0o600); err != nil {
+			return rep, err
 		}
+		if out, err := runner.Run(ctx, "nft", "-c", "-f", stagedNft); err != nil {
+			return rep, fmt.Errorf("nft preflight failed: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		rep.CommandsRun = append(rep.CommandsRun, "nft -c -f <staged>")
+
+		if _, err := runner.LookPath("dnsmasq"); err != nil {
+			return rep, fmt.Errorf("required preflight binary missing: dnsmasq: %w", err)
+		}
+		stagedDM := filepath.Join(stageDir, "dnsmasq.conf")
+		if err := os.WriteFile(stagedDM, []byte(targets[dmPath]), 0o600); err != nil {
+			return rep, err
+		}
+		if out, err := runner.Run(ctx, "dnsmasq", "--test", "--conf-file="+stagedDM); err != nil {
+			return rep, fmt.Errorf("dnsmasq preflight failed: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		rep.CommandsRun = append(rep.CommandsRun, "dnsmasq --test <staged>")
+
 		if ddPath != "" {
 			if _, err := runner.LookPath("dnsdist"); err == nil {
 				stagedDD := filepath.Join(stageDir, "dnsdist.conf")
@@ -320,21 +349,43 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 	}
 
 	restoreSnaps := func() {
+		var rbErrs []string
 		for _, s := range snaps {
 			if s.existed {
-				_ = store.AtomicWriteFile(s.path, s.content, s.mode)
+				if err := store.AtomicWriteFile(s.path, s.content, s.mode); err != nil {
+					rbErrs = append(rbErrs, fmt.Sprintf("restore %s: %v", s.path, err))
+				}
 			} else {
-				_ = os.Remove(s.path)
-			}
-		}
-		if a.ApplySystem {
-			if _, err := os.Stat(nftPath); err == nil {
-				if _, err := runner.LookPath("nft"); err == nil {
-					_, _ = runner.Run(ctx, "nft", "-f", nftPath)
+				if err := os.Remove(s.path); err != nil && !os.IsNotExist(err) {
+					rbErrs = append(rbErrs, fmt.Sprintf("remove %s: %v", s.path, err))
 				}
 			}
 		}
-		rep.RolledBack = true
+		if a.ApplySystem {
+			if _, err := os.Stat(sysPath); err == nil {
+				if _, err := runner.LookPath("sysctl"); err == nil {
+					_, _ = runner.Run(ctx, "sysctl", "-p", sysPath)
+				}
+			}
+			if _, err := os.Stat(nftPath); err == nil {
+				if _, err := runner.LookPath("nft"); err == nil {
+					if out, err := runner.Run(ctx, "nft", "-f", nftPath); err != nil {
+						rbErrs = append(rbErrs, fmt.Sprintf("rollback nft: %v: %s", err, strings.TrimSpace(string(out))))
+					}
+				}
+			}
+			if isSystemdRunning() {
+				if _, err := runner.LookPath("networkctl"); err == nil {
+					_, _ = runner.Run(ctx, "networkctl", "reload")
+				}
+			}
+		}
+		if len(rbErrs) > 0 {
+			rep.RollbackError = strings.Join(rbErrs, "; ")
+			rep.RolledBack = false
+		} else {
+			rep.RolledBack = true
+		}
 	}
 
 	// Atomically write all rendered files (0600 for secret files like chap-secrets).
@@ -350,7 +401,10 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		rep.FilesWritten = append(rep.FilesWritten, p)
 	}
 	for _, p := range stalePaths {
-		_ = os.Remove(p)
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			restoreSnaps()
+			return rep, fmt.Errorf("remove stale managed file %s: %w", p, err)
+		}
 	}
 
 	if !a.ApplySystem {
@@ -424,6 +478,13 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 			if _, err := runner.LookPath("timedatectl"); err == nil {
 				_, _ = runner.Run(ctx, "timedatectl", "set-timezone", cfg.System.Timezone)
 				rep.CommandsRun = append(rep.CommandsRun, "timedatectl set-timezone "+cfg.System.Timezone)
+			}
+		}
+		// A01: When management LAN IP changed in /etc/default/nexvia-api, restart nexvia-api to rebind & refresh TLS SAN cert.
+		if a.Paths.APIDefaultFile != "" {
+			if newVal, ok := targets[a.Paths.APIDefaultFile]; ok && string(prevAPIDefault) != newVal {
+				_, _ = runner.Run(ctx, "systemctl", "restart", "--no-block", "nexvia-api.service")
+				rep.CommandsRun = append(rep.CommandsRun, "systemctl restart --no-block nexvia-api.service")
 			}
 		}
 	}

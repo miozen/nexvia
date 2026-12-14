@@ -8,7 +8,7 @@ umask 022
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${1:-/tmp/nexvia-r1a-debs}"
-BASE_VER="${NEXVIA_BASE_VER:-0.13.0-r5}"
+BASE_VER="${NEXVIA_BASE_VER:-0.14.0-prf1}"
 OMNIA_VER="${NEXVIA_OMNIA_VER:-0.5.0-r5}"
 PREBUILT_BIN_DIR="${NEXVIA_PREBUILT_BIN_DIR:-}"
 
@@ -61,8 +61,8 @@ NEXVIA_CTL_ARGS="-socket /run/nexvia/ctl.sock -socket-group nexvia -state-dir /v
 EOF
 
 cat <<'EOF' > "$BASE_STAGE/etc/default/nexvia-api"
-# Managed defaults for nexvia-api (unprivileged HTTPS gateway; bind explicit management LAN IP only, never 0.0.0.0)
-NEXVIA_API_LISTEN="10.10.10.1:8443"
+# Managed defaults for nexvia-api (unprivileged HTTPS gateway; bind explicit management LAN IP on port 443 only, never 0.0.0.0)
+NEXVIA_API_LISTEN="10.10.10.1:443"
 NEXVIA_API_EXTRA_ARGS=""
 EOF
 
@@ -138,7 +138,7 @@ Before=nexvia-ctl.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/nexvia-rescue -mode boot-reconcile -artifact-dir /var/lib/nexvia/last-good -apply-system
+ExecStart=/usr/local/sbin/nexvia-rescue -mode boot-reconcile -artifact-dir /var/lib/nexvia/last-good -execute -apply-system
 RemainAfterExit=yes
 
 [Install]
@@ -178,8 +178,8 @@ Group=nexvia
 EnvironmentFile=-/etc/default/nexvia-api
 ExecStart=/usr/local/sbin/nexvia-api -listen ${NEXVIA_API_LISTEN} -ctl-socket /run/nexvia/ctl.sock -state-dir /var/lib/nexvia-api -web-dir /usr/share/nexvia/web -tls-auto $NEXVIA_API_EXTRA_ARGS
 NoNewPrivileges=yes
-CapabilityBoundingSet=
-AmbientCapabilities=
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

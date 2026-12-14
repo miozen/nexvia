@@ -523,43 +523,73 @@ func RenderNftables(cfg domain.BaseConfig) string {
 }
 
 func writeACLRule(b *strings.Builder, acl domain.ACLRule, obj domain.ObjectCatalog) {
-	srcs := []string{}
+	// V01: Distinguish "no group selected" vs "group selected with 0 members".
+	// An empty object group MUST match ZERO traffic (never drop saddr/daddr to match all!).
+	var srcs []string
 	if acl.SrcCIDR != "" {
 		srcs = append(srcs, acl.SrcCIDR)
 	}
 	if acl.SrcGroup != "" {
 		srcs = append(srcs, obj.IPGroups[acl.SrcGroup]...)
-	}
-	if len(srcs) == 0 {
+		if len(srcs) == 0 {
+			return // Selected SrcGroup is empty -> zero-match rule
+		}
+	} else if len(srcs) == 0 {
 		srcs = []string{""}
 	}
+
+	var dsts []string
+	if acl.DstCIDR != "" {
+		dsts = append(dsts, acl.DstCIDR)
+	}
+	if acl.DstGroup != "" {
+		dsts = append(dsts, obj.IPGroups[acl.DstGroup]...)
+		if len(dsts) == 0 {
+			return // Selected DstGroup is empty -> zero-match rule
+		}
+	} else if len(dsts) == 0 {
+		dsts = []string{""}
+	}
+
 	for _, s := range srcs {
-		var parts []string
+		sFam := ""
 		if s != "" {
-			fam := "ip"
+			sFam = "ip"
 			if strings.Contains(s, ":") {
-				fam = "ip6"
-			}
-			parts = append(parts, fmt.Sprintf("%s saddr %s", fam, s))
-		}
-		if acl.DstCIDR != "" {
-			fam := "ip"
-			if strings.Contains(acl.DstCIDR, ":") {
-				fam = "ip6"
-			}
-			parts = append(parts, fmt.Sprintf("%s daddr %s", fam, acl.DstCIDR))
-		}
-		if acl.Proto == "tcp" || acl.Proto == "udp" {
-			if acl.DstPort > 0 {
-				parts = append(parts, fmt.Sprintf("%s dport %d", acl.Proto, acl.DstPort))
-			} else {
-				parts = append(parts, fmt.Sprintf("meta l4proto %s", acl.Proto))
+				sFam = "ip6"
 			}
 		}
-		if len(parts) == 0 {
-			continue
+		for _, d := range dsts {
+			dFam := ""
+			if d != "" {
+				dFam = "ip"
+				if strings.Contains(d, ":") {
+					dFam = "ip6"
+				}
+			}
+			// Skip mismatched IPv4/IPv6 combinations
+			if sFam != "" && dFam != "" && sFam != dFam {
+				continue
+			}
+			var parts []string
+			if s != "" {
+				parts = append(parts, fmt.Sprintf("%s saddr %s", sFam, s))
+			}
+			if d != "" {
+				parts = append(parts, fmt.Sprintf("%s daddr %s", dFam, d))
+			}
+			if acl.Proto == "tcp" || acl.Proto == "udp" {
+				if acl.DstPort > 0 {
+					parts = append(parts, fmt.Sprintf("%s dport %d", acl.Proto, acl.DstPort))
+				} else {
+					parts = append(parts, fmt.Sprintf("meta l4proto %s", acl.Proto))
+				}
+			}
+			if len(parts) == 0 {
+				continue
+			}
+			fmt.Fprintf(b, "        %s %s\n", strings.Join(parts, " "), acl.Action)
 		}
-		fmt.Fprintf(b, "        %s %s\n", strings.Join(parts, " "), acl.Action)
 	}
 }
 

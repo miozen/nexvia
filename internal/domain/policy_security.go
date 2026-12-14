@@ -43,12 +43,24 @@ type PolicyConfig struct {
 	DisableBridgeNF      bool             `json:"disable_bridge_nf"` // bridge-nf-call-iptables=0 for Docker+Hairpin
 }
 
-func (p PolicyConfig) Validate() error {
+func (p PolicyConfig) Validate(obj ObjectCatalog) error {
 	if p.HostOutbound != "" && p.HostOutbound != "direct_wan" && p.HostOutbound != "strict_proxy" {
 		return fmt.Errorf("invalid host_outbound %q", p.HostOutbound)
 	}
 	if p.UpdateOutbound != "" && p.UpdateOutbound != "direct_wan" && p.UpdateOutbound != "strict_proxy" {
 		return fmt.Errorf("invalid update_outbound %q", p.UpdateOutbound)
+	}
+	for _, lr := range p.LineRules {
+		if lr.SrcGroup != "" {
+			if _, ok := obj.IPGroups[lr.SrcGroup]; !ok {
+				return fmt.Errorf("line rule %q references unknown src_group %q", lr.Name, lr.SrcGroup)
+			}
+		}
+		if lr.DstGroup != "" {
+			if _, ok := obj.IPGroups[lr.DstGroup]; !ok {
+				return fmt.Errorf("line rule %q references unknown dst_group %q", lr.Name, lr.DstGroup)
+			}
+		}
 	}
 	for _, cp := range p.CustomPaths {
 		if cp.Action != "direct_wan" && cp.Action != "proxy_tun" {
@@ -148,6 +160,11 @@ func (s SecurityConfig) Validate(obj ObjectCatalog) error {
 		if r.SrcGroup != "" {
 			if _, ok := obj.IPGroups[r.SrcGroup]; !ok {
 				return fmt.Errorf("ACL rule %q references unknown src_group %q", r.Name, r.SrcGroup)
+			}
+		}
+		if r.DstGroup != "" {
+			if _, ok := obj.IPGroups[r.DstGroup]; !ok {
+				return fmt.Errorf("ACL rule %q references unknown dst_group %q", r.Name, r.DstGroup)
 			}
 		}
 	}

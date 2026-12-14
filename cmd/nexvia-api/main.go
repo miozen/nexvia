@@ -35,7 +35,7 @@ import (
 	"github.com/miozen/nexvia/internal/ops"
 )
 
-const version = "0.9.0-r4"
+const version = "0.10.0-prf1"
 
 type Server struct {
 	Auth          *auth.Manager
@@ -55,14 +55,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("/api/v1/auth/logout", s.requireAuth(true, nil, s.handleLogout))
 	mux.HandleFunc("/api/v1/auth/me", s.requireAuth(false, nil, s.handleMe))
+	mux.HandleFunc("/api/v1/auth/sessions", s.requireAuth(false, nil, s.handleSessions))
+	mux.HandleFunc("/api/v1/auth/totp/setup", s.requireAuth(true, nil, s.handleTOTPSetup))
+	mux.HandleFunc("/api/v1/auth/totp/verify", s.requireAuth(true, nil, s.handleTOTPVerify))
 	mux.HandleFunc("/api/v1/overview", s.requireAuth(false, nil, s.handleOverview))
 	mux.HandleFunc("/api/v1/overview/full", s.requireAuth(false, nil, s.handleOverviewFull))
 	mux.HandleFunc("/api/v1/runtime/status", s.requireAuth(false, nil, s.handleRuntimeStatus))
 	mux.HandleFunc("/api/v1/users", s.handleUsers)
+	mux.HandleFunc("/api/v1/users/password", s.requireAuth(true, nil, s.handleUserPassword))
+	mux.HandleFunc("/api/v1/users/disable", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.handleUserDisable))
 	mux.HandleFunc("/api/v1/users/", s.handleUserByName)
 	mux.HandleFunc("/api/v1/config/base", s.handleBaseConfig)
-	mux.HandleFunc("/api/v1/config/trial-apply", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("begin_trial")))
-	mux.HandleFunc("/api/v1/config/confirm", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("confirm_trial")))
+	mux.HandleFunc("/api/v1/config/trial-apply", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.handleTrialApply))
+	mux.HandleFunc("/api/v1/config/confirm", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.handleConfirmTrial))
 	mux.HandleFunc("/api/v1/network/interfaces/locate", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("locate_interface")))
 	mux.HandleFunc("/api/v1/network/dhcp/leases", s.requireAuth(false, nil, s.handleDHCPLeases))
 	mux.HandleFunc("/api/v1/network/routes", s.requireAuth(false, nil, s.proxyCtlGet("read_routes")))
@@ -472,7 +477,7 @@ func (s *Server) handleOverviewFull(w http.ResponseWriter, r *http.Request, sess
 		"audit_count":      len(s.Auth.AuditLog()),
 		"runtime_state":    callOpt("get_runtime_state"),
 		"resources":        callOpt("get_host_resources"),
-		"base_config":      callOpt("get_base_config"),
+		"base_config":      sanitizeBaseConfigPayload(callOpt("get_base_config"), sess.Role),
 		"dhcp_leases":      callOpt("read_dhcp_leases"),
 		"iplist":           callOpt("iplist_status"),
 	})
@@ -499,6 +504,67 @@ func (s *Server) handleRuntimeStatus(w http.ResponseWriter, r *http.Request, ses
 	writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
 }
 
+func sanitizeBaseConfigPayload(raw json.RawMessage, role auth.Role) json.RawMessage {
+	if role != auth.RoleReadOnly || len(raw) == 0 || string(raw) == "null" {
+		return raw
+	}
+	var env map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return raw
+	}
+	cfgRaw, ok := env["config"]
+	if !ok {
+		return raw
+	}
+	var cfg domain.BaseConfig
+	if err := json.Unmarshal(cfgRaw, &cfg); err != nil {
+		return raw
+	}
+	redacted := cfg.SanitizedForRole(string(role))
+	if b, err := json.Marshal(redacted); err == nil {
+		env["config"] = b
+		if out, err := json.Marshal(env); err == nil {
+			return out
+		}
+	}
+	return raw
+}
+
+func ctlErrorHTTPStatus(errMsg string) int {
+	if strings.Contains(errMsg, "conflict") || strings.Contains(errMsg, "high_risk_requires_trial") {
+		return http.StatusConflict
+	}
+	return http.StatusBadRequest
+}
+
+func (s *Server) checkOperatorMgmtScope(sess *auth.Session, raw json.RawMessage) (int, string) {
+	if sess.Role != auth.RoleOperator {
+		return 0, ""
+	}
+	var body struct {
+		Config domain.BaseConfig `json:"config"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return http.StatusBadRequest, "invalid_json"
+	}
+	resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: "get_base_config"}, 5*time.Second)
+	if err != nil {
+		return http.StatusBadGateway, "control_plane_unavailable"
+	}
+	if !resp.OK {
+		return http.StatusBadRequest, resp.Error
+	}
+	var curEnv struct {
+		Config domain.BaseConfig `json:"config"`
+	}
+	if err := json.Unmarshal(resp.Data, &curEnv); err == nil {
+		if touched, reason := domain.TouchesManagementScope(curEnv.Config, body.Config); touched {
+			return http.StatusForbidden, "forbidden_management_scope: " + reason
+		}
+	}
+	return 0, ""
+}
+
 func (s *Server) handleBaseConfig(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -512,13 +578,231 @@ func (s *Server) handleBaseConfig(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": resp.Error})
 				return
 			}
-			writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+			writeJSON(w, http.StatusOK, sanitizeBaseConfigPayload(resp.Data, sess.Role))
 		})(w, r)
 	case http.MethodPost:
-		s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("commit_base_config"))(w, r)
+		s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, func(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+			var raw json.RawMessage
+			if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
+				return
+			}
+			if code, msg := s.checkOperatorMgmtScope(sess, raw); code != 0 {
+				s.Auth.RecordAudit(sess.Username, sess.Role, "commit_base_config", "FORBIDDEN", msg)
+				writeJSON(w, code, map[string]string{"error": msg})
+				return
+			}
+			opID := r.Header.Get("Idempotency-Key")
+			resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: "commit_base_config", OpID: opID, Payload: raw}, 15*time.Second)
+			if err != nil {
+				s.Auth.RecordAudit(sess.Username, sess.Role, "commit_base_config", "CTL_UNAVAILABLE", err.Error())
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "control_plane_unavailable"})
+				return
+			}
+			if !resp.OK {
+				s.Auth.RecordAudit(sess.Username, sess.Role, "commit_base_config", "REJECTED", resp.Error)
+				writeJSON(w, ctlErrorHTTPStatus(resp.Error), map[string]string{"error": resp.Error})
+				return
+			}
+			s.Auth.RecordAudit(sess.Username, sess.Role, "commit_base_config", "OK", "op_id="+opID)
+			writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+		})(w, r)
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
 	}
+}
+
+func (s *Server) handleTrialApply(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		return
+	}
+	var raw json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
+		return
+	}
+	if code, msg := s.checkOperatorMgmtScope(sess, raw); code != 0 {
+		s.Auth.RecordAudit(sess.Username, sess.Role, "begin_trial", "FORBIDDEN", msg)
+		writeJSON(w, code, map[string]string{"error": msg})
+		return
+	}
+	opID := r.Header.Get("Idempotency-Key")
+	resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: "begin_trial", OpID: opID, Payload: raw}, 15*time.Second)
+	if err != nil {
+		s.Auth.RecordAudit(sess.Username, sess.Role, "begin_trial", "CTL_UNAVAILABLE", err.Error())
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "control_plane_unavailable"})
+		return
+	}
+	if !resp.OK {
+		s.Auth.RecordAudit(sess.Username, sess.Role, "begin_trial", "REJECTED", resp.Error)
+		writeJSON(w, ctlErrorHTTPStatus(resp.Error), map[string]string{"error": resp.Error})
+		return
+	}
+	s.Auth.RecordAudit(sess.Username, sess.Role, "begin_trial", "OK", "op_id="+opID)
+	writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+}
+
+func (s *Server) handleConfirmTrial(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		return
+	}
+	var body struct {
+		TrialID         string `json:"trial_id"`
+		AuthEntry       string `json:"auth_entry"`
+		ExpectedVersion int64  `json:"expected_version"`
+		ReauthPassword  string `json:"reauth_password"`
+		CandidateSHA256 string `json:"candidate_sha256"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
+		return
+	}
+	if body.ReauthPassword == "" || s.Auth.VerifyPassword(sess.Username, body.ReauthPassword) != nil {
+		s.Auth.RecordAudit(sess.Username, sess.Role, "confirm_trial", "REAUTH_FAILED", "invalid_reauth_password")
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "reauth_failed"})
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"trial_id":         body.TrialID,
+		"auth_entry":       body.AuthEntry,
+		"expected_version": body.ExpectedVersion,
+		"authenticated":    true,
+		"candidate_sha256": body.CandidateSHA256,
+	})
+	resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: "confirm_trial", Payload: payload}, 15*time.Second)
+	if err != nil {
+		s.Auth.RecordAudit(sess.Username, sess.Role, "confirm_trial", "CTL_UNAVAILABLE", err.Error())
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "control_plane_unavailable"})
+		return
+	}
+	if !resp.OK {
+		s.Auth.RecordAudit(sess.Username, sess.Role, "confirm_trial", "REJECTED", resp.Error)
+		writeJSON(w, ctlErrorHTTPStatus(resp.Error), map[string]string{"error": resp.Error})
+		return
+	}
+	s.Auth.RecordAudit(sess.Username, sess.Role, "confirm_trial", "OK", "reauth_verified")
+	writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+}
+
+func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		return
+	}
+	all := s.Auth.ListSessions()
+	if sess.Role != auth.RoleSuperAdmin {
+		filtered := make([]auth.Session, 0)
+		for _, item := range all {
+			if item.Username == sess.Username {
+				filtered = append(filtered, item)
+			}
+		}
+		all = filtered
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": all})
+}
+
+func (s *Server) handleUserPassword(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		return
+	}
+	var body struct {
+		Username        string `json:"username"`
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
+		return
+	}
+	target := body.Username
+	if target == "" {
+		target = sess.Username
+	}
+	if target != sess.Username && sess.Role != auth.RoleSuperAdmin {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden_role"})
+		return
+	}
+	if target == sess.Username {
+		if err := s.Auth.VerifyPassword(sess.Username, body.CurrentPassword); err != nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_current_password"})
+			return
+		}
+	}
+	if err := s.Auth.ChangePassword(target, body.NewPassword); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	s.Auth.RecordAudit(sess.Username, sess.Role, "change_password", "OK", "target="+target+" sessions_revoked=true")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "username": target, "sessions_revoked": true})
+}
+
+func (s *Server) handleUserDisable(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		return
+	}
+	var body struct {
+		Username string `json:"username"`
+		Disabled bool   `json:"disabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
+		return
+	}
+	if err := s.Auth.SetUserDisabled(body.Username, body.Disabled); err != nil {
+		if errors.Is(err, auth.ErrLastSuperAdmin) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+	s.Auth.RecordAudit(sess.Username, sess.Role, "set_user_disabled", "OK", fmt.Sprintf("target=%s disabled=%v", body.Username, body.Disabled))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "username": body.Username, "disabled": body.Disabled})
+}
+
+func (s *Server) handleTOTPSetup(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		return
+	}
+	sec, codes, err := s.Auth.SetupTOTP(sess.Username)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	s.Auth.RecordAudit(sess.Username, sess.Role, "totp_setup", "OK", "enrolled")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"username":       sess.Username,
+		"secret":         sec,
+		"otpauth_uri":    fmt.Sprintf("otpauth://totp/Nexvia:%s?secret=%s&issuer=Nexvia", sess.Username, sec),
+		"recovery_codes": codes,
+	})
+}
+
+func (s *Server) handleTOTPVerify(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		return
+	}
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
+		return
+	}
+	if !s.Auth.VerifyUserTOTP(sess.Username, body.Code, time.Now()) {
+		s.Auth.RecordAudit(sess.Username, sess.Role, "totp_verify", "FAILED", "invalid_code")
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_totp_code"})
+		return
+	}
+	s.Auth.RecordAudit(sess.Username, sess.Role, "totp_verify", "OK", "verified")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "verified": true})
 }
 
 func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
@@ -589,10 +873,7 @@ func (s *Server) proxyCtl(action string) func(http.ResponseWriter, *http.Request
 			return
 		}
 		if !resp.OK {
-			code := http.StatusBadRequest
-			if strings.Contains(resp.Error, "conflict") {
-				code = http.StatusConflict
-			}
+			code := ctlErrorHTTPStatus(resp.Error)
 			s.Auth.RecordAudit(sess.Username, sess.Role, action, "REJECTED", resp.Error)
 			writeJSON(w, code, map[string]string{"error": resp.Error})
 			return
