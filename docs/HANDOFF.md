@@ -1,28 +1,31 @@
 # Nexvia — HANDOFF
 
 日期：2026-12-14
-阶段：**`R1-A`～`R5` 交付准备均已合入 `dev`（`58f691c`）；本轮按用户要求对「基础替换爱快部分」开展逐行实机级源码复核，在 `fix/base-router-hardening` 分支补齐 7 项物理机运行期闭环缺口并通过全量 Go `-race` 与洁净 Debian 13 实装复验，已具备合入 `dev` 并进入 N3710 隔离实机验收的条件**。
+阶段：**已基于 `dev` 基线 `a25edb0` 完成 `PRF-00：发布前专项整改准备`（分支 `fix/prf-00-remediation-prep`）；40 项独立审查缺陷已逐项源码复核确认，强制功能验收契约与 `PRF-01`～`PRF-REV` 整改追踪矩阵已建立，本轮未编写业务修复代码，等待授权启动 `PRF-01：基础执行机制与安全修复`**。
 
-## 本轮基础路由实机级加固（7 项真实运行期缺口补齐）
+## PRF-00 实际成果与可核实文件
 
-1. **首启 LAN HTTPS 可达性与管理 IP 同步**：`nexvia-api` 默认监听由 `127.0.0.1:8443` 改为显式管理 LAN IP `10.10.10.1:8443`（仍禁止 `0.0.0.0`），引入 Linux `IP_FREEBIND` 解决开机早期网桥尚未就绪的绑定竞态；DEB 预置 `10-nexvia-br_lan1.netdev` / `20-nexvia-br_lan1.network` / 初始 `nexvia.conf`；`SystemApplier.Apply()` 在修改管理 LAN IP 时自动原子同步 `/etc/default/nexvia-api`。
-2. **`dnsmasq-base` 独立 systemd 守护单元**：Debian `dnsmasq-base` 不含 `dnsmasq.service`，已在 DEB 中补齐并启用专用 `nexvia-dnsmasq.service`，`SystemApplier` 改为重载 `nexvia-dnsmasq.service`。
-3. **PPPoE 真实拨号生命周期**：DEB 新增模板单元 `nexvia-pppoe@.service`（`pppd call nexvia-%i nodetach`），`SystemApplier` 对 PPPoE WAN 自动 `enable --now` 并在切换模式时自动停用旧拨号单元。
-4. **过期 `systemd-networkd` 配置清理与快照回滚**：删除 VLAN/WAN/辅助 LAN 时自动清理遗留 `*-nexvia-*.{netdev,network}` 且不触碰用户自定义文件，失败回滚时完整恢复。
-5. **正常重启后防火墙与 `OBJ-08` 国内库自动重装**：`postinst` 启用全套底层单元并向 `/etc/nftables.conf` 注入 `include "/etc/nftables.d/*.nft"`；`nexvia-ctl` 洁净开机时自动重装已验证 `last-good` 及激活的 `OBJ-08` `nexvia_cn_ip.nft`。
-6. **`SYS-01` 主机名/时区/`chrony` 真实生效**：`SystemApplier` 在 systemd 宿主机上调用 `hostnamectl`、`timedatectl` 与 `chrony.service` 重载。
-7. **停机服务拉起**：检测到 `/run/systemd/system` 时，对 `unbound`/`dnsdist`/`nexvia-dnsmasq`/`chrony` 强制执行 `reload-or-restart` 确保生效。
+- **独立审查报告原样归档**（字节级保留，未改动原文）：
+  - `docs/reviews/pre_release_a25edb0/PRE_RELEASE_REVIEW.md`
+  - `docs/reviews/pre_release_a25edb0/review/PRE_RELEASE_FINDINGS.md`
+  - `docs/reviews/pre_release_a25edb0/review/PRE_RELEASE_FEATURE_MATRIX.md`
+  - `docs/reviews/pre_release_a25edb0/review/PRE_RELEASE_TEST_EVIDENCE.md`
+  - `docs/reviews/pre_release_a25edb0/review/PRE_RELEASE_OMNIA_PARITY.md`
+- **新增强制治理与整改规划文档**：
+  - `docs/IMPLEMENTATION_ACCEPTANCE_CONTRACT.md`（`ENG-D02`）：确立 L1–L6 六级功能成熟度、七维证据要求、禁止伪验收红线与高风险失败注入/三方一致性验证规范。
+  - `docs/PRF_REMEDIATION_PLAN.md`：40 项缺陷源码复核汇总（40/40 确认成立、0 误报）、`I03` 前置门禁 + `PRF-01`～`PRF-06` + `PRF-REV` 分阶段计划、全量 40 项整改追踪矩阵及 `PRF-01` 明确实施任务与验收条件。
+- **同步更新的权威文档**：`AGENTS.md`、`docs/DEVELOPMENT.md`、`docs/DECISIONS.md`（新增 `ENG-D02`）、`docs/CURRENT_PLAN.md`、`docs/HANDOFF.md`；历史基线 `SHA256SUMS` 与 `docs/history/*` 保持原样未动。
 
-## 实测验证证据
+## 审查复核与当前门槛状态
 
-- Go `-race` 测试（`golang:1.26-bookworm`）：全部 18 个可测包 **PASS**（含新增 `internal/adapter/hardening_test.go` `TestSystemApplierPrunesStaleNetworkdAndSyncsMgmtIP`）。
-- 加固后双 DEB 制品（`/tmp/nexvia-r5b-repo`，未入库）：
-  - `nexvia-base_0.13.0-r5_amd64.deb`（`9.2M`，SHA256 `7ea5b63e36b570df6c05460cd7cd9c4a6fc8bc68cd7574443b7ef8c8615a97bf`）
-  - `nexvia-omnia_0.5.0-r5_amd64.deb`（`3.8M`，SHA256 `f05232d92c5f7b71afc97863ff44b93b080f2870c8c927a563942f98b4c5eb93`）
-- 洁净 Debian 13 离线交付 E2E：`packaging/iso/verify_r5_offline_delivery_e2e.sh` **PASS（`R5_CLEAN_DEBIAN13_OFFLINE_DELIVERY_E2E: PASS`，总占用 `57 MiB`）**。
-- 文档校验：`scripts/check_docs.py --mode all` 与 `tests/test_check_docs.py`（10/10）**PASS**。
+- **40 项缺陷复核**：P0 5 项（`A01`、`A02`、`N01`、`N05`、`V01`）、P1 30 项、P2 5 项，全部经源码逐行复核确认成立，当前全部为 `OPEN`（本轮按停止条件未写业务代码）。
+- **暂缓冻结/制盘/实机**：当前 `a25edb0` 不允许冻结验收基线、不允许制作正式 ISO、不允许操作 N3710/J4125、不允许切 `release/*` 分支。
 
-## Git 状态与下一步
+## Git 状态
 
-- `dev`/`origin/dev` = `58f691c`；当前加固分支 `fix/base-router-hardening`（待授权合入 `dev`）。
-- **物理机验收仍为 `待实机`**：合入 `dev` 后，按 `docs/DUAL_MACHINE_ACCEPTANCE_RUNBOOK.md` 在您单独授权的维护窗口先对隔离 **N3710（64GB）** 执行离线 ISO 安装与全量实机验收，不触碰 J4125，不提前切 `release/*` 分支。
+- 仓库：`miozen/nexvia`（`origin` = `git@github.com:miozen/nexvia.git`），工作树 `~/projects/nexvia`。
+- `dev`/`origin/dev` = `a25edb0`；当前分支 `fix/prf-00-remediation-prep`（提交、推送与 CI 状态见本轮汇报第五部分）。
+
+## 下一步与准入结论
+
+- **唯一推荐下一步（待授权）**：确认将 `fix/prf-00-remediation-prep` 合入 `dev` 后切出 `fix/prf-01-exec-security` 启动 **`PRF-01：基础执行机制与安全修复`**（前置完成 `I03` 测试门禁修复，依次关闭 `V01`、`A03`、`A02`、`A06`、`A01`、`A08`）。
