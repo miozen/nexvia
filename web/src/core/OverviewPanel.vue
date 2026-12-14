@@ -1,8 +1,17 @@
 <template>
   <div class="ovw-panel">
     <el-alert v-if="err" :title="err" type="error" :closable="false" style="margin-bottom: 12px" />
-    <div style="display: flex; justify-content: flex-end; margin-bottom: 10px">
-      <el-button size="small" @click="loadFull" :loading="loading">刷新实时数据</el-button>
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; flex-wrap: wrap">
+      <div style="display: flex; gap: 8px; align-items: center">
+        <el-tag size="small" :type="data?.quality === 'OK' ? 'success' : 'warning'">
+          数据质量：{{ data?.quality || 'UNKNOWN' }}
+        </el-tag>
+        <span style="font-size: 12px; color: #64748b" v-if="data?.sampled_at_utc">采样：{{ data.sampled_at_utc }}</span>
+      </div>
+      <div style="display: flex; gap: 8px; align-items: center">
+        <el-switch v-model="autoRefresh" size="small" active-text="5s 自动刷新" inactive-text="已暂停" />
+        <el-button size="small" @click="loadFull" :loading="loading">刷新实时数据</el-button>
+      </div>
     </div>
 
     <!-- OVW-01 系统信息 -->
@@ -119,7 +128,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { apiRequest } from './api'
 
 defineProps<{ activeId: string }>()
@@ -167,5 +176,27 @@ async function loadFull() {
   }
 }
 
-onMounted(loadFull)
+const autoRefresh = ref(true)
+let refreshTimer: ReturnType<typeof setInterval> | null = null
+
+function syncTimer() {
+  if (refreshTimer) {
+    clearInterval(refreshTimer)
+    refreshTimer = null
+  }
+  if (autoRefresh.value) {
+    refreshTimer = setInterval(() => {
+      if (!loading.value) loadFull()
+    }, 5000)
+  }
+}
+
+watch(autoRefresh, syncTimer)
+onMounted(() => {
+  loadFull()
+  syncTimer()
+})
+onBeforeUnmount(() => {
+  if (refreshTimer) clearInterval(refreshTimer)
+})
 </script>

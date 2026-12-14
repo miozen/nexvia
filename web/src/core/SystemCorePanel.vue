@@ -323,6 +323,7 @@ async function setEmergency(enter: boolean) {
 }
 
 watch(() => props.activeId, () => {
+  if (props.activeId === 'SYS-01') loadConfig()
   if (props.activeId === 'SYS-02') loadHardware()
   if (props.activeId === 'SYS-09') loadUsers()
   if (props.activeId === 'SYS-11') loadRuntime()

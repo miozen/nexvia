@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -349,6 +351,18 @@ func (c BaseConfig) Validate() error {
 
 	if c.System.Hostname != "" && !ifaceNameRe.MatchString(c.System.Hostname) {
 		return fmt.Errorf("SYS-01: invalid hostname %q", c.System.Hostname)
+	}
+	// A07: Validate timezone against system zoneinfo database when present (reject path traversal & unknown tz)
+	if c.System.Timezone != "" {
+		if strings.Contains(c.System.Timezone, "..") || strings.HasPrefix(c.System.Timezone, "/") {
+			return fmt.Errorf("SYS-01: invalid timezone %q", c.System.Timezone)
+		}
+		if st, err := os.Stat("/usr/share/zoneinfo"); err == nil && st.IsDir() {
+			tzFile := filepath.Join("/usr/share/zoneinfo", c.System.Timezone)
+			if fi, err := os.Stat(tzFile); err != nil || fi.IsDir() {
+				return fmt.Errorf("SYS-01: unknown timezone %q (not found in /usr/share/zoneinfo)", c.System.Timezone)
+			}
+		}
 	}
 	for _, ntp := range c.System.NTPServers {
 		if !isSafeToken(ntp) {

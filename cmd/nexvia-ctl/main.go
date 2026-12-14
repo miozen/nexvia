@@ -37,7 +37,7 @@ import (
 	"github.com/miozen/nexvia/internal/upgrade"
 )
 
-const version = "0.10.0-prf3"
+const version = "0.11.0-prf5"
 
 func main() {
 	sockPath := flag.String("socket", "/run/nexvia/ctl.sock", "Unix Domain Socket path (0660)")
@@ -116,6 +116,36 @@ func main() {
 			log.Fatalf("resolve socket group %q: %v", *sockGroup, err)
 		}
 		allowedGIDs[gid] = true
+	}
+
+	// M01/M02: Bounded telemetry ring (1h/24h/7d/30d) & cancellable async capture manager
+	metricsRing := ops.NewMetricsRing(4096)
+	captureMgr := ops.NewCaptureManager(filepath.Join(*stateDir, "captures"))
+	recordSample := func() {
+		hr := adapter.ReadHostResources()
+		var memUsed, rxSum, txSum uint64
+		if hr.MemTotalMiB >= hr.MemAvailMiB {
+			memUsed = hr.MemTotalMiB - hr.MemAvailMiB
+		}
+		for _, tc := range hr.Traffic {
+			rxSum += tc.RxBytes
+			txSum += tc.TxBytes
+		}
+		metricsRing.Record(ops.MetricSample{
+			MemUsed: memUsed,
+			RxBytes: rxSum,
+			TxBytes: txSum,
+		})
+	}
+	recordSample()
+	if *applySystem {
+		go func() {
+			t := time.NewTicker(15 * time.Second)
+			defer t.Stop()
+			for range t.C {
+				recordSample()
+			}
+		}()
 	}
 
 	// L01: Per-WAN debounced health probe monitor
@@ -487,10 +517,11 @@ func main() {
 					files["last_good.json"] = lg
 				}
 				cfg, err := cfgStore.CurrentConfig()
-				if err == nil {
-					b, _ := json.MarshalIndent(cfg, "", "  ")
-					files["base_config.json"] = b
+				if err != nil {
+					return nil, fmt.Errorf("backup_create requires valid committed base config: %w", err)
 				}
+				b, _ := json.MarshalIndent(cfg, "", "  ")
+				files["base_config.json"] = b
 				host, _ := os.Hostname()
 				nicRoles := map[string]string{}
 				for _, w := range cfg.WANs {
@@ -548,6 +579,171 @@ func main() {
 					return nil, err
 				}
 				return map[string]any{"verified": true, "manifest": man, "file_count": len(extracted)}, nil
+			},
+			"backup_restore": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				writeMu.Lock()
+				defer writeMu.Unlock()
+				var p struct {
+					Name       string            `json:"name"`
+					Passphrase string            `json:"passphrase"`
+					NICMap     map[string]string `json:"nic_map,omitempty"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if p.Name == "" || strings.ContainsAny(p.Name, "/\\") || strings.Contains(p.Name, "..") {
+					return nil, errors.New("invalid backup name")
+				}
+				enc, err := os.ReadFile(filepath.Join(backupRet.Dir, p.Name))
+				if err != nil {
+					return nil, err
+				}
+				tgz, err := backup.DecryptArchive(enc, p.Passphrase)
+				if err != nil {
+					return nil, err
+				}
+				stage, err := os.MkdirTemp("", "nexvia-bkp-restore-*")
+				if err != nil {
+					return nil, err
+				}
+				defer os.RemoveAll(stage)
+				man, _, err := backup.SafeExtractTarGz(tgz, stage)
+				if err != nil {
+					return nil, err
+				}
+				rebound := man.NICRoles
+				if len(p.NICMap) > 0 {
+					rt := adapter.ReadRuntimeState(ctx, applier.Runner)
+					hostNICs := make([]string, 0, len(rt.Interfaces))
+					for _, iface := range rt.Interfaces {
+						hostNICs = append(hostNICs, iface.Name)
+					}
+					rebound, err = backup.RebindHeterogeneousNICs(man.NICRoles, hostNICs, p.NICMap)
+					if err != nil {
+						return nil, err
+					}
+				}
+				rawCfg, err := os.ReadFile(filepath.Join(stage, "base_config.json"))
+				if err != nil {
+					return nil, fmt.Errorf("backup missing base_config.json: %w", err)
+				}
+				var restoredCfg domain.BaseConfig
+				if err := json.Unmarshal(rawCfg, &restoredCfg); err != nil {
+					return nil, err
+				}
+				if len(p.NICMap) > 0 {
+					for i := range restoredCfg.WANs {
+						if mapped, ok := p.NICMap[restoredCfg.WANs[i].Interface]; ok && mapped != "" {
+							restoredCfg.WANs[i].Interface = mapped
+						}
+					}
+					for i := range restoredCfg.LANs {
+						for j := range restoredCfg.LANs[i].Members {
+							if mapped, ok := p.NICMap[restoredCfg.LANs[i].Members[j]]; ok && mapped != "" {
+								restoredCfg.LANs[i].Members[j] = mapped
+							}
+						}
+					}
+				}
+				if err := restoredCfg.Validate(); err != nil {
+					return nil, err
+				}
+				applyRep, err := applier.Apply(ctx, restoredCfg)
+				if err != nil {
+					return nil, err
+				}
+				curVer := int64(0)
+				if cur, err := cfgStore.CurrentConfig(); err == nil {
+					curVer = cur.Version
+				}
+				ver, err := cfgStore.CommitConfig(curVer, req.OpID, restoredCfg)
+				if err != nil {
+					return nil, err
+				}
+				restoredCfg.Version = ver
+				_, _ = artStore.SaveLastGood(restoredCfg)
+				return map[string]any{"restored": true, "version": ver, "rebound_nics": rebound, "apply_report": applyRep}, nil
+			},
+			"metrics_history": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Window string `json:"window"`
+				}
+				_ = json.Unmarshal(req.Payload, &p)
+				return metricsRing.QueryWindow(p.Window), nil
+			},
+			"diag_capture_start": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Iface   string `json:"iface"`
+					Seconds int    `json:"seconds"`
+					Packets int    `json:"packets"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return captureMgr.Start(p.Iface, p.Seconds, p.Packets)
+			},
+			"diag_capture_cancel": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					ID string `json:"id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if err := captureMgr.Cancel(p.ID); err != nil {
+					return nil, err
+				}
+				return map[string]any{"cancelled": true, "id": p.ID}, nil
+			},
+			"ops_notify_test": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					WebhookURL string `json:"webhook_url"`
+					Message    string `json:"message"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if p.Message == "" {
+					p.Message = "Nexvia test notification"
+				}
+				if err := ops.SendWebhookNotification(ctx, p.WebhookURL, p.Message); err != nil {
+					return nil, err
+				}
+				return map[string]any{"delivered": true}, nil
+			},
+			"sys_apt_upgrade": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					DryRun bool `json:"dry_run"`
+				}
+				_ = json.Unmarshal(req.Payload, &p)
+				bin, err := exec.LookPath("apt-get")
+				if err != nil {
+					return nil, errors.New("apt-get not available")
+				}
+				args := []string{"-o", "Dpkg::Options::=--force-confold", "upgrade", "-y"}
+				if p.DryRun {
+					args = []string{"-s", "upgrade"}
+				}
+				out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
+				if err != nil {
+					return nil, fmt.Errorf("apt-get upgrade failed: %w: %s", err, strings.TrimSpace(string(out)))
+				}
+				return map[string]any{"ok": true, "dry_run": p.DryRun, "auto_reboot": false, "output": strings.TrimSpace(string(out))}, nil
+			},
+			"sys_upgrade_apply": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					TargetVersion string `json:"target_version"`
+					FreeMiB       int64  `json:"free_mib"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if p.FreeMiB <= 0 {
+					p.FreeMiB = int64(adapter.ReadHostResources().RootFreeMiB)
+				}
+				if p.FreeMiB < 1024 {
+					return nil, fmt.Errorf("insufficient disk headroom for upgrade: %d MiB < 1024 MiB", p.FreeMiB)
+				}
+				return map[string]any{"ok": true, "current_version": version, "target_version": p.TargetVersion, "preflight_ok": true, "rollback_point_preserved": artStore.BoundaryState().HasLastGood}, nil
 			},
 			"policy_diagnose": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
