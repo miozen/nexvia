@@ -80,16 +80,18 @@ func (p PolicyConfig) Validate(obj ObjectCatalog) error {
 	return nil
 }
 
-// ACLRule models SEC-02.
+// ACLRule models SEC-02 (ordered first-match).
 type ACLRule struct {
-	Name     string `json:"name"`
-	SrcGroup string `json:"src_group,omitempty"`
-	DstGroup string `json:"dst_group,omitempty"`
-	SrcCIDR  string `json:"src_cidr,omitempty"`
-	DstCIDR  string `json:"dst_cidr,omitempty"`
-	Proto    string `json:"proto,omitempty"` // tcp | udp | icmp | any
-	DstPort  int    `json:"dst_port,omitempty"`
-	Action   string `json:"action"` // accept | drop | reject
+	Name      string `json:"name"`
+	Direction string `json:"direction,omitempty"` // forward | input (default forward)
+	SrcGroup  string `json:"src_group,omitempty"`
+	DstGroup  string `json:"dst_group,omitempty"`
+	SrcCIDR   string `json:"src_cidr,omitempty"`
+	DstCIDR   string `json:"dst_cidr,omitempty"`
+	Proto     string `json:"proto,omitempty"` // tcp | udp | icmp | any
+	DstPort   int    `json:"dst_port,omitempty"`
+	Action    string `json:"action"` // accept | drop | reject
+	ExpiresAt string `json:"expires_at,omitempty"` // Optional RFC3339 expiry (N05)
 }
 
 // StaticNeighbor models SEC-05 static ARP/NDP bindings.
@@ -103,6 +105,7 @@ type StaticNeighbor struct {
 // AccessRestriction models SEC-06 quick client/domain restrictions.
 type AccessRestriction struct {
 	Name         string   `json:"name"`
+	LANName      string   `json:"lan_name,omitempty"` // Optional LAN scope for domain blocks (N05)
 	ClientIP     string   `json:"client_ip,omitempty"`
 	BlockWAN     bool     `json:"block_wan"`
 	BlockDomains []string `json:"block_domains,omitempty"`
@@ -111,13 +114,14 @@ type AccessRestriction struct {
 
 // PortForwardRule models SEC-04.
 type PortForwardRule struct {
-	Name        string `json:"name"`
-	WANName     string `json:"wan_name"`
-	Proto       string `json:"proto"` // tcp | udp
-	ExtPort     int    `json:"ext_port"`
-	IntIP       string `json:"int_ip"`
-	IntPort     int    `json:"int_port"`
-	HairpinNAT  bool   `json:"hairpin_nat"` // Default false per FEATURE_MAP SEC-04
+	Name       string `json:"name"`
+	WANName    string `json:"wan_name"`
+	WANIP      string `json:"wan_ip,omitempty"` // Optional explicit WAN IP for Hairpin DNAT (N06)
+	Proto      string `json:"proto"`            // tcp | udp
+	ExtPort    int    `json:"ext_port"`
+	IntIP      string `json:"int_ip"`
+	IntPort    int    `json:"int_port"`
+	HairpinNAT bool   `json:"hairpin_nat"` // Default false per FEATURE_MAP SEC-04
 }
 
 // NATRule models SEC-03 custom SNAT or NAT-exempt rules (zero NAT66).
@@ -154,6 +158,9 @@ func (s SecurityConfig) Validate(obj ObjectCatalog) error {
 		return errors.New("security baseline violation: wan_default_drop must remain true")
 	}
 	for _, r := range s.ACLRules {
+		if r.Direction != "" && r.Direction != "forward" && r.Direction != "input" {
+			return fmt.Errorf("invalid ACL direction %q in rule %q", r.Direction, r.Name)
+		}
 		if r.Action != "accept" && r.Action != "drop" && r.Action != "reject" {
 			return fmt.Errorf("invalid ACL action %q in rule %q", r.Action, r.Name)
 		}

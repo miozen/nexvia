@@ -68,10 +68,17 @@ func (d BaseDNSConfig) Validate() error {
 	if len(d.Upstreams) == 0 {
 		return errors.New("at least one upstream DNS server is required")
 	}
+	hasEncrypted := false
 	for _, u := range d.Upstreams {
 		if u.Port < 1 || u.Port > 65535 {
 			return fmt.Errorf("invalid DNS upstream port %d", u.Port)
 		}
+		if u.DoT {
+			hasEncrypted = true
+		}
+	}
+	if d.NoPlaintextFallback && !hasEncrypted {
+		return errors.New("N07: no_plaintext_fallback=true requires at least one DoT encrypted upstream")
 	}
 	return nil
 }

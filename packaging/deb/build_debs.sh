@@ -8,7 +8,7 @@ umask 022
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${1:-/tmp/nexvia-r1a-debs}"
-BASE_VER="${NEXVIA_BASE_VER:-0.14.0-prf1}"
+BASE_VER="${NEXVIA_BASE_VER:-0.15.0-prf2}"
 OMNIA_VER="${NEXVIA_OMNIA_VER:-0.5.0-r5}"
 PREBUILT_BIN_DIR="${NEXVIA_PREBUILT_BIN_DIR:-}"
 
@@ -222,6 +222,10 @@ fi
 
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload || true
+  # A04: Prevent port-53/67 conflict if legacy Debian dnsmasq.service is installed alongside nexvia-dnsmasq.service
+  if systemctl is-active --quiet dnsmasq.service 2>/dev/null || systemctl is-enabled --quiet dnsmasq.service 2>/dev/null; then
+    systemctl disable --now dnsmasq.service || true
+  fi
   systemctl enable systemd-networkd.service nftables.service unbound.service dnsdist.service chrony.service nexvia-dnsmasq.service nexvia-rescue-boot.service nexvia-ctl.service nexvia-api.service || true
   systemctl restart systemd-networkd.service nexvia-dnsmasq.service nexvia-ctl.service nexvia-api.service || true
 fi

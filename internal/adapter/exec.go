@@ -265,6 +265,53 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 			}
 		}
 	}
+	// A05: Track managed PPPoE peer ownership manifest so deleted/renamed/mode-changed WANs
+	// clean up stale peer files and stop their templated nexvia-pppoe@<wan>.service instances.
+	stalePPPoEWans := []string{}
+	pppoeChanged := map[string]bool{}
+	chapChanged := false
+	if a.Paths.PPPDir != "" {
+		if chapPath, err := safeJoin(a.Paths.PPPDir, "chap-secrets"); err == nil {
+			prevChap, _ := os.ReadFile(chapPath)
+			if newChap, ok := targets[chapPath]; ok && string(prevChap) != newChap {
+				chapChanged = true
+			}
+		}
+	}
+	if a.Paths.PPPPeersDir != "" {
+		pppManifestPath := filepath.Join(a.Paths.PPPPeersDir, ".nexvia-managed-pppoe.json")
+		newPeerNames := []string{}
+		for _, w := range cfg.WANs {
+			if w.Mode == domain.WANModePPPoE {
+				peerName := fmt.Sprintf("nexvia-%s", w.Name)
+				newPeerNames = append(newPeerNames, peerName)
+				if full, err := safeJoin(a.Paths.PPPPeersDir, peerName); err == nil {
+					prevPeer, _ := os.ReadFile(full)
+					if newPeer, ok := targets[full]; ok && (string(prevPeer) != newPeer || chapChanged) {
+						pppoeChanged[w.Name] = true
+					}
+				}
+			}
+		}
+		sort.Strings(newPeerNames)
+		if rawPPPMan, err := os.ReadFile(pppManifestPath); err == nil {
+			var prevPeers []string
+			if json.Unmarshal(rawPPPMan, &prevPeers) == nil {
+				for _, pname := range prevPeers {
+					if full, err := safeJoin(a.Paths.PPPPeersDir, pname); err == nil {
+						if _, keep := targets[full]; !keep {
+							if _, statErr := os.Stat(full); statErr == nil {
+								stalePaths = append(stalePaths, full)
+							}
+							stalePPPoEWans = append(stalePPPoEWans, strings.TrimPrefix(pname, "nexvia-"))
+						}
+					}
+				}
+			}
+		}
+		pppManBytes, _ := json.MarshalIndent(newPeerNames, "", "  ")
+		targets[pppManifestPath] = string(pppManBytes) + "\n"
+	}
 	sort.Strings(stalePaths)
 	manBytes, _ := json.MarshalIndent(newNetdNames, "", "  ")
 	targets[manifestPath] = string(manBytes) + "\n"
@@ -442,27 +489,47 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		}
 	}
 
-	// Reload or start core Debian 13 routing/DNS/NTP units (including nexvia-dnsmasq.service for dnsmasq-base).
+	// A04: Restart nexvia-dnsmasq.service on main config apply (HUP does not reload DHCP pools/listen-address!).
 	for _, unit := range []string{"unbound.service", "dnsdist.service", "nexvia-dnsmasq.service", "chrony.service"} {
 		if hasSystemd || isSystemdUnitActive(ctx, runner, unit) {
-			if out, err := runner.Run(ctx, "systemctl", "reload-or-restart", unit); err != nil {
-				restoreSnaps()
-				return rep, fmt.Errorf("reload %s failed: %w: %s", unit, err, strings.TrimSpace(string(out)))
+			action := "reload-or-restart"
+			if unit == "nexvia-dnsmasq.service" {
+				action = "restart"
 			}
-			rep.CommandsRun = append(rep.CommandsRun, "systemctl reload-or-restart "+unit)
+			if out, err := runner.Run(ctx, "systemctl", action, unit); err != nil {
+				restoreSnaps()
+				return rep, fmt.Errorf("%s %s failed: %w: %s", action, unit, err, strings.TrimSpace(string(out)))
+			}
+			rep.CommandsRun = append(rep.CommandsRun, "systemctl "+action+" "+unit)
 		}
 	}
 
-	// Dial/maintain PPPoE WANs via templated nexvia-pppoe@<wan>.service when systemd is active.
+	// A05: Differential PPPoE lifecycle: stop/disable removed or renamed WANs, restart active WANs when credentials/peer changed.
 	if hasSystemd {
+		for _, oldWan := range stalePPPoEWans {
+			if oldWan == "" {
+				continue
+			}
+			unit := fmt.Sprintf("nexvia-pppoe@%s.service", oldWan)
+			_, _ = runner.Run(ctx, "systemctl", "disable", "--now", unit)
+			rep.CommandsRun = append(rep.CommandsRun, "systemctl disable --now "+unit)
+		}
 		for _, w := range cfg.WANs {
 			unit := fmt.Sprintf("nexvia-pppoe@%s.service", w.Name)
 			if w.Mode == domain.WANModePPPoE {
-				if out, err := runner.Run(ctx, "systemctl", "enable", "--now", unit); err != nil {
-					restoreSnaps()
-					return rep, fmt.Errorf("start %s failed: %w: %s", unit, err, strings.TrimSpace(string(out)))
+				if isSystemdUnitActive(ctx, runner, unit) && pppoeChanged[w.Name] {
+					if out, err := runner.Run(ctx, "systemctl", "restart", unit); err != nil {
+						restoreSnaps()
+						return rep, fmt.Errorf("restart %s failed: %w: %s", unit, err, strings.TrimSpace(string(out)))
+					}
+					rep.CommandsRun = append(rep.CommandsRun, "systemctl restart "+unit)
+				} else {
+					if out, err := runner.Run(ctx, "systemctl", "enable", "--now", unit); err != nil {
+						restoreSnaps()
+						return rep, fmt.Errorf("start %s failed: %w: %s", unit, err, strings.TrimSpace(string(out)))
+					}
+					rep.CommandsRun = append(rep.CommandsRun, "systemctl enable --now "+unit)
 				}
-				rep.CommandsRun = append(rep.CommandsRun, "systemctl enable --now "+unit)
 			} else if isSystemdUnitActive(ctx, runner, unit) {
 				_, _ = runner.Run(ctx, "systemctl", "disable", "--now", unit)
 				rep.CommandsRun = append(rep.CommandsRun, "systemctl disable --now "+unit)
@@ -532,13 +599,25 @@ type InterfaceSnapshot struct {
 	Addrs []string `json:"addrs"`
 }
 
-// RuntimeState captures live Linux host, interface, forwarding, and service status.
+// IPv6PrefixStatus captures live kernel IPv6 address/prefix lifetimes & deprecated state (N03).
+type IPv6PrefixStatus struct {
+	Interface         string `json:"interface"`
+	Address           string `json:"address"`
+	PrefixLen         int    `json:"prefix_len"`
+	Scope             string `json:"scope"`
+	PreferredLifeTime int64  `json:"preferred_life_time"`
+	ValidLifeTime     int64  `json:"valid_life_time"`
+	Deprecated        bool   `json:"deprecated"`
+}
+
+// RuntimeState captures live Linux host, interface, forwarding, IPv6-PD, and service status.
 type RuntimeState struct {
 	Hostname      string              `json:"hostname"`
 	UptimeSeconds int64               `json:"uptime_seconds"`
 	IPv4Forward   string              `json:"ipv4_forward"` // "1" | "0" | "UNKNOWN"
 	IPv6Forward   string              `json:"ipv6_forward"` // "1" | "0" | "UNKNOWN"
 	Interfaces    []InterfaceSnapshot `json:"interfaces"`
+	IPv6Prefixes  []IPv6PrefixStatus  `json:"ipv6_prefixes,omitempty"`
 	Services      map[string]string   `json:"services"`
 	SampledAtUTC  string              `json:"sampled_at_utc"`
 }
@@ -576,7 +655,11 @@ func ReadRuntimeState(ctx context.Context, runner CommandRunner) RuntimeState {
 		}
 	}
 
-	for _, unit := range []string{"nexvia-ctl.service", "nexvia-api.service", "systemd-networkd.service", "nftables.service", "dnsmasq.service", "unbound.service"} {
+	// N03: Read live kernel IPv6 prefix lifetimes & deprecated status via ip -6 -j addr show
+	st.IPv6Prefixes = readIPv6Prefixes(ctx, runner)
+
+	// A04: Query dedicated nexvia-dnsmasq.service (not legacy dnsmasq.service)
+	for _, unit := range []string{"nexvia-ctl.service", "nexvia-api.service", "systemd-networkd.service", "nftables.service", "nexvia-dnsmasq.service", "unbound.service", "dnsdist.service"} {
 		if _, err := runner.LookPath("systemctl"); err != nil {
 			st.Services[unit] = "UNKNOWN"
 			continue

@@ -9,13 +9,15 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/domain"
 )
 
 // RenderNetworkd generates systemd-networkd .netdev and .network units covering
-// NET-02..07, POL-02..03, and SEC-05 static neighbors.
+// NET-02..07, POL-02..03, SEC-05, N01 (router default route), N02 (unified port topology),
+// N03 (PPPoE IPv6-PD), and L01 (strict line rules before default/backup fallback).
 func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 	files := map[string]string{}
 
@@ -26,6 +28,21 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 	wanTableByName := map[string]int{}
 	for _, w := range cfg.WANs {
 		wanTableByName[w.Name] = w.RouteTable
+	}
+
+	// Determine primary & backup WAN tables (N01 / L01)
+	primaryTable := 0
+	var backupTables []int
+	if len(cfg.WANs) > 0 {
+		primaryTable = cfg.WANs[0].RouteTable
+		if t, ok := wanTableByName[cfg.Policy.DefaultWAN]; ok {
+			primaryTable = t
+		}
+		for _, bw := range cfg.Policy.BackupWANs {
+			if bt, ok := wanTableByName[bw]; ok && bt != primaryTable {
+				backupTables = append(backupTables, bt)
+			}
+		}
 	}
 
 	// Group static routes & static neighbors by interface
@@ -42,11 +59,46 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		}
 	}
 
-	// 1. 802.1Q VLAN netdevs & bridge bindings (NET-06)
-	vlansByParent := map[string][]string{}
+	// N02: Unified per-physical-interface topology compilation (zero duplicate .network matches)
+	type physPortPlan struct {
+		nativeBridge string
+		vlanSubIfs   []string
+		pvid         int
+		accessVIDs   []int
+		trunkVIDs    []int
+	}
+	physPlans := map[string]*physPortPlan{}
+	getPlan := func(iface string) *physPortPlan {
+		if p, ok := physPlans[iface]; ok {
+			return p
+		}
+		p := &physPortPlan{}
+		physPlans[iface] = p
+		return p
+	}
+	bridgeHasVLANFilter := map[string]bool{}
+
+	// 1. 802.1Q VLAN netdevs & port plans (NET-06 / N02)
 	for _, v := range cfg.VLANs {
+		pp := getPlan(v.ParentIface)
 		vlanIf := fmt.Sprintf("%s.%d", v.ParentIface, v.VID)
-		vlansByParent[v.ParentIface] = append(vlansByParent[v.ParentIface], vlanIf)
+		pp.vlanSubIfs = append(pp.vlanSubIfs, vlanIf)
+		if v.Mode == "access" {
+			pvid := v.PVID
+			if pvid == 0 {
+				pvid = v.VID
+			}
+			pp.pvid = pvid
+			pp.accessVIDs = append(pp.accessVIDs, v.VID)
+			if br := lanBridgeByName[v.LANName]; br != "" {
+				bridgeHasVLANFilter[br] = true
+			}
+		} else {
+			if v.PVID > 0 {
+				pp.pvid = v.PVID
+			}
+			pp.trunkVIDs = append(pp.trunkVIDs, v.VID)
+		}
 		files[fmt.Sprintf("12-nexvia-vlan-%s-%d.netdev", v.ParentIface, v.VID)] = fmt.Sprintf(
 			"[NetDev]\nName=%s\nKind=vlan\n\n[VLAN]\nId=%d\n",
 			vlanIf, v.VID,
@@ -58,28 +110,20 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 			)
 		}
 	}
-	for parent, vlanIfs := range vlansByParent {
-		var pb strings.Builder
-		fmt.Fprintf(&pb, "[Match]\nName=%s\n\n[Network]\n", parent)
-		for _, vif := range vlanIfs {
-			fmt.Fprintf(&pb, "VLAN=%s\n", vif)
-		}
-		files[fmt.Sprintf("14-nexvia-vlan-parent-%s.network", parent)] = pb.String()
-	}
 
-	// 2. LAN bridges, physical members, IPv6 RA/PD, policy rules, routes & neighbors
+	// 2. LAN bridges, physical member plans, IPv6 RA/PD, policy rules, routes & neighbors
 	for _, l := range cfg.LANs {
-		files[fmt.Sprintf("10-nexvia-%s.netdev", l.BridgeName)] = fmt.Sprintf(
-			"[NetDev]\nName=%s\nKind=bridge\n",
-			l.BridgeName,
-		)
-
 		for _, m := range l.Members {
-			files[fmt.Sprintf("15-nexvia-%s-%s.network", l.BridgeName, m)] = fmt.Sprintf(
-				"[Match]\nName=%s\n\n[Network]\nBridge=%s\n",
-				m, l.BridgeName,
-			)
+			pp := getPlan(m)
+			pp.nativeBridge = l.BridgeName
 		}
+
+		var nd strings.Builder
+		fmt.Fprintf(&nd, "[NetDev]\nName=%s\nKind=bridge\n", l.BridgeName)
+		if bridgeHasVLANFilter[l.BridgeName] {
+			nd.WriteString("\n[Bridge]\nVLANFiltering=yes\n")
+		}
+		files[fmt.Sprintf("10-nexvia-%s.netdev", l.BridgeName)] = nd.String()
 
 		var b strings.Builder
 		fmt.Fprintf(&b, "[Match]\nName=%s\n\n[Network]\nAddress=%s\nConfigureWithoutCarrier=yes\n", l.BridgeName, l.CIDR)
@@ -96,51 +140,57 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 			b.WriteString("\n[IPv6SendRA]\nEmitDNS=yes\n")
 		}
 
-		// Primary & backup WAN policy routing (POL-02)
-		if len(cfg.WANs) > 0 {
-			primaryTable := cfg.WANs[0].RouteTable
-			if t, ok := wanTableByName[cfg.Policy.DefaultWAN]; ok {
-				primaryTable = t
-			}
-			fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nIncomingInterface=%s\nTable=%d\nPriority=103\n", l.BridgeName, primaryTable)
-			for idx, bw := range cfg.Policy.BackupWANs {
-				if bt, ok := wanTableByName[bw]; ok && bt != primaryTable {
-					fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nIncomingInterface=%s\nTable=%d\nPriority=%d\n", l.BridgeName, bt, 104+idx)
-				}
-			}
-		}
-
-		// Custom line routing rules (POL-03)
-		for idx, lr := range cfg.Policy.LineRules {
+		// L01: Custom line routing rules (POL-03) MUST precede primary/backup WAN fallback!
+		// Priorities 90..99 (strict blackhole immediately follows its rule at prio+1).
+		rulePrio := 90
+		for _, lr := range cfg.Policy.LineRules {
 			tbl, ok := wanTableByName[lr.TargetWAN]
 			if !ok {
 				continue
 			}
-			if lr.SrcCIDR != "" || lr.DstCIDR != "" {
-				fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nIncomingInterface=%s\n", l.BridgeName)
-				if lr.SrcCIDR != "" {
-					fmt.Fprintf(&b, "From=%s\n", lr.SrcCIDR)
-				}
-				if lr.DstCIDR != "" {
-					fmt.Fprintf(&b, "To=%s\n", lr.DstCIDR)
-				}
-				fmt.Fprintf(&b, "Table=%d\nPriority=%d\n", tbl, 110+idx*2)
-				if lr.Strict {
-					// Strict WAN binding: block fallback to lower-priority tables
+			srcs := expandLineCIDRs(lr.SrcCIDR, lr.SrcGroup, cfg.Objects)
+			dsts := expandLineCIDRs(lr.DstCIDR, lr.DstGroup, cfg.Objects)
+			for _, s := range srcs {
+				for _, d := range dsts {
+					if s == "" && d == "" {
+						continue
+					}
+					if s != "" && d != "" && (strings.Contains(s, ":") != strings.Contains(d, ":")) {
+						continue
+					}
 					fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nIncomingInterface=%s\n", l.BridgeName)
-					if lr.SrcCIDR != "" {
-						fmt.Fprintf(&b, "From=%s\n", lr.SrcCIDR)
+					if s != "" {
+						fmt.Fprintf(&b, "From=%s\n", s)
 					}
-					if lr.DstCIDR != "" {
-						fmt.Fprintf(&b, "To=%s\n", lr.DstCIDR)
+					if d != "" {
+						fmt.Fprintf(&b, "To=%s\n", d)
 					}
-					fmt.Fprintf(&b, "Type=blackhole\nPriority=%d\n", 111+idx*2)
+					fmt.Fprintf(&b, "Table=%d\nPriority=%d\n", tbl, rulePrio)
+					if lr.Strict {
+						fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nIncomingInterface=%s\n", l.BridgeName)
+						if s != "" {
+							fmt.Fprintf(&b, "From=%s\n", s)
+						}
+						if d != "" {
+							fmt.Fprintf(&b, "To=%s\n", d)
+						}
+						fmt.Fprintf(&b, "Type=blackhole\nPriority=%d\n", rulePrio+1)
+					}
+					rulePrio += 2
 				}
 			}
 		}
 
 		if cfg.Policy.EnableLevel1CNv4 || cfg.Policy.EnableLevel1CNv6 {
 			fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nFirewallMark=0x%x\nTable=%d\nPriority=100\n", contract.DefaultProxyFWMark, contract.DefaultProxyRouteTable)
+		}
+
+		// Primary & backup WAN policy routing fallback (POL-02: Priority 103, 104+)
+		if primaryTable > 0 {
+			fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nIncomingInterface=%s\nTable=%d\nPriority=103\n", l.BridgeName, primaryTable)
+			for idx, bt := range backupTables {
+				fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nIncomingInterface=%s\nTable=%d\nPriority=%d\n", l.BridgeName, bt, 104+idx)
+			}
 		}
 
 		for _, sr := range routesByIface[l.BridgeName] {
@@ -152,7 +202,31 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		files[fmt.Sprintf("20-nexvia-%s.network", l.BridgeName)] = b.String()
 	}
 
-	// 3. WAN interfaces (NET-02 / NET-04)
+	// Emit ONE unified .network file per physical LAN/VLAN interface (N02)
+	for iface, pp := range physPlans {
+		var pb strings.Builder
+		fmt.Fprintf(&pb, "[Match]\nName=%s\n\n[Network]\n", iface)
+		if pp.nativeBridge != "" {
+			fmt.Fprintf(&pb, "Bridge=%s\n", pp.nativeBridge)
+		}
+		for _, vif := range pp.vlanSubIfs {
+			fmt.Fprintf(&pb, "VLAN=%s\n", vif)
+		}
+		if pp.pvid > 0 || len(pp.accessVIDs) > 0 || len(pp.trunkVIDs) > 0 {
+			pb.WriteString("\n[BridgeVLAN]\n")
+			if pp.pvid > 0 {
+				fmt.Fprintf(&pb, "PVID=%d\nEgressUntagged=%d\n", pp.pvid, pp.pvid)
+			}
+			for _, vid := range pp.trunkVIDs {
+				fmt.Fprintf(&pb, "VLAN=%d\n", vid)
+			}
+		}
+		files[fmt.Sprintf("15-nexvia-port-%s.network", iface)] = pb.String()
+	}
+
+	// 3. WAN interfaces (NET-02 / NET-04 / N01 / N03)
+	hasPPPoEIPv6PD := false
+	pppoePDHint := "::/56"
 	for _, w := range cfg.WANs {
 		var b strings.Builder
 		fmt.Fprintf(&b, "[Match]\nName=%s\n\n[Network]\n", w.Interface)
@@ -190,6 +264,20 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 			if w.ModemMgmtCIDR != "" {
 				fmt.Fprintf(&b, "Address=%s\n", w.ModemMgmtCIDR)
 			}
+			if w.EnableIPv6PD {
+				hasPPPoEIPv6PD = true
+				if w.IPv6PDHint != "" {
+					pppoePDHint = w.IPv6PDHint
+				}
+			}
+		}
+		// N01: Ensure router-originated traffic (DNS/NTP/updates) has a default outbound path
+		// AFTER main table (32766) so local & LAN connected return routes in main are preserved.
+		if w.RouteTable == primaryTable && (w.Mode == domain.WANModeDHCP || w.Mode == domain.WANModeStatic) {
+			fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nTable=%d\nPriority=32767\n", primaryTable)
+			for idx, bt := range backupTables {
+				fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nTable=%d\nPriority=%d\n", bt, 32768+idx)
+			}
 		}
 		if w.MTU > 0 && w.Mode != domain.WANModePPPoE {
 			fmt.Fprintf(&b, "\n[Link]\nMTUBytes=%d\n", w.MTU)
@@ -203,7 +291,31 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		files[fmt.Sprintf("25-nexvia-wan-%s.network", w.Name)] = b.String()
 	}
 
+	// N03: PPPoE derived interface IPv6-PD solicitation when any PPPoE WAN enables IPv6-PD
+	if hasPPPoEIPv6PD {
+		files["26-nexvia-ppp-ipv6pd.network"] = fmt.Sprintf(
+			"[Match]\nName=ppp*\n\n[Network]\nDHCP=ipv6\nIPv6AcceptRA=yes\n\n[DHCPv6]\nWithoutRA=solicit\nPrefixDelegationHint=%s\nUseDNS=no\n",
+			pppoePDHint,
+		)
+	}
+
 	return files
+}
+
+func expandLineCIDRs(cidr, group string, obj domain.ObjectCatalog) []string {
+	var out []string
+	if cidr != "" {
+		out = append(out, cidr)
+	}
+	if group != "" {
+		out = append(out, obj.IPGroups[group]...)
+		if len(out) == 0 {
+			return nil // Empty group matches zero traffic (V01/L01)
+		}
+	} else if len(out) == 0 {
+		return []string{""}
+	}
+	return out
 }
 
 func writeStaticRouteSection(b *strings.Builder, sr domain.StaticRoute) {
@@ -249,6 +361,9 @@ func RenderPPPoE(cfg domain.BaseConfig) PPPoEArtifacts {
 			fmt.Fprintf(&b, "rp_pppoe_service %q\n", w.PPPoEService)
 		}
 		fmt.Fprintf(&b, "mtu %d\nmru %d\n", mtu, mtu)
+		if w.EnableIPv6PD {
+			b.WriteString("+ipv6\nipv6cp-use-ipaddr\n")
+		}
 		b.WriteString("noauth\ndefaultroute\nreplacedefaultroute\nnoipdefault\npersist\nmaxfail 0\nholdoff 5\n")
 		res.Peers[fmt.Sprintf("nexvia-%s", w.Name)] = b.String()
 
@@ -271,16 +386,48 @@ func RenderNftables(cfg domain.BaseConfig) string {
 	if cfg.Security.ConnLimitPerIP > 0 {
 		b.WriteString("    set connlimit_v4 {\n        type ipv4_addr\n        flags dynamic\n    }\n\n")
 	}
+	// N05: Per-client domain block sets (scoped SEC-06, never global collateral block)
+	for idx, ar := range cfg.Security.AccessRestrictions {
+		if ar.Enabled && ar.ClientIP != "" && len(ar.BlockDomains) > 0 {
+			fmt.Fprintf(&b, "    set blk_dom_%d {\n        type ipv4_addr\n        flags timeout\n        timeout 300s\n    }\n\n", idx)
+		}
+	}
 
+	wanByName := map[string]domain.WANConfig{}
 	wanIface := map[string]string{}
 	for _, w := range cfg.WANs {
 		wanIface[w.Name] = w.Interface
+		wanByName[w.Name] = w
 	}
 
+	nowUTC := time.Now().UTC()
+	isRuleExpired := func(exp string) bool {
+		if exp == "" {
+			return false
+		}
+		if t, err := time.Parse(time.RFC3339, exp); err == nil && nowUTC.After(t) {
+			return true
+		}
+		return false
+	}
+
+	// N05: Management LAN isolation in input_guard (only management LANs & lo may reach 443/22)
 	b.WriteString("    chain input_guard {\n")
 	b.WriteString("        type filter hook input priority 0; policy accept;\n")
 	b.WriteString("        iifname \"lo\" accept\n")
 	b.WriteString("        ct state established,related accept\n")
+	for _, acl := range cfg.Security.ACLRules {
+		if acl.Direction == "input" && !isRuleExpired(acl.ExpiresAt) {
+			writeACLRule(&b, acl, cfg.Objects)
+		}
+	}
+	for _, l := range cfg.LANs {
+		if l.IsManagement {
+			fmt.Fprintf(&b, "        iifname %q tcp dport { 443, 22 } accept\n", l.BridgeName)
+		} else {
+			fmt.Fprintf(&b, "        iifname %q tcp dport { 443, 22 } drop\n", l.BridgeName)
+		}
+	}
 	for _, w := range cfg.WANs {
 		fmt.Fprintf(&b, "        iifname %q icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert, packet-too-big, time-exceeded, parameter-problem } accept\n", w.Interface)
 		fmt.Fprintf(&b, "        iifname %q drop\n", w.Interface)
@@ -294,24 +441,35 @@ func RenderNftables(cfg domain.BaseConfig) string {
 	b.WriteString("    chain forward_guard {\n")
 	b.WriteString("        type filter hook forward priority 0; policy accept;\n")
 
-	// SEC-06 quick WAN access restrictions (before established,related to cut existing flows immediately)
-	for _, ar := range cfg.Security.AccessRestrictions {
-		if ar.Enabled && ar.BlockWAN && ar.ClientIP != "" {
-			if addr, err := netip.ParseAddr(ar.ClientIP); err == nil {
-				fam := "ip"
-				if addr.Is6() {
-					fam = "ip6"
-				}
+	// SEC-06 quick WAN & per-client domain restrictions (before established,related to cut existing flows)
+	for idx, ar := range cfg.Security.AccessRestrictions {
+		if !ar.Enabled || ar.ClientIP == "" {
+			continue
+		}
+		if addr, err := netip.ParseAddr(ar.ClientIP); err == nil {
+			fam := "ip"
+			if addr.Is6() {
+				fam = "ip6"
+			}
+			if ar.BlockWAN {
 				for _, w := range cfg.WANs {
 					fmt.Fprintf(&b, "        %s saddr %s oifname %q drop\n", fam, ar.ClientIP, w.Interface)
+					if w.Mode == domain.WANModePPPoE {
+						fmt.Fprintf(&b, "        %s saddr %s oifname \"ppp*\" drop\n", fam, ar.ClientIP)
+					}
 				}
+			}
+			if len(ar.BlockDomains) > 0 && addr.Is4() {
+				fmt.Fprintf(&b, "        ip saddr %s ip daddr @blk_dom_%d drop\n", ar.ClientIP, idx)
 			}
 		}
 	}
 
-	// SEC-02 custom ACL deny/reject rules BEFORE established,related (immediate enforcement per D34/T02-09)
+	// N05: SEC-02 custom ACL rules compiled in EXACT visible first-match order (NEVER split accept/drop!)
+	// Placed before established,related so deny/reject cuts matching existing flows immediately while
+	// earlier accept rules are preserved over later deny rules.
 	for _, acl := range cfg.Security.ACLRules {
-		if acl.Action == "drop" || acl.Action == "reject" {
+		if (acl.Direction == "" || acl.Direction == "forward") && !isRuleExpired(acl.ExpiresAt) {
 			writeACLRule(&b, acl, cfg.Objects)
 		}
 	}
@@ -325,19 +483,15 @@ func RenderNftables(cfg domain.BaseConfig) string {
 	if cfg.DNS.BlockExternalDNS53 {
 		for _, w := range cfg.WANs {
 			fmt.Fprintf(&b, "        oifname %q meta l4proto { tcp, udp } th dport 53 drop\n", w.Interface)
+			if w.Mode == domain.WANModePPPoE {
+				b.WriteString("        oifname \"ppp*\" meta l4proto { tcp, udp } th dport 53 drop\n")
+			}
 		}
 	}
 
 	b.WriteString("        ct state established,related accept\n")
 
-	// SEC-02 custom ACL accept rules
-	for _, acl := range cfg.Security.ACLRules {
-		if acl.Action == "accept" {
-			writeACLRule(&b, acl, cfg.Objects)
-		}
-	}
-
-	// SEC-04 allow inbound port-forwarded traffic + mark ct 0x40 (zero TUN entry)
+	// SEC-04 allow inbound port-forwarded traffic (scoped to WAN iifname) + mark ct 0x40 (zero TUN entry)
 	for _, pf := range cfg.Security.PortForwards {
 		if pf.IntIP == "" {
 			continue
@@ -351,7 +505,15 @@ func RenderNftables(cfg domain.BaseConfig) string {
 			if addr.Is6() {
 				fam = "ip6"
 			}
-			fmt.Fprintf(&b, "        %s daddr %s %s dport %d ct mark set 0x40 accept\n", fam, pf.IntIP, proto, pf.IntPort)
+			w, hasW := wanByName[pf.WANName]
+			if hasW && w.Interface != "" {
+				fmt.Fprintf(&b, "        iifname %q %s daddr %s %s dport %d ct mark set 0x40 accept\n", w.Interface, fam, pf.IntIP, proto, pf.IntPort)
+				if w.Mode == domain.WANModePPPoE {
+					fmt.Fprintf(&b, "        iifname \"ppp*\" %s daddr %s %s dport %d ct mark set 0x40 accept\n", fam, pf.IntIP, proto, pf.IntPort)
+				}
+			} else {
+				fmt.Fprintf(&b, "        %s daddr %s %s dport %d ct mark set 0x40 accept\n", fam, pf.IntIP, proto, pf.IntPort)
+			}
 		}
 	}
 
@@ -442,7 +604,7 @@ func RenderNftables(cfg domain.BaseConfig) string {
 	}
 	b.WriteString("    }\n\n")
 
-	// SEC-04 DNAT prerouting chain
+	// SEC-04 / N06: DNAT prerouting chain (WAN ingress + PPPoE ppp* + Hairpin LAN-side DNAT)
 	if len(cfg.Security.PortForwards) > 0 {
 		b.WriteString("    chain prerouting_dnat {\n")
 		b.WriteString("        type nat hook prerouting priority dstnat; policy accept;\n")
@@ -458,12 +620,32 @@ func RenderNftables(cfg domain.BaseConfig) string {
 			if proto != "udp" {
 				proto = "tcp"
 			}
+			w, hasW := wanByName[pf.WANName]
 			iif := wanIface[pf.WANName]
 			if iif == "" {
 				iif = pf.WANName
 			}
 			if iif != "" {
 				fmt.Fprintf(&b, "        iifname %q %s dport %d dnat ip to %s:%d\n", iif, proto, pf.ExtPort, pf.IntIP, pf.IntPort)
+				if hasW && w.Mode == domain.WANModePPPoE {
+					fmt.Fprintf(&b, "        iifname \"ppp*\" %s dport %d dnat ip to %s:%d\n", proto, pf.ExtPort, pf.IntIP, pf.IntPort)
+				}
+			}
+			// N06: Paired LAN-side Hairpin DNAT when HairpinNAT=true
+			if pf.HairpinNAT {
+				targetIP := pf.WANIP
+				if targetIP == "" && hasW && w.Mode == domain.WANModeStatic && w.StaticCIDR != "" {
+					if wp, err := netip.ParsePrefix(w.StaticCIDR); err == nil && wp.Addr().Is4() {
+						targetIP = wp.Addr().String()
+					}
+				}
+				for _, l := range cfg.LANs {
+					if targetIP != "" {
+						fmt.Fprintf(&b, "        iifname %q ip daddr %s %s dport %d dnat ip to %s:%d\n", l.BridgeName, targetIP, proto, pf.ExtPort, pf.IntIP, pf.IntPort)
+					} else {
+						fmt.Fprintf(&b, "        iifname %q fib daddr type local %s dport %d dnat ip to %s:%d\n", l.BridgeName, proto, pf.ExtPort, pf.IntIP, pf.IntPort)
+					}
+				}
 			}
 		}
 		b.WriteString("    }\n\n")
@@ -471,7 +653,7 @@ func RenderNftables(cfg domain.BaseConfig) string {
 
 	b.WriteString("    chain postrouting_nat {\n")
 	b.WriteString("        type nat hook postrouting priority srcnat; policy accept;\n")
-	// Hairpin NAT SNAT for explicitly enabled port forwards (default false, relies on bridge-nf-call-iptables=0)
+	// Hairpin NAT SNAT for explicitly enabled port forwards (covers primary + ExtraCIDRs)
 	for _, pf := range cfg.Security.PortForwards {
 		if !pf.HairpinNAT || pf.IntIP == "" {
 			continue
@@ -485,10 +667,15 @@ func RenderNftables(cfg domain.BaseConfig) string {
 			proto = "tcp"
 		}
 		for _, l := range cfg.LANs {
-			fmt.Fprintf(&b, "        ip saddr %s ip daddr %s %s dport %d masquerade\n", l.CIDR, pf.IntIP, proto, pf.IntPort)
+			for _, cidr := range append([]string{l.CIDR}, l.ExtraCIDRs...) {
+				if p, err := netip.ParsePrefix(cidr); err == nil && p.Addr().Is4() {
+					fmt.Fprintf(&b, "        ip saddr %s ip daddr %s %s dport %d masquerade\n", cidr, pf.IntIP, proto, pf.IntPort)
+				}
+			}
 		}
 	}
 	for _, nr := range cfg.Security.NATRules {
+		w, hasW := wanByName[nr.OutWAN]
 		oif := wanIface[nr.OutWAN]
 		if oif == "" {
 			oif = nr.OutWAN
@@ -496,23 +683,34 @@ func RenderNftables(cfg domain.BaseConfig) string {
 		if oif == "" || nr.SrcCIDR == "" {
 			continue
 		}
-		switch nr.Action {
-		case "exempt":
-			fmt.Fprintf(&b, "        oifname %q ip saddr %s return\n", oif, nr.SrcCIDR)
-		case "snat":
-			if nr.SNATIP != "" {
-				fmt.Fprintf(&b, "        oifname %q ip saddr %s snat to %s\n", oif, nr.SrcCIDR, nr.SNATIP)
+		emitNAT := func(outIf string) {
+			switch nr.Action {
+			case "exempt":
+				fmt.Fprintf(&b, "        oifname %q ip saddr %s return\n", outIf, nr.SrcCIDR)
+			case "snat":
+				if nr.SNATIP != "" {
+					fmt.Fprintf(&b, "        oifname %q ip saddr %s snat to %s\n", outIf, nr.SrcCIDR, nr.SNATIP)
+				}
+			case "masquerade":
+				fmt.Fprintf(&b, "        oifname %q ip saddr %s masquerade\n", outIf, nr.SrcCIDR)
 			}
-		case "masquerade":
-			fmt.Fprintf(&b, "        oifname %q ip saddr %s masquerade\n", oif, nr.SrcCIDR)
+		}
+		emitNAT(oif)
+		if hasW && w.Mode == domain.WANModePPPoE {
+			emitNAT("ppp*")
 		}
 	}
+	// N06: Auto IPv4 NAT covers BOTH primary CIDR and ExtraCIDRs (IPv4 only; zero NAT66)
 	if cfg.Security.IsAutoIPv4NATEnabled() {
 		for _, w := range cfg.WANs {
 			for _, l := range cfg.LANs {
-				fmt.Fprintf(&b, "        oifname %q ip saddr %s masquerade\n", w.Interface, l.CIDR)
-				if w.Mode == domain.WANModePPPoE {
-					fmt.Fprintf(&b, "        oifname \"ppp*\" ip saddr %s masquerade\n", l.CIDR)
+				for _, cidr := range append([]string{l.CIDR}, l.ExtraCIDRs...) {
+					if p, err := netip.ParsePrefix(cidr); err == nil && p.Addr().Is4() {
+						fmt.Fprintf(&b, "        oifname %q ip saddr %s masquerade\n", w.Interface, cidr)
+						if w.Mode == domain.WANModePPPoE {
+							fmt.Fprintf(&b, "        oifname \"ppp*\" ip saddr %s masquerade\n", cidr)
+						}
+					}
 				}
 			}
 		}
@@ -594,7 +792,8 @@ func writeACLRule(b *strings.Builder, acl domain.ACLRule, obj domain.ObjectCatal
 }
 
 // RenderUnbound generates an AppArmor-compliant (/etc/unbound/) unbound config
-// with DoT upstream enforcement and optional DNSSEC (DNS-06).
+// honoring N07: IsPrimary ordering, strict NoPlaintextFallback (zero plaintext when true),
+// real TLS CA bundle verification, and optional DNSSEC (DNS-06).
 func RenderUnbound(cfg domain.BaseConfig) string {
 	dir := cfg.DNS.UnboundConfigDir
 	if dir == "" {
@@ -609,10 +808,40 @@ func RenderUnbound(cfg domain.BaseConfig) string {
 	if cfg.DNS.EnableDNSSEC {
 		b.WriteString("    auto-trust-anchor-file: \"/usr/share/dns/root.key\"\n")
 	}
-	b.WriteString("\nforward-zone:\n    name: \".\"\n")
+
+	// Order primary upstreams first, then backup upstreams (N07)
+	var ordered []domain.UpstreamDNS
+	hasDoT := false
 	for _, u := range cfg.DNS.Upstreams {
+		if cfg.DNS.NoPlaintextFallback && !u.DoT {
+			continue
+		}
 		if u.DoT {
-			b.WriteString("    forward-tls-upstream: yes\n")
+			hasDoT = true
+		}
+		if u.IsPrimary {
+			ordered = append(ordered, u)
+		}
+	}
+	for _, u := range cfg.DNS.Upstreams {
+		if cfg.DNS.NoPlaintextFallback && !u.DoT {
+			continue
+		}
+		if !u.IsPrimary {
+			ordered = append(ordered, u)
+		}
+	}
+	if hasDoT {
+		b.WriteString("    tls-cert-bundle: \"/etc/ssl/certs/ca-certificates.crt\"\n")
+	}
+
+	b.WriteString("\nforward-zone:\n    name: \".\"\n")
+	if cfg.DNS.NoPlaintextFallback || hasDoT {
+		b.WriteString("    forward-tls-upstream: yes\n")
+		b.WriteString("    forward-first: no\n")
+	}
+	for _, u := range ordered {
+		if u.DoT {
 			if u.TLSName != "" {
 				fmt.Fprintf(&b, "    forward-addr: %s@%d#%s\n", u.Address, u.Port, u.TLSName)
 			} else {
@@ -625,20 +854,25 @@ func RenderUnbound(cfg domain.BaseConfig) string {
 	return b.String()
 }
 
-// RenderDnsdist generates Debian 13 dnsdist 2.1.4 config forwarding 127.0.0.1:5354 -> unbound 127.0.0.1:5335.
+// RenderDnsdist generates Debian 13 dnsdist 2.1.4 config forwarding 127.0.0.1:5354 -> unbound 127.0.0.1:5335
+// with N07 primary/backup ordering and strict no-plaintext-fallback policy annotation.
 func RenderDnsdist(cfg domain.BaseConfig) string {
 	var b strings.Builder
-	b.WriteString("-- Managed by Nexvia (DNS-01)\n")
+	b.WriteString("-- Managed by Nexvia (DNS-01 / N07)\n")
 	b.WriteString("setLocal(\"127.0.0.1:5354\")\n")
 	b.WriteString("setACL({\"127.0.0.0/8\", \"::1/128\"})\n")
-	b.WriteString("newServer({address=\"127.0.0.1:5335\", name=\"nexvia-unbound\", checkType=\"A\", checkName=\"localhost.\", checkInterval=15})\n")
+	b.WriteString("newServer({address=\"127.0.0.1:5335\", name=\"nexvia-unbound-primary\", order=1, checkType=\"A\", checkName=\"localhost.\", checkInterval=15})\n")
+	if cfg.DNS.NoPlaintextFallback {
+		b.WriteString("-- N07 strict mode: no_plaintext_fallback=true (encrypted DoT upstreams only via Unbound)\n")
+	}
 	b.WriteString("setServerPolicy(firstAvailable)\n")
 	return b.String()
 }
 
-// RenderDnsmasq generates a LAN-bound dnsmasq config with .lan zero-leak,
-// DNS-06 rebind protection, SEC-06 domain restrictions, DNS-04 resolve policies,
-// DNS-05 local A/AAAA/CNAME records, NET-05 per-LAN DHCP pools & static leases,
+// RenderDnsmasq generates a LAN-bound dnsmasq config with .lan & home.arpa zero-leak,
+// DNS-06 rebind protection, N05 scoped SEC-06 domain restrictions, DNS-04 resolve policies,
+// DNS-05 local A/AAAA/CNAME records (including D45 default management record),
+// N04 strict DHCPEnabled per-LAN multi-pool/exclusions/MAC lists/custom options,
 // and --nftset forwarding to dnsdist.
 func RenderDnsmasq(cfg domain.BaseConfig) string {
 	var b strings.Builder
@@ -652,6 +886,16 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 	if cfg.DNS.LocalDomain != "" {
 		fmt.Fprintf(&b, "local=/%s/\ndomain=%s\n", cfg.DNS.LocalDomain, cfg.DNS.LocalDomain)
 	}
+	// N07 / D45: Always keep home.arpa local and map default management FQDN to management LAN IP
+	b.WriteString("local=/home.arpa/\n")
+	for _, l := range cfg.LANs {
+		if l.IsManagement {
+			if pfx, err := netip.ParsePrefix(l.CIDR); err == nil {
+				fmt.Fprintf(&b, "address=/nexvia.home.arpa/%s\n", pfx.Addr().String())
+			}
+			break
+		}
+	}
 	for _, rec := range cfg.DNS.LocalRecords {
 		if strings.EqualFold(rec.Type, "CNAME") {
 			fmt.Fprintf(&b, "cname=%s,%s\n", rec.Name, rec.Value)
@@ -660,22 +904,32 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 		}
 	}
 
-	// SEC-06 domain blocks (local-only block without upstream leak)
-	for _, ar := range cfg.Security.AccessRestrictions {
+	// N05: SEC-06 domain blocks — per-client uses scoped nftset (zero collateral impact on other clients);
+	// only unscoped global blocks emit server=/dom/
+	for idx, ar := range cfg.Security.AccessRestrictions {
 		if !ar.Enabled {
 			continue
 		}
 		for _, dom := range ar.BlockDomains {
 			d := strings.TrimSpace(dom)
-			if d != "" {
+			if d == "" {
+				continue
+			}
+			if ar.ClientIP != "" {
+				fmt.Fprintf(&b, "nftset=/%s/4#inet#nexvia_base#blk_dom_%d\n", d, idx)
+			} else {
 				fmt.Fprintf(&b, "server=/%s/\n", d)
 			}
 		}
 	}
 
-	// Per-LAN DHCP pools & static reservations (NET-05)
+	// N04: Per-LAN DHCP pools strictly governed by l.DHCPEnabled (preserves saved pool settings when disabled)
 	for _, l := range cfg.LANs {
-		if l.DHCPStart == "" || l.DHCPEnd == "" {
+		if !l.DHCPEnabled {
+			continue
+		}
+		hasAnyPool := (l.DHCPStart != "" && l.DHCPEnd != "") || len(l.DHCPPools) > 0
+		if !hasAnyPool {
 			continue
 		}
 		lease := l.DHCPLeaseTime
@@ -683,11 +937,37 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 			lease = "12h"
 		}
 		fmt.Fprintf(&b, "interface=%s\n", l.BridgeName)
-		fmt.Fprintf(&b, "dhcp-range=set:%s,%s,%s,%s\n", l.Name, l.DHCPStart, l.DHCPEnd, lease)
+		if l.DHCPStart != "" && l.DHCPEnd != "" {
+			fmt.Fprintf(&b, "dhcp-range=set:%s,%s,%s,%s\n", l.Name, l.DHCPStart, l.DHCPEnd, lease)
+		}
+		for _, pool := range l.DHCPPools {
+			pl := pool.LeaseTime
+			if pl == "" {
+				pl = lease
+			}
+			fmt.Fprintf(&b, "dhcp-range=set:%s,%s,%s,%s\n", l.Name, pool.Start, pool.End, pl)
+		}
 		if pfx, err := netip.ParsePrefix(l.CIDR); err == nil {
 			lanIP := pfx.Addr().String()
 			fmt.Fprintf(&b, "dhcp-option=tag:%s,option:router,%s\n", l.Name, lanIP)
 			fmt.Fprintf(&b, "dhcp-option=tag:%s,option:dns-server,%s\n", l.Name, lanIP)
+		}
+		for _, opt := range l.DHCPOptions {
+			if o := strings.TrimSpace(opt); o != "" {
+				fmt.Fprintf(&b, "dhcp-option=tag:%s,%s\n", l.Name, o)
+			}
+		}
+		for _, ex := range l.DHCPExclusions {
+			fmt.Fprintf(&b, "dhcp-host=%s,ignore\n", ex)
+		}
+		for _, denyMAC := range l.DHCPMacDeny {
+			fmt.Fprintf(&b, "dhcp-host=%s,ignore\n", denyMAC)
+		}
+		if len(l.DHCPMacAllow) > 0 {
+			for _, allowMAC := range l.DHCPMacAllow {
+				fmt.Fprintf(&b, "dhcp-host=%s,set:allow_%s\n", allowMAC, l.Name)
+			}
+			fmt.Fprintf(&b, "dhcp-ignore=tag:%s,tag:!allow_%s\n", l.Name, l.Name)
 		}
 		for _, sl := range l.StaticLeases {
 			if sl.Hostname != "" {
@@ -700,14 +980,16 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 
 	b.WriteString("server=127.0.0.1#5354\n")
 
-	// DNS-04 resolve policies
+	// DNS-04 / N07 resolve policies (when NoPlaintextFallback=true, block non-loopback plaintext upstreams)
 	for _, rp := range cfg.DNS.ResolvePolicies {
 		d := strings.TrimSpace(rp.Domain)
 		if d == "" {
 			continue
 		}
 		if rp.Upstream != "" {
-			fmt.Fprintf(&b, "server=/%s/%s\n", d, rp.Upstream)
+			if !cfg.DNS.NoPlaintextFallback || strings.HasPrefix(rp.Upstream, "127.0.0.1") || strings.HasPrefix(rp.Upstream, "::1") {
+				fmt.Fprintf(&b, "server=/%s/%s\n", d, rp.Upstream)
+			}
 		}
 		if rp.DirectNFTSet {
 			fmt.Fprintf(&b, "nftset=/%s/4#inet#nexvia_base#dom_direct_v4\n", d)
