@@ -15,13 +15,15 @@ import (
 	"time"
 )
 
-// EnsureSelfSignedCert checks whether certPath and keyPath exist; if not, it
-// generates a local ECDSA P-256 self-signed TLS certificate for LAN HTTPS
-// management (10.10.10.1, 127.0.0.1, localhost, nexvia.lan, hostname).
+// EnsureSelfSignedCert checks whether certPath and keyPath exist and cover all
+// requested extraHosts in SAN; if absent or if management IP changed (A01), it
+// regenerates the local ECDSA P-256 self-signed TLS certificate atomically.
 func EnsureSelfSignedCert(certPath, keyPath string, extraHosts []string) error {
-	if _, err1 := os.Stat(certPath); err1 == nil {
+	if certPEM, err1 := os.ReadFile(certPath); err1 == nil {
 		if _, err2 := os.Stat(keyPath); err2 == nil {
-			return nil
+			if certCoversHosts(certPEM, extraHosts) {
+				return nil
+			}
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(certPath), 0o750); err != nil {

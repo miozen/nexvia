@@ -55,9 +55,17 @@ func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	if err := os.Rename(tmpName, path); err != nil {
 		return err
 	}
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		_ = d.Close()
+	d, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("open parent dir for fsync: %w", err)
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil {
+		return fmt.Errorf("fsync parent dir: %w", syncErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close parent dir: %w", closeErr)
 	}
 	return nil
 }
@@ -269,6 +277,32 @@ func migrate(db *sql.DB) error {
 
 func (s *ConfigStore) Close() error {
 	return s.db.Close()
+}
+
+// CheckVersionAndIdempotency validates expectedVersion and opID BEFORE any Linux side effects (A03).
+func (s *ConfigStore) CheckVersionAndIdempotency(expectedVersion int64, opID string) (alreadyApplied bool, curVer int64, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if opID != "" {
+		var prevStatus string
+		if qErr := s.db.QueryRow("SELECT status FROM idempotency_log WHERE op_id = ?", opID).Scan(&prevStatus); qErr == nil {
+			_ = s.db.QueryRow("SELECT version FROM config_state WHERE id = 1").Scan(&curVer)
+			return true, curVer, nil
+		}
+	}
+
+	err = s.db.QueryRow("SELECT version FROM config_state WHERE id = 1").Scan(&curVer)
+	if errors.Is(err, sql.ErrNoRows) {
+		curVer = 0
+		err = nil
+	} else if err != nil {
+		return false, 0, err
+	}
+	if curVer != expectedVersion {
+		return false, curVer, fmt.Errorf("%w: expected %d, current %d", ErrVersionConflict, expectedVersion, curVer)
+	}
+	return false, curVer, nil
 }
 
 // CommitConfig persists BaseConfig with optimistic locking against expectedVersion and optional idempotency key.

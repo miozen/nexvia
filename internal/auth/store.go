@@ -3,6 +3,7 @@ package auth
 import (
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -51,7 +52,10 @@ func migrateAuthDB(db *sql.DB) error {
 			role TEXT NOT NULL,
 			salt_hex TEXT NOT NULL,
 			hash_hex TEXT NOT NULL,
-			created_utc TEXT NOT NULL
+			created_utc TEXT NOT NULL,
+			disabled INTEGER NOT NULL DEFAULT 0,
+			totp_secret TEXT NOT NULL DEFAULT '',
+			recovery_codes_json TEXT NOT NULL DEFAULT '[]'
 		);
 		CREATE TABLE IF NOT EXISTS sessions (
 			id TEXT PRIMARY KEY,
@@ -77,19 +81,31 @@ func migrateAuthDB(db *sql.DB) error {
 			initialized_utc TEXT NOT NULL
 		);
 	`)
-	return err
+	if err != nil {
+		return err
+	}
+	// Idempotent schema migrations for pre-PRF01 auth databases.
+	for _, stmt := range []string{
+		`ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE users ADD COLUMN totp_secret TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE users ADD COLUMN recovery_codes_json TEXT NOT NULL DEFAULT '[]'`,
+	} {
+		_, _ = db.Exec(stmt)
+	}
+	return nil
 }
 
 func (m *Manager) loadFromDB() error {
 	// Load users
-	rows, err := m.db.Query("SELECT username, role, salt_hex, hash_hex FROM users")
+	rows, err := m.db.Query("SELECT username, role, salt_hex, hash_hex, COALESCE(disabled, 0), COALESCE(totp_secret, ''), COALESCE(recovery_codes_json, '[]') FROM users")
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var uName, roleStr, saltHex, hashHex string
-		if err := rows.Scan(&uName, &roleStr, &saltHex, &hashHex); err != nil {
+		var uName, roleStr, saltHex, hashHex, totpSec, recJSON string
+		var disabledInt int
+		if err := rows.Scan(&uName, &roleStr, &saltHex, &hashHex, &disabledInt, &totpSec, &recJSON); err != nil {
 			return err
 		}
 		salt, err := hex.DecodeString(saltHex)
@@ -100,7 +116,18 @@ func (m *Manager) loadFromDB() error {
 		if err != nil {
 			return err
 		}
-		m.users[uName] = &User{Username: uName, Role: Role(roleStr), salt: salt, hash: hash}
+		var recCodes []string
+		_ = json.Unmarshal([]byte(recJSON), &recCodes)
+		m.users[uName] = &User{
+			Username:      uName,
+			Role:          Role(roleStr),
+			Disabled:      disabledInt != 0,
+			TOTPEnabled:   totpSec != "",
+			salt:          salt,
+			hash:          hash,
+			totpSecret:    totpSec,
+			recoveryCodes: recCodes,
+		}
 	}
 
 	// Load unexpired sessions
@@ -120,11 +147,12 @@ func (m *Manager) loadFromDB() error {
 			continue
 		}
 		m.sessions[id] = &Session{
-			ID:        id,
-			Username:  uName,
-			Role:      Role(roleStr),
-			CSRFToken: csrf,
-			ExpiresAt: exp,
+			ID:         id,
+			Username:   uName,
+			Role:       Role(roleStr),
+			CSRFToken:  csrf,
+			ExpiresAt:  exp,
+			LastSeenAt: now,
 		}
 	}
 

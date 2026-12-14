@@ -63,12 +63,12 @@ func TestSystemApplierPrunesStaleNetworkdAndSyncsMgmtIP(t *testing.T) {
 		t.Fatalf("expected unrelated user networkd file %s to remain untouched", unrelatedFile)
 	}
 
-	// Explicit management LAN IP MUST be synced to /etc/default/nexvia-api (never 0.0.0.0)
+	// Explicit management LAN IP MUST be synced to /etc/default/nexvia-api on port 443 (A01, never 0.0.0.0)
 	b, err := os.ReadFile(paths.APIDefaultFile)
 	if err != nil {
 		t.Fatalf("read APIDefaultFile: %v", err)
 	}
-	if !strings.Contains(string(b), `NEXVIA_API_LISTEN="10.20.30.1:8443"`) {
-		t.Fatalf("expected NEXVIA_API_LISTEN synced to 10.20.30.1:8443, got:\n%s", string(b))
+	if !strings.Contains(string(b), `NEXVIA_API_LISTEN="10.20.30.1:443"`) {
+		t.Fatalf("expected NEXVIA_API_LISTEN synced to 10.20.30.1:443, got:\n%s", string(b))
 	}
 }

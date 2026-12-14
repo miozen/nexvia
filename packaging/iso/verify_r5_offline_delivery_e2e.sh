@@ -6,8 +6,14 @@ REPO_DIR="${1:?Usage: verify_r5_offline_delivery_e2e.sh /path/to/nexvia-r5-repo}
 PRESEED_PATH="${2:?Usage: verify_r5_offline_delivery_e2e.sh /path/to/nexvia-r5-repo /path/to/preseed-nexvia.cfg}"
 
 echo "[R5 E2E] 1. Verifying preseed SYS-07 (interactive disk selection) & D76/SYS-09 (no default SSH)..."
-! grep -qE 'partman/confirm boolean true|confirm_write_new_label boolean true|partman/confirm_nooverwrite boolean true' "$PRESEED_PATH"
-! grep -qE 'tasksel/first.*ssh-server' "$PRESEED_PATH"
+if grep -qE '^[^#]*(partman/confirm boolean true|confirm_write_new_label boolean true|partman/confirm_nooverwrite boolean true)' "$PRESEED_PATH"; then
+  echo "FAIL: preseed violates SYS-07 (auto-confirm disk wipe)" >&2
+  exit 1
+fi
+if grep -qE '^[^#]*tasksel/first.*ssh-server' "$PRESEED_PATH"; then
+  echo "FAIL: preseed violates D76/SYS-09 (ssh-server enabled by default)" >&2
+  exit 1
+fi
 grep -q 'partman/confirm boolean false' "$PRESEED_PATH"
 grep -q 'nexvia-base_\*_amd64.deb' "$PRESEED_PATH"
 grep -q 'nexvia-rescue-boot.service nexvia-ctl.service nexvia-api.service' "$PRESEED_PATH"
@@ -29,7 +35,10 @@ cp -a "$REPO_DIR"/. /opt/nexvia-repo/
 cp -a "$REPO_DIR"/pool/. /var/lib/nexvia/local-repo/
 
 dpkg -i /opt/nexvia-repo/pool/nexvia-base_*_amd64.deb
-! dpkg-query -W nexvia-omnia >/dev/null 2>&1
+if dpkg-query -W -f='${Status}\n' nexvia-omnia 2>/dev/null | grep -q "install ok installed"; then
+  echo "FAIL: optional nexvia-omnia must NOT be installed by default" >&2
+  exit 1
+fi
 test -f /lib/systemd/system/nexvia-dnsmasq.service
 test -f /lib/systemd/system/nexvia-pppoe@.service
 test -f /etc/systemd/network/10-nexvia-br_lan1.netdev

@@ -34,19 +34,26 @@ var (
 	ErrWeakPassword     = errors.New("password must be at least 10 characters")
 )
 
+const SessionIdleTimeout = 30 * time.Minute
+
 type User struct {
-	Username string `json:"username"`
-	Role     Role   `json:"role"`
-	salt     []byte
-	hash     []byte
+	Username      string `json:"username"`
+	Role          Role   `json:"role"`
+	Disabled      bool   `json:"disabled"`
+	TOTPEnabled   bool   `json:"totp_enabled"`
+	salt          []byte
+	hash          []byte
+	totpSecret    string
+	recoveryCodes []string
 }
 
 type Session struct {
-	ID        string    `json:"-"`
-	Username  string    `json:"username"`
-	Role      Role      `json:"role"`
-	CSRFToken string    `json:"csrf_token"`
-	ExpiresAt time.Time `json:"expires_at"`
+	ID         string    `json:"-"`
+	Username   string    `json:"username"`
+	Role       Role      `json:"role"`
+	CSRFToken  string    `json:"csrf_token"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	LastSeenAt time.Time `json:"last_seen_at"`
 }
 
 type AuditEntry struct {
@@ -178,18 +185,23 @@ func (m *Manager) Login(clientKey, username, password string) (*Session, error) 
 	}
 
 	u, ok := m.users[username]
-	if !ok || subtle.ConstantTimeCompare(hashPassword(password, u.salt), u.hash) != 1 {
+	if !ok || u.Disabled || subtle.ConstantTimeCompare(hashPassword(password, u.salt), u.hash) != 1 {
 		m.failures[clientKey] = append(m.failures[clientKey], now)
-		m.recordAuditLocked(username, "", "login", "FAILED", "invalid_credentials")
+		detail := "invalid_credentials"
+		if ok && u.Disabled {
+			detail = "user_disabled"
+		}
+		m.recordAuditLocked(username, "", "login", "FAILED", detail)
 		return nil, ErrUnauthorized
 	}
 
 	sess := &Session{
-		ID:        randomHex(24),
-		Username:  u.Username,
-		Role:      u.Role,
-		CSRFToken: randomHex(16),
-		ExpiresAt: now.Add(8 * time.Hour),
+		ID:         randomHex(24),
+		Username:   u.Username,
+		Role:       u.Role,
+		CSRFToken:  randomHex(16),
+		ExpiresAt:  now.Add(8 * time.Hour),
+		LastSeenAt: now,
 	}
 	m.sessions[sess.ID] = sess
 	if m.db != nil {
@@ -209,13 +221,22 @@ func (m *Manager) ValidateSession(sid string) (*Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s, ok := m.sessions[sid]
-	if !ok || time.Now().After(s.ExpiresAt) {
+	now := time.Now()
+	if !ok || now.After(s.ExpiresAt) || (!s.LastSeenAt.IsZero() && now.Sub(s.LastSeenAt) > SessionIdleTimeout) {
 		delete(m.sessions, sid)
 		if m.db != nil {
 			_, _ = m.db.Exec("DELETE FROM sessions WHERE id = ?", sid)
 		}
 		return nil, ErrUnauthorized
 	}
+	if u, exists := m.users[s.Username]; !exists || u.Disabled {
+		delete(m.sessions, sid)
+		if m.db != nil {
+			_, _ = m.db.Exec("DELETE FROM sessions WHERE id = ?", sid)
+		}
+		return nil, ErrUnauthorized
+	}
+	s.LastSeenAt = now
 	return s, nil
 }
 
@@ -233,7 +254,12 @@ func (m *Manager) ListUsers() []User {
 	defer m.mu.Unlock()
 	out := make([]User, 0, len(m.users))
 	for _, u := range m.users {
-		out = append(out, User{Username: u.Username, Role: u.Role})
+		out = append(out, User{
+			Username:    u.Username,
+			Role:        u.Role,
+			Disabled:    u.Disabled,
+			TOTPEnabled: u.totpSecret != "",
+		})
 	}
 	return out
 }

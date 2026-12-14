@@ -18,8 +18,14 @@ grep -q "User=nexvia" /lib/systemd/system/nexvia-api.service
 grep -q "NoNewPrivileges=yes" /lib/systemd/system/nexvia-api.service
 grep -q -- "-web-dir /usr/share/nexvia/web" /lib/systemd/system/nexvia-api.service
 grep -q -- "-socket-group nexvia" /etc/default/nexvia-ctl
-! dpkg -s nexvia-omnia >/dev/null 2>&1
-! dpkg -s docker.io >/dev/null 2>&1
+if dpkg-query -W -f='${Status}\n' nexvia-omnia 2>/dev/null | grep -q "install ok installed"; then
+  echo "FAIL: nexvia-omnia must not be installed by default" >&2
+  exit 1
+fi
+if dpkg-query -W -f='${Status}\n' docker.io 2>/dev/null | grep -q "install ok installed"; then
+  echo "FAIL: docker.io must not be installed by default" >&2
+  exit 1
+fi
 
 echo "[R1-A E2E] 3. Starting nexvia-ctl (root) and nexvia-api (unprivileged nexvia user)..."
 /usr/local/sbin/nexvia-ctl -socket /run/nexvia/ctl.sock -socket-group nexvia -state-dir /var/lib/nexvia -apply-system >/tmp/ctl.log 2>&1 &

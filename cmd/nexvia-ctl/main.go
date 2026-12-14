@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -36,7 +37,7 @@ import (
 	"github.com/miozen/nexvia/internal/upgrade"
 )
 
-const version = "0.7.0-r4"
+const version = "0.8.0-prf1"
 
 func main() {
 	sockPath := flag.String("socket", "/run/nexvia/ctl.sock", "Unix Domain Socket path (0660)")
@@ -70,27 +71,40 @@ func main() {
 	compExec := components.NewHostExecutor(*stateDir, *applySystem)
 	diagPool := ops.NewBoundedPool(2)
 	trialCoord := tx.NewTrialCoordinator(artStore)
+	var writeMu sync.Mutex
 
-	// On boot/startup, reconcile any leftover unconfirmed trial marker by
-	// ACTUALLY re-applying verified last-good config to Linux (never auto-confirm!).
-	if restored, env, err := tx.ReconcileWithApply(artStore, func(cfg domain.BaseConfig) error {
-		_, applyErr := applier.Apply(context.Background(), cfg)
-		return applyErr
-	}); err != nil {
-		log.Printf("WARN boot reconcile: %v", err)
-	} else if restored {
-		log.Printf("boot reconciled unconfirmed trial -> restored & applied verified last-good v%d", env.Version)
-	} else if *applySystem {
-		// On clean boot, ensure verified last-good config & active OBJ-08 CN IP set are applied live.
-		if env, err := artStore.LoadVerifiedLastGood(); err == nil {
-			if _, applyErr := applier.Apply(context.Background(), env.Config); applyErr != nil {
-				log.Printf("WARN boot apply last-good v%d: %v", env.Version, applyErr)
-			} else {
-				log.Printf("boot applied verified last-good v%d to Linux subsystems", env.Version)
+	// Unified boot reconcile (A06): respect manual_emergency.flag; on BOTH trial-reconcile
+	// and clean boot, ensure last-good AND active OBJ-08 CN IP set are applied consistently.
+	manualEmergPath := filepath.Join(artStore.Dir, "manual_emergency.flag")
+	if _, err := os.Stat(manualEmergPath); err == nil {
+		log.Printf("boot reconcile preserved manual_emergency.flag (no automatic overwrite)")
+	} else {
+		reapplyIPList := func() {
+			if snap, err := ipListMgr.ActiveSnapshot(); err == nil {
+				if ok := applyIPListNft(context.Background(), applier, paths.NftablesDir, snap); !ok {
+					log.Printf("WARN boot reapply OBJ-08 iplist failed or skipped (apply_system=%v)", *applySystem)
+				}
 			}
 		}
-		if snap, err := ipListMgr.ActiveSnapshot(); err == nil {
-			applyIPListNft(context.Background(), applier, paths.NftablesDir, snap)
+		if restored, env, err := tx.ReconcileWithApply(artStore, func(cfg domain.BaseConfig) error {
+			_, applyErr := applier.Apply(context.Background(), cfg)
+			return applyErr
+		}); err != nil {
+			log.Printf("WARN boot reconcile: %v", err)
+		} else if restored {
+			log.Printf("boot reconciled unconfirmed trial -> restored & applied verified last-good v%d", env.Version)
+			if *applySystem {
+				reapplyIPList()
+			}
+		} else if *applySystem {
+			if env, err := artStore.LoadVerifiedLastGood(); err == nil {
+				if _, applyErr := applier.Apply(context.Background(), env.Config); applyErr != nil {
+					log.Printf("WARN boot apply last-good v%d: %v", env.Version, applyErr)
+				} else {
+					log.Printf("boot applied verified last-good v%d to Linux subsystems", env.Version)
+				}
+			}
+			reapplyIPList()
 		}
 	}
 
@@ -627,12 +641,35 @@ func main() {
 				return compExec.UninstallComponent(ctx, p.ID)
 			},
 			"commit_base_config": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				writeMu.Lock()
+				defer writeMu.Unlock()
+
 				var p struct {
 					ExpectedVersion int64             `json:"expected_version"`
 					Config          domain.BaseConfig `json:"config"`
 				}
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, fmt.Errorf("decode payload: %w", err)
+				}
+				// A03: Check optimistic version & idempotency BEFORE touching Linux state!
+				alreadyApplied, curVer, err := cfgStore.CheckVersionAndIdempotency(p.ExpectedVersion, req.OpID)
+				if err != nil {
+					return nil, err
+				}
+				if alreadyApplied {
+					return map[string]any{"version": curVer, "idempotent_replay": true, "boundaries": artStore.BoundaryState()}, nil
+				}
+				prevCfg, prevErr := cfgStore.CurrentConfig()
+				if prevErr == nil {
+					p.Config = domain.RestoreRedactedSecrets(prevCfg, p.Config)
+					// V01: Reject deleting an object group still referenced by ACL or LineRule (409 conflict).
+					if err := domain.ValidateObjectReferenceRetention(prevCfg, p.Config); err != nil {
+						return nil, err
+					}
+					// A02: High-risk management/security changes MUST go through 120s trial-apply (cannot bypass!).
+					if hi, reason := domain.IsHighRiskChange(prevCfg, p.Config); hi {
+						return nil, fmt.Errorf("high_risk_requires_trial: %s (must use /api/v1/config/trial-apply)", reason)
+					}
 				}
 				if err := p.Config.Validate(); err != nil {
 					return nil, err
@@ -641,12 +678,12 @@ func main() {
 				if _, err := artStore.SaveCandidate(p.Config); err != nil {
 					return nil, err
 				}
-				// 2. Real Linux preflight + atomic write + live apply (auto-rolls back files on error).
+				// 2. Real Linux preflight + atomic write + live apply (auto-rolls back on error).
 				applyRep, err := applier.Apply(ctx, p.Config)
 				if err != nil {
 					return nil, err
 				}
-				// 3. Commit authoritative version to SQLite WAL only after real apply succeeds.
+				// 3. Commit authoritative version to SQLite WAL.
 				ver, err := cfgStore.CommitConfig(p.ExpectedVersion, req.OpID, p.Config)
 				if err != nil {
 					return nil, err
@@ -665,14 +702,33 @@ func main() {
 				}, nil
 			},
 			"begin_trial": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				writeMu.Lock()
+				defer writeMu.Unlock()
+
 				var p struct {
-					TrialID        string            `json:"trial_id"`
-					ExpectedEntry  string            `json:"expected_entry"`
-					TimeoutSeconds int               `json:"timeout_seconds"`
-					Config         domain.BaseConfig `json:"config"`
+					TrialID         string            `json:"trial_id"`
+					ExpectedEntry   string            `json:"expected_entry"`
+					TimeoutSeconds  int               `json:"timeout_seconds"`
+					ExpectedVersion int64             `json:"expected_version"`
+					Config          domain.BaseConfig `json:"config"`
 				}
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
+				}
+				if p.TrialID == "" || p.ExpectedEntry == "" {
+					return nil, errors.New("trial_id and expected_entry are required")
+				}
+				prevCfg, prevErr := cfgStore.CurrentConfig()
+				if prevErr == nil {
+					p.Config = domain.RestoreRedactedSecrets(prevCfg, p.Config)
+					if err := domain.ValidateObjectReferenceRetention(prevCfg, p.Config); err != nil {
+						return nil, err
+					}
+					if p.ExpectedVersion > 0 {
+						if _, _, err := cfgStore.CheckVersionAndIdempotency(p.ExpectedVersion, req.OpID); err != nil {
+							return nil, err
+						}
+					}
 				}
 				if err := p.Config.Validate(); err != nil {
 					return nil, err
@@ -682,48 +738,72 @@ func main() {
 					timeoutSec = 120
 				}
 				timeout := time.Duration(timeoutSec) * time.Second
-				// Persist candidate & trial_unconfirmed.json BEFORE modifying Linux state.
-				if err := trialCoord.BeginTrial(p.TrialID, p.ExpectedEntry, timeout, p.Config); err != nil {
+				// 1. Persist candidate & trial_unconfirmed.json under cross-process flock BEFORE modifying Linux state.
+				candSHA, err := trialCoord.BeginTrialWithVersion(p.TrialID, p.ExpectedEntry, p.ExpectedVersion, timeout, p.Config)
+				if err != nil {
 					return nil, err
 				}
-				// Apply candidate to Linux; on failure abort trial and keep last_good intact.
+				// 2. A02: Arm independent rollback watchdog BEFORE applying candidate to Linux!
+				// If watchdog cannot be armed, abort immediately without touching Linux.
+				watchdogMode, wErr := armWatchdog(*rescueBin, artStore.Dir, *renderDir, *applySystem, p.TrialID, timeoutSec)
+				if wErr != nil {
+					trialCoord.CancelTrial(p.TrialID)
+					return nil, fmt.Errorf("watchdog_arm_failed (aborted before Linux apply): %w", wErr)
+				}
+				// 3. Apply candidate to Linux; on failure abort trial and keep last_good intact.
 				applyRep, err := applier.Apply(ctx, p.Config)
 				if err != nil {
+					stopWatchdog(p.TrialID)
 					trialCoord.CancelTrial(p.TrialID)
 					return nil, fmt.Errorf("trial apply failed (last_good preserved): %w", err)
 				}
-				watchdogMode := armWatchdog(*rescueBin, artStore.Dir, *renderDir, *applySystem, p.TrialID, timeoutSec)
 				return map[string]any{
-					"status":        tx.StatusTrialPending,
-					"trial_id":      p.TrialID,
-					"timeout_sec":   timeoutSec,
-					"watchdog_mode": watchdogMode,
-					"apply_report":  applyRep,
-					"boundaries":    artStore.BoundaryState(),
+					"status":           tx.StatusTrialPending,
+					"trial_id":         p.TrialID,
+					"candidate_sha256": candSHA,
+					"timeout_sec":      timeoutSec,
+					"watchdog_mode":    watchdogMode,
+					"apply_report":     applyRep,
+					"boundaries":       artStore.BoundaryState(),
 				}, nil
 			},
 			"confirm_trial": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				writeMu.Lock()
+				defer writeMu.Unlock()
+
 				var p struct {
-					TrialID         string            `json:"trial_id"`
-					AuthEntry       string            `json:"auth_entry"`
-					Authenticated   bool              `json:"authenticated"`
-					ExpectedVersion int64             `json:"expected_version"`
-					Config          domain.BaseConfig `json:"config"`
+					TrialID         string `json:"trial_id"`
+					AuthEntry       string `json:"auth_entry"`
+					Authenticated   bool   `json:"authenticated"`
+					CandidateSHA256 string `json:"candidate_sha256,omitempty"`
+					ExpectedVersion int64  `json:"expected_version"`
 				}
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
-				if err := trialCoord.Confirm(p.TrialID, p.AuthEntry, p.Authenticated, p.Config); err != nil {
+				// A02: Arbitrate confirmation under cross-process flock using the disk-verified candidate
+				// and commit SQLite BEFORE clearing trial_unconfirmed.json.
+				var committedVer int64
+				_, err := trialCoord.ConfirmAtomic(p.TrialID, p.AuthEntry, p.CandidateSHA256, p.Authenticated, func(candCfg domain.BaseConfig) error {
+					expVer := p.ExpectedVersion
+					if cur, cErr := cfgStore.CurrentConfig(); cErr == nil && expVer == 0 {
+						expVer = cur.Version
+					}
+					v, cErr := cfgStore.CommitConfig(expVer, req.OpID, candCfg)
+					if cErr != nil {
+						return cErr
+					}
+					committedVer = v
+					return nil
+				})
+				if err != nil {
 					return nil, err
 				}
 				stopWatchdog(p.TrialID)
-				if ver, err := cfgStore.CommitConfig(p.ExpectedVersion, req.OpID, p.Config); err == nil {
-					p.Config.Version = ver
-					_, _ = artStore.SaveLastGood(p.Config)
-				}
 				return map[string]any{
 					"status":     tx.StatusCommitted,
 					"trial_id":   p.TrialID,
+					"version":    committedVer,
 					"boundaries": artStore.BoundaryState(),
 				}, nil
 			},
@@ -780,14 +860,16 @@ func applyIPListNft(ctx context.Context, applier *adapter.SystemApplier, nftDir 
 	return true
 }
 
-// armWatchdog launches an independent rollback supervisor that survives nexvia-api crashes.
-func armWatchdog(rescueBin, artDir, renderDir string, applySystem bool, trialID string, timeoutSec int) string {
+// armWatchdog launches an independent rollback supervisor BEFORE Linux apply (A02).
+// Returns error if rescueBin is missing or fails to launch so trial-apply aborts safely.
+func armWatchdog(rescueBin, artDir, renderDir string, applySystem bool, trialID string, timeoutSec int) (string, error) {
 	if _, err := os.Stat(rescueBin); err != nil {
-		return "none_rescue_bin_missing"
+		return "", fmt.Errorf("rescue binary %q unavailable: %w", rescueBin, err)
 	}
 	rescueArgs := []string{
 		"-artifact-dir", artDir,
 		"-mode", "watch-trial",
+		"-execute",
 		"-wait-ms", strconv.Itoa(timeoutSec * 1000),
 	}
 	if renderDir != "" {
@@ -808,6 +890,7 @@ func armWatchdog(rescueBin, artDir, renderDir string, applySystem bool, trialID 
 				rescueBin,
 				"-artifact-dir", artDir,
 				"-mode", "watch-trial",
+				"-execute",
 				"-wait-ms", "0",
 			}
 			if renderDir != "" {
@@ -817,19 +900,19 @@ func armWatchdog(rescueBin, artDir, renderDir string, applySystem bool, trialID 
 				args = append(args, "-apply-system")
 			}
 			if err := exec.Command(sysRun, args...).Run(); err == nil {
-				return "systemd-run:" + unit
+				return "systemd-run:" + unit, nil
 			}
 		}
 	}
 
-	// Fallback: detached independent nexvia-rescue process (own session, survives API crash).
+	// Fallback: detached independent nexvia-rescue process (own session, survives API crash, reaped cleanly).
 	cmd := exec.Command(rescueBin, rescueArgs...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
-		log.Printf("WARN failed to start detached rescue watchdog: %v", err)
-		return "failed"
+		return "", fmt.Errorf("start detached rescue watchdog: %w", err)
 	}
-	return fmt.Sprintf("detached-pid:%d", cmd.Process.Pid)
+	go func(c *exec.Cmd) { _ = c.Wait() }(cmd)
+	return fmt.Sprintf("detached-pid:%d", cmd.Process.Pid), nil
 }
 
 func errString(err error) string {
