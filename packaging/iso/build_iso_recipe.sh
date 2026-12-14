@@ -25,6 +25,8 @@ command -v xorriso >/dev/null 2>&1 || { echo "ERROR: xorriso not installed"; exi
 [ -f "$REPO_DIR/repo-manifest.json" ] || { echo "ERROR: repo-manifest.json missing in $REPO_DIR"; exit 1; }
 [ -f "$REPO_DIR/SHA256SUMS" ] || { echo "ERROR: SHA256SUMS missing in $REPO_DIR"; exit 1; }
 
+[ -f "$REPO_DIR/Release" ] || { echo "ERROR: Release missing in $REPO_DIR" >&2; exit 1; }
+
 (cd "$REPO_DIR" && sha256sum -c SHA256SUMS >/dev/null)
 
 WORK_DIR="$(mktemp -d)"
@@ -32,10 +34,13 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 
 EXTRA_MAPS=()
 
-# Inject Nexvia preseed boot menu entry into UEFI GRUB config if present in base ISO
-if xorriso -osirrox on -indev "$BASE_ISO" -extract /boot/grub/grub.cfg "$WORK_DIR/grub.cfg" 2>/dev/null; then
-  chmod u+w "$WORK_DIR/grub.cfg"
-  cat <<'EOF' >> "$WORK_DIR/grub.cfg"
+# I02: MANDATORY UEFI GRUB boot injection (fail-closed; never skip silently!)
+if ! xorriso -osirrox on -indev "$BASE_ISO" -extract /boot/grub/grub.cfg "$WORK_DIR/grub.cfg" 2>/dev/null; then
+  echo "ERROR: I02 failed to extract /boot/grub/grub.cfg from base ISO $BASE_ISO" >&2
+  exit 1
+fi
+chmod u+w "$WORK_DIR/grub.cfg"
+cat <<'EOF' >> "$WORK_DIR/grub.cfg"
 
 menuentry 'Nexvia Debian 13 Offline Installer (Interactive Disk Selection)' {
     set background_color=black
@@ -43,21 +48,22 @@ menuentry 'Nexvia Debian 13 Offline Installer (Interactive Disk Selection)' {
     initrd   /install.amd/initrd.gz
 }
 EOF
-  EXTRA_MAPS+=(-map "$WORK_DIR/grub.cfg" /boot/grub/grub.cfg)
-fi
+EXTRA_MAPS+=(-map "$WORK_DIR/grub.cfg" /boot/grub/grub.cfg)
 
-# Inject Nexvia preseed boot menu entry into Legacy BIOS ISOLINUX config if present in base ISO
-if xorriso -osirrox on -indev "$BASE_ISO" -extract /isolinux/txt.cfg "$WORK_DIR/txt.cfg" 2>/dev/null; then
-  chmod u+w "$WORK_DIR/txt.cfg"
-  cat <<'EOF' >> "$WORK_DIR/txt.cfg"
+# I02: MANDATORY Legacy BIOS ISOLINUX boot injection (fail-closed; never skip silently!)
+if ! xorriso -osirrox on -indev "$BASE_ISO" -extract /isolinux/txt.cfg "$WORK_DIR/txt.cfg" 2>/dev/null; then
+  echo "ERROR: I02 failed to extract /isolinux/txt.cfg from base ISO $BASE_ISO" >&2
+  exit 1
+fi
+chmod u+w "$WORK_DIR/txt.cfg"
+cat <<'EOF' >> "$WORK_DIR/txt.cfg"
 
 label nexvia
 	menu label ^Nexvia Debian 13 Offline Installer (Interactive Disk Selection)
 	kernel /install.amd/vmlinuz
 	append vga=788 initrd=/install.amd/initrd.gz auto=false priority=high preseed/file=/cdrom/preseed.cfg --- quiet
 EOF
-  EXTRA_MAPS+=(-map "$WORK_DIR/txt.cfg" /isolinux/txt.cfg)
-fi
+EXTRA_MAPS+=(-map "$WORK_DIR/txt.cfg" /isolinux/txt.cfg)
 
 xorriso -indev "$BASE_ISO" -outdev "$OUT_ISO" \
   -map "$PRESEED" /preseed.cfg \
@@ -65,6 +71,12 @@ xorriso -indev "$BASE_ISO" -outdev "$OUT_ISO" \
   "${EXTRA_MAPS[@]}" \
   -boot_image any replay
 
+# I02: Readback verification of both UEFI and Legacy boot entries inside the built ISO
+xorriso -osirrox on -indev "$OUT_ISO" -extract /boot/grub/grub.cfg "$WORK_DIR/verify_grub.cfg" 2>/dev/null
+xorriso -osirrox on -indev "$OUT_ISO" -extract /isolinux/txt.cfg "$WORK_DIR/verify_txt.cfg" 2>/dev/null
+grep -q 'preseed/file=/cdrom/preseed.cfg' "$WORK_DIR/verify_grub.cfg" || { echo "ERROR: UEFI grub.cfg verification failed" >&2; exit 1; }
+grep -q 'preseed/file=/cdrom/preseed.cfg' "$WORK_DIR/verify_txt.cfg" || { echo "ERROR: Legacy txt.cfg verification failed" >&2; exit 1; }
+
 sha256sum "$OUT_ISO" > "${OUT_ISO}.sha256"
-echo "[nexvia-iso] Built offline ISO: $OUT_ISO"
+echo "[nexvia-iso] Built & verified offline ISO (UEFI+Legacy): $OUT_ISO"
 cat "${OUT_ISO}.sha256"

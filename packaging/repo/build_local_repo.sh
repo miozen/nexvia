@@ -57,17 +57,41 @@ with gzip.open(os.path.join(repo_dir, "Packages.gz"), "wb") as f:
 with open(os.path.join(repo_dir, "SHA256SUMS"), "w", encoding="utf-8") as f:
     f.write("\n".join(sha_lines) + "\n")
 
+git_sha = "unknown"
+try:
+    git_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
+except Exception:
+    pass
+
 manifest = {
-    "schema_version": 1,
+    "schema_version": 2,
     "debian_release": "trixie",
+    "git_commit": git_sha,
     "base_offline_ready": True,
     "optional_default_installed": False,
-    "dual_targets": ["N3710-64GB", "J4125-16GB"],
+    "dual_targets": ["N3710", "J4125"],
     "artifacts": artifacts,
 }
 with open(os.path.join(repo_dir, "repo-manifest.json"), "w", encoding="utf-8") as f:
     json.dump(manifest, f, indent=2)
     f.write("\n")
 
-print(f"[nexvia-repo] Generated offline local repo at {repo_dir} ({len(artifacts)} packages)")
+# I01: Generate APT Release metadata with SHA256 index for offline repository verification
+release_lines = [
+    "Origin: Nexvia",
+    "Label: Nexvia Local Offline Repo",
+    "Suite: trixie",
+    "Codename: trixie",
+    "Architectures: amd64",
+    "Components: main",
+    "SHA256:",
+]
+for rel_file in ["Packages", "Packages.gz", "repo-manifest.json", "SHA256SUMS"]:
+    p = os.path.join(repo_dir, rel_file)
+    data = open(p, "rb").read()
+    release_lines.append(f" {hashlib.sha256(data).hexdigest()} {len(data):16d} {rel_file}")
+with open(os.path.join(repo_dir, "Release"), "w", encoding="utf-8") as f:
+    f.write("\n".join(release_lines) + "\n")
+
+print(f"[nexvia-repo] Generated offline local repo at {repo_dir} ({len(artifacts)} packages, Release + manifest v2)")
 PY

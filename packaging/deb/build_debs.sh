@@ -8,7 +8,7 @@ umask 022
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${1:-/tmp/nexvia-r1a-debs}"
-BASE_VER="${NEXVIA_BASE_VER:-0.16.0-prf3}"
+BASE_VER="${NEXVIA_BASE_VER:-0.17.0-prf6}"
 OMNIA_VER="${NEXVIA_OMNIA_VER:-0.5.0-r5}"
 PREBUILT_BIN_DIR="${NEXVIA_PREBUILT_BIN_DIR:-}"
 
@@ -35,6 +35,7 @@ BASE_STAGE="$WORK_DIR/stage/nexvia-base"
 mkdir -p "$BASE_STAGE/DEBIAN" \
          "$BASE_STAGE/usr/local/sbin" \
          "$BASE_STAGE/usr/share/nexvia/web" \
+         "$BASE_STAGE/usr/share/nexvia/bootstrap" \
          "$BASE_STAGE/lib/systemd/system" \
          "$BASE_STAGE/etc/default" \
          "$BASE_STAGE/etc/systemd/journald.conf.d" \
@@ -66,14 +67,14 @@ NEXVIA_API_LISTEN="10.10.10.1:443"
 NEXVIA_API_EXTRA_ARGS=""
 EOF
 
-# Bootstrap management bridge (10.10.10.1/24) and dnsmasq config for first-boot LAN HTTPS onboarding
-cat <<'EOF' > "$BASE_STAGE/etc/systemd/network/10-nexvia-br_lan1.netdev"
+# I04: Ship first-boot templates under /usr/share/nexvia/bootstrap/ (NEVER overwrite operator configs on upgrade!)
+cat <<'EOF' > "$BASE_STAGE/usr/share/nexvia/bootstrap/10-nexvia-br_lan1.netdev"
 [NetDev]
 Name=br_lan1
 Kind=bridge
 EOF
 
-cat <<'EOF' > "$BASE_STAGE/etc/systemd/network/20-nexvia-br_lan1.network"
+cat <<'EOF' > "$BASE_STAGE/usr/share/nexvia/bootstrap/20-nexvia-br_lan1.network"
 [Match]
 Name=br_lan1
 
@@ -82,8 +83,8 @@ Address=10.10.10.1/24
 ConfigureWithoutCarrier=yes
 EOF
 
-cat <<'EOF' > "$BASE_STAGE/etc/dnsmasq.d/nexvia.conf"
-# Bootstrap Nexvia DHCP/DNS config (overwritten by nexvia-ctl on first-boot init)
+cat <<'EOF' > "$BASE_STAGE/usr/share/nexvia/bootstrap/nexvia.conf"
+# Bootstrap Nexvia DHCP/DNS config (copied on fresh install only; never overwrites operator config on upgrade)
 bind-interfaces
 listen-address=10.10.10.1
 domain-needed
@@ -216,18 +217,31 @@ chmod 0700 /var/lib/nexvia/last-good
 chown -R nexvia:nexvia /var/lib/nexvia-api
 chmod 0750 /var/lib/nexvia-api
 
+# I04: Copy first-boot templates ONLY on fresh install ($2 empty) and ONLY when target file does not already exist
+if [ -z "${2:-}" ]; then
+  if [ ! -f /etc/systemd/network/10-nexvia-br_lan1.netdev ]; then
+    cp -p /usr/share/nexvia/bootstrap/10-nexvia-br_lan1.netdev /etc/systemd/network/10-nexvia-br_lan1.netdev
+  fi
+  if [ ! -f /etc/systemd/network/20-nexvia-br_lan1.network ]; then
+    cp -p /usr/share/nexvia/bootstrap/20-nexvia-br_lan1.network /etc/systemd/network/20-nexvia-br_lan1.network
+  fi
+  if [ ! -f /etc/dnsmasq.d/nexvia.conf ]; then
+    cp -p /usr/share/nexvia/bootstrap/nexvia.conf /etc/dnsmasq.d/nexvia.conf
+  fi
+fi
+
 if [ -f /etc/nftables.conf ] && ! grep -q '/etc/nftables.d/\*.nft' /etc/nftables.conf; then
   printf '\ninclude "/etc/nftables.d/*.nft"\n' >> /etc/nftables.conf
 fi
 
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-  systemctl daemon-reload || true
+  systemctl daemon-reload
   # A04: Prevent port-53/67 conflict if legacy Debian dnsmasq.service is installed alongside nexvia-dnsmasq.service
   if systemctl is-active --quiet dnsmasq.service 2>/dev/null || systemctl is-enabled --quiet dnsmasq.service 2>/dev/null; then
-    systemctl disable --now dnsmasq.service || true
+    systemctl disable --now dnsmasq.service
   fi
-  systemctl enable systemd-networkd.service nftables.service unbound.service dnsdist.service chrony.service nexvia-dnsmasq.service nexvia-rescue-boot.service nexvia-ctl.service nexvia-api.service || true
-  systemctl restart systemd-networkd.service nexvia-dnsmasq.service nexvia-ctl.service nexvia-api.service || true
+  systemctl enable systemd-networkd.service nftables.service unbound.service dnsdist.service chrony.service nexvia-dnsmasq.service nexvia-rescue-boot.service nexvia-ctl.service nexvia-api.service
+  systemctl restart systemd-networkd.service nexvia-dnsmasq.service nexvia-ctl.service nexvia-api.service
 fi
 exit 0
 EOF
@@ -240,7 +254,7 @@ Section: net
 Priority: optional
 Architecture: amd64
 Maintainer: Nexvia Project <nexvia@local>
-Depends: nftables, dnsmasq-base, unbound, dnsdist, ppp, chrony, iproute2, iputils-ping, conntrack, ethtool, tcpdump, adduser
+Depends: nftables, dnsmasq-base, unbound, dnsdist, ppp, chrony, iproute2, iputils-ping, traceroute, conntrack, ethtool, tcpdump, adduser
 Description: Nexvia Debian 13 Autonomous Router Base System
  Standalone Debian 13 (trixie) amd64 router control plane, unprivileged HTTPS
  Web gateway, and offline rescue supervisor. Contains zero optional components.
