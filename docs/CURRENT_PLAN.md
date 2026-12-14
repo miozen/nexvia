@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-14（**`R1-A`～`R3` 均已合入 `dev`（`53a5bed`）；`R4：一级分流协同、组件管理中心、扩展服务与 Omnia 完整迁移全栈闭环` 已在 `feature/r4-policy-components-omnia` 完成并过洁净 Debian 13 双包 E2E，全部 89 项正式功能已清零占位页**）
+版本：2026-12-14（**`R1-A`～`R4` 均已合入 `dev`（`fc769d9`）；`R5：最终 DEB/ISO 交付与双机产品验收` 的离线交付准备阶段已在 `feature/r5-iso-delivery-prep` 完成并过洁净 Debian 13 离线交付 E2E，进入物理机双机实机验收待授权窗口**）
 
 > **状态基线**：经 `IMPL-REV` 审查确认，早期合入的 M1～M5 与 OM-1～OM-5 仅构成工程骨架与局部模块，不等于完整可替代爱快的正式产品。按修正后的 `R1-A`～`R5` 补齐计划，本轮已在任务分支 `feature/r1a-exec-foundation` 完成 **`R1-A：真实执行基础与首次访问`** 并通过洁净 Debian 13（`trixie`）DEB 实装 E2E 验证。详细 91 项状态矩阵见 [IMPL_REV_AUDIT.md](IMPL_REV_AUDIT.md)。
 
@@ -25,10 +25,9 @@
 - [x] **R3：监控、诊断、日志告警与系统升级/备份真实执行闭环**（已合入 `dev` `53a5bed`）：
   - 完成 `MON-01`～`05`（真实接口流量/`conntrack`/终端/分流/资源服务监控）、`DIA-01`～`09` 与 `DNS-07`（真实 `ping`/`traceroute`/DNS 查询/有界 `tcpdump` 抓包/只读路由体检/WOL 魔术包/双栈子网/`OBJ-08` 本地 IP 查询）、`LOG-01`～`06`（`journald` 256 MiB 脱敏查询/SQLite 审计/告警/通知渠道）、`SYS-05`/`06`/`08`/`10`（APT 与内核保留状态、升级中断态与磁盘余量、真实 `age` 加密基础备份创建与解密核验、计划任务持久化）；
   - 验证通过：18 个 Go 包 `-race` 全绿、Vue 3 零 CDN 构建全绿、洁净 `debian:trixie` 容器真实 `nexvia-base_0.10.0-r3_amd64.deb` 安装与 E2E 全绿（`R3_CLEAN_DEBIAN13_DEB_E2E: PASS`）。
-- [x] **R4：一级分流协同、组件管理中心、扩展服务与 Omnia 完整迁移全栈闭环**（分支 `feature/r4-policy-components-omnia`，待合入 `dev`）：
+- [x] **R4：一级分流协同、组件管理中心、扩展服务与 Omnia 完整迁移全栈闭环**（已合入 `dev` `fc769d9`）：
   - 完成 `POL-01`/`04`/`05`/`06`（双栈 `cn_ip` 集合 + `level1_mark_v4/v6` `fwmark 0x10` 实装、自定义路径、双出站零静默降级、实时路径推演与 D56/D79 故障边界）、`SYS-03`/`04`（组件中心实探/本地仓 `dpkg` 装卸与缓存清理、Docker `bridge-nf-call-iptables=0` sysctl 落盘）、`DNS-02`（PaoPaoDNS）、`EXT-01`～`03`（Sub-Store/cloudflared/DDNS CGNAT 告警）以及 **Omnia 完整全栈迁移（`PRO-01`～`10`：`SingBoxSupervisor`、远程订阅拉取、策略组/ProxyDNS/通知持久化、`/api/v1/omnia/*` UDS 代理层、去样例化 `OmniaWorkspace.vue`）**；
   - 验证通过：18 个 Go 包 `-race` 全绿、Vue 3 零 CDN 构建全绿、洁净 `debian:trixie` 容器双包实装 E2E 全绿（`R4_CLEAN_DEBIAN13_DUAL_DEB_E2E: PASS`）。
-
-## 2. 后续分批补齐计划
-
-- [ ] **R5：最终 DEB/ISO 交付与双机产品验收**（**当前唯一推荐下一阶段**）：修复 `preseed` 选盘确认与默认关闭 SSH、合成 Debian 13 离线 ISO、完成 J4125 16GB 空间压测与 N3710/J4125 双机正式产品验收（当前不提前切 release 分支、不擦盘 N3710、不操作 J4125）。
+- [~] **R5：最终 DEB/ISO 交付与双机产品验收**（**离线交付准备已在 `feature/r5-iso-delivery-prep` 完成，物理机双机验收待单独授权**）：
+  - [x] 修复 `preseed-nexvia.cfg` 强制人工选盘确认（`SYS-07`）与默认移除 `ssh-server`（`D76`/`SYS-09`）、完善 `build_iso_recipe.sh` GRUB/ISOLINUX preseed 引导注入与前置安全门禁、新增 `preseed_test.go` 回归单测、输出 [DUAL_MACHINE_ACCEPTANCE_RUNBOOK.md](DUAL_MACHINE_ACCEPTANCE_RUNBOOK.md)，通过洁净 Debian 13 离线仓交付与 J4125 16GB 空间核算 E2E（实测 `nexvia-base` + 离线仓共 `57 MiB`，`R5_CLEAN_DEBIAN13_OFFLINE_DELIVERY_E2E: PASS`）；
+  - [ ] 在获得用户单独物理机操作授权后，先在隔离 N3710（64GB）执行离线 ISO 实机安装与全量 `AT01–12`/`TV01–12` 验收，通过后再择窗在 J4125（16GB）分别验收并归档证据，最终切出 `release/*` 分支。
