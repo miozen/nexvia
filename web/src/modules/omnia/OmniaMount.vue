@@ -19,6 +19,7 @@
       v-else
       :active-id="activeId"
       :contract-version="contractVersion"
+      :role="role"
     />
   </el-card>
 </template>
@@ -30,5 +31,6 @@ defineProps<{
   activeId: string
   installed: boolean
   contractVersion: string
+  role?: string
 }>()
 </script>

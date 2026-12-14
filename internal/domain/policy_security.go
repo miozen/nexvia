@@ -18,15 +18,54 @@ type LineRule struct {
 	Strict    bool   `json:"strict"`
 }
 
-// PolicyConfig models POL-01..05.
+// CustomPathRule models POL-04 custom direct/proxy routing path rules.
+type CustomPathRule struct {
+	Name    string `json:"name"`
+	SrcCIDR string `json:"src_cidr,omitempty"`
+	DstCIDR string `json:"dst_cidr,omitempty"`
+	Action  string `json:"action"` // direct_wan | proxy_tun
+	Enabled bool   `json:"enabled"`
+}
+
+// PolicyConfig models POL-01..06.
 type PolicyConfig struct {
-	EnableLevel1CNv4   bool       `json:"enable_level1_cn_v4"`
-	EnableLevel1CNv6   bool       `json:"enable_level1_cn_v6"`
-	DefaultWAN         string     `json:"default_wan"`
-	BackupWANs         []string   `json:"backup_wans,omitempty"`
-	LineRules          []LineRule `json:"line_rules,omitempty"`
-	PreserveNAT66Zero  bool       `json:"preserve_nat66_zero"`
-	DisableBridgeNF    bool       `json:"disable_bridge_nf"` // bridge-nf-call-iptables=0 for Docker+Hairpin
+	EnableLevel1CNv4     bool             `json:"enable_level1_cn_v4"`
+	EnableLevel1CNv6     bool             `json:"enable_level1_cn_v6"`
+	DefaultWAN           string           `json:"default_wan"`
+	BackupWANs           []string         `json:"backup_wans,omitempty"`
+	LineRules            []LineRule       `json:"line_rules,omitempty"`
+	CustomPaths          []CustomPathRule `json:"custom_paths,omitempty"`
+	EmergencyDirect      bool             `json:"emergency_direct,omitempty"`
+	EmergencyDirectUntil string           `json:"emergency_direct_until,omitempty"`
+	HostOutbound         string           `json:"host_outbound,omitempty"`   // direct_wan | strict_proxy
+	UpdateOutbound       string           `json:"update_outbound,omitempty"` // direct_wan | strict_proxy
+	PreserveNAT66Zero    bool             `json:"preserve_nat66_zero"`
+	DisableBridgeNF      bool             `json:"disable_bridge_nf"` // bridge-nf-call-iptables=0 for Docker+Hairpin
+}
+
+func (p PolicyConfig) Validate() error {
+	if p.HostOutbound != "" && p.HostOutbound != "direct_wan" && p.HostOutbound != "strict_proxy" {
+		return fmt.Errorf("invalid host_outbound %q", p.HostOutbound)
+	}
+	if p.UpdateOutbound != "" && p.UpdateOutbound != "direct_wan" && p.UpdateOutbound != "strict_proxy" {
+		return fmt.Errorf("invalid update_outbound %q", p.UpdateOutbound)
+	}
+	for _, cp := range p.CustomPaths {
+		if cp.Action != "direct_wan" && cp.Action != "proxy_tun" {
+			return fmt.Errorf("custom path %q has invalid action %q", cp.Name, cp.Action)
+		}
+		if cp.SrcCIDR != "" {
+			if _, err := netip.ParsePrefix(cp.SrcCIDR); err != nil {
+				return fmt.Errorf("custom path %q invalid src_cidr %q: %w", cp.Name, cp.SrcCIDR, err)
+			}
+		}
+		if cp.DstCIDR != "" {
+			if _, err := netip.ParsePrefix(cp.DstCIDR); err != nil {
+				return fmt.Errorf("custom path %q invalid dst_cidr %q: %w", cp.Name, cp.DstCIDR, err)
+			}
+		}
+	}
+	return nil
 }
 
 // ACLRule models SEC-02.

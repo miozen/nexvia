@@ -13,6 +13,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/miozen/nexvia/internal/adapter"
 	"github.com/miozen/nexvia/internal/backup"
+	"github.com/miozen/nexvia/internal/components"
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/domain"
 	"github.com/miozen/nexvia/internal/ipc"
@@ -34,7 +36,7 @@ import (
 	"github.com/miozen/nexvia/internal/upgrade"
 )
 
-const version = "0.6.0-r3"
+const version = "0.7.0-r4"
 
 func main() {
 	sockPath := flag.String("socket", "/run/nexvia/ctl.sock", "Unix Domain Socket path (0660)")
@@ -65,6 +67,7 @@ func main() {
 	opsStore := &ops.OpsStateStore{Dir: filepath.Join(*stateDir, "ops")}
 	backupRet := backup.RetentionStore{Dir: filepath.Join(*stateDir, "backups")}
 	upgMgr := upgrade.Manager{StateDir: filepath.Join(*stateDir, "upgrade")}
+	compExec := components.NewHostExecutor(*stateDir, *applySystem)
 	diagPool := ops.NewBoundedPool(2)
 	trialCoord := tx.NewTrialCoordinator(artStore)
 
@@ -497,6 +500,119 @@ func main() {
 					return nil, err
 				}
 				return map[string]any{"verified": true, "manifest": man, "file_count": len(extracted)}, nil
+			},
+			"policy_diagnose": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					DstIP string `json:"dst_ip"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				addr, err := netip.ParseAddr(strings.TrimSpace(p.DstIP))
+				if err != nil {
+					return nil, fmt.Errorf("invalid dst_ip %q: %w", p.DstIP, err)
+				}
+				cfg, _ := cfgStore.CurrentConfig()
+				var snapPtr *iplist.Snapshot
+				if snap, err := ipListMgr.ActiveSnapshot(); err == nil {
+					snapPtr = &snap
+				}
+				inCN := false
+				if snapPtr != nil {
+					if lk, err := ops.LookupIPInLibrary(addr.String(), snapPtr); err == nil {
+						inCN = lk.InDomesticSet
+					}
+				}
+				omniaInstalled := false
+				omniaRunning := false
+				var hr contract.HealthReport
+				if resp, err := ipc.Call(contract.OmniaSocketPath, ipc.Request{Action: "health"}, 2*time.Second); err == nil && resp.OK {
+					omniaInstalled = true
+					if json.Unmarshal(resp.Data, &hr) == nil {
+						omniaRunning = hr.Running
+					}
+				}
+				decision := "DIRECT_WAN"
+				matchedRule := "default_direct"
+				if addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsMulticast() {
+					decision = "LOCAL_OR_LAN_EXEMPT"
+					matchedRule = "rfc1918_local_exempt"
+				} else if cfg.Policy.EmergencyDirect {
+					decision = "EMERGENCY_DIRECT_BYPASS"
+					matchedRule = "emergency_direct_enabled"
+				} else {
+					customMatched := false
+					for _, cp := range cfg.Policy.CustomPaths {
+						if !cp.Enabled || cp.DstCIDR == "" {
+							continue
+						}
+						if pfx, err := netip.ParsePrefix(cp.DstCIDR); err == nil && pfx.Contains(addr) {
+							customMatched = true
+							matchedRule = "custom_path:" + cp.Name
+							if cp.Action == "proxy_tun" {
+								decision = "PROXY_TUN_FWMARK_0x10"
+							} else {
+								decision = "DIRECT_WAN"
+							}
+							break
+						}
+					}
+					if !customMatched {
+						if addr.Is4() && cfg.Policy.EnableLevel1CNv4 && !inCN {
+							decision = "PROXY_TUN_FWMARK_0x10"
+							matchedRule = "level1_cn_v4_miss"
+						} else if addr.Is6() && cfg.Policy.EnableLevel1CNv6 && !inCN {
+							decision = "PROXY_TUN_FWMARK_0x10"
+							matchedRule = "level1_cn_v6_miss"
+						} else if inCN {
+							decision = "DIRECT_WAN"
+							matchedRule = "level1_cn_ip_hit"
+						}
+					}
+				}
+				fallbackToDirect := hr.ShouldFallbackLevel1ToDirect(addr.Is6())
+				return map[string]any{
+					"dst_ip":             addr.String(),
+					"in_cn_ip_set":       inCN,
+					"decision":           decision,
+					"matched_rule":       matchedRule,
+					"emergency_direct":   cfg.Policy.EmergencyDirect,
+					"omnia_installed":    omniaInstalled,
+					"omnia_running":      omniaRunning,
+					"d56_fallback_direct": fallbackToDirect,
+				}, nil
+			},
+			"components_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return map[string]any{"components": compExec.ListWithProbe(ctx)}, nil
+			},
+			"component_configure": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					ID     string                     `json:"id"`
+					Config components.ComponentConfig `json:"config"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return compExec.Configure(ctx, p.ID, p.Config)
+			},
+			"component_install": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					ID string `json:"id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				res := adapter.ReadHostResources()
+				return compExec.InstallFromLocalRepo(ctx, p.ID, int64(res.RootFreeMiB))
+			},
+			"component_uninstall": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					ID string `json:"id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return compExec.UninstallComponent(ctx, p.ID)
 			},
 			"commit_base_config": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {

@@ -8,8 +8,8 @@ umask 022
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${1:-/tmp/nexvia-r1a-debs}"
-BASE_VER="${NEXVIA_BASE_VER:-0.10.0-r3}"
-OMNIA_VER="${NEXVIA_OMNIA_VER:-0.3.0}"
+BASE_VER="${NEXVIA_BASE_VER:-0.11.0-r4}"
+OMNIA_VER="${NEXVIA_OMNIA_VER:-0.4.0-r4}"
 PREBUILT_BIN_DIR="${NEXVIA_PREBUILT_BIN_DIR:-}"
 
 mkdir -p "$OUT_DIR"
@@ -148,7 +148,7 @@ if ! getent passwd nexvia >/dev/null 2>&1; then
   adduser --system --ingroup nexvia --no-create-home --home /nonexistent --shell /usr/sbin/nologin nexvia >/dev/null
 fi
 
-mkdir -p /var/lib/nexvia/last-good /var/lib/nexvia/iplist /var/lib/nexvia-api /run/nexvia /etc/nftables.d /etc/unbound/unbound.conf.d /etc/dnsdist /etc/ppp/peers /etc/chrony/conf.d
+mkdir -p /var/lib/nexvia/last-good /var/lib/nexvia/iplist /var/lib/nexvia/local-repo /var/cache/nexvia/components /var/lib/nexvia-api /run/nexvia /etc/nexvia/components /etc/nftables.d /etc/unbound/unbound.conf.d /etc/dnsdist /etc/ppp/peers /etc/chrony/conf.d
 chown root:nexvia /var/lib/nexvia /run/nexvia
 chmod 0750 /var/lib/nexvia /run/nexvia
 chown root:root /var/lib/nexvia/last-good
@@ -197,7 +197,7 @@ After=nexvia-ctl.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/sbin/nexvia-omnia
+ExecStart=/usr/local/sbin/nexvia-omnia -socket-group nexvia
 Restart=on-failure
 RestartSec=3
 

@@ -17,12 +17,14 @@ import (
 
 // Daemon implements Nexvia's frozen v1.0.0 contract over /run/nexvia/omnia.sock (0660 UDS).
 type Daemon struct {
-	SocketPath string
-	SingBoxBin string
-	Store      *DataStore
-	Profiles   *omniart.ProfileManager
-	RuleSets   *omniart.RuleSetManager
-	Notify     *omniart.NotifyDispatcher
+	SocketPath  string
+	SocketGroup string
+	SingBoxBin  string
+	Store       *DataStore
+	Profiles    *omniart.ProfileManager
+	RuleSets    *omniart.RuleSetManager
+	Notify      *omniart.NotifyDispatcher
+	Supervisor  *SingBoxSupervisor
 
 	mu         sync.Mutex
 	faultState contract.FaultState
@@ -38,26 +40,48 @@ func NewDaemon(sockPath, dataDir, singBoxBin string) *Daemon {
 		Profiles:   &omniart.ProfileManager{DataDir: dataDir},
 		RuleSets:   &omniart.RuleSetManager{DataDir: dataDir},
 		Notify:     omniart.NewNotifyDispatcher(5 * time.Minute),
+		Supervisor: NewSingBoxSupervisor(singBoxBin),
 		faultState: contract.FaultNone,
 	}
 }
 
 func (d *Daemon) Server() *ipc.Server {
 	uid := uint32(os.Getuid())
+	allowedGIDs := map[uint32]bool{}
+	if d.SocketGroup != "" {
+		if gid, err := ipc.ResolveGroupID(d.SocketGroup); err == nil {
+			allowedGIDs[gid] = true
+		}
+	}
 	return &ipc.Server{
 		SocketPath:  d.SocketPath,
+		SocketGroup: d.SocketGroup,
 		AllowedUIDs: map[uint32]bool{uid: true},
+		AllowedGIDs: allowedGIDs,
 		Handlers: map[string]ipc.Handler{
 			"health":               d.handleHealth,
+			"runtime_status":       d.handleRuntimeStatus,
+			"singbox_control":      d.handleSingBoxControl,
 			"apply_handoff":        d.handleApplyHandoff,
 			"select_singbox":       d.handleSelectSingBox,
 			"validate_profile":     d.handleValidateProfile,
 			"convert_subscription": d.handleConvertSubscription,
+			"subscriptions_list":   d.handleSubscriptionsList,
+			"subscription_save":    d.handleSubscriptionSave,
+			"subscription_fetch":   d.handleSubscriptionFetch,
 			"list_nodes":           d.handleListNodes,
+			"policy_groups_list":   d.handlePolicyGroupsList,
+			"policy_groups_save":   d.handlePolicyGroupsSave,
+			"profiles_list":        d.handleProfilesList,
 			"profile_save":         d.handleProfileSave,
 			"profile_activate":     d.handleProfileActivate,
+			"rulesets_list":        d.handleRuleSetsList,
 			"ruleset_sync":         d.handleRuleSetSync,
+			"dns_get":              d.handleDNSGet,
+			"dns_save":             d.handleDNSSave,
 			"diagnostics":          d.handleDiagnostics,
+			"notify_get":           d.handleNotifyGet,
+			"notify_save":          d.handleNotifySave,
 			"notify_test":          d.handleNotifyTest,
 			"backup_data":          d.handleBackupData,
 		},
@@ -246,16 +270,246 @@ func (d *Daemon) handleRuleSetSync(ctx context.Context, peer ipc.PeerCred, req i
 
 func (d *Daemon) handleDiagnostics(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 	var p struct {
-		BaseWANReachable   bool `json:"base_wan_reachable"`
-		OmniaProcessUp     bool `json:"omnia_process_up"`
-		ProxyNodeReachable bool `json:"proxy_node_reachable"`
+		BaseWANReachable   *bool `json:"base_wan_reachable"`
+		OmniaProcessUp     *bool `json:"omnia_process_up"`
+		ProxyNodeReachable *bool `json:"proxy_node_reachable"`
 	}
 	if len(req.Payload) > 0 {
 		_ = json.Unmarshal(req.Payload, &p)
-	} else {
-		p.BaseWANReachable, p.OmniaProcessUp, p.ProxyNodeReachable = true, true, true
 	}
-	return omniart.DiagnoseFault(p.BaseWANReachable, p.OmniaProcessUp, p.ProxyNodeReachable), nil
+	if p.BaseWANReachable != nil && p.OmniaProcessUp != nil && p.ProxyNodeReachable != nil {
+		return omniart.DiagnoseFault(*p.BaseWANReachable, *p.OmniaProcessUp, *p.ProxyNodeReachable), nil
+	}
+	// Real live probe when caller does not pass synthetic booleans
+	sb := d.Supervisor.Status()
+	st, _ := d.Store.Load()
+	omniaUp := !st.ManualStopped && (sb.Running || !sb.BinaryPresent)
+	report := omniart.DiagnoseFault(true, omniaUp, sb.ClashAPIReady || sb.Running)
+	return map[string]any{
+		"report":     report,
+		"singbox":    sb,
+		"manual_off": st.ManualStopped,
+	}, nil
+}
+
+func (d *Daemon) handleRuntimeStatus(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	st, err := d.Store.Load()
+	if err != nil {
+		return nil, err
+	}
+	nodes, _ := d.Store.LoadNodes()
+	ex := d.Store.LoadExtra()
+	return map[string]any{
+		"omnia_version":      OmniaVersion,
+		"contract_version":   contract.ContractVersion,
+		"lifecycle":          st.Lifecycle,
+		"manual_stopped":     st.ManualStopped,
+		"last_handoff":       st.LastHandoff,
+		"last_dualstack":     st.LastDualStack,
+		"singbox":            d.Supervisor.Status(),
+		"node_count":         len(nodes.Nodes),
+		"subscription_count": len(ex.Subscriptions),
+		"policy_group_count": len(ex.PolicyGroups),
+	}, nil
+}
+
+func (d *Daemon) handleSingBoxControl(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Action string `json:"action"` // start | stop | reload | manual_pause | resume
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	st, err := d.Store.Load()
+	if err != nil {
+		return nil, err
+	}
+	switch p.Action {
+	case "manual_pause":
+		d.Supervisor.Stop()
+		st.ManualStopped = true
+		_ = d.Store.Save(st)
+		return map[string]any{"action": p.Action, "manual_stopped": true, "singbox": d.Supervisor.Status()}, nil
+	case "resume":
+		st.ManualStopped = false
+		_ = d.Store.Save(st)
+		return map[string]any{"action": p.Action, "manual_stopped": false, "singbox": d.Supervisor.Status()}, nil
+	case "stop":
+		d.Supervisor.Stop()
+		return map[string]any{"action": p.Action, "singbox": d.Supervisor.Status()}, nil
+	case "start", "reload":
+		activeCfg := filepath.Join(d.Store.DataDir, "active_profile.json")
+		if err := d.Supervisor.Start(ctx, activeCfg); err != nil {
+			return nil, err
+		}
+		st.ManualStopped = false
+		_ = d.Store.Save(st)
+		return map[string]any{"action": p.Action, "singbox": d.Supervisor.Status()}, nil
+	default:
+		return nil, fmt.Errorf("unknown singbox_control action %q", p.Action)
+	}
+}
+
+func (d *Daemon) handleSubscriptionsList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	return map[string]any{"subscriptions": d.Store.LoadExtra().Subscriptions}, nil
+}
+
+func (d *Daemon) handleSubscriptionSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var sub SubscriptionRecord
+	if err := json.Unmarshal(req.Payload, &sub); err != nil {
+		return nil, err
+	}
+	if sub.Name == "" || sub.URL == "" {
+		return nil, fmt.Errorf("subscription name and url are required")
+	}
+	if sub.ID == "" {
+		sub.ID = fmt.Sprintf("sub-%d", time.Now().Unix())
+	}
+	if sub.OutboundMode == "" {
+		sub.OutboundMode = "direct_wan"
+	}
+	ex := d.Store.LoadExtra()
+	updated := false
+	for i := range ex.Subscriptions {
+		if ex.Subscriptions[i].ID == sub.ID {
+			ex.Subscriptions[i] = sub
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		ex.Subscriptions = append(ex.Subscriptions, sub)
+	}
+	if err := d.Store.SaveExtra(ex); err != nil {
+		return nil, err
+	}
+	return map[string]any{"subscription": sub, "subscriptions": ex.Subscriptions}, nil
+}
+
+func (d *Daemon) handleSubscriptionFetch(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		ID       string `json:"id"`
+		ProxyURL string `json:"proxy_url,omitempty"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	ex := d.Store.LoadExtra()
+	idx := -1
+	for i := range ex.Subscriptions {
+		if ex.Subscriptions[i].ID == p.ID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return nil, fmt.Errorf("subscription %q not found", p.ID)
+	}
+	sub := ex.Subscriptions[idx]
+	raw, err := FetchRemoteURL(ctx, sub.URL, sub.OutboundMode, p.ProxyURL)
+	if err != nil {
+		ex.Subscriptions[idx].LastError = err.Error()
+		_ = d.Store.SaveExtra(ex)
+		return nil, fmt.Errorf("fetch subscription %s failed (last-good preserved): %w", sub.Name, err)
+	}
+	res, err := convert.Convert(string(raw), sub.Name, convert.OperatorConfig{Deduplicate: true})
+	if err != nil {
+		ex.Subscriptions[idx].LastError = err.Error()
+		_ = d.Store.SaveExtra(ex)
+		return nil, err
+	}
+	if err := d.Store.SaveNodes(sub.Name, res.Nodes); err != nil {
+		return nil, err
+	}
+	ex.Subscriptions[idx].NodeCount = len(res.Nodes)
+	ex.Subscriptions[idx].LastSyncUTC = time.Now().UTC().Format(time.RFC3339)
+	ex.Subscriptions[idx].LastError = ""
+	_ = d.Store.SaveExtra(ex)
+	return map[string]any{"subscription": ex.Subscriptions[idx], "node_count": len(res.Nodes)}, nil
+}
+
+func (d *Daemon) handlePolicyGroupsList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	return map[string]any{"policy_groups": d.Store.LoadExtra().PolicyGroups}, nil
+}
+
+func (d *Daemon) handlePolicyGroupsSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		PolicyGroups []PolicyGroupSpec `json:"policy_groups"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	ex := d.Store.LoadExtra()
+	ex.PolicyGroups = p.PolicyGroups
+	if err := d.Store.SaveExtra(ex); err != nil {
+		return nil, err
+	}
+	return map[string]any{"policy_groups": ex.PolicyGroups}, nil
+}
+
+func (d *Daemon) handleProfilesList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	dir := filepath.Join(d.Store.DataDir, "profiles")
+	entries, _ := os.ReadDir(dir)
+	out := []map[string]any{}
+	for _, e := range entries {
+		if !e.IsDir() && filepath.Ext(e.Name()) == ".json" {
+			if fi, err := e.Info(); err == nil {
+				out = append(out, map[string]any{"file": e.Name(), "size_bytes": fi.Size(), "mod_utc": fi.ModTime().UTC().Format(time.RFC3339)})
+			}
+		}
+	}
+	return map[string]any{"profiles": out}, nil
+}
+
+func (d *Daemon) handleRuleSetsList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	dir := filepath.Join(d.Store.DataDir, "rulesets")
+	entries, _ := os.ReadDir(dir)
+	out := []map[string]any{}
+	for _, e := range entries {
+		if !e.IsDir() {
+			if fi, err := e.Info(); err == nil {
+				out = append(out, map[string]any{"file": e.Name(), "size_bytes": fi.Size(), "mod_utc": fi.ModTime().UTC().Format(time.RFC3339)})
+			}
+		}
+	}
+	return map[string]any{"rulesets": out}, nil
+}
+
+func (d *Daemon) handleDNSGet(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	return d.Store.LoadExtra().ProxyDNS, nil
+}
+
+func (d *Daemon) handleDNSSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var cfg ProxyDNSConfig
+	if err := json.Unmarshal(req.Payload, &cfg); err != nil {
+		return nil, err
+	}
+	if cfg.DefaultDomainResolver == "" {
+		cfg.DefaultDomainResolver = "base_dns"
+	}
+	ex := d.Store.LoadExtra()
+	ex.ProxyDNS = cfg
+	if err := d.Store.SaveExtra(ex); err != nil {
+		return nil, err
+	}
+	return ex.ProxyDNS, nil
+}
+
+func (d *Daemon) handleNotifyGet(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	return d.Store.LoadExtra().Notify, nil
+}
+
+func (d *Daemon) handleNotifySave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var cfg OmniaNotifyConfig
+	if err := json.Unmarshal(req.Payload, &cfg); err != nil {
+		return nil, err
+	}
+	ex := d.Store.LoadExtra()
+	ex.Notify = cfg
+	if err := d.Store.SaveExtra(ex); err != nil {
+		return nil, err
+	}
+	return ex.Notify, nil
 }
 
 func (d *Daemon) handleNotifyTest(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
