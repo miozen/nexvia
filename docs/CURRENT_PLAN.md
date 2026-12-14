@@ -1,9 +1,10 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-14（**`PRF-01`、`PRF-02`、`PRF-03`、`PRF-05` 已合入 `dev` `576082b`；`PRF-06：DEB 与离线 ISO 交付闭环` 已在分支 `fix/prf-06-delivery` 完成实施与 `debian:trixie` 离线仓/升级零覆盖 E2E 验证；Nexvia 基础主线 36/36 缺陷已全部完成 `L3 + L4-Stage` 整改，等待用户验收与合入 `dev` 后进入 `PRF-REV：整改验收与交叉回归`**）
+版本：2026-12-14（**`PRF-01`、`PRF-02`、`PRF-03`、`PRF-05`、`PRF-06` 已全部合入 `dev`（`41100f1`），并已在同一洁净提交 `41100f1` 上完成 `PRF-REV：整改验收与交叉回归`（Go `-race` 19/19、OpenAPI 82 路由零差集、前端 0 漏洞零 CDN、全部 4 套洁净 `debian:trixie` E2E 全绿）；Nexvia 基础主线 36/36 缺陷全部达成 `L3 + L4-Stage` 零回归；`O01–O04` 按 `D81` 保持在独立 `PRF-04` 轨道追踪；等待用户授权 `L4-Full` 断网 KVM 离线 ISO 验收或启动 `PRF-04` 专题**）
 
 > **权威入口**：
 > - 归档独立审查报告：[PRE_RELEASE_REVIEW.md](reviews/pre_release_a25edb0/PRE_RELEASE_REVIEW.md)（含 4 份子报告）
+> - 同 SHA 交叉回归报告：[PRF_REV_CROSS_REGRESSION_REPORT.md](reviews/PRF_REV_CROSS_REGRESSION_REPORT.md)
 > - 强制功能验收契约：[IMPLEMENTATION_ACCEPTANCE_CONTRACT.md](IMPLEMENTATION_ACCEPTANCE_CONTRACT.md)（`ENG-D02`）
 > - 40 项缺陷整改计划与追踪矩阵：[PRF_REMEDIATION_PLAN.md](PRF_REMEDIATION_PLAN.md)
 
@@ -21,5 +22,5 @@
 - [x] **PRF-03：双级分流与组件运行闭环**（已合入 `dev` `65f37d2`）：关闭 `V02`、`L02`、`L03`、`L04`、`L05` 共 5 项缺陷并通过 `L3 + L4-Stage` 验证。
 - [ ] **PRF-04：Omnia 完整业务迁移（独立轨道，`D81`）**：`O01–O04` 继续保留追踪、不关闭不舍弃，但不阻塞 Nexvia 基础系统独立推进 `PRF-06`、ISO 交付与实机验收；完整产品发布仍须完成 Omnia 独立验收及集成验收。
 - [x] **PRF-05：监控、运维及界面完善**（已合入 `dev` `576082b`）：关闭 `V03`–`V05`、`M01`–`M05`、`A07`、`A09` 共 10 项缺陷。
-- [x] **PRF-06：DEB 与离线 ISO 交付闭环**（分支 `fix/prf-06-delivery`，待用户验收后合入 `dev`）：已关闭 `I01`、`I02`、`I04`、`I05`（`traceroute` 依赖闭包、`Release` + `repo-manifest.json` SHA256 校验、UEFI+Legacy 强制引导注入与回读、`preseed` `sh -ec` 逐步校验、`/usr/share/nexvia/bootstrap/` 升级零覆盖、`/` + `/var` 双挂载峰值门禁），通过 `PRF06_DEBIAN13_DELIVERY_E2E: PASS`；完整断网 QEMU/KVM ISO 装机验证（`L4-Full`）归入 `PRF-REV` 与实体 ISO 授权窗口。
-- [ ] **PRF-REV：整改验收与交叉回归**（**下一待授权阶段**）：在同一洁净 `dev` commit 上执行全量软件、OpenAPI 契约、全量 `PRF-01/02/03/06` Debian 13 回归与 `L4-Full` 准入评估（同时明确 `PRF-04` Omnia 独立轨道的后续专题计划）。
+- [x] **PRF-06：DEB 与离线 ISO 交付闭环**（已合入 `dev` `41100f1`）：关闭 `I01`、`I02`、`I04`、`I05`（`traceroute` 依赖闭包、`Release` + `repo-manifest.json` SHA256 校验、UEFI+Legacy 强制引导注入与回读、`preseed` `sh -ec` 逐步校验、`/usr/share/nexvia/bootstrap/` 升级零覆盖、`/` + `/var` 双挂载峰值门禁），通过 `PRF06_DEBIAN13_DELIVERY_E2E: PASS`。
+- [x] **PRF-REV：整改验收与交叉回归**（基于洁净 `dev` `41100f1` 完成，详见 [PRF_REV_CROSS_REGRESSION_REPORT.md](reviews/PRF_REV_CROSS_REGRESSION_REPORT.md)）：同一洁净提交与制品 SHA256 通过全量 Go `-race`（19/19）、OpenAPI 82 路由零差集、前端 0 漏洞零 CDN、I03 门禁与全部 4 套洁净 `debian:trixie` E2E 零回归，完成 A～I 九项准入重判；待用户授权 **`L4-Full` 断网 KVM 离线 ISO 验收** 或启动 **`PRF-04：Omnia 完整业务迁移（独立轨道，`D81`）`**。
