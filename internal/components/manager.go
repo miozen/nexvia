@@ -84,7 +84,7 @@ func NewManager() *Manager {
 			State:           StateNotInstalled,
 			LoopbackBind:    "127.0.0.1:5353",
 			RuntimeOutbound: OutboundPolicy{Mode: OutboundDirectWAN, Strict: false},
-			UpdaterOutbound: OutboundPolicy{Mode: OutboundDirectWAN, Strict: false},
+			UpdaterOutbound: OutboundPolicy{Mode: OutboundStrictProxy, Strict: true},
 		},
 		{
 			ID:              "substore",
@@ -104,7 +104,7 @@ func NewManager() *Manager {
 			State:           StateNotInstalled,
 			LoopbackBind:    "127.0.0.1:49312",
 			RuntimeOutbound: OutboundPolicy{Mode: OutboundDirectWAN, Strict: true},
-			UpdaterOutbound: OutboundPolicy{Mode: OutboundDirectWAN, Strict: false},
+			UpdaterOutbound: OutboundPolicy{Mode: OutboundStrictProxy, Strict: true},
 		},
 		{
 			ID:              "ddns",
@@ -112,8 +112,9 @@ func NewManager() *Manager {
 			License:         "MIT (ddns-go)",
 			Installed:       false,
 			State:           StateNotInstalled,
+			LoopbackBind:    "127.0.0.1:9876",
 			RuntimeOutbound: OutboundPolicy{Mode: OutboundDirectWAN, Strict: true},
-			UpdaterOutbound: OutboundPolicy{Mode: OutboundDirectWAN, Strict: false},
+			UpdaterOutbound: OutboundPolicy{Mode: OutboundStrictProxy, Strict: true},
 		},
 		{
 			ID:              "docker",
@@ -146,7 +147,7 @@ func (m *Manager) List() []ComponentRecord {
 // and automatic staging cache cleanup.
 func (m *Manager) Install(id, version string, src contract.ArtifactSource, digest string, freeSpaceMiB int64, cacheDir string) error {
 	if freeSpaceMiB < MinFreeSpaceMiB {
-		return fmt.Errorf("insufficient disk space: %d MiB free < %d MiB required (J4125 16GB guard)", freeSpaceMiB, MinFreeSpaceMiB)
+		return fmt.Errorf("insufficient disk space: %d MiB free < %d MiB required (storage headroom guard)", freeSpaceMiB, MinFreeSpaceMiB)
 	}
 	if len(digest) != 64 {
 		return errors.New("artifact digest must be a verified 64-char SHA256 hex string")

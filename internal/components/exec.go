@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/miozen/nexvia/internal/contract"
+	"github.com/miozen/nexvia/internal/ipc"
 	"github.com/miozen/nexvia/internal/store"
 )
 
@@ -238,9 +239,13 @@ func (e *HostExecutor) Configure(ctx context.Context, id string, cfg ComponentCo
 		mergedSettings[k] = v
 	}
 	for k, v := range cfg.Settings {
-		if v != "***CONFIGURED***" {
-			mergedSettings[k] = v
+		lower := strings.ToLower(k)
+		isSecret := strings.Contains(lower, "token") || strings.Contains(lower, "secret") || strings.Contains(lower, "password")
+		// L05: Never overwrite existing secrets with placeholder or empty form string
+		if v == "***CONFIGURED***" || (isSecret && strings.TrimSpace(v) == "") {
+			continue
 		}
+		mergedSettings[k] = v
 	}
 	cfg.Settings = mergedSettings
 	st.Configs[id] = cfg
@@ -257,6 +262,15 @@ func (e *HostExecutor) Configure(ctx context.Context, id string, cfg ComponentCo
 		}
 		writtenFiles = append(writtenFiles, cfgPath)
 
+		// L05: Component-specific native adapter artifacts (consumed by systemd EnvironmentFile / daemon)
+		if envContent := renderComponentNativeEnv(id, cfg); envContent != "" {
+			envPath := filepath.Join(e.ConfigDir, id+".env")
+			if err := store.AtomicWriteFile(envPath, []byte(envContent), 0o600); err != nil {
+				return nil, fmt.Errorf("write component env %s: %w", envPath, err)
+			}
+			writtenFiles = append(writtenFiles, envPath)
+		}
+
 		// SYS-04 Docker governance: enforce net.bridge.bridge-nf-call-iptables=0 for Hairpin/LAN isolation
 		if id == "docker" {
 			sysctlContent := "# Managed by Nexvia SYS-04 Docker Governance\nnet.bridge.bridge-nf-call-iptables = 0\nnet.bridge.bridge-nf-call-ip6tables = 0\n"
@@ -265,7 +279,11 @@ func (e *HostExecutor) Configure(ctx context.Context, id string, cfg ComponentCo
 			}
 			writtenFiles = append(writtenFiles, e.SysctlPath)
 			if bin, err := exec.LookPath("sysctl"); err == nil {
-				_, _ = exec.CommandContext(ctx, bin, "-p", e.SysctlPath).CombinedOutput()
+				if out, err := exec.CommandContext(ctx, bin, "-p", e.SysctlPath).CombinedOutput(); err != nil {
+					if !strings.Contains(string(out), "bridge-nf-call") {
+						return nil, fmt.Errorf("apply docker sysctl failed: %w: %s", err, strings.TrimSpace(string(out)))
+					}
+				}
 			}
 		}
 	}
@@ -283,10 +301,121 @@ func (e *HostExecutor) Configure(ctx context.Context, id string, cfg ComponentCo
 	return res, nil
 }
 
+func renderComponentNativeEnv(id string, cfg ComponentConfig) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Managed by Nexvia L05 adapter (%s)\n", id)
+	fmt.Fprintf(&b, "NEXVIA_RUNTIME_OUTBOUND=%s\n", cfg.RuntimeOutbound.Mode)
+	fmt.Fprintf(&b, "NEXVIA_UPDATER_OUTBOUND=%s\n", cfg.UpdaterOutbound.Mode)
+	if cfg.RuntimeOutbound.TargetWAN != "" {
+		fmt.Fprintf(&b, "NEXVIA_RUNTIME_WAN=%s\n", cfg.RuntimeOutbound.TargetWAN)
+	}
+	switch id {
+	case "paopaodns":
+		b.WriteString("PAOPAODNS_LISTEN=127.0.0.1:5353\n")
+		if v := cfg.Settings["upstream_dns"]; v != "" {
+			fmt.Fprintf(&b, "PAOPAODNS_UPSTREAM=%s\n", v)
+		}
+	case "substore":
+		b.WriteString("SUB_STORE_BACKEND_HOST=127.0.0.1\nSUB_STORE_BACKEND_PORT=3001\n")
+	case "cloudflared":
+		if v := cfg.Settings["tunnel_token"]; v != "" {
+			fmt.Fprintf(&b, "TUNNEL_TOKEN=%s\n", v)
+		}
+	case "ddns":
+		b.WriteString("DDNS_LISTEN=127.0.0.1:9876\n")
+		if v := cfg.Settings["provider"]; v != "" {
+			fmt.Fprintf(&b, "DDNS_PROVIDER=%s\n", v)
+		}
+	case "docker":
+		b.WriteString("DOCKER_BRIDGE_NF_CALL_IPTABLES=0\n")
+	default:
+		return ""
+	}
+	return b.String()
+}
+
+// ResolveTaskOutbound enforces L04 runtime/updater outbound policy before task execution.
+// When strict_proxy is selected and Omnia proxy is uninstalled or unhealthy, it FAILS CLOSED
+// and NEVER silently falls back to direct_wan.
+func (e *HostExecutor) ResolveTaskOutbound(ctx context.Context, id string, isUpdater bool) (OutboundPolicy, ComponentState, error) {
+	if _, unit := componentSystemMeta(id); unit == "" {
+		return OutboundPolicy{}, StateFailed, fmt.Errorf("unknown component %q", id)
+	}
+	st := e.LoadState()
+	pol := OutboundPolicy{Mode: OutboundDirectWAN}
+	for _, rec := range e.Manager.List() {
+		if rec.ID == id {
+			if isUpdater {
+				pol = rec.UpdaterOutbound
+			} else {
+				pol = rec.RuntimeOutbound
+			}
+			break
+		}
+	}
+	if cfg, ok := st.Configs[id]; ok {
+		if isUpdater && cfg.UpdaterOutbound.Mode != "" {
+			pol = cfg.UpdaterOutbound
+		} else if !isUpdater && cfg.RuntimeOutbound.Mode != "" {
+			pol = cfg.RuntimeOutbound
+		}
+	}
+	if pol.Mode != OutboundStrictProxy {
+		return pol, StateRunning, nil
+	}
+	sock := e.OmniaSocket
+	if sock == "" {
+		sock = contract.OmniaSocketPath
+	}
+	if _, err := os.Stat(sock); err != nil {
+		return pol, StatePendingConfig, fmt.Errorf("strict_proxy_unavailable: Omnia proxy not installed (zero silent direct fallback for %s)", id)
+	}
+	resp, err := ipc.Call(sock, ipc.Request{Action: "health"}, 2*time.Second)
+	if err != nil || !resp.OK {
+		return pol, StateFailed, fmt.Errorf("strict_proxy_unavailable: Omnia proxy unhealthy (refusing silent downgrade to direct for %s)", id)
+	}
+	var hr contract.HealthReport
+	if err := json.Unmarshal(resp.Data, &hr); err != nil || !hr.Running {
+		return pol, StateFailed, fmt.Errorf("strict_proxy_unavailable: Omnia sing-box not running (refusing silent downgrade to direct for %s)", id)
+	}
+	return pol, StateRunning, nil
+}
+
+// ControlService executes real systemd start/stop/restart for an installed optional component (L05).
+func (e *HostExecutor) ControlService(ctx context.Context, id, action string) (map[string]any, error) {
+	_, unit := componentSystemMeta(id)
+	if unit == "" {
+		return nil, fmt.Errorf("unknown component %q", id)
+	}
+	if action != "start" && action != "stop" && action != "restart" {
+		return nil, fmt.Errorf("invalid service action %q (allowed: start, stop, restart)", action)
+	}
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		return nil, fmt.Errorf("systemd is not running as PID 1; cannot %s %s", action, unit)
+	}
+	bin, err := exec.LookPath("systemctl")
+	if err != nil {
+		return nil, errors.New("systemctl binary not found")
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(cctx, bin, action, unit).CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("systemctl %s %s failed: %s", action, unit, strings.TrimSpace(string(out)))
+	}
+	active := probeSystemdActive(ctx, unit)
+	return map[string]any{
+		"id":           id,
+		"unit":         unit,
+		"action":       action,
+		"active_state": active,
+	}, nil
+}
+
 // InstallFromLocalRepo installs a component DEB from local repo after disk headroom check & cleans cache.
 func (e *HostExecutor) InstallFromLocalRepo(ctx context.Context, id string, freeMiB int64) (map[string]any, error) {
 	if freeMiB < MinFreeSpaceMiB {
-		return nil, fmt.Errorf("insufficient disk space: %d MiB free < %d MiB required (J4125 16GB guard)", freeMiB, MinFreeSpaceMiB)
+		return nil, fmt.Errorf("insufficient disk space: %d MiB free < %d MiB required (storage headroom guard)", freeMiB, MinFreeSpaceMiB)
 	}
 	pkg, _ := componentSystemMeta(id)
 	if pkg == "" {
@@ -308,19 +437,39 @@ func (e *HostExecutor) InstallFromLocalRepo(ctx context.Context, id string, free
 	if err != nil {
 		return nil, fmt.Errorf("dpkg -i %s failed: %s", filepath.Base(debPath), strings.TrimSpace(string(out)))
 	}
-	_ = CleanInstallCache(e.CacheDir)
-	return map[string]any{"id": id, "installed": true, "deb": filepath.Base(debPath), "cache_cleaned": true}, nil
+	cacheErr := CleanInstallCache(e.CacheDir)
+	res := map[string]any{"id": id, "installed": true, "deb": filepath.Base(debPath), "cache_cleaned": cacheErr == nil}
+	if cacheErr != nil {
+		res["cache_error"] = cacheErr.Error()
+	}
+	return res, nil
 }
 
-// UninstallComponent removes a component package via dpkg and cleans its staging cache.
+// UninstallComponent checks dependent components, stops systemd unit, removes DEB, and cleans staging cache (L05).
 func (e *HostExecutor) UninstallComponent(ctx context.Context, id string) (map[string]any, error) {
-	pkg, _ := componentSystemMeta(id)
+	pkg, unit := componentSystemMeta(id)
 	if pkg == "" {
 		return nil, fmt.Errorf("unknown component %q", id)
+	}
+	// L05: Prevent removing docker while container-based components are still installed
+	if id == "docker" {
+		for _, depID := range []string{"paopaodns", "substore"} {
+			depPkg, _ := componentSystemMeta(depID)
+			if depInst, _ := probeDpkgVersion(ctx, depPkg); depInst {
+				return nil, fmt.Errorf("component_dependency_conflict: cannot uninstall docker while %s is installed", depID)
+			}
+		}
 	}
 	installed, _ := probeDpkgVersion(ctx, pkg)
 	if !installed {
 		return map[string]any{"id": id, "uninstalled": true, "note": "package not installed"}, nil
+	}
+	if unit != "" {
+		if _, err := os.Stat("/run/systemd/system"); err == nil {
+			if sysBin, err := exec.LookPath("systemctl"); err == nil {
+				_, _ = exec.CommandContext(ctx, sysBin, "disable", "--now", unit).CombinedOutput()
+			}
+		}
 	}
 	bin, err := exec.LookPath("dpkg")
 	if err != nil {
@@ -332,6 +481,10 @@ func (e *HostExecutor) UninstallComponent(ctx context.Context, id string) (map[s
 	if err != nil {
 		return nil, fmt.Errorf("dpkg -r %s failed: %s", pkg, strings.TrimSpace(string(out)))
 	}
-	_ = CleanInstallCache(e.CacheDir)
-	return map[string]any{"id": id, "uninstalled": true, "cache_cleaned": true}, nil
+	cacheErr := CleanInstallCache(e.CacheDir)
+	res := map[string]any{"id": id, "uninstalled": true, "cache_cleaned": cacheErr == nil}
+	if cacheErr != nil {
+		res["cache_error"] = cacheErr.Error()
+	}
+	return res, nil
 }

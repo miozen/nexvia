@@ -35,7 +35,7 @@ import (
 	"github.com/miozen/nexvia/internal/ops"
 )
 
-const version = "0.10.0-prf1"
+const version = "0.11.0-prf3"
 
 type Server struct {
 	Auth          *auth.Manager
@@ -102,6 +102,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/system/schedules", s.handleSchedules)
 	mux.HandleFunc("/api/v1/policy/diagnose", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("policy_diagnose")))
 	mux.HandleFunc("/api/v1/components/configure", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("component_configure")))
+	mux.HandleFunc("/api/v1/components/control", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("component_control")))
+	mux.HandleFunc("/api/v1/components/outbound-check", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("component_outbound_check")))
 	mux.HandleFunc("/api/v1/components/install", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("component_install")))
 	mux.HandleFunc("/api/v1/components/uninstall", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("component_uninstall")))
 	// Omnia independent component UDS proxy layer (PRO-01..10)

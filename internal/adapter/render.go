@@ -299,6 +299,19 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		)
 	}
 
+	// L03: Base-side px_in handoff table 100 default routes when Level-1 split is enabled
+	if cfg.Policy.EnableLevel1CNv4 || cfg.Policy.EnableLevel1CNv6 {
+		var px strings.Builder
+		px.WriteString("[Match]\nName=px_in\n\n[Network]\nConfigureWithoutCarrier=yes\n")
+		if cfg.Policy.EnableLevel1CNv4 {
+			fmt.Fprintf(&px, "\n[Route]\nDestination=0.0.0.0/0\nTable=%d\n", contract.DefaultProxyRouteTable)
+		}
+		if cfg.Policy.EnableLevel1CNv6 {
+			fmt.Fprintf(&px, "\n[Route]\nDestination=::/0\nTable=%d\n", contract.DefaultProxyRouteTable)
+		}
+		files["27-nexvia-px-in.network"] = px.String()
+	}
+
 	return files
 }
 
@@ -375,9 +388,27 @@ func RenderPPPoE(cfg domain.BaseConfig) PPPoEArtifacts {
 	return res
 }
 
-// RenderNftables generates Debian 13 nftables rules enforcing SEC-01..07, DNS-06,
-// PPPoE MSS clamping, DNAT/Hairpin with ct mark zero-TUN bypass, and zero NAT66.
+// EffectiveEmergencyDirect evaluates EmergencyDirect honoring EmergencyDirectUntil expiry (L03).
+func EffectiveEmergencyDirect(p domain.PolicyConfig, now time.Time) bool {
+	if !p.EmergencyDirect {
+		return false
+	}
+	if p.EmergencyDirectUntil != "" {
+		if exp, err := time.Parse(time.RFC3339, p.EmergencyDirectUntil); err == nil && now.After(exp) {
+			return false
+		}
+	}
+	return true
+}
+
+// RenderNftables generates Debian 13 nftables rules assuming both IPv4 & IPv6 proxy paths are deliverable.
 func RenderNftables(cfg domain.BaseConfig) string {
+	return RenderNftablesWithHandoff(cfg, true, true)
+}
+
+// RenderNftablesWithHandoff generates Debian 13 nftables rules with per-family D56/D79 deliverability
+// (v4Deliverable/v6Deliverable) and LAN-scoped fwmark 0x10 anti-loop protection (L03).
+func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverable bool) string {
 	var b strings.Builder
 	b.WriteString("table inet nexvia_base {\n")
 	b.WriteString("    set dom_direct_v4 {\n        type ipv4_addr\n        flags timeout\n        timeout 300s\n    }\n\n")
@@ -540,17 +571,32 @@ func RenderNftables(cfg domain.BaseConfig) string {
 	}
 	b.WriteString("    }\n\n")
 
-	if !cfg.Policy.EmergencyDirect && cfg.Policy.EnableLevel1CNv4 {
+	emergDirect := EffectiveEmergencyDirect(cfg.Policy, nowUTC)
+	if !emergDirect && cfg.Policy.EnableLevel1CNv4 && v4Deliverable {
 		b.WriteString("    chain level1_mark_v4 {\n")
 		b.WriteString("        ip daddr @cn_ip_v4 return\n")
 		b.WriteString("        meta mark set 0x10\n")
 		b.WriteString("    }\n\n")
 	}
-	if !cfg.Policy.EmergencyDirect && cfg.Policy.EnableLevel1CNv6 {
+	if !emergDirect && cfg.Policy.EnableLevel1CNv6 && v6Deliverable {
 		b.WriteString("    chain level1_mark_v6 {\n")
 		b.WriteString("        ip6 daddr @cn_ip_v6 return\n")
 		b.WriteString("        meta mark set 0x10\n")
 		b.WriteString("    }\n\n")
+	}
+
+	// L03: Build LAN bridge ingress match so only legitimate LAN-origin traffic can receive fwmark 0x10 (outer anti-loop)
+	lanBridges := make([]string, 0, len(cfg.LANs))
+	for _, l := range cfg.LANs {
+		if l.BridgeName != "" {
+			lanBridges = append(lanBridges, fmt.Sprintf("%q", l.BridgeName))
+		}
+	}
+	lanIifMatch := ""
+	if len(lanBridges) == 1 {
+		lanIifMatch = "iifname " + lanBridges[0] + " "
+	} else if len(lanBridges) > 1 {
+		lanIifMatch = "iifname { " + strings.Join(lanBridges, ", ") + " } "
 	}
 
 	b.WriteString("    chain prerouting_divert {\n")
@@ -561,8 +607,8 @@ func RenderNftables(cfg domain.BaseConfig) string {
 	b.WriteString("        ip daddr { 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255 } accept\n")
 	b.WriteString("        ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } accept\n")
 	b.WriteString("        ip daddr @dom_direct_v4 accept\n")
-	if !cfg.Policy.EmergencyDirect {
-		// POL-04 custom path rules (evaluated before default Level-1 CN IP split)
+	if !emergDirect {
+		// POL-04 custom path rules (evaluated before default Level-1 CN IP split, LAN-scoped for proxy_tun)
 		for _, cp := range cfg.Policy.CustomPaths {
 			if !cp.Enabled {
 				continue
@@ -588,18 +634,18 @@ func RenderNftables(cfg domain.BaseConfig) string {
 			}
 			if len(parts) > 0 {
 				if cp.Action == "proxy_tun" {
-					fmt.Fprintf(&b, "        %s meta mark set 0x10 accept\n", strings.Join(parts, " "))
+					fmt.Fprintf(&b, "        %s%s meta mark set 0x10 accept\n", lanIifMatch, strings.Join(parts, " "))
 				} else {
 					fmt.Fprintf(&b, "        %s accept\n", strings.Join(parts, " "))
 				}
 			}
 		}
-		// POL-01 dual-stack Level-1 CN IP split (marks non-CN traffic with fwmark 0x10 for px_in)
-		if cfg.Policy.EnableLevel1CNv4 {
-			b.WriteString("        meta nfproto ipv4 jump level1_mark_v4\n")
+		// POL-01 / L03: dual-stack Level-1 CN IP split (LAN-only ingress + per-family D56/D79 deliverability)
+		if cfg.Policy.EnableLevel1CNv4 && v4Deliverable {
+			fmt.Fprintf(&b, "        %smeta nfproto ipv4 jump level1_mark_v4\n", lanIifMatch)
 		}
-		if cfg.Policy.EnableLevel1CNv6 {
-			b.WriteString("        meta nfproto ipv6 jump level1_mark_v6\n")
+		if cfg.Policy.EnableLevel1CNv6 && v6Deliverable {
+			fmt.Fprintf(&b, "        %smeta nfproto ipv6 jump level1_mark_v6\n", lanIifMatch)
 		}
 	}
 	b.WriteString("    }\n\n")
