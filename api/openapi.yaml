@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Nexvia Management API
-  version: 0.8.0-r3
+  version: 0.12.0-prf5
   description: |
     Authoritative REST API contract for Nexvia unprivileged web gateway (nexvia-api).
     Enforces HttpOnly/SameSite=Strict/Secure session cookies, X-CSRF-Token on mutations,
@@ -447,3 +447,123 @@ paths:
       responses:
         "200":
           description: Backup file and SHA256
+  /api/v1/omnia/notify/test:
+    post:
+      summary: Send Omnia test notification (PRO-10)
+      responses:
+        "200":
+          description: Notification result
+  /api/v1/auth/sessions:
+    get:
+      summary: List active sessions (A08)
+      responses:
+        "200":
+          description: Active session list
+  /api/v1/auth/totp/setup:
+    post:
+      summary: Enroll RFC 6238 TOTP and generate offline recovery codes (A08)
+      responses:
+        "200":
+          description: TOTP secret and single-use recovery codes
+  /api/v1/auth/totp/verify:
+    post:
+      summary: Verify 6-digit TOTP or single-use offline recovery code (A08)
+      responses:
+        "200":
+          description: Verified
+        "401":
+          description: Invalid code
+  /api/v1/users/password:
+    post:
+      summary: Change user password and immediately revoke active sessions (A08)
+      responses:
+        "200":
+          description: Password changed and sessions revoked
+  /api/v1/users/disable:
+    post:
+      summary: Disable or re-enable user with immediate session revocation (A08, superadmin)
+      responses:
+        "200":
+          description: User status updated
+        "409":
+          description: Cannot disable last enabled superadmin
+  /api/v1/components:
+    get:
+      summary: List optional components with live OS/dpkg/systemd probe (SYS-03)
+      responses:
+        "200":
+          description: Component list
+  /api/v1/components/control:
+    post:
+      summary: Start, stop, or restart an installed optional component systemd unit (L05, superadmin)
+      responses:
+        "200":
+          description: Service control outcome
+  /api/v1/components/outbound-check:
+    post:
+      summary: Verify component runtime/updater outbound policy with strict_proxy fail-closed (L04)
+      responses:
+        "200":
+          description: Outbound policy resolved
+        "400":
+          description: strict_proxy unavailable
+  /api/v1/monitoring/history:
+    post:
+      summary: Query bounded 1h/24h/7d/30d telemetry history window (M01)
+      responses:
+        "200":
+          description: Telemetry window samples
+  /api/v1/ops/diagnostics/capture/start:
+    post:
+      summary: Start cancellable asynchronous bounded tcpdump capture task (M02, superadmin)
+      responses:
+        "200":
+          description: Capture task started
+  /api/v1/ops/diagnostics/capture/cancel:
+    post:
+      summary: Cancel running asynchronous capture task (M02, superadmin)
+      responses:
+        "200":
+          description: Capture task cancelled
+  /api/v1/ops/diagnostics/subnet:
+    get:
+      summary: Calculate IPv4/IPv6 CIDR subnet information (DIA-07)
+      responses:
+        "200":
+          description: Subnet details
+  /api/v1/logs/alerts/ack:
+    post:
+      summary: Acknowledge an active alert (LOG-03)
+      responses:
+        "200":
+          description: Alert acknowledged
+  /api/v1/logs/notify:
+    post:
+      summary: Save alert notification channel settings (LOG-04, superadmin)
+      responses:
+        "200":
+          description: Notification settings saved
+  /api/v1/logs/notify/test:
+    post:
+      summary: Deliver real HTTP webhook test notification (M03, superadmin)
+      responses:
+        "200":
+          description: Notification delivered
+  /api/v1/system/apt/upgrade:
+    post:
+      summary: Execute managed Debian APT upgrade without auto-reboot (M04, superadmin)
+      responses:
+        "200":
+          description: Upgrade output
+  /api/v1/system/upgrade/apply:
+    post:
+      summary: Preflight and apply product upgrade preserving last_good rollback point (M04, superadmin)
+      responses:
+        "200":
+          description: Upgrade result
+  /api/v1/system/backups/restore:
+    post:
+      summary: Decrypt, verify, optionally rebind heterogeneous NICs, and restore base config (M05, superadmin)
+      responses:
+        "200":
+          description: Restored version and rebound NICs

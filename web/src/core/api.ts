@@ -24,9 +24,22 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
     headers,
     credentials: 'same-origin',
   })
-  const data = await resp.json().catch(() => ({}))
+  const text = await resp.text()
+  let data: any = null
+  if (text.trim() !== '') {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}: ${text.slice(0, 120)}`)
+      }
+      throw new Error(`Invalid non-JSON response from ${path} (HTTP ${resp.status})`)
+    }
+  } else if (resp.ok) {
+    throw new Error(`Empty response body from ${path} (HTTP ${resp.status})`)
+  }
   if (!resp.ok) {
-    throw new Error(data.error || `HTTP ${resp.status}`)
+    throw new Error(data?.error || `HTTP ${resp.status}`)
   }
   return data as T
 }

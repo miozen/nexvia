@@ -35,7 +35,7 @@ import (
 	"github.com/miozen/nexvia/internal/ops"
 )
 
-const version = "0.11.0-prf3"
+const version = "0.12.0-prf5"
 
 type Server struct {
 	Auth          *auth.Manager
@@ -83,10 +83,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/components/omnia/status", s.requireAuth(false, nil, s.handleOmniaStatus))
 	mux.HandleFunc("/api/v1/ops/diagnostics/subnet", s.requireAuth(false, nil, s.handleSubnetCalc))
 	mux.HandleFunc("/api/v1/monitoring/conntrack", s.requireAuth(false, nil, s.proxyCtlGet("read_conntrack")))
+	mux.HandleFunc("/api/v1/monitoring/history", s.requireAuth(true, nil, s.proxyCtl("metrics_history")))
 	mux.HandleFunc("/api/v1/ops/diagnostics/ping", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("diag_ping")))
 	mux.HandleFunc("/api/v1/ops/diagnostics/traceroute", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("diag_traceroute")))
 	mux.HandleFunc("/api/v1/ops/diagnostics/dns", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("diag_dns")))
 	mux.HandleFunc("/api/v1/ops/diagnostics/capture", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("diag_capture")))
+	mux.HandleFunc("/api/v1/ops/diagnostics/capture/start", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("diag_capture_start")))
+	mux.HandleFunc("/api/v1/ops/diagnostics/capture/cancel", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("diag_capture_cancel")))
 	mux.HandleFunc("/api/v1/ops/diagnostics/health", s.requireAuth(false, nil, s.proxyCtlGet("diag_health")))
 	mux.HandleFunc("/api/v1/ops/diagnostics/wol", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("diag_wol")))
 	mux.HandleFunc("/api/v1/ops/diagnostics/iplookup", s.requireAuth(false, nil, s.handleIPLookup))
@@ -94,11 +97,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/logs/alerts", s.requireAuth(false, nil, s.proxyCtlGet("ops_state_get")))
 	mux.HandleFunc("/api/v1/logs/alerts/ack", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("ops_alert_ack")))
 	mux.HandleFunc("/api/v1/logs/notify", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("ops_notify_save")))
+	mux.HandleFunc("/api/v1/logs/notify/test", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("ops_notify_test")))
 	mux.HandleFunc("/api/v1/system/apt/status", s.requireAuth(false, nil, s.proxyCtlGet("sys_apt_status")))
+	mux.HandleFunc("/api/v1/system/apt/upgrade", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("sys_apt_upgrade")))
 	mux.HandleFunc("/api/v1/system/upgrade/status", s.requireAuth(false, nil, s.proxyCtlGet("sys_upgrade_status")))
+	mux.HandleFunc("/api/v1/system/upgrade/apply", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("sys_upgrade_apply")))
 	mux.HandleFunc("/api/v1/system/backups", s.requireAuth(false, nil, s.proxyCtlGet("backup_list")))
 	mux.HandleFunc("/api/v1/system/backups/create", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("backup_create")))
 	mux.HandleFunc("/api/v1/system/backups/verify", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("backup_verify")))
+	mux.HandleFunc("/api/v1/system/backups/restore", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("backup_restore")))
 	mux.HandleFunc("/api/v1/system/schedules", s.handleSchedules)
 	mux.HandleFunc("/api/v1/policy/diagnose", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("policy_diagnose")))
 	mux.HandleFunc("/api/v1/components/configure", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("component_configure")))
@@ -453,10 +460,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request, sess *au
 func (s *Server) handleOverviewFull(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
 	hostname, _ := os.Hostname()
 	initSt := s.Auth.InitStatus()
-	mgr := s.Components
-	if mgr == nil {
-		mgr = components.NewManager()
-	}
+	ctlOK := false
 	callOpt := func(action string) json.RawMessage {
 		if s.CtlSocketPath == "" {
 			return json.RawMessage("null")
@@ -465,7 +469,22 @@ func (s *Server) handleOverviewFull(w http.ResponseWriter, r *http.Request, sess
 		if err != nil || !resp.OK || len(resp.Data) == 0 {
 			return json.RawMessage("null")
 		}
+		ctlOK = true
 		return resp.Data
+	}
+	// V03: Query real ctl-probed components_list instead of stale in-memory default catalog
+	var compList any = nil
+	if rawComp := callOpt("components_list"); string(rawComp) != "null" {
+		var env struct {
+			Components json.RawMessage `json:"components"`
+		}
+		if json.Unmarshal(rawComp, &env) == nil && len(env.Components) > 0 {
+			compList = env.Components
+		}
+	}
+	quality := "OK"
+	if !ctlOK {
+		quality = "DEGRADED_CTL_UNAVAILABLE"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"hostname":         hostname,
@@ -475,7 +494,10 @@ func (s *Server) handleOverviewFull(w http.ResponseWriter, r *http.Request, sess
 		"initialized":      initSt.Initialized,
 		"lan_prefix":       initSt.LANPrefix,
 		"omnia_installed":  s.omniaInstalled(),
-		"components":       mgr.List(),
+		"ctl_connected":    ctlOK,
+		"quality":          quality,
+		"sampled_at_utc":   time.Now().UTC().Format(time.RFC3339),
+		"components":       compList,
 		"audit_count":      len(s.Auth.AuditLog()),
 		"runtime_state":    callOpt("get_runtime_state"),
 		"resources":        callOpt("get_host_resources"),

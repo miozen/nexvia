@@ -117,6 +117,15 @@
             :active-id="activeId"
             :role="session.role"
           />
+          <el-card v-else-if="activeId === 'SYS-07'" shadow="never">
+            <template #header>SYS-07 · 初始化向导（当前系统已完成首次初始化）</template>
+            <el-descriptions :column="2" border size="small">
+              <el-descriptions-item label="初始化状态"><el-tag type="success" size="small">已完成</el-tag></el-descriptions-item>
+              <el-descriptions-item label="管理 LAN 网段">{{ overview?.lan_prefix || initDefaultLan }}</el-descriptions-item>
+              <el-descriptions-item label="控制面状态">{{ overview?.ctl_connected ? '已连接' : '未连接' }}</el-descriptions-item>
+              <el-descriptions-item label="当前管理员">{{ session.username }} ({{ session.role }})</el-descriptions-item>
+            </el-descriptions>
+          </el-card>
           <el-card v-else shadow="never">
             <template #header>{{ activeTitle }}</template>
             <el-alert
@@ -255,5 +264,10 @@ onMounted(async () => {
 .app-shell { min-height: 100vh; }
 .sidebar { background: #141820; color: #fff; overflow-y: auto; max-height: 100vh; }
 .brand { padding: 16px 20px; font-size: 18px; font-weight: 700; color: #38bdf8; border-bottom: 1px solid #1e293b; }
-.topbar { background: #fff; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; }
+.topbar { background: #fff; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 768px) {
+  .app-shell { flex-direction: column; }
+  .sidebar { width: 100% !important; max-height: 220px; }
+  .topbar { height: auto !important; padding: 8px 12px; }
+}
 </style>

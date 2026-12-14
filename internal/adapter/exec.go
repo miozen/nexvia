@@ -201,17 +201,21 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 	}
 	targets[sysPath] = RenderSysctl(cfg)
 
-	if a.Paths.ChronyDir != "" && len(cfg.System.NTPServers) > 0 {
-		chrPath, err := safeJoin(a.Paths.ChronyDir, "nexvia.conf")
-		if err != nil {
-			return ApplyReport{}, err
+	// A07: Track stale chrony file for deletion when NTPServers is cleared
+	var staleChronyPath string
+	if a.Paths.ChronyDir != "" {
+		if chrPath, err := safeJoin(a.Paths.ChronyDir, "nexvia.conf"); err == nil {
+			if len(cfg.System.NTPServers) > 0 {
+				var cb strings.Builder
+				cb.WriteString("# Managed by Nexvia (SYS-01 chrony NTP)\n")
+				for _, s := range cfg.System.NTPServers {
+					fmt.Fprintf(&cb, "pool %s iburst\n", s)
+				}
+				targets[chrPath] = cb.String()
+			} else if _, statErr := os.Stat(chrPath); statErr == nil {
+				staleChronyPath = chrPath
+			}
 		}
-		var cb strings.Builder
-		cb.WriteString("# Managed by Nexvia (SYS-01 chrony NTP)\n")
-		for _, s := range cfg.System.NTPServers {
-			fmt.Fprintf(&cb, "pool %s iburst\n", s)
-		}
-		targets[chrPath] = cb.String()
 	}
 
 	// Sync explicit management LAN listen IP (HTTPS 443 per PRODUCT_REQUIREMENTS §65 / A01, never 0.0.0.0)
@@ -311,6 +315,9 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		}
 		pppManBytes, _ := json.MarshalIndent(newPeerNames, "", "  ")
 		targets[pppManifestPath] = string(pppManBytes) + "\n"
+	}
+	if staleChronyPath != "" {
+		stalePaths = append(stalePaths, staleChronyPath)
 	}
 	sort.Strings(stalePaths)
 	manBytes, _ := json.MarshalIndent(newNetdNames, "", "  ")
@@ -537,13 +544,19 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		}
 		if cfg.System.Hostname != "" {
 			if _, err := runner.LookPath("hostnamectl"); err == nil {
-				_, _ = runner.Run(ctx, "hostnamectl", "set-hostname", cfg.System.Hostname)
+				if out, err := runner.Run(ctx, "hostnamectl", "set-hostname", cfg.System.Hostname); err != nil {
+					restoreSnaps()
+					return rep, fmt.Errorf("hostnamectl set-hostname failed: %w: %s", err, strings.TrimSpace(string(out)))
+				}
 				rep.CommandsRun = append(rep.CommandsRun, "hostnamectl set-hostname "+cfg.System.Hostname)
 			}
 		}
 		if cfg.System.Timezone != "" {
 			if _, err := runner.LookPath("timedatectl"); err == nil {
-				_, _ = runner.Run(ctx, "timedatectl", "set-timezone", cfg.System.Timezone)
+				if out, err := runner.Run(ctx, "timedatectl", "set-timezone", cfg.System.Timezone); err != nil {
+					restoreSnaps()
+					return rep, fmt.Errorf("timedatectl set-timezone failed: %w: %s", err, strings.TrimSpace(string(out)))
+				}
 				rep.CommandsRun = append(rep.CommandsRun, "timedatectl set-timezone "+cfg.System.Timezone)
 			}
 		}
@@ -618,6 +631,7 @@ type RuntimeState struct {
 	IPv6Forward   string              `json:"ipv6_forward"` // "1" | "0" | "UNKNOWN"
 	Interfaces    []InterfaceSnapshot `json:"interfaces"`
 	IPv6Prefixes  []IPv6PrefixStatus  `json:"ipv6_prefixes,omitempty"`
+	ChronyStatus  string              `json:"chrony_status,omitempty"`
 	Services      map[string]string   `json:"services"`
 	SampledAtUTC  string              `json:"sampled_at_utc"`
 }
@@ -657,6 +671,13 @@ func ReadRuntimeState(ctx context.Context, runner CommandRunner) RuntimeState {
 
 	// N03: Read live kernel IPv6 prefix lifetimes & deprecated status via ip -6 -j addr show
 	st.IPv6Prefixes = readIPv6Prefixes(ctx, runner)
+	// A07: Read live chrony sync tracking status
+	st.ChronyStatus = "UNKNOWN"
+	if _, err := runner.LookPath("chronyc"); err == nil {
+		if out, err := runner.Run(ctx, "chronyc", "tracking"); err == nil {
+			st.ChronyStatus = strings.TrimSpace(string(out))
+		}
+	}
 
 	// A04: Query dedicated nexvia-dnsmasq.service (not legacy dnsmasq.service)
 	for _, unit := range []string{"nexvia-ctl.service", "nexvia-api.service", "systemd-networkd.service", "nftables.service", "nexvia-dnsmasq.service", "unbound.service", "dnsdist.service"} {
