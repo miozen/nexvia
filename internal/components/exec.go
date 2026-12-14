@@ -2,6 +2,8 @@ package components
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -412,21 +414,105 @@ func (e *HostExecutor) ControlService(ctx context.Context, id, action string) (m
 	}, nil
 }
 
-// InstallFromLocalRepo installs a component DEB from local repo after disk headroom check & cleans cache.
-func (e *HostExecutor) InstallFromLocalRepo(ctx context.Context, id string, freeMiB int64) (map[string]any, error) {
-	if freeMiB < MinFreeSpaceMiB {
-		return nil, fmt.Errorf("insufficient disk space: %d MiB free < %d MiB required (storage headroom guard)", freeMiB, MinFreeSpaceMiB)
+// CheckStorageHeadroom enforces I05/D81 generic storage governance across BOTH / and /var mounts,
+// accounting for unpack/rollback peak write headroom (freeMiB - peakMiB >= MinFreeSpaceMiB).
+func CheckStorageHeadroom(rootFreeMiB, varFreeMiB, requiredPeakMiB int64) error {
+	if requiredPeakMiB < 0 {
+		requiredPeakMiB = 0
 	}
+	if rootFreeMiB-requiredPeakMiB < MinFreeSpaceMiB {
+		return fmt.Errorf("insufficient root (/) disk headroom: %d MiB free - %d MiB peak < %d MiB required", rootFreeMiB, requiredPeakMiB, MinFreeSpaceMiB)
+	}
+	if varFreeMiB > 0 && varFreeMiB-requiredPeakMiB < MinFreeSpaceMiB {
+		return fmt.Errorf("insufficient /var disk headroom: %d MiB free - %d MiB peak < %d MiB required", varFreeMiB, requiredPeakMiB, MinFreeSpaceMiB)
+	}
+	return nil
+}
+
+// ResolveVerifiedLocalDeb locates a package .deb in repoDir and verifies its SHA256 against
+// repo-manifest.json when present (I01: refuses tampered or unlisted artifacts).
+func ResolveVerifiedLocalDeb(repoDir, pkg string) (string, string, error) {
+	manPath := filepath.Join(repoDir, "repo-manifest.json")
+	if _, err := os.Stat(manPath); err != nil {
+		// Also check parent dir (e.g. /opt/nexvia-repo/repo-manifest.json when repoDir is pool/)
+		alt := filepath.Join(filepath.Dir(repoDir), "repo-manifest.json")
+		if _, err2 := os.Stat(alt); err2 == nil {
+			manPath = alt
+		}
+	}
+	if rawMan, err := os.ReadFile(manPath); err == nil {
+		var man struct {
+			Artifacts []struct {
+				Package  string `json:"package"`
+				Filename string `json:"filename"`
+				SHA256   string `json:"sha256"`
+			} `json:"artifacts"`
+		}
+		if err := json.Unmarshal(rawMan, &man); err != nil {
+			return "", "", fmt.Errorf("corrupt repo-manifest.json: %w", err)
+		}
+		for _, a := range man.Artifacts {
+			if a.Package == pkg {
+				cand := filepath.Join(filepath.Dir(manPath), a.Filename)
+				if _, err := os.Stat(cand); err != nil {
+					cand = filepath.Join(repoDir, filepath.Base(a.Filename))
+				}
+				rawDeb, err := os.ReadFile(cand)
+				if err != nil {
+					return "", "", fmt.Errorf("manifest artifact %s missing: %w", cand, err)
+				}
+				sum := sha256.Sum256(rawDeb)
+				got := hex.EncodeToString(sum[:])
+				if got != a.SHA256 {
+					return "", "", fmt.Errorf("I01 sha256_mismatch for %s: got %s, manifest expects %s", pkg, got, a.SHA256)
+				}
+				return cand, got, nil
+			}
+		}
+		return "", "", fmt.Errorf("I01 package %q not listed in %s", pkg, manPath)
+	}
+
+	// Fallback when no manifest exists (e.g. ad-hoc staging dir): require exact single match
+	matches, _ := filepath.Glob(filepath.Join(repoDir, pkg+"_*.deb"))
+	if len(matches) == 0 {
+		return "", "", fmt.Errorf("local package for %s not found in %s", pkg, repoDir)
+	}
+	if len(matches) > 1 {
+		return "", "", fmt.Errorf("ambiguous local packages for %s in %s (provide repo-manifest.json)", pkg, repoDir)
+	}
+	rawDeb, err := os.ReadFile(matches[0])
+	if err != nil {
+		return "", "", err
+	}
+	sum := sha256.Sum256(rawDeb)
+	return matches[0], hex.EncodeToString(sum[:]), nil
+}
+
+// InstallFromLocalRepo installs a component DEB from local repo after dual-mount storage & SHA256 checks (I01/I05).
+func (e *HostExecutor) InstallFromLocalRepo(ctx context.Context, id string, freeMiB int64) (map[string]any, error) {
+	return e.InstallFromLocalRepoWithVar(ctx, id, freeMiB, 0)
+}
+
+func (e *HostExecutor) InstallFromLocalRepoWithVar(ctx context.Context, id string, rootFreeMiB, varFreeMiB int64) (map[string]any, error) {
 	pkg, _ := componentSystemMeta(id)
 	if pkg == "" {
 		return nil, fmt.Errorf("unknown component %q", id)
 	}
-	// Search local repo for matching .deb
-	matches, _ := filepath.Glob(filepath.Join(e.LocalRepoDir, pkg+"*.deb"))
-	if len(matches) == 0 {
-		return nil, fmt.Errorf("local package for %s (%s*.deb) not found in %s; attach offline repo or run apt-get on target host", id, pkg, e.LocalRepoDir)
+	debPath, debSHA, err := ResolveVerifiedLocalDeb(e.LocalRepoDir, pkg)
+	if err != nil {
+		return nil, err
 	}
-	debPath := matches[0]
+	// Estimate peak unpack + rollback overhead as 3x deb size (min 32 MiB)
+	var peakMiB int64 = 32
+	if fi, err := os.Stat(debPath); err == nil {
+		est := (fi.Size() * 3) / (1024 * 1024)
+		if est > peakMiB {
+			peakMiB = est
+		}
+	}
+	if err := CheckStorageHeadroom(rootFreeMiB, varFreeMiB, peakMiB); err != nil {
+		return nil, err
+	}
 	bin, err := exec.LookPath("dpkg")
 	if err != nil {
 		return nil, errors.New("dpkg binary not found on host")
@@ -438,7 +524,7 @@ func (e *HostExecutor) InstallFromLocalRepo(ctx context.Context, id string, free
 		return nil, fmt.Errorf("dpkg -i %s failed: %s", filepath.Base(debPath), strings.TrimSpace(string(out)))
 	}
 	cacheErr := CleanInstallCache(e.CacheDir)
-	res := map[string]any{"id": id, "installed": true, "deb": filepath.Base(debPath), "cache_cleaned": cacheErr == nil}
+	res := map[string]any{"id": id, "installed": true, "deb": filepath.Base(debPath), "sha256": debSHA, "cache_cleaned": cacheErr == nil}
 	if cacheErr != nil {
 		res["cache_error"] = cacheErr.Error()
 	}

@@ -37,7 +37,7 @@ import (
 	"github.com/miozen/nexvia/internal/upgrade"
 )
 
-const version = "0.11.0-prf5"
+const version = "0.12.0-prf6"
 
 func main() {
 	sockPath := flag.String("socket", "/run/nexvia/ctl.sock", "Unix Domain Socket path (0660)")
@@ -899,7 +899,7 @@ func main() {
 					return nil, err
 				}
 				res := adapter.ReadHostResources()
-				return compExec.InstallFromLocalRepo(ctx, p.ID, int64(res.RootFreeMiB))
+				return compExec.InstallFromLocalRepoWithVar(ctx, p.ID, int64(res.RootFreeMiB), int64(res.VarFreeMiB))
 			},
 			"component_uninstall": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {

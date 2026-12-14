@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-14（**`PRF-03` 已合入 `dev` `65f37d2`；`PRF-05：监控、运维及界面完善` 已在分支 `fix/prf-05-ops-ui` 完成实施与 Go `-race`/OpenAPI 零差集/`npm audit` 零漏洞/Vue 构建验证，等待用户验收与合入 `dev` 后进入 `PRF-06：DEB 与离线 ISO 交付闭环`**）
+版本：2026-12-14（**`PRF-01`、`PRF-02`、`PRF-03`、`PRF-05` 已合入 `dev` `576082b`；`PRF-06：DEB 与离线 ISO 交付闭环` 已在分支 `fix/prf-06-delivery` 完成实施与 `debian:trixie` 离线仓/升级零覆盖 E2E 验证；Nexvia 基础主线 36/36 缺陷已全部完成 `L3 + L4-Stage` 整改，等待用户验收与合入 `dev` 后进入 `PRF-REV：整改验收与交叉回归`**）
 
 > **权威入口**：
 > - 归档独立审查报告：[PRE_RELEASE_REVIEW.md](reviews/pre_release_a25edb0/PRE_RELEASE_REVIEW.md)（含 4 份子报告）
@@ -20,6 +20,6 @@
 - [x] **PRF-02：基础路由真实运行闭环**（已合入 `dev` `6b86bcf`）：关闭 `N01`–`N07`、`A04`、`A05`、`L01` 共 10 项基础路由缺陷并通过 `L3 + L4-Stage` 验证。
 - [x] **PRF-03：双级分流与组件运行闭环**（已合入 `dev` `65f37d2`）：关闭 `V02`、`L02`、`L03`、`L04`、`L05` 共 5 项缺陷并通过 `L3 + L4-Stage` 验证。
 - [ ] **PRF-04：Omnia 完整业务迁移（独立轨道，`D81`）**：`O01–O04` 继续保留追踪、不关闭不舍弃，但不阻塞 Nexvia 基础系统独立推进 `PRF-06`、ISO 交付与实机验收；完整产品发布仍须完成 Omnia 独立验收及集成验收。
-- [x] **PRF-05：监控、运维及界面完善**（分支 `fix/prf-05-ops-ui`，待用户验收后合入 `dev`）：已关闭 `V03`、`V04`、`V05`、`M01`、`M02`、`M03`、`M04`、`M05`、`A07`、`A09` 共 10 项缺陷，通过全量 Go `-race`（19/19 包，含 OpenAPI 82 路由零差集测试）、`npm audit --audit-level=moderate`（0 漏洞）与 Vue 3 零 CDN 构建。
-- [ ] **PRF-06：DEB 与离线 ISO 交付闭环**（**下一待授权基础主线阶段**）：关闭 `I01`、`I02`、`I03`（离线闭环）、`I04`、`I05`。
-- [ ] **PRF-REV：整改验收与交叉回归**：在同一洁净 commit 与制品 SHA256 上执行全量软件、OpenAPI、Omnia 差分与断网标准 Debian 13 虚拟机交叉回归；全部关闭并达到 L4 后，方可提请用户单独授权 N3710 隔离实机验收与 J4125 分别验收（当前不擦盘 N3710、不触碰 J4125、不制作正式 ISO、不切 release 分支）。
+- [x] **PRF-05：监控、运维及界面完善**（已合入 `dev` `576082b`）：关闭 `V03`–`V05`、`M01`–`M05`、`A07`、`A09` 共 10 项缺陷。
+- [x] **PRF-06：DEB 与离线 ISO 交付闭环**（分支 `fix/prf-06-delivery`，待用户验收后合入 `dev`）：已关闭 `I01`、`I02`、`I04`、`I05`（`traceroute` 依赖闭包、`Release` + `repo-manifest.json` SHA256 校验、UEFI+Legacy 强制引导注入与回读、`preseed` `sh -ec` 逐步校验、`/usr/share/nexvia/bootstrap/` 升级零覆盖、`/` + `/var` 双挂载峰值门禁），通过 `PRF06_DEBIAN13_DELIVERY_E2E: PASS`；完整断网 QEMU/KVM ISO 装机验证（`L4-Full`）归入 `PRF-REV` 与实体 ISO 授权窗口。
+- [ ] **PRF-REV：整改验收与交叉回归**（**下一待授权阶段**）：在同一洁净 `dev` commit 上执行全量软件、OpenAPI 契约、全量 `PRF-01/02/03/06` Debian 13 回归与 `L4-Full` 准入评估（同时明确 `PRF-04` Omnia 独立轨道的后续专题计划）。
