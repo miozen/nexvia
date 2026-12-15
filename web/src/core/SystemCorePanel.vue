@@ -101,12 +101,35 @@
       <el-alert v-if="totpEnroll" type="info" :closable="true" @close="totpEnroll = null" style="margin-bottom: 14px" :title="`TOTP 密钥: ${totpEnroll.secret} · 一次性离线恢复码: ${(totpEnroll.recovery_codes || []).join(' / ')}`" />
 
       <el-divider content-position="left">当前活跃会话（空闲 30 分钟自动失效）</el-divider>
-      <el-table :data="sessions" size="small" border>
+      <el-table :data="sessions" size="small" border style="margin-bottom: 16px">
         <el-table-column prop="username" label="账号" width="140" />
         <el-table-column prop="role" label="角色" width="120" />
         <el-table-column prop="last_seen_at" label="最近活跃" />
         <el-table-column prop="expires_at" label="绝对过期时间" />
       </el-table>
+
+      <template v-if="isSuperAdmin">
+        <el-divider content-position="left">Debian 独立维护账号与 SSH 按需访问（D82 · 默认关闭 · 仅公钥认证）</el-divider>
+        <el-form label-width="170px" size="small">
+          <el-form-item label="启用 Debian 维护 SSH">
+            <el-switch v-model="maintForm.enabled" />
+            <span style="margin-left: 10px; color: #64748b">独立于 Web 管理员账号，禁用时自动停服并锁定账号</span>
+          </el-form-item>
+          <el-form-item label="维护账号名称">
+            <el-input v-model="maintForm.username" style="max-width: 240px" placeholder="nexvia-maint" />
+          </el-form-item>
+          <el-form-item label="授予必要 sudo 权限">
+            <el-switch v-model="maintForm.sudo_enabled" />
+          </el-form-item>
+          <el-form-item label="授权 SSH 公钥（每行一条）">
+            <el-input v-model="maintKeysText" type="textarea" :rows="3" placeholder="ssh-ed25519 AAAAC3... ops@workstation" />
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" :loading="saving" @click="saveMaintSSH">保存维护访问策略</el-button>
+            <el-button type="danger" plain :loading="saving" @click="revokeMaintSSH">立即撤销维护账号与 SSH</el-button>
+          </el-form-item>
+        </el-form>
+      </template>
     </el-card>
 
     <!-- SYS-11 维护与故障恢复 -->
@@ -156,6 +179,8 @@ const newUser = reactive({ username: '', password: '', role: 'operator' })
 const pwForm = reactive({ username: '', current_password: '', new_password: '' })
 const totpEnroll = ref<{ secret: string; recovery_codes: string[] } | null>(null)
 const totpVerifyCode = ref('')
+const maintForm = reactive({ enabled: false, username: 'nexvia-maint', sudo_enabled: false, listen_lan_only: true })
+const maintKeysText = ref('')
 
 async function loadConfig() {
   const resp = await apiRequest<{ configured: boolean; config?: BaseConfig }>('/api/v1/config/base')
@@ -322,17 +347,53 @@ async function setEmergency(enter: boolean) {
   }
 }
 
+async function loadMaintSSH() {
+  if (!isSuperAdmin.value) return
+  try {
+    const res = await apiRequest<{ enabled: boolean; username: string; authorized_keys?: string[]; sudo_enabled: boolean; listen_lan_only: boolean }>('/api/v1/system/maint-ssh')
+    maintForm.enabled = !!res.enabled
+    maintForm.username = res.username || 'nexvia-maint'
+    maintForm.sudo_enabled = !!res.sudo_enabled
+    maintForm.listen_lan_only = res.listen_lan_only !== false
+    maintKeysText.value = (res.authorized_keys || []).join('\n')
+  } catch { /* non-superadmin or ctl offline */ }
+}
+async function saveMaintSSH() {
+  saving.value = true
+  try {
+    const keys = maintKeysText.value.split('\n').map(s => s.trim()).filter(Boolean)
+    const res = await apiRequest<any>('/api/v1/system/maint-ssh', {
+      method: 'POST',
+      body: JSON.stringify({ ...maintForm, authorized_keys: keys }),
+    })
+    maintForm.enabled = !!res.enabled
+    msgType.value = 'success'
+    msg.value = res.enabled ? `已启用独立 Debian 维护账号 ${res.username}（仅公钥认证）` : '已关闭并撤销 Debian 维护 SSH'
+  } catch (e: any) {
+    msgType.value = 'error'
+    msg.value = e?.message || '维护访问策略保存失败'
+  } finally {
+    saving.value = false
+  }
+}
+async function revokeMaintSSH() {
+  maintForm.enabled = false
+  maintForm.sudo_enabled = false
+  maintKeysText.value = ''
+  await saveMaintSSH()
+}
+
 watch(() => props.activeId, () => {
   if (props.activeId === 'SYS-01') loadConfig()
   if (props.activeId === 'SYS-02') loadHardware()
-  if (props.activeId === 'SYS-09') loadUsers()
+  if (props.activeId === 'SYS-09') { loadUsers(); loadMaintSSH() }
   if (props.activeId === 'SYS-11') loadRuntime()
 })
 
 onMounted(async () => {
   if (props.activeId === 'SYS-01') await loadConfig()
   if (props.activeId === 'SYS-02') await loadHardware()
-  if (props.activeId === 'SYS-09') await loadUsers()
+  if (props.activeId === 'SYS-09') { await loadUsers(); await loadMaintSSH() }
   if (props.activeId === 'SYS-11') await loadRuntime()
 })
 </script>

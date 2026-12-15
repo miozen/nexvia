@@ -355,6 +355,17 @@ paths:
       responses:
         "200":
           description: Subscription saved
+  /api/v1/system/maint-ssh:
+    get:
+      summary: Get independent Debian maintenance account & SSH status (SYS-09 / D82)
+      responses:
+        "200":
+          description: Debian maintenance SSH config
+    post:
+      summary: Enable or revoke independent Debian maintenance account, SSH keys & sudo (SYS-09 / D82)
+      responses:
+        "200":
+          description: Updated Debian maintenance SSH config
   /api/v1/omnia/subscriptions/fetch:
     post:
       summary: Fetch remote subscription URL via configured direct_wan or strict_proxy outbound (PRO-03)

@@ -496,11 +496,11 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		}
 	}
 
-	// A04: Restart nexvia-dnsmasq.service on main config apply (HUP does not reload DHCP pools/listen-address!).
+	// A04 / L4-Full: Restart unbound/dnsdist/nexvia-dnsmasq on main config apply (unbound-control reload & dnsmasq HUP do not reload main config!).
 	for _, unit := range []string{"unbound.service", "dnsdist.service", "nexvia-dnsmasq.service", "chrony.service"} {
 		if hasSystemd || isSystemdUnitActive(ctx, runner, unit) {
 			action := "reload-or-restart"
-			if unit == "nexvia-dnsmasq.service" {
+			if unit == "nexvia-dnsmasq.service" || unit == "unbound.service" || unit == "dnsdist.service" {
 				action = "restart"
 			}
 			if out, err := runner.Run(ctx, "systemctl", action, unit); err != nil {
@@ -560,11 +560,15 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 				rep.CommandsRun = append(rep.CommandsRun, "timedatectl set-timezone "+cfg.System.Timezone)
 			}
 		}
-		// A01: When management LAN IP changed in /etc/default/nexvia-api, restart nexvia-api to rebind & refresh TLS SAN cert.
+		// A01 / L4-Full: Only restart nexvia-api when NEXVIA_API_LISTEN actually changed (ignore comment differences),
+		// and defer restart by 500ms so nexvia-api finishes writing the 200 OK HTTP response to the client first.
 		if a.Paths.APIDefaultFile != "" {
-			if newVal, ok := targets[a.Paths.APIDefaultFile]; ok && string(prevAPIDefault) != newVal {
-				_, _ = runner.Run(ctx, "systemctl", "restart", "--no-block", "nexvia-api.service")
-				rep.CommandsRun = append(rep.CommandsRun, "systemctl restart --no-block nexvia-api.service")
+			if newVal, ok := targets[a.Paths.APIDefaultFile]; ok && extractListenLine(string(prevAPIDefault)) != extractListenLine(newVal) {
+				go func(r CommandRunner) {
+					time.Sleep(500 * time.Millisecond)
+					_, _ = r.Run(context.Background(), "systemctl", "restart", "--no-block", "nexvia-api.service")
+				}(runner)
+				rep.CommandsRun = append(rep.CommandsRun, "systemctl restart --no-block nexvia-api.service (deferred 500ms)")
 			}
 		}
 	}
@@ -576,6 +580,16 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 func isSystemdRunning() bool {
 	st, err := os.Stat("/run/systemd/system")
 	return err == nil && st.IsDir()
+}
+
+func extractListenLine(content string) string {
+	for _, line := range strings.Split(content, "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "NEXVIA_API_LISTEN=") {
+			return t
+		}
+	}
+	return ""
 }
 
 func isSystemdUnitActive(ctx context.Context, runner CommandRunner, unit string) bool {

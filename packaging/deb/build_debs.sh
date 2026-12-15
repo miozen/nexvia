@@ -8,7 +8,7 @@ umask 022
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${1:-/tmp/nexvia-r1a-debs}"
-BASE_VER="${NEXVIA_BASE_VER:-0.17.0-prf6}"
+BASE_VER="${NEXVIA_BASE_VER:-0.18.0-l4full}"
 OMNIA_VER="${NEXVIA_OMNIA_VER:-0.5.0-r5}"
 PREBUILT_BIN_DIR="${NEXVIA_PREBUILT_BIN_DIR:-}"
 
@@ -192,6 +192,29 @@ RestartSec=2
 WantedBy=multi-user.target
 EOF
 
+cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/nexvia-console.service"
+[Unit]
+Description=Nexvia Local Trusted Console (D82 WAN/LAN Bind & Offline Rescue)
+After=systemd-networkd.service nexvia-ctl.service nexvia-api.service
+Conflicts=getty@tty1.service
+Before=getty@tty1.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/nexvia-rescue -mode console -apply-system
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 cat <<'EOF' > "$BASE_STAGE/DEBIAN/conffiles"
 /etc/default/nexvia-ctl
 /etc/default/nexvia-api
@@ -209,7 +232,7 @@ if ! getent passwd nexvia >/dev/null 2>&1; then
   adduser --system --ingroup nexvia --no-create-home --home /nonexistent --shell /usr/sbin/nologin nexvia >/dev/null
 fi
 
-mkdir -p /var/lib/nexvia/last-good /var/lib/nexvia/iplist /var/lib/nexvia/local-repo /var/cache/nexvia/components /var/lib/nexvia-api /run/nexvia /etc/nexvia/components /etc/nftables.d /etc/unbound/unbound.conf.d /etc/dnsdist /etc/ppp/peers /etc/chrony/conf.d
+mkdir -p /var/lib/nexvia/last-good /var/lib/nexvia/iplist /var/lib/nexvia/local-repo /var/cache/nexvia/components /var/lib/nexvia-api /run/nexvia /etc/nexvia/components /etc/nftables.d /etc/unbound/unbound.conf.d /etc/unbound/nexvia /etc/dnsdist /etc/ppp/peers /etc/chrony/conf.d
 chown root:nexvia /var/lib/nexvia /run/nexvia
 chmod 0750 /var/lib/nexvia /run/nexvia
 chown root:root /var/lib/nexvia/last-good
@@ -240,7 +263,7 @@ if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
   if systemctl is-active --quiet dnsmasq.service 2>/dev/null || systemctl is-enabled --quiet dnsmasq.service 2>/dev/null; then
     systemctl disable --now dnsmasq.service
   fi
-  systemctl enable systemd-networkd.service nftables.service unbound.service dnsdist.service chrony.service nexvia-dnsmasq.service nexvia-rescue-boot.service nexvia-ctl.service nexvia-api.service
+  systemctl enable systemd-networkd.service nftables.service unbound.service dnsdist.service chrony.service nexvia-dnsmasq.service nexvia-rescue-boot.service nexvia-ctl.service nexvia-api.service nexvia-console.service
   systemctl restart systemd-networkd.service nexvia-dnsmasq.service nexvia-ctl.service nexvia-api.service
 fi
 exit 0
@@ -254,7 +277,7 @@ Section: net
 Priority: optional
 Architecture: amd64
 Maintainer: Nexvia Project <nexvia@local>
-Depends: nftables, dnsmasq-base, unbound, dnsdist, ppp, chrony, iproute2, iputils-ping, traceroute, conntrack, ethtool, tcpdump, adduser
+Depends: nftables, dnsmasq-base, unbound, dns-root-data, dnsdist, ppp, chrony, dbus, iproute2, iputils-ping, traceroute, conntrack, ethtool, tcpdump, adduser
 Description: Nexvia Debian 13 Autonomous Router Base System
  Standalone Debian 13 (trixie) amd64 router control plane, unprivileged HTTPS
  Web gateway, and offline rescue supervisor. Contains zero optional components.

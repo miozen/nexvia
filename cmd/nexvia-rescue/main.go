@@ -9,6 +9,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
@@ -66,9 +67,11 @@ func main() {
 	applySystem := flag.Bool("apply-system", false, "Re-apply restored configs to live Linux subsystems")
 	execute := flag.Bool("execute", false, "Explicitly authorize mutating operations (otherwise runs in read-only preview mode)")
 	dryRun := flag.Bool("dry-run", false, "Force preview-only output without modifying files or system state")
-	mode := flag.String("mode", "status", "Mode: status | decrypt-verify | watch-trial | boot-reconcile | emergency-restore | emergency-enter | emergency-exit | bind-mgmt-port")
+	mode := flag.String("mode", "status", "Mode: status | decrypt-verify | watch-trial | boot-reconcile | emergency-restore | emergency-enter | emergency-exit | bind-mgmt-port | console")
 	waitMs := flag.Int("wait-ms", 120000, "Monotonic wait duration in ms for watch-trial mode")
 	bindIface := flag.String("iface", "", "Physical NIC name to bind to management bridge br_lan1 (for bind-mgmt-port)")
+	wanIface := flag.String("wan-iface", "", "Optional physical NIC name to bind to WAN1 (default DHCP, for bind-mgmt-port)")
+	wanMode := flag.String("wan-mode", "dhcp", "WAN1 initial mode: dhcp (default) | none")
 	lanCIDR := flag.String("lan-cidr", "10.10.10.1/24", "Management LAN CIDR (for bind-mgmt-port)")
 	backupFile := flag.String("backup-file", "", "Path to .age encrypted backup file (for decrypt-verify)")
 	passFile := flag.String("passphrase-file", "", "Path to file containing backup passphrase (for decrypt-verify)")
@@ -206,10 +209,17 @@ func main() {
 		fmt.Printf("emergency-restore succeeded: version=%d sha256=%s apply_system=%v\n", env.Version, env.SHA256, *applySystem)
 
 	case "bind-mgmt-port":
-		// A01: Local console trusted physical NIC binder with basic first-boot security isolation (HTTPS 443 on br_lan1 only)
+		// A01 / D82: Local console trusted physical NIC binder for LAN (10.10.10.1/24) + optional WAN (default DHCP)
+		// with basic first-boot security isolation (HTTPS 443 on br_lan1 only; WAN input dropped).
 		if !safeIfaceRe.MatchString(*bindIface) || *bindIface == "lo" {
 			fmt.Fprintf(os.Stderr, "bind-mgmt-port requires a valid physical -iface (not empty or lo), got %q\n", *bindIface)
 			os.Exit(2)
+		}
+		if *wanIface != "" {
+			if !safeIfaceRe.MatchString(*wanIface) || *wanIface == "lo" || *wanIface == *bindIface {
+				fmt.Fprintf(os.Stderr, "bind-mgmt-port requires a valid distinct -wan-iface, got %q\n", *wanIface)
+				os.Exit(2)
+			}
 		}
 		pfx, err := netip.ParsePrefix(*lanCIDR)
 		if err != nil || !pfx.Addr().Is4() {
@@ -221,10 +231,12 @@ func main() {
 			"mode":          "bind-mgmt-port",
 			"execute":       doExecute,
 			"iface":         *bindIface,
+			"wan_iface":     *wanIface,
+			"wan_mode":      *wanMode,
 			"bridge":        "br_lan1",
 			"lan_cidr":      *lanCIDR,
 			"https_listen":  mgmtIP + ":443",
-			"isolation":     "nftables input_guard allows TCP 443 + DHCP/DNS ONLY on br_lan1 and lo; drops all other interfaces",
+			"isolation":     "nftables input_guard allows TCP 443 + DHCP/DNS ONLY on br_lan1 and lo; drops all WAN/other interfaces",
 			"networkd_dir":  paths.NetworkdDir,
 			"nftables_dir":  paths.NftablesDir,
 			"api_defaults":  paths.APIDefaultFile,
@@ -234,65 +246,16 @@ func main() {
 			fmt.Printf("PREVIEW (pass -execute to apply):\n%s\n", string(b))
 			return
 		}
-		netdev := "[NetDev]\nName=br_lan1\nKind=bridge\n"
-		memberNet := fmt.Sprintf("[Match]\nName=%s\n\n[Network]\nBridge=br_lan1\n", *bindIface)
-		bridgeNet := fmt.Sprintf("[Match]\nName=br_lan1\n\n[Network]\nAddress=%s\nConfigureWithoutCarrier=yes\n", *lanCIDR)
-		// Basic first-boot security isolation (A01): allow management HTTPS 443 & DHCP/DNS ONLY on br_lan1 & lo, drop everything else.
-		bootstrapNft := `#!/usr/sbin/nft -f
-table inet nexvia_base
-flush table inet nexvia_base
-
-table inet nexvia_base {
-    chain input_guard {
-        type filter hook input priority 0; policy drop;
-        iifname "lo" accept
-        ct state established,related accept
-        iifname "br_lan1" tcp dport 443 accept
-        iifname "br_lan1" udp dport { 53, 67 } accept
-        iifname "br_lan1" tcp dport 53 accept
-        iifname "br_lan1" icmp type echo-request accept
-    }
-    chain forward_guard {
-        type filter hook forward priority 0; policy drop;
-    }
-}
-`
-		apiDef := fmt.Sprintf("# Managed by Nexvia bind-mgmt-port (A01 explicit management LAN IP only, never 0.0.0.0)\nNEXVIA_API_LISTEN=\"%s:443\"\nNEXVIA_API_EXTRA_ARGS=\"\"\n", mgmtIP)
-
-		files := map[string]string{
-			filepath.Join(paths.NetworkdDir, "10-nexvia-br_lan1.netdev"):                    netdev,
-			filepath.Join(paths.NetworkdDir, fmt.Sprintf("15-nexvia-br_lan1-%s.network", *bindIface)): memberNet,
-			filepath.Join(paths.NetworkdDir, "20-nexvia-br_lan1.network"):                   bridgeNet,
-			filepath.Join(paths.NftablesDir, "nexvia_base.nft"):                             bootstrapNft,
-			paths.APIDefaultFile:                                                            apiDef,
-		}
-		for p, content := range files {
-			if p == "" {
-				continue
-			}
-			if err := store.AtomicWriteFile(p, []byte(content), 0o644); err != nil {
-				fmt.Fprintf(os.Stderr, "bind-mgmt-port write %s failed: %v\n", p, err)
-				os.Exit(1)
-			}
-		}
-		if *applySystem {
-			if bin, err := exec.LookPath("nft"); err == nil {
-				if out, err := exec.Command(bin, "-f", filepath.Join(paths.NftablesDir, "nexvia_base.nft")).CombinedOutput(); err != nil {
-					fmt.Fprintf(os.Stderr, "bind-mgmt-port nft apply failed: %v: %s\n", err, strings.TrimSpace(string(out)))
-					os.Exit(1)
-				}
-			}
-			if _, err := os.Stat("/run/systemd/system"); err == nil {
-				if bin, err := exec.LookPath("networkctl"); err == nil {
-					_, _ = exec.Command(bin, "reload").CombinedOutput()
-				}
-				if bin, err := exec.LookPath("systemctl"); err == nil {
-					_, _ = exec.Command(bin, "restart", "nexvia-api.service").CombinedOutput()
-				}
-			}
+		if err := applyBindPorts(paths, *bindIface, *wanIface, *wanMode, *lanCIDR, mgmtIP, *applySystem); err != nil {
+			fmt.Fprintf(os.Stderr, "bind-mgmt-port failed: %v\n", err)
+			os.Exit(1)
 		}
 		b, _ := json.MarshalIndent(plan, "", "  ")
 		fmt.Println(string(b))
+
+	case "console":
+		// D82: Trusted local console helper (no public default password, no root shell).
+		runLocalConsole(paths, art, *artDir, *applySystem)
 
 	case "decrypt-verify":
 		// Strictly read-only verification (A06)
@@ -332,5 +295,152 @@ table inet nexvia_base {
 	default:
 		fmt.Fprintf(os.Stderr, "unknown mode %q\n", *mode)
 		os.Exit(2)
+	}
+}
+
+func applyBindPorts(paths adapter.SystemPaths, lanIface, wanIface, wanMode, lanCIDR, mgmtIP string, applySystem bool) error {
+	netdev := "[NetDev]\nName=br_lan1\nKind=bridge\n"
+	memberNet := fmt.Sprintf("[Match]\nName=%s\n\n[Network]\nBridge=br_lan1\n", lanIface)
+	bridgeNet := fmt.Sprintf("[Match]\nName=br_lan1\n\n[Network]\nAddress=%s\nConfigureWithoutCarrier=yes\n", lanCIDR)
+
+	forwardBlock := ""
+	natBlock := ""
+	if wanIface != "" && wanMode != "none" {
+		forwardBlock = fmt.Sprintf(`        ct state established,related accept
+        iifname "br_lan1" oifname "%s" accept`, wanIface)
+		natBlock = fmt.Sprintf(`
+    chain postrouting_nat {
+        type nat hook postrouting priority srcnat; policy accept;
+        oifname "%s" masquerade
+    }`, wanIface)
+	}
+
+	bootstrapNft := fmt.Sprintf(`#!/usr/sbin/nft -f
+table inet nexvia_base
+flush table inet nexvia_base
+
+table inet nexvia_base {
+    chain input_guard {
+        type filter hook input priority 0; policy drop;
+        iifname "lo" accept
+        ct state established,related accept
+        iifname "br_lan1" tcp dport 443 accept
+        iifname "br_lan1" udp dport { 53, 67 } accept
+        iifname "br_lan1" tcp dport 53 accept
+        iifname "br_lan1" icmp type echo-request accept
+    }
+    chain forward_guard {
+        type filter hook forward priority 0; policy drop;
+%s
+    }%s
+}
+`, forwardBlock, natBlock)
+
+	apiDef := fmt.Sprintf("# Managed by Nexvia bind-mgmt-port (A01/D82 explicit management LAN IP only, never 0.0.0.0)\nNEXVIA_API_LISTEN=\"%s:443\"\nNEXVIA_API_EXTRA_ARGS=\"\"\n", mgmtIP)
+
+	files := map[string]string{
+		filepath.Join(paths.NetworkdDir, "10-nexvia-br_lan1.netdev"):                             netdev,
+		filepath.Join(paths.NetworkdDir, fmt.Sprintf("15-nexvia-br_lan1-%s.network", lanIface)): memberNet,
+		filepath.Join(paths.NetworkdDir, "20-nexvia-br_lan1.network"):                            bridgeNet,
+		filepath.Join(paths.NftablesDir, "nexvia_base.nft"):                                      bootstrapNft,
+		paths.APIDefaultFile:                                                                     apiDef,
+	}
+	if wanIface != "" && wanMode != "none" {
+		files[filepath.Join(paths.NetworkdDir, "25-nexvia-wan1.network")] = fmt.Sprintf("[Match]\nName=%s\n\n[Network]\nDHCP=yes\nIPv6AcceptRA=yes\n", wanIface)
+	}
+	for p, content := range files {
+		if p == "" {
+			continue
+		}
+		if err := store.AtomicWriteFile(p, []byte(content), 0o644); err != nil {
+			return fmt.Errorf("write %s: %w", p, err)
+		}
+	}
+	if applySystem {
+		if bin, err := exec.LookPath("sysctl"); err == nil && wanIface != "" {
+			_, _ = exec.Command(bin, "-w", "net.ipv4.ip_forward=1").CombinedOutput()
+			_, _ = exec.Command(bin, "-w", "net.ipv6.conf.all.forwarding=1").CombinedOutput()
+		}
+		if bin, err := exec.LookPath("nft"); err == nil {
+			if out, err := exec.Command(bin, "-f", filepath.Join(paths.NftablesDir, "nexvia_base.nft")).CombinedOutput(); err != nil {
+				return fmt.Errorf("nft apply failed: %w: %s", err, strings.TrimSpace(string(out)))
+			}
+		}
+		if _, err := os.Stat("/run/systemd/system"); err == nil {
+			if bin, err := exec.LookPath("networkctl"); err == nil {
+				_, _ = exec.Command(bin, "reload").CombinedOutput()
+			}
+			if bin, err := exec.LookPath("systemctl"); err == nil {
+				_, _ = exec.Command(bin, "restart", "nexvia-api.service", "nexvia-dnsmasq.service").CombinedOutput()
+			}
+		}
+	}
+	return nil
+}
+
+func runLocalConsole(paths adapter.SystemPaths, art store.ArtifactStore, artDir string, applySystem bool) {
+	reader := bufio.NewReader(os.Stdin)
+	for {
+		fmt.Println("\n============================================================")
+		fmt.Println("  Nexvia Local Trusted Console (D82 · Offline & No Default Password)")
+		fmt.Println("============================================================")
+		if out, err := exec.Command("ip", "-br", "link").CombinedOutput(); err == nil {
+			fmt.Println("Detected interfaces:")
+			fmt.Print(string(out))
+		}
+		fmt.Println("------------------------------------------------------------")
+		fmt.Println("1) Bind LAN & WAN ports (default LAN 10.10.10.1/24, WAN DHCP)")
+		fmt.Println("2) Show last-good & emergency status")
+		fmt.Println("3) Emergency restore last-good configuration")
+		fmt.Println("q) Exit console menu")
+		fmt.Print("Select [1/2/3/q]: ")
+		choice, err := reader.ReadString('\n')
+		if err != nil {
+			return
+		}
+		switch strings.TrimSpace(choice) {
+		case "1":
+			fmt.Print("Enter LAN physical NIC name (e.g. enp1s0 or ens3): ")
+			lanIn, _ := reader.ReadString('\n')
+			lanIface := strings.TrimSpace(lanIn)
+			if !safeIfaceRe.MatchString(lanIface) || lanIface == "lo" {
+				fmt.Printf("Invalid LAN interface: %q\n", lanIface)
+				continue
+			}
+			fmt.Print("Enter WAN physical NIC name (optional, Enter to skip, default DHCP): ")
+			wanIn, _ := reader.ReadString('\n')
+			wanIface := strings.TrimSpace(wanIn)
+			if wanIface != "" && (!safeIfaceRe.MatchString(wanIface) || wanIface == "lo" || wanIface == lanIface) {
+				fmt.Printf("Invalid WAN interface: %q\n", wanIface)
+				continue
+			}
+			if err := applyBindPorts(paths, lanIface, wanIface, "dhcp", "10.10.10.1/24", "10.10.10.1", applySystem); err != nil {
+				fmt.Printf("Bind failed: %v\n", err)
+			} else {
+				fmt.Printf("Bound LAN=%s (br_lan1 10.10.10.1/24) WAN=%q (DHCP). Open https://10.10.10.1 from LAN.\n", lanIface, wanIface)
+			}
+		case "2":
+			fmt.Printf("manual_emergency=%v boundaries=%+v\n", isInManualEmergency(artDir), art.BoundaryState())
+		case "3":
+			fmt.Print("Confirm emergency restore of verified last-good? [yes/NO]: ")
+			ans, _ := reader.ReadString('\n')
+			if strings.TrimSpace(ans) != "yes" {
+				fmt.Println("Cancelled.")
+				continue
+			}
+			env, err := art.LoadVerifiedLastGood()
+			if err != nil {
+				fmt.Printf("Load last-good failed: %v\n", err)
+				continue
+			}
+			applier := adapter.NewSystemApplier(paths, applySystem)
+			if _, err := applier.Apply(context.Background(), env.Config); err != nil {
+				fmt.Printf("Restore failed: %v\n", err)
+			} else {
+				fmt.Printf("Restored last-good v%d (sha256=%s)\n", env.Version, env.SHA256)
+			}
+		case "q", "Q":
+			return
+		}
 	}
 }

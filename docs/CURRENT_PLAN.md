@@ -1,8 +1,9 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-14（**`PRF-01`、`PRF-02`、`PRF-03`、`PRF-05`、`PRF-06` 已全部合入 `dev`（`41100f1`），并已在同一洁净提交 `41100f1` 上完成 `PRF-REV：整改验收与交叉回归`（Go `-race` 19/19、OpenAPI 82 路由零差集、前端 0 漏洞零 CDN、全部 4 套洁净 `debian:trixie` E2E 全绿）；Nexvia 基础主线 36/36 缺陷全部达成 `L3 + L4-Stage` 零回归；`O01–O04` 按 `D81` 保持在独立 `PRF-04` 轨道追踪；等待用户授权 `L4-Full` 断网 KVM 离线 ISO 验收或启动 `PRF-04` 专题**）
+版本：2026-12-15（**已完成 `L4-Full：Nexvia 基础系统离线 ISO 构建与完整安装验收`（分支 `feature/l4-full-offline-iso`）：同步 `D82` 离线安装与独立 Debian 维护账号规范，构建并验证含 178 个离线依赖包的 Debian 13.8 UEFI+Legacy 测试 ISO（SHA256 `dba5e2d1...`），在隔离 QEMU/KVM 完整通过 `PART_A_OFFLINE_INSTALL: PASS` 与 `L4FULL_KVM_RUNTIME_E2E: PASS`；等待用户验收并授权进入 N3710 物理机验收（`L5`）**）
 
 > **权威入口**：
+> - `L4-Full` 离线 ISO 验收报告与 N3710 安装指南：[L4_FULL_OFFLINE_ISO_REPORT.md](reviews/L4_FULL_OFFLINE_ISO_REPORT.md)
 > - 归档独立审查报告：[PRE_RELEASE_REVIEW.md](reviews/pre_release_a25edb0/PRE_RELEASE_REVIEW.md)（含 4 份子报告）
 > - 同 SHA 交叉回归报告：[PRF_REV_CROSS_REGRESSION_REPORT.md](reviews/PRF_REV_CROSS_REGRESSION_REPORT.md)
 > - 强制功能验收契约：[IMPLEMENTATION_ACCEPTANCE_CONTRACT.md](IMPLEMENTATION_ACCEPTANCE_CONTRACT.md)（`ENG-D02`）

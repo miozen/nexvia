@@ -40,14 +40,25 @@ if ! xorriso -osirrox on -indev "$BASE_ISO" -extract /boot/grub/grub.cfg "$WORK_
   exit 1
 fi
 chmod u+w "$WORK_DIR/grub.cfg"
-cat <<'EOF' >> "$WORK_DIR/grub.cfg"
+cat <<'EOF' > "$WORK_DIR/grub.cfg.new"
+set default=0
+set timeout=5
 
 menuentry 'Nexvia Debian 13 Offline Installer (Interactive Disk Selection)' {
     set background_color=black
-    linux    /install.amd/vmlinuz vga=788 auto=false priority=high preseed/file=/cdrom/preseed.cfg --- quiet
+    linux    /install.amd/vmlinuz vga=788 locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
     initrd   /install.amd/initrd.gz
 }
+
+menuentry 'Nexvia Debian 13 Offline Installer (Serial Console ttyS0)' {
+    set background_color=black
+    linux    /install.amd/vmlinuz console=ttyS0,115200n8 locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
+    initrd   /install.amd/initrd.gz
+}
+
 EOF
+cat "$WORK_DIR/grub.cfg" >> "$WORK_DIR/grub.cfg.new"
+mv "$WORK_DIR/grub.cfg.new" "$WORK_DIR/grub.cfg"
 EXTRA_MAPS+=(-map "$WORK_DIR/grub.cfg" /boot/grub/grub.cfg)
 
 # I02: MANDATORY Legacy BIOS ISOLINUX boot injection (fail-closed; never skip silently!)
@@ -56,15 +67,23 @@ if ! xorriso -osirrox on -indev "$BASE_ISO" -extract /isolinux/txt.cfg "$WORK_DI
   exit 1
 fi
 chmod u+w "$WORK_DIR/txt.cfg"
-cat <<'EOF' >> "$WORK_DIR/txt.cfg"
-
+cat <<'EOF' > "$WORK_DIR/txt.cfg.new"
+default nexvia
 label nexvia
 	menu label ^Nexvia Debian 13 Offline Installer (Interactive Disk Selection)
+	menu default
 	kernel /install.amd/vmlinuz
-	append vga=788 initrd=/install.amd/initrd.gz auto=false priority=high preseed/file=/cdrom/preseed.cfg --- quiet
+	append vga=788 initrd=/install.amd/initrd.gz locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
+label nexvia-serial
+	menu label Nexvia Debian 13 Offline Installer (^Serial Console ttyS0)
+	kernel /install.amd/vmlinuz
+	append console=ttyS0,115200n8 initrd=/install.amd/initrd.gz locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
 EOF
+sed 's/^\s*menu default//' "$WORK_DIR/txt.cfg" >> "$WORK_DIR/txt.cfg.new"
+mv "$WORK_DIR/txt.cfg.new" "$WORK_DIR/txt.cfg"
 EXTRA_MAPS+=(-map "$WORK_DIR/txt.cfg" /isolinux/txt.cfg)
 
+rm -f "$OUT_ISO" "${OUT_ISO}.sha256"
 xorriso -indev "$BASE_ISO" -outdev "$OUT_ISO" \
   -map "$PRESEED" /preseed.cfg \
   -map "$REPO_DIR" /nexvia-repo \

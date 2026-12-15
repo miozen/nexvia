@@ -78,6 +78,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/system/hardware", s.requireAuth(false, nil, s.proxyCtlGet("get_hardware_info")))
 	mux.HandleFunc("/api/v1/system/maintenance/rollback", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("maintenance_rollback")))
 	mux.HandleFunc("/api/v1/system/maintenance/emergency", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("maintenance_emergency")))
+	mux.HandleFunc("/api/v1/system/maint-ssh", s.handleMaintSSH)
 	mux.HandleFunc("/api/v1/audit", s.requireAuth(false, nil, s.handleAudit))
 	mux.HandleFunc("/api/v1/components", s.requireAuth(false, nil, s.handleComponents))
 	mux.HandleFunc("/api/v1/components/omnia/status", s.requireAuth(false, nil, s.handleOmniaStatus))
@@ -949,6 +950,17 @@ func (s *Server) handleDHCPLeases(w http.ResponseWriter, r *http.Request, sess *
 		return
 	}
 	writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+}
+
+func (s *Server) handleMaintSSH(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.requireAuth(false, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtlGet("maint_ssh_get"))(w, r)
+	case http.MethodPost:
+		s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("maint_ssh_save"))(w, r)
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+	}
 }
 
 func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request, sess *auth.Session) {

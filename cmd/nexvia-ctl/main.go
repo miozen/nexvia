@@ -330,6 +330,34 @@ func main() {
 				}
 				return map[string]any{"manual_emergency": p.Enter}, nil
 			},
+			"maint_ssh_get": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				paths := ops.DefaultMaintSSHPaths()
+				if *renderDir != "" {
+					paths = ops.MaintSSHPaths{
+						StateFile:     filepath.Join(*renderDir, "maint_ssh.json"),
+						SSHDropInFile: filepath.Join(*renderDir, "ssh", "90-nexvia-maint.conf"),
+						SudoersFile:   filepath.Join(*renderDir, "sudoers.d", "90-nexvia-maint"),
+						HomeBaseDir:   filepath.Join(*renderDir, "home"),
+					}
+				}
+				return ops.LoadMaintSSHConfig(paths), nil
+			},
+			"maint_ssh_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var cfg ops.MaintSSHConfig
+				if err := json.Unmarshal(req.Payload, &cfg); err != nil {
+					return nil, err
+				}
+				paths := ops.DefaultMaintSSHPaths()
+				if *renderDir != "" {
+					paths = ops.MaintSSHPaths{
+						StateFile:     filepath.Join(*renderDir, "maint_ssh.json"),
+						SSHDropInFile: filepath.Join(*renderDir, "ssh", "90-nexvia-maint.conf"),
+						SudoersFile:   filepath.Join(*renderDir, "sudoers.d", "90-nexvia-maint"),
+						HomeBaseDir:   filepath.Join(*renderDir, "home"),
+					}
+				}
+				return ops.ApplyMaintSSH(ctx, paths, cfg, *applySystem)
+			},
 			"read_conntrack": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				lines, note := ops.ReadConntrack(ctx, 100)
 				return map[string]any{"entries": lines, "count": len(lines), "note": note}, nil

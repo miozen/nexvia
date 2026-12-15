@@ -1,35 +1,34 @@
 # Nexvia — HANDOFF
 
-日期：2026-12-14
-阶段：**已完成 `PRF-REV：整改验收与交叉回归`（锁定洁净 `dev` 提交 `41100f12093176b62a446d9d49e9ccb2efeca201`）。Nexvia 基础系统全部 36/36 项独立审查缺陷在同一套编译产物（`nexvia-base_0.17.0-prf6_amd64.deb` `49b016b7...`）上一次性通过全部软件、契约与四套洁净 `debian:trixie` E2E 交叉回归，零回归；完整同 SHA 评估见 [PRF_REV_CROSS_REGRESSION_REPORT.md](reviews/PRF_REV_CROSS_REGRESSION_REPORT.md)。`O01–O04` 按 `D81` 保持在独立 `PRF-04` Omnia 轨道追踪；当前停止等待用户授权下一步**。
+日期：2026-12-15
+阶段：**已完成 `L4-Full：Nexvia 基础系统离线 ISO 构建与完整安装验收`（任务分支 `feature/l4-full-offline-iso`，基于 `dev` `41100f1` / `3e88ac8`）。已构建持久化 Debian 13.8 UEFI+Legacy 离线测试 ISO（`~/nexvia-iso-artifacts/nexvia-base-0.18.0-l4full-debian13-amd64.iso`，SHA256 `dba5e2d16937893d19b7b1d42237f69d9d5cc67580bbe3ef0adabc3e64ea173a`），并在隔离 QEMU/KVM 完整通过 `PART_A_OFFLINE_INSTALL: PASS` 与 `L4FULL_KVM_RUNTIME_E2E: PASS`。详见 [L4_FULL_OFFLINE_ISO_REPORT.md](reviews/L4_FULL_OFFLINE_ISO_REPORT.md)。当前停止，等待用户审阅并授权合入 `dev` 及进入 N3710 物理机验收（`L5`）**。
 
-## `PRF-REV` 同 SHA 交叉回归摘要（`dev` `41100f1`）
+## 本轮 `L4-Full` 关键成果
 
-1. **门禁与文档**：`I03_GATE_ASSERTION_SELF_TEST: PASS`；`check_docs.py --mode all` PASS（`required=30, links=158`）；Python unittest 10/10 OK。
-2. **前端与安全**：`npm audit --audit-level=moderate` **0 vulnerabilities**（`A09` 关闭）；`vue-tsc` + `vite build` 通过（`1644 modules`），零外部 CDN。
-3. **后端与契约**：`golang:1.26-bookworm` 下 `go test -race -count=1 -p 4 ./internal/... ./cmd/...` **19/19 包 PASS**，含 `TestV05OpenAPIRouteZeroDiff`（82 条路由双向零差集）。
-4. **同包四套洁净 `debian:trixie` E2E 全绿**：基于同一 `nexvia-base_0.17.0-prf6_amd64.deb`（SHA256 `49b016b7a6e49df0b9f0b5666952c6f02ce6079573dfc9a7cd19955a5441a969`）：
-   - `PRF01_DEBIAN13_REAL_DEB_E2E: PASS`
-   - `PRF02_DEBIAN13_REAL_DEB_E2E: PASS`
-   - `PRF03_DEBIAN13_REAL_DEB_E2E: PASS`
-   - `PRF06_DEBIAN13_DELIVERY_E2E: PASS`
+1. **同步 `D82` 产品决策并修补缺口**：
+   - 新增独立 Debian 维护账号与按需公钥 SSH/sudo 模块（[maint_ssh.go](../internal/ops/maint_ssh.go)、`GET/POST /api/v1/system/maint-ssh`、OpenAPI 84 路由零差集、`SYS-09` 前端面板），默认关闭、禁止 root、撤销即停服锁号。
+   - 增强 `nexvia-rescue`（`-wan-iface` 默认 DHCP 与 `-mode console` 可信本地控制台）与 `nexvia-console.service`（`tty1` 无公开默认密码）。
+   - `build_local_repo.sh` 支持离线传递依赖闭包（178 个 `.deb` 含 `dbus`/`dns-root-data`/`firmware-realtek`/`firmware-misc-nonfree`/`openssh-server`）并将 `nexvia-omnia` 标注为 `preview_unverified_prf04`。
+2. **真实 KVM 装机与 PID 1 `systemd` 实测拦截并根治 5 项实机级缺陷**：
+   - 引导参数去 `auto=true`、root 密码锁定、`partman/confirm` 补 `seen false`、`netinst` 置空 `tasksel`、`in-target` 内部管道校验、补齐 `dbus` + `dns-root-data` + `/etc/unbound/nexvia`、`unbound`/`dnsdist` `restart` 及 `nexvia-api` 延迟 500ms 异步重启。
+3. **隔离 KVM 完整安装与运行态实测全绿**：
+   - `PART_A_OFFLINE_INSTALL: PASS`（零网络引导、取消不擦盘 + 确认写入、离线装 `nexvia-base` 与 178 个依赖、干净重启）。
+   - `L4FULL_KVM_RUNTIME_E2E: PASS`（UEFI OVMF 引导、PID 1 `systemd` 7 服务全 `active`、`tty1` 绑定 `ens3`/`ens4`、LAN 实获 DHCP `10.10.10.182`、HTTPS 443 初始化、WAN DHCP `192.0.2.10` + WAN 443 丢弃、409 拦截与回退、独立维护 SSH 真实登录+`sudo`+撤销、零 Omnia/Docker、整机重启持久化）。
 
-## 诚实验证边界（`ENG-D02` + `D81`）
+## 诚实验证边界（`ENG-D02`）
 
-- **已验证（`L3 + L4-Stage`）**：Nexvia 基础系统 36/36 缺陷在同 SHA `41100f1` 下实现代码、OpenAPI 契约、前端安全与四套洁净 Debian 13 真 DEB/内核 E2E 零回归。
-- **未验证（不越级宣称）**：
-  1. **`L4-Full`**：断网 QEMU/KVM 标准 Debian 13 虚拟机（PID 1 `systemd`、UEFI+Legacy 双引导 ISO 装机、双盘人工选盘/取消、真实多网口客户端转发与 Playwright 桌面+390px 浏览器 E2E）；
-  2. **`PRF-04`（Omnia 独立轨道，`D81`）**：`O01–O04` 仍为 `OPEN`，不阻塞基础系统验证，完整产品发布前仍须完成独立验收及集成验收；
-  3. **`L5 / L6`**：N3710 隔离实机验收与 J4125 独立生产验收（须单独授权）。
+- **已验证（`L4-Full` 隔离 KVM 闭环）**：零网络 ISO 装机、UEFI/Legacy 双引导、PID 1 `systemd`、本地控制台绑定、LAN/WAN DHCP、HTTPS 443、WAN 隔离、独立维护 SSH 启停、整机重启持久化。
+- **留待隔离 N3710 物理机（`L5`）**：真实 ISP PPPoE/IPv6-PD、4×Realtek `r8169` 物理多网口转发压测、多盘实机选盘、断电来电自启与真实浏览器桌面/390px 交互。
+- **`PRF-04` Omnia 独立轨道（`D81`）**：`O01–O04` 保持 `OPEN` 追踪，不阻塞基础系统 N3710 验收。
 
-## Git 状态
+## Git 与持久化制品状态
 
-- 仓库：`miozen/nexvia`（`origin` = `git@github.com:miozen/nexvia.git`），工作树 `~/projects/nexvia`。
-- 当前分支：`dev`（本轮 `PRF-REV` 报告与接力文档提交并推送至 `origin/dev`，CI 验证状态见本轮汇报第五部分）。
-- 未制作正式发布 ISO，未创建 `release/*` 分支，未触碰 N3710 / J4125 或原 Omnia 仓库。
+- 任务分支：`feature/l4-full-offline-iso`（已推送至 `origin`，CI 状态见汇报第五部分）。
+- 持久化测试 ISO：`~/nexvia-iso-artifacts/nexvia-base-0.18.0-l4full-debian13-amd64.iso`（SHA256 `dba5e2d16937893d19b7b1d42237f69d9d5cc67580bbe3ef0adabc3e64ea173a`）。
+- 未触碰 N3710 / J4125、未修改原 Omnia 仓库、未创建正式发布版本或 `release/*` 分支。
 
-## 下一步与待授权选项
+## 下一步停止点
 
-- **当前停止点**：等待用户审阅 [PRF_REV_CROSS_REGRESSION_REPORT.md](reviews/PRF_REV_CROSS_REGRESSION_REPORT.md) 并决定下一步授权：
-  1. 授权进入 **`L4-Full` 标准 Debian 13 QEMU/KVM 离线 ISO 全链路验收**；或
-  2. 授权启动独立专题 **`PRF-04：Omnia 完整业务迁移（独立轨道，D81）`**。
+- 等待用户验收 `feature/l4-full-offline-iso` 并授权：
+  1. 将 `feature/l4-full-offline-iso` 合入 `dev`；
+  2. 使用上述测试 ISO 与 [L4_FULL_OFFLINE_ISO_REPORT.md](reviews/L4_FULL_OFFLINE_ISO_REPORT.md) §4 指引进入 **隔离 N3710 物理机验收（`L5`）**。
