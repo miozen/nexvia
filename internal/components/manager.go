@@ -68,7 +68,7 @@ func NewManager() *Manager {
 	defs := []*ComponentRecord{
 		{
 			ID:              "omnia",
-			DisplayName:     "Omnia 独立代理服务 (sing-box)",
+			DisplayName:     "代理服务",
 			License:         "Nexvia-Own + GPL-3.0-or-later (sing-box isolated)",
 			Installed:       false,
 			State:           StateNotInstalled,
@@ -78,7 +78,7 @@ func NewManager() *Manager {
 		},
 		{
 			ID:              "paopaodns",
-			DisplayName:     "PaoPaoDNS 自建递归 DNS (DNS-02)",
+			DisplayName:     "自建 DNS",
 			License:         "GPL-3.0 (public.ecr.aws/sliamb/paopaodns container)",
 			Installed:       false,
 			State:           StateNotInstalled,
@@ -88,7 +88,7 @@ func NewManager() *Manager {
 		},
 		{
 			ID:              "substore",
-			DisplayName:     "Sub-Store 订阅转换 (EXT-01)",
+			DisplayName:     "Sub-Store",
 			License:         "AGPL-3.0 (isolated Node.js 20.19 process/container)",
 			Installed:       false,
 			State:           StateNotInstalled,
@@ -98,7 +98,7 @@ func NewManager() *Manager {
 		},
 		{
 			ID:              "cloudflared",
-			DisplayName:     "cloudflared 内网穿透隧道 (EXT-02)",
+			DisplayName:     "cloudflared",
 			License:         "Apache-2.0",
 			Installed:       false,
 			State:           StateNotInstalled,
@@ -108,7 +108,7 @@ func NewManager() *Manager {
 		},
 		{
 			ID:              "ddns",
-			DisplayName:     "DDNS 动态域名 (EXT-03)",
+			DisplayName:     "DDNS",
 			License:         "MIT (ddns-go)",
 			Installed:       false,
 			State:           StateNotInstalled,
@@ -118,7 +118,7 @@ func NewManager() *Manager {
 		},
 		{
 			ID:              "docker",
-			DisplayName:     "Docker 容器引擎 (SYS-04)",
+			DisplayName:     "Docker",
 			License:         "Apache-2.0 (Debian docker.io + docker-cli)",
 			Installed:       false,
 			State:           StateNotInstalled,

@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-15（**已完成 `UI-R1A`～`UI-R4` 全轮产品化整改（含 `D83` 简体中文离线安装器与中文本地控制台、全站本地时间统一与自动刷新零抖动）并已合入 `dev`；基于统一源码构建并验证新版简体中文离线测试 ISO `nexvia-base-0.19.0-uir4-debian13-amd64.iso`（SHA256 `72b7488f...`），通过同 SHA 全量 Go `-race`、前端零 CDN、真实浏览器及隔离 KVM 复核；当前停止等待用户在隔离 N3710 物理机开展 `L5` 实机验收，或按独立轨道启动 `PRF-04：Omnia 完整业务迁移`**）
+版本：2026-12-15（**已完成 `UI-R1A`～`UI-R4` 合入 `dev` 及本轮 `UI-D41：系统概览页面产品化精修与全局视觉/图标/术语规范`（`UI_TERMINOLOGY.md`、`JumpLink.vue` 方案 B 14px 线性 `chevron-right`、`StatusBadge.vue` 全中文状态徽章、硬盘/内存统一 `G` 显示、概览极简刷新头与静默自动刷新、组件简化默认名及后端/组件中心自定义显示名称）；已通过 Go `-race`、前端零 CDN 构建与真实浏览器完整页面截图验收；未重建 ISO、未擦除物理机**）
 
 > **权威入口**：
 > - 产品界面一致性审查与 N3710 实机缺陷清单：[UI_IMPL_REV_AUDIT.md](reviews/UI_IMPL_REV_AUDIT.md)

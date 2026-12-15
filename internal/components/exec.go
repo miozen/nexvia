@@ -21,6 +21,7 @@ import (
 // ComponentConfig holds persisted per-component settings for SYS-03/04, DNS-02, EXT-01..03.
 type ComponentConfig struct {
 	Enabled         bool              `json:"enabled"`
+	DisplayName     *string           `json:"display_name,omitempty"`
 	RuntimeOutbound OutboundPolicy    `json:"runtime_outbound"`
 	UpdaterOutbound OutboundPolicy    `json:"updater_outbound"`
 	Settings        map[string]string `json:"settings,omitempty"`
@@ -86,11 +87,13 @@ func (e *HostExecutor) SaveState(st PersistedComponentsState) error {
 // ComponentStatusView combines catalog metadata, persisted config, and real OS probe status.
 type ComponentStatusView struct {
 	ComponentRecord
-	Settings     map[string]string `json:"settings,omitempty"`
-	SystemdUnit  string            `json:"systemd_unit,omitempty"`
-	DebianPkg    string            `json:"debian_pkg,omitempty"`
-	ProbeDetail  string            `json:"probe_detail,omitempty"`
-	CGNATWarning bool              `json:"cgnat_warning,omitempty"`
+	DefaultDisplayName string            `json:"default_display_name,omitempty"`
+	CustomDisplayName  string            `json:"custom_display_name,omitempty"`
+	Settings           map[string]string `json:"settings,omitempty"`
+	SystemdUnit        string            `json:"systemd_unit,omitempty"`
+	DebianPkg          string            `json:"debian_pkg,omitempty"`
+	ProbeDetail        string            `json:"probe_detail,omitempty"`
+	CGNATWarning       bool              `json:"cgnat_warning,omitempty"`
 }
 
 func componentSystemMeta(id string) (pkgName, unitName string) {
@@ -156,12 +159,19 @@ func (e *HostExecutor) ListWithProbe(ctx context.Context) []ComponentStatusView 
 	for _, rec := range base {
 		pkg, unit := componentSystemMeta(rec.ID)
 		view := ComponentStatusView{
-			ComponentRecord: rec,
-			SystemdUnit:     unit,
-			DebianPkg:       pkg,
-			Settings:        map[string]string{},
+			ComponentRecord:    rec,
+			DefaultDisplayName: rec.DisplayName,
+			SystemdUnit:        unit,
+			DebianPkg:          pkg,
+			Settings:           map[string]string{},
 		}
 		if cfg, ok := st.Configs[rec.ID]; ok {
+			if cfg.DisplayName != nil {
+				if custom := strings.TrimSpace(*cfg.DisplayName); custom != "" {
+					view.CustomDisplayName = custom
+					view.DisplayName = custom
+				}
+			}
 			if cfg.RuntimeOutbound.Mode != "" {
 				view.RuntimeOutbound = cfg.RuntimeOutbound
 			}
@@ -230,6 +240,19 @@ func (e *HostExecutor) Configure(ctx context.Context, id string, cfg ComponentCo
 
 	st := e.LoadState()
 	prev := st.Configs[id]
+	if cfg.DisplayName == nil {
+		cfg.DisplayName = prev.DisplayName
+	} else {
+		trimmed := strings.TrimSpace(*cfg.DisplayName)
+		if len([]rune(trimmed)) > 48 {
+			return nil, fmt.Errorf("custom display_name exceeds 48 characters")
+		}
+		if trimmed == "" {
+			cfg.DisplayName = nil
+		} else {
+			cfg.DisplayName = &trimmed
+		}
+	}
 	if cfg.RuntimeOutbound.Mode == "" {
 		cfg.RuntimeOutbound = prev.RuntimeOutbound
 	}

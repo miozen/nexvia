@@ -6,8 +6,6 @@
         <div class="ovw-sub">查看基础联网、物理网口、实时流量、分流状态及可选组件的实际运行情况。</div>
       </div>
       <div class="ovw-actions">
-        <span class="ovw-sample nx-mono" v-if="data?.sampled_at_utc">最近采样 {{ formatLocalClock(data.sampled_at_utc) }}</span>
-        <el-switch v-model="autoRefresh" size="small" active-text="5 秒刷新" inactive-text="暂停" />
         <el-button size="small" class="ovw-refresh-btn" @click="loadFull(false)" :loading="manualLoading">刷新</el-button>
       </div>
     </div>
@@ -23,25 +21,37 @@
       <!-- 1. Top 4 KPI Summary Strip -->
       <div class="ovw-grid ovw-g4">
         <section class="ovw-card">
-          <div class="ovw-cardhead"><h2>基础联网</h2><span class="nx-badge" :class="wanOnlineCount > 0 ? 'ok' : 'warn'">{{ wanOnlineCount > 0 ? '已连接' : '待配置' }}</span></div>
+          <div class="ovw-cardhead">
+            <h2>基础联网</h2>
+            <StatusBadge :tone="wanOnlineCount > 0 ? 'ok' : 'warn'" :label="wanOnlineCount > 0 ? '已连接' : '待配置'" />
+          </div>
           <div class="ovw-num">{{ wanOnlineCount > 0 ? '正常' : '未接通' }}</div>
           <div class="ovw-muted-sm">{{ wanKpiSub }}</div>
         </section>
 
         <section class="ovw-card">
-          <div class="ovw-cardhead"><h2>实时速率</h2><span class="nx-badge info">物理网卡</span></div>
-          <div class="ovw-num">{{ latestRate.rxMbps.toFixed(2) }} <span class="ovw-unit">Mbps</span></div>
-          <div class="ovw-muted-sm">↑ {{ latestRate.txMbps.toFixed(2) }} Mbps · 累计 ↓ {{ formatBytes(totalTraffic.rx) }}</div>
+          <div class="ovw-cardhead">
+            <h2>实时速率</h2>
+            <StatusBadge tone="info" label="物理网卡" />
+          </div>
+          <div class="ovw-num">{{ formatSpeed(latestRate.rxBps).value }} <span class="ovw-unit">{{ formatSpeed(latestRate.rxBps).unit }}</span></div>
+          <div class="ovw-muted-sm">↑ {{ formatSpeedText(latestRate.txBps) }} · 累计 ↓ {{ formatTrafficGB(totalTraffic.rx) }}</div>
         </section>
 
         <section class="ovw-card">
-          <div class="ovw-cardhead"><h2>在线终端</h2><button type="button" class="ovw-jump" @click="go('MON-02')">终端监控 ↗</button></div>
+          <div class="ovw-cardhead">
+            <h2>在线终端</h2>
+            <JumpLink label="终端监控" @click="go('MON-02')" />
+          </div>
           <div class="ovw-num">{{ leaseList.length }} <span class="ovw-unit">台</span></div>
           <div class="ovw-muted-sm">实时 DHCP 活跃租约</div>
         </section>
 
         <section class="ovw-card">
-          <div class="ovw-cardhead"><h2>系统运行</h2><span class="nx-badge ok">{{ data.quality === 'OK' ? '实时' : '降级' }}</span></div>
+          <div class="ovw-cardhead">
+            <h2>系统运行</h2>
+            <StatusBadge :tone="data.quality === 'OK' ? 'ok' : 'warn'" :label="data.quality === 'OK' ? '正常' : '降级'" />
+          </div>
           <div class="ovw-num">{{ formatUptime(data.runtime_state?.runtime?.uptime_seconds) }}</div>
           <div class="ovw-muted-sm">{{ data.resources?.os_pretty_name || 'Debian Stable · amd64' }}</div>
         </section>
@@ -52,15 +62,15 @@
         <section class="ovw-card">
           <div class="ovw-cardhead">
             <h2>外网状态</h2>
-            <button type="button" class="ovw-jump" @click="go('NET-02')">外网设置 ↗</button>
+            <JumpLink label="外网设置" @click="go('NET-02')" />
           </div>
           <el-table :data="wanSummary" size="small" border empty-text="尚未配置 WAN 线路">
             <el-table-column prop="name" label="线路" width="90" />
             <el-table-column prop="interface" label="物理口" width="95" />
             <el-table-column prop="modeLabel" label="接入方式" width="95" />
-            <el-table-column label="链路状态" width="95">
+            <el-table-column label="链路状态" width="108">
               <template #default="{ row }">
-                <span class="nx-badge" :class="row.up ? 'ok' : 'warn'">{{ row.up ? '已连接' : '未连接' }}</span>
+                <StatusBadge :tone="row.up ? 'ok' : 'warn'" :label="row.up ? '已连接' : '未连接'" />
               </template>
             </el-table-column>
             <el-table-column label="实时地址">
@@ -78,7 +88,7 @@
         <section class="ovw-card">
           <div class="ovw-cardhead">
             <h2>物理网络接口</h2>
-            <button type="button" class="ovw-jump" @click="go('NET-01')">接口管理 ↗</button>
+            <JumpLink label="接口管理" @click="go('NET-01')" />
           </div>
           <div v-if="physicalPorts.length > 0" class="ovw-portgrid">
             <div v-for="p in physicalPorts" :key="p.name" class="ovw-port" :class="{ up: p.up }">
@@ -112,11 +122,11 @@
         <section class="ovw-card">
           <div class="ovw-cardhead">
             <h2>实时流量趋势</h2>
-            <button type="button" class="ovw-jump" @click="go('MON-01')">线路监控 ↗</button>
+            <JumpLink label="线路监控" @click="go('MON-01')" />
           </div>
           <div class="ovw-chart-legend">
-            <span>实时吞吐（Mbps · 5 秒采样窗口）</span>
-            <span><i class="dot dl" />下载 {{ latestRate.rxMbps.toFixed(2) }} Mbps　<i class="dot ul" />上传 {{ latestRate.txMbps.toFixed(2) }} Mbps</span>
+            <span>实时速率（{{ chartUseMB ? 'MB/s' : 'KB/s' }}）</span>
+            <span><i class="dot dl" />下载 {{ formatSpeedText(latestRate.rxBps) }}　<i class="dot ul" />上传 {{ formatSpeedText(latestRate.txBps) }}</span>
           </div>
           <svg viewBox="0 0 560 140" class="ovw-chart" preserveAspectRatio="none">
             <defs>
@@ -134,8 +144,8 @@
             <path v-if="ulLinePath" :d="ulLinePath" fill="none" stroke="#0d9488" stroke-width="2" />
           </svg>
           <div class="ovw-traffic-foot">
-            <span>累计接收：<strong class="nx-mono">{{ formatBytes(totalTraffic.rx) }}</strong></span>
-            <span>累计发送：<strong class="nx-mono">{{ formatBytes(totalTraffic.tx) }}</strong></span>
+            <span>累计接收：<strong class="nx-mono">{{ formatTrafficGB(totalTraffic.rx) }}</strong></span>
+            <span>累计发送：<strong class="nx-mono">{{ formatTrafficGB(totalTraffic.tx) }}</strong></span>
             <span>统计接口：{{ nonLoopbackTraffic.length }} 个</span>
           </div>
         </section>
@@ -143,27 +153,27 @@
         <section class="ovw-card">
           <div class="ovw-cardhead">
             <h2>分流状态</h2>
-            <div style="display: flex; gap: 8px">
-              <button type="button" class="ovw-jump" @click="go('POL-01')">一级分流 ↗</button>
-              <button type="button" class="ovw-jump" @click="go('PRO-01')">代理服务 ↗</button>
+            <div style="display: flex; gap: 10px">
+              <JumpLink label="一级分流" @click="go('POL-01')" />
+              <JumpLink label="代理服务" @click="go('PRO-01')" />
             </div>
           </div>
           <el-table :data="splitRows" size="small" border>
             <el-table-column prop="family" label="地址族" width="85" />
-            <el-table-column label="实际状态" min-width="155">
+            <el-table-column label="实际状态" min-width="165">
               <template #default="{ row }">
-                <span class="nx-badge" :class="row.cls">{{ row.state }}</span>
+                <StatusBadge :tone="row.tone" :label="row.state" />
               </template>
             </el-table-column>
             <el-table-column prop="iplist" label="国内地址库" />
           </el-table>
           <div class="ovw-line" />
           <div class="ovw-kv">
-            <span>代理组件</span><span>{{ data.omnia_installed ? '已安装（独立运行）' : '未安装（普通基础路由模式）' }}</span>
+            <span>代理服务</span><span>{{ data.omnia_installed ? '已安装（独立运行）' : '未安装（普通基础路由模式）' }}</span>
             <span>当前地址库</span><span class="nx-mono">{{ data.iplist?.active_id || '未导入' }}</span>
           </div>
           <div class="ovw-muted-sm" style="margin-top: 8px">
-            一级分流负责国内直连与非国内交付，二级规则由独立代理组件处理；未安装代理时自动保持原生直连。
+            一级分流负责国内直连与非国内交付，二级规则由独立代理服务处理；未安装代理时自动保持原生直连。
           </div>
         </section>
       </div>
@@ -173,7 +183,7 @@
         <section class="ovw-card">
           <div class="ovw-cardhead">
             <h2>终端概览</h2>
-            <button type="button" class="ovw-jump" @click="go('MON-02')">查看更多 ↗</button>
+            <JumpLink label="查看更多" @click="go('MON-02')" />
           </div>
           <el-table :data="leaseList.slice(0, 5)" size="small" border empty-text="当前无活跃 DHCP 租约">
             <el-table-column label="IP 地址" width="128">
@@ -186,7 +196,7 @@
         <section class="ovw-card">
           <div class="ovw-cardhead">
             <h2>系统资源</h2>
-            <button type="button" class="ovw-jump" @click="go('MON-05')">资源详情 ↗</button>
+            <JumpLink label="资源详情" @click="go('MON-05')" />
           </div>
           <div class="ovw-metric">
             <span class="ovw-m-label">CPU</span>
@@ -199,62 +209,73 @@
             <span class="ovw-m-val nx-mono">{{ memPercent }}%</span>
           </div>
           <div class="ovw-metric">
-            <span class="ovw-m-label">根分区</span>
-            <div class="ovw-track"><span :style="{ width: rootPercent + '%' }" /></div>
-            <span class="ovw-m-val nx-mono">{{ rootPercent }}%</span>
+            <span class="ovw-m-label">硬盘</span>
+            <div class="ovw-track"><span :style="{ width: diskPercent + '%' }" /></div>
+            <span class="ovw-m-val nx-mono">{{ diskPercent }}%</span>
           </div>
           <div class="ovw-line" />
           <div class="ovw-muted-sm">
-            可用内存 <span class="nx-mono">{{ data.resources?.mem_avail_mib ?? '-' }} / {{ data.resources?.mem_total_mib ?? '-' }} MiB</span>
-            · 根分区剩余 <span class="nx-mono">{{ data.resources?.root_free_mib ?? '-' }} MiB</span>
+            内存可用 <span class="nx-mono">{{ formatGiBFromMiB(data.resources?.mem_avail_mib) }} / {{ formatGiBFromMiB(data.resources?.mem_total_mib) }}</span>
+            · 硬盘可用 <span class="nx-mono">{{ formatGiBFromMiB(data.resources?.root_free_mib) }} / {{ formatGiBFromMiB(data.resources?.root_total_mib) }}</span>
           </div>
         </section>
 
         <section class="ovw-card">
           <div class="ovw-cardhead">
             <h2>告警与维护</h2>
-            <button type="button" class="ovw-jump" @click="go('SYS-08')">备份恢复 ↗</button>
+            <JumpLink label="备份恢复" @click="go('SYS-08')" />
           </div>
           <div class="ovw-rowlist">
             <div>
               <span>配置恢复点</span>
               <span class="ovw-spacer" />
-              <span class="nx-badge" :class="data.runtime_state?.boundaries?.has_last_good ? 'ok' : 'warn'">
-                {{ data.runtime_state?.boundaries?.has_last_good ? 'v' + data.runtime_state.boundaries.last_good_version : '暂无' }}
-              </span>
+              <StatusBadge
+                :tone="data.runtime_state?.boundaries?.has_last_good ? 'ok' : 'warn'"
+                :label="data.runtime_state?.boundaries?.has_last_good ? 'v' + data.runtime_state.boundaries.last_good_version : '暂无'"
+              />
             </div>
             <div>
               <span>防失联保护</span>
               <span class="ovw-spacer" />
-              <span class="nx-badge" :class="data.runtime_state?.boundaries?.trial_pending ? 'warn' : 'ok'">
-                {{ data.runtime_state?.boundaries?.trial_pending ? '试生效待确认' : '运行稳定' }}
-              </span>
+              <StatusBadge
+                :tone="data.runtime_state?.boundaries?.trial_pending ? 'warn' : 'ok'"
+                :label="data.runtime_state?.boundaries?.trial_pending ? '试生效待确认' : '运行稳定'"
+              />
             </div>
             <div>
               <span>操作审计记录</span>
               <span class="ovw-spacer" />
-              <button type="button" class="ovw-jump" @click="go('LOG-04')">{{ data.audit_count ?? 0 }} 条 ↗</button>
+              <JumpLink :label="`${data.audit_count ?? 0} 条`" @click="go('LOG-04')" />
             </div>
           </div>
         </section>
       </div>
 
-      <!-- 5. Optional Components Table -->
+      <!-- 5. Optional Components Table (Clean Overview Columns) -->
       <section class="ovw-card">
         <div class="ovw-cardhead">
           <h2>可选组件状态</h2>
-          <button type="button" class="ovw-jump" @click="go('SYS-03')">组件管理中心 ↗</button>
+          <JumpLink label="组件管理中心" @click="go('SYS-03')" />
         </div>
         <el-table :data="data.components || []" size="small" border empty-text="当前未安装可选组件">
           <el-table-column prop="display_name" label="组件名称" min-width="180" />
-          <el-table-column label="安装与运行状态" width="160">
+          <el-table-column label="安装状态" width="140">
             <template #default="{ row }">
-              <span class="nx-badge" :class="componentBadgeClass(row.state)">{{ componentStateLabel(row.state) }}</span>
+              <StatusBadge
+                :tone="isCompInstalled(row) ? 'info' : 'neutral'"
+                :label="isCompInstalled(row) ? '已安装' : '未安装'"
+              />
             </template>
           </el-table-column>
-          <el-table-column prop="license" label="开源许可" width="150" />
-          <el-table-column label="本地隔离端点" min-width="170">
-            <template #default="{ row }"><span class="nx-mono">{{ row.loopback_bind || '-' }}</span></template>
+          <el-table-column label="运行状态" width="160">
+            <template #default="{ row }">
+              <StatusBadge :tone="componentRunTone(row)" :label="componentRunLabel(row)" />
+            </template>
+          </el-table-column>
+          <el-table-column label="管理" width="120">
+            <template #default="{ row }">
+              <JumpLink label="管理详情" @click="go(componentRoute(row.id))" />
+            </template>
           </el-table-column>
         </el-table>
       </section>
@@ -263,9 +284,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { apiRequest } from './api'
-import { formatLocalClock } from './time'
+import JumpLink from './JumpLink.vue'
+import StatusBadge from './StatusBadge.vue'
 
 const emit = defineEmits<{
   (e: 'navigate', menuId: string): void
@@ -273,8 +295,8 @@ const emit = defineEmits<{
 
 interface RatePoint {
   ts: number
-  rxMbps: number
-  txMbps: number
+  rxBps: number
+  txBps: number
 }
 
 const loading = ref(false)
@@ -283,9 +305,29 @@ const err = ref('')
 const data = ref<Record<string, any> | null>(null)
 const rateHistory = ref<RatePoint[]>([])
 let prevSample: { ts: number; rx: number; tx: number } | null = null
+let refreshTimer: ReturnType<typeof setInterval> | null = null
 
 function go(menuId: string) {
   emit('navigate', menuId)
+}
+
+function componentRoute(id: string): string {
+  switch (id) {
+    case 'omnia':
+      return 'PRO-01'
+    case 'paopaodns':
+      return 'DNS-02'
+    case 'substore':
+      return 'EXT-01'
+    case 'cloudflared':
+      return 'EXT-02'
+    case 'ddns':
+      return 'EXT-03'
+    case 'docker':
+      return 'SYS-04'
+    default:
+      return 'SYS-03'
+  }
 }
 
 const nonLoopbackTraffic = computed(() => {
@@ -304,7 +346,7 @@ const totalTraffic = computed(() => {
 })
 
 const latestRate = computed(() => {
-  if (rateHistory.value.length === 0) return { rxMbps: 0, txMbps: 0 }
+  if (rateHistory.value.length === 0) return { rxBps: 0, txBps: 0 }
   return rateHistory.value[rateHistory.value.length - 1]
 })
 
@@ -371,11 +413,11 @@ const splitRows = computed(() => {
   const pol = data.value?.base_config?.config?.policy || {}
   const omnia = Boolean(data.value?.omnia_installed)
   const ipVer = data.value?.iplist?.active_id || ''
-  const mk = (family: string, enabled: boolean) => {
-    if (!enabled) return { family, state: '普通路由 · 已关闭', cls: '', iplist: ipVer || '未导入' }
-    if (!omnia) return { family, state: '普通路由 · 代理未装', cls: '', iplist: ipVer || '未导入' }
-    if (!ipVer) return { family, state: '普通路由 · 无地址库', cls: 'warn', iplist: '未导入' }
-    return { family, state: '一级分流已开启', cls: 'ok', iplist: ipVer }
+  const mk = (family: string, enabled: boolean): { family: string; state: string; tone: 'ok' | 'warn' | 'neutral'; iplist: string } => {
+    if (!enabled) return { family, state: '普通路由 · 已关闭', tone: 'neutral', iplist: ipVer || '未导入' }
+    if (!omnia) return { family, state: '普通路由 · 代理未装', tone: 'neutral', iplist: ipVer || '未导入' }
+    if (!ipVer) return { family, state: '普通路由 · 无地址库', tone: 'warn', iplist: '未导入' }
+    return { family, state: '一级分流已开启', tone: 'ok', iplist: ipVer }
   }
   return [mk('IPv4', Boolean(pol.enable_level1_cn_v4)), mk('IPv6', Boolean(pol.enable_level1_cn_v6))]
 })
@@ -398,34 +440,38 @@ const memPercent = computed(() => {
   return Math.min(100, Math.max(0, Math.round(((total - avail) / total) * 100)))
 })
 
-const rootPercent = computed(() => {
+const diskPercent = computed(() => {
   const total = Number(data.value?.resources?.root_total_mib || 0)
   const free = Number(data.value?.resources?.root_free_mib || 0)
   if (!total) return 0
   return Math.min(100, Math.max(0, Math.round(((total - free) / total) * 100)))
 })
 
-const chartMax = computed(() => {
-  let m = 1
+const chartMaxBps = computed(() => {
+  let m = 1024 // at least 1 KB/s scale
   for (const p of rateHistory.value) {
-    if (p.rxMbps > m) m = p.rxMbps
-    if (p.txMbps > m) m = p.txMbps
+    if (p.rxBps > m) m = p.rxBps
+    if (p.txBps > m) m = p.txBps
   }
-  return Math.ceil(m * 1.25)
+  return m * 1.25
 })
 
+const chartUseMB = computed(() => chartMaxBps.value >= 1024 * 1024)
+
 const chartTicks = computed(() => {
-  const max = chartMax.value
+  const maxBps = chartMaxBps.value
+  const div = chartUseMB.value ? 1024 * 1024 : 1024
+  const maxUnit = maxBps / div
   return [0, 1, 2, 3, 4].map((i) => ({
     y: 12 + i * 29,
-    label: ((max * (4 - i)) / 4).toFixed(max < 5 ? 1 : 0),
+    label: ((maxUnit * (4 - i)) / 4).toFixed(maxUnit < 10 ? 1 : 0),
   }))
 })
 
-function buildLine(key: 'rxMbps' | 'txMbps'): string {
+function buildLine(key: 'rxBps' | 'txBps'): string {
   const pts = rateHistory.value
   if (pts.length === 0) return ''
-  const max = chartMax.value
+  const max = chartMaxBps.value
   const x0 = 36
   const x1 = 556
   const y0 = 12
@@ -443,36 +489,57 @@ function buildLine(key: 'rxMbps' | 'txMbps'): string {
     .join(' ')
 }
 
-const dlLinePath = computed(() => buildLine('rxMbps'))
-const ulLinePath = computed(() => buildLine('txMbps'))
+const dlLinePath = computed(() => buildLine('rxBps'))
+const ulLinePath = computed(() => buildLine('txBps'))
 const dlAreaPath = computed(() => {
   if (!dlLinePath.value) return ''
   return `${dlLinePath.value} L556 128 L36 128 Z`
 })
 
-function componentStateLabel(state: string): string {
-  if (state === 'running' || state === 'active') return '运行中'
-  if (state === 'installed' || state === 'stopped') return '已安装 · 未启动'
-  if (state === 'not_installed') return '未安装'
-  return state || '未知'
+function isCompInstalled(row: any): boolean {
+  const s = String(row?.state || '').toUpperCase()
+  return Boolean(row?.installed) || (s !== '' && s !== 'NOT_INSTALLED')
 }
 
-function componentBadgeClass(state: string): string {
-  if (state === 'running' || state === 'active') return 'ok'
-  if (state === 'installed' || state === 'stopped') return 'info'
-  return ''
+function componentRunLabel(row: any): string {
+  const s = String(row?.state || '').toUpperCase()
+  if (s === 'RUNNING' || s === 'ACTIVE') return '运行中'
+  if (s === 'STOPPED') return '已停止'
+  if (s === 'PENDING_CONFIG') return '待配置'
+  if (s === 'FAILED' || s === 'ERROR') return '运行异常'
+  if (s === 'NOT_INSTALLED' || !isCompInstalled(row)) return '未运行'
+  return '未知状态'
 }
 
-function formatBytes(n: number): string {
-  if (!n) return '0 B'
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
-  let v = n
-  let i = 0
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024
-    i++
+function componentRunTone(row: any): 'ok' | 'warn' | 'err' | 'info' | 'neutral' {
+  const s = String(row?.state || '').toUpperCase()
+  if (s === 'RUNNING' || s === 'ACTIVE') return 'ok'
+  if (s === 'FAILED' || s === 'ERROR') return 'err'
+  if (s === 'PENDING_CONFIG' || s === 'STOPPED') return 'warn'
+  return 'neutral'
+}
+
+function formatGiBFromMiB(mib?: number | null): string {
+  if (mib === null || mib === undefined || Number.isNaN(Number(mib))) return '-'
+  return `${(Number(mib) / 1024).toFixed(1)} G`
+}
+
+function formatTrafficGB(bytes: number): string {
+  const n = Number(bytes || 0)
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
+function formatSpeed(bytesPerSec: number): { value: string; unit: 'KB/s' | 'MB/s' } {
+  const bps = Math.max(0, Number(bytesPerSec || 0))
+  if (bps >= 1024 * 1024) {
+    return { value: (bps / (1024 * 1024)).toFixed(2), unit: 'MB/s' }
   }
-  return `${v.toFixed(1)} ${units[i]}`
+  return { value: (bps / 1024).toFixed(1), unit: 'KB/s' }
+}
+
+function formatSpeedText(bytesPerSec: number): string {
+  const { value, unit } = formatSpeed(bytesPerSec)
+  return `${value} ${unit}`
 }
 
 function formatUptime(sec?: number): string {
@@ -505,12 +572,12 @@ async function loadFull(silent = false) {
     }
     if (prevSample && now > prevSample.ts) {
       const dt = (now - prevSample.ts) / 1000
-      const rxMbps = Math.max(0, ((rx - prevSample.rx) * 8) / (dt * 1_000_000))
-      const txMbps = Math.max(0, ((tx - prevSample.tx) * 8) / (dt * 1_000_000))
-      rateHistory.value.push({ ts: now, rxMbps, txMbps })
+      const rxBps = Math.max(0, (rx - prevSample.rx) / dt)
+      const txBps = Math.max(0, (tx - prevSample.tx) / dt)
+      rateHistory.value.push({ ts: now, rxBps, txBps })
       if (rateHistory.value.length > 24) rateHistory.value.shift()
     } else if (rateHistory.value.length === 0) {
-      rateHistory.value.push({ ts: now, rxMbps: 0, txMbps: 0 })
+      rateHistory.value.push({ ts: now, rxBps: 0, txBps: 0 })
     }
     prevSample = { ts: now, rx, tx }
   } catch (e: any) {
@@ -521,26 +588,13 @@ async function loadFull(silent = false) {
   }
 }
 
-const autoRefresh = ref(true)
-let refreshTimer: ReturnType<typeof setInterval> | null = null
-
-function syncTimer() {
-  if (refreshTimer) {
-    clearInterval(refreshTimer)
-    refreshTimer = null
-  }
-  if (autoRefresh.value) {
-    refreshTimer = setInterval(() => {
-      if (!loading.value) loadFull(true)
-    }, 5000)
-  }
-}
-
-watch(autoRefresh, syncTimer)
 onMounted(() => {
   loadFull(true)
-  syncTimer()
+  refreshTimer = setInterval(() => {
+    if (!loading.value) loadFull(true)
+  }, 5000)
 })
+
 onBeforeUnmount(() => {
   if (refreshTimer) clearInterval(refreshTimer)
 })
@@ -576,15 +630,7 @@ onBeforeUnmount(() => {
 .ovw-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.ovw-sample {
-  font-size: 12px;
-  color: var(--nx-muted);
-  min-width: 112px;
-  text-align: right;
+  gap: 8px;
 }
 
 .ovw-refresh-btn {
@@ -641,19 +687,6 @@ onBeforeUnmount(() => {
   font-size: 15px;
   font-weight: 650;
   color: var(--nx-ink);
-}
-
-.ovw-jump {
-  border: 0;
-  background: transparent;
-  color: var(--nx-blue);
-  font-size: 12px;
-  cursor: pointer;
-  padding: 2px 4px;
-}
-
-.ovw-jump:hover {
-  text-decoration: underline;
 }
 
 .ovw-num {

@@ -67,3 +67,45 @@ func TestHostExecutorConfigureAndSysctlAndCGNAT(t *testing.T) {
 		t.Fatal("expected error when local repo lacks .deb")
 	}
 }
+
+func TestCustomDisplayNamePreservesInternalID(t *testing.T) {
+	dir := t.TempDir()
+	exec := NewHostExecutor(dir, false)
+	exec.ConfigDir = filepath.Join(dir, "etc-components")
+	exec.OmniaSocket = filepath.Join(dir, "nonexistent-omnia.sock")
+
+	// Default simplified names must have zero internal codes
+	for _, item := range exec.ListWithProbe(context.Background()) {
+		if strings.Contains(item.DisplayName, "(") || strings.Contains(item.DisplayName, "EXT-") || strings.Contains(item.DisplayName, "SYS-") || strings.Contains(item.DisplayName, "DNS-") {
+			t.Fatalf("unexpected verbose/internal code in default display_name for %s: %q", item.ID, item.DisplayName)
+		}
+	}
+
+	custom := "家庭代理节点"
+	if _, err := exec.Configure(context.Background(), "omnia", ComponentConfig{DisplayName: &custom}); err != nil {
+		t.Fatalf("set custom display_name failed: %v", err)
+	}
+	found := false
+	for _, item := range exec.ListWithProbe(context.Background()) {
+		if item.ID == "omnia" {
+			found = true
+			if item.DisplayName != custom || item.DefaultDisplayName != "代理服务" || item.CustomDisplayName != custom {
+				t.Fatalf("unexpected display name view: %+v", item)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("omnia component not found")
+	}
+
+	// Empty string resets back to simplified default
+	empty := ""
+	if _, err := exec.Configure(context.Background(), "omnia", ComponentConfig{DisplayName: &empty}); err != nil {
+		t.Fatalf("reset display_name failed: %v", err)
+	}
+	for _, item := range exec.ListWithProbe(context.Background()) {
+		if item.ID == "omnia" && (item.DisplayName != "代理服务" || item.CustomDisplayName != "") {
+			t.Fatalf("expected reset to default display name, got %+v", item)
+		}
+	}
+}

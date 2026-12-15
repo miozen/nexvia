@@ -39,6 +39,8 @@
             <span>实探详情</span><span class="comp-detail" :title="c.probe_detail">{{ c.probe_detail || '-' }}</span>
           </div>
           <div class="comp-card-foot">
+            <el-button size="small" link type="primary" :disabled="!isSuperAdmin" @click="openRenameDrawer(c)">自定义名称</el-button>
+            <span style="flex: 1" />
             <template v-if="!c.installed">
               <el-button size="small" type="primary" :disabled="!isSuperAdmin" @click="installComp(c.id)">本地仓安装</el-button>
             </template>
@@ -149,6 +151,24 @@
         </el-form>
       </el-card>
     </template>
+    <!-- 自定义组件显示名称抽屉 -->
+    <el-drawer v-model="renameDrawerOpen" title="自定义组件显示名称" size="380px">
+      <el-form label-position="top" size="small">
+        <el-form-item label="内部组件标识（不可修改）">
+          <el-input :model-value="renameDraft.id" disabled />
+        </el-form-item>
+        <el-form-item label="默认名称">
+          <el-input :model-value="renameDraft.defaultName" disabled />
+        </el-form-item>
+        <el-form-item label="自定义显示名称（留空恢复默认，最多 48 字）">
+          <el-input v-model="renameDraft.customName" maxlength="48" clearable placeholder="留空则使用默认名称" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="renameDrawerOpen = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveCustomDisplayName">保存名称</el-button>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
@@ -191,6 +211,40 @@ const saving = ref(false)
 const err = ref('')
 const ok = ref('')
 const components = ref<any[]>([])
+const renameDrawerOpen = ref(false)
+const renameDraft = reactive({ id: '', defaultName: '', customName: '' })
+
+function openRenameDrawer(c: any) {
+  renameDraft.id = c.id
+  renameDraft.defaultName = c.default_display_name || c.display_name || c.id
+  renameDraft.customName = c.custom_display_name || ''
+  renameDrawerOpen.value = true
+}
+
+async function saveCustomDisplayName() {
+  if (!renameDraft.id) return
+  saving.value = true
+  err.value = ''
+  ok.value = ''
+  try {
+    await apiFetch<any>('/api/v1/components/configure', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: renameDraft.id,
+        config: {
+          display_name: renameDraft.customName.trim(),
+        },
+      }),
+    })
+    renameDrawerOpen.value = false
+    ok.value = renameDraft.customName.trim() ? `已更新显示名称为「${renameDraft.customName.trim()}」` : '已恢复默认组件显示名称'
+    await load()
+  } catch (e: any) {
+    err.value = e.message || String(e)
+  } finally {
+    saving.value = false
+  }
+}
 
 const form = reactive({
   runtimeMode: 'direct_wan',
