@@ -42,7 +42,7 @@
           <span class="muted">共 {{ filteredAudit.length }} 条记录</span>
         </div>
         <el-table :data="filteredAudit" size="small" border max-height="420">
-          <el-table-column prop="time_utc" label="UTC 时间" width="180" />
+          <el-table-column label="时间" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.time_utc) }}</span></template></el-table-column>
           <el-table-column prop="actor" label="操作者" width="110" />
           <el-table-column prop="role" label="角色" width="110" />
           <el-table-column prop="action" label="动作" width="160" />
@@ -66,7 +66,7 @@
 
       <el-card shadow="never">
         <el-table :data="alerts" size="small" border empty-text="当前无未处理告警">
-          <el-table-column prop="created_utc" label="时间" width="180" />
+          <el-table-column label="时间" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.created_utc) }}</span></template></el-table-column>
           <el-table-column label="级别" width="95">
             <template #default="{ row }">
               <span class="nx-badge" :class="row.severity === 'critical' ? 'err' : row.severity === 'warn' ? 'warn' : 'info'">{{ row.severity }}</span>
@@ -120,6 +120,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { apiRequest } from './api'
+import { formatLocalDateTime } from './time'
 
 const props = defineProps<{ activeId: string; role: string }>()
 const readonly = computed(() => props.role === 'readonly')

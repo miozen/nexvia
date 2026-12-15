@@ -71,7 +71,7 @@
         <el-table :data="backups" size="small" border empty-text="尚未创建任何备份">
           <el-table-column label="备份文件"><template #default="{ row }"><span class="nx-mono">{{ row.name }}</span></template></el-table-column>
           <el-table-column prop="size_bytes" label="大小 (B)" width="110" />
-          <el-table-column prop="mod_utc" label="创建时间 (UTC)" width="190" />
+          <el-table-column label="创建时间" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.mod_utc) }}</span></template></el-table-column>
           <el-table-column label="操作" width="210" v-if="role === 'superadmin'">
             <template #default="{ row }">
               <el-button size="small" link type="primary" @click="verifyBackup(row.name)">解密校验</el-button>
@@ -129,6 +129,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { apiRequest } from './api'
+import { formatLocalDateTime } from './time'
 
 const props = defineProps<{ activeId: string; role: string }>()
 const readonly = computed(() => props.role === 'readonly')

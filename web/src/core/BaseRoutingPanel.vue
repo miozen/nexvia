@@ -290,7 +290,7 @@
             <el-table-column label="IP 地址" width="150"><template #default="{ row }"><span class="nx-mono">{{ row.ip }}</span></template></el-table-column>
             <el-table-column label="MAC 地址" width="170"><template #default="{ row }"><span class="nx-mono">{{ row.mac }}</span></template></el-table-column>
             <el-table-column prop="hostname" label="主机名" />
-            <el-table-column prop="expires_at" label="到期时间戳" width="145" />
+            <el-table-column label="到期时间" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.expires_at) }}</span></template></el-table-column>
           </el-table>
         </el-tab-pane>
 
@@ -675,6 +675,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { apiRequest } from './api'
+import { formatLocalDateTime } from './time'
 import type {
   BaseConfig,
   DHCPLease,

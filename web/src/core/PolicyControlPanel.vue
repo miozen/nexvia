@@ -36,7 +36,7 @@
             <span class="hint">开启后临时暂停交付代理，所有受影响流量走原生直连</span>
           </el-form-item>
           <el-form-item label="应急直连到期时间（可选）">
-            <el-input v-model="cfg.policy.emergency_direct_until" placeholder="例如 2026-12-15T23:59:59Z" />
+            <el-input v-model="cfg.policy.emergency_direct_until" placeholder="例如 2026-12-15T23:59:59+08:00" />
           </el-form-item>
         </el-form>
       </el-card>

@@ -126,8 +126,8 @@
           <el-table :data="sessions" size="small" border>
             <el-table-column prop="username" label="账号" width="140" />
             <el-table-column prop="role" label="角色" width="120" />
-            <el-table-column prop="last_seen_at" label="最近活跃" />
-            <el-table-column prop="expires_at" label="过期时间" />
+            <el-table-column label="最近活跃" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.last_seen_at) }}</span></template></el-table-column>
+            <el-table-column label="过期时间" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.expires_at) }}</span></template></el-table-column>
           </el-table>
         </el-tab-pane>
 
@@ -213,6 +213,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { apiRequest } from './api'
+import { formatLocalDateTime } from './time'
 import type { BaseConfig } from './types'
 
 const props = defineProps<{ activeId: string; role: string }>()

@@ -6,9 +6,9 @@
         <div class="ovw-sub">查看基础联网、物理网口、实时流量、分流状态及可选组件的实际运行情况。</div>
       </div>
       <div class="ovw-actions">
-        <span class="ovw-sample" v-if="data?.sampled_at_utc">最近采样 {{ formatTime(data.sampled_at_utc) }}</span>
+        <span class="ovw-sample nx-mono" v-if="data?.sampled_at_utc">最近采样 {{ formatLocalClock(data.sampled_at_utc) }}</span>
         <el-switch v-model="autoRefresh" size="small" active-text="5 秒刷新" inactive-text="暂停" />
-        <el-button size="small" @click="loadFull" :loading="loading">刷新</el-button>
+        <el-button size="small" class="ovw-refresh-btn" @click="loadFull(false)" :loading="manualLoading">刷新</el-button>
       </div>
     </div>
 
@@ -265,6 +265,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { apiRequest } from './api'
+import { formatLocalClock } from './time'
 
 const emit = defineEmits<{
   (e: 'navigate', menuId: string): void
@@ -277,6 +278,7 @@ interface RatePoint {
 }
 
 const loading = ref(false)
+const manualLoading = ref(false)
 const err = ref('')
 const data = ref<Record<string, any> | null>(null)
 const rateHistory = ref<RatePoint[]>([])
@@ -484,14 +486,10 @@ function formatUptime(sec?: number): string {
   return `${m} 分钟`
 }
 
-function formatTime(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleTimeString('zh-CN', { hour12: false })
-}
-
-async function loadFull() {
+async function loadFull(silent = false) {
+  if (loading.value) return
   loading.value = true
+  if (!silent) manualLoading.value = true
   err.value = ''
   try {
     const resp = await apiRequest<Record<string, any>>('/api/v1/overview/full')
@@ -519,6 +517,7 @@ async function loadFull() {
     err.value = e?.message || '加载系统概览失败'
   } finally {
     loading.value = false
+    manualLoading.value = false
   }
 }
 
@@ -532,14 +531,14 @@ function syncTimer() {
   }
   if (autoRefresh.value) {
     refreshTimer = setInterval(() => {
-      if (!loading.value) loadFull()
+      if (!loading.value) loadFull(true)
     }, 5000)
   }
 }
 
 watch(autoRefresh, syncTimer)
 onMounted(() => {
-  loadFull()
+  loadFull(true)
   syncTimer()
 })
 onBeforeUnmount(() => {
@@ -584,6 +583,12 @@ onBeforeUnmount(() => {
 .ovw-sample {
   font-size: 12px;
   color: var(--nx-muted);
+  min-width: 112px;
+  text-align: right;
+}
+
+.ovw-refresh-btn {
+  min-width: 72px;
 }
 
 .ovw-notice {

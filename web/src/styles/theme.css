@@ -135,6 +135,10 @@ html, body {
   flex-wrap: wrap;
 }
 
+.nx-pagehead-actions .el-button {
+  min-width: 72px;
+}
+
 .nx-kpi-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

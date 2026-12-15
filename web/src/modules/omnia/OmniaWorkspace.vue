@@ -73,7 +73,7 @@
         <el-table-column prop="url" label="URL" min-width="220" />
         <el-table-column prop="outbound_mode" label="出站" width="120" />
         <el-table-column prop="node_count" label="节点数" width="80" />
-        <el-table-column prop="last_sync_utc" label="上次同步" width="170" />
+        <el-table-column label="上次同步" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.last_sync_utc) }}</span></template></el-table-column>
         <el-table-column label="操作" width="110">
           <template #default="{ row }">
             <el-button size="small" :disabled="readonly" @click="fetchSub(row.id)">立即拉取</el-button>
@@ -145,7 +145,7 @@
       <el-table :data="profiles" size="small" border>
         <el-table-column prop="file" label="Profile 文件" />
         <el-table-column prop="size_bytes" label="大小 (B)" width="120" />
-        <el-table-column prop="mod_utc" label="更新时间" width="200" />
+        <el-table-column label="更新时间" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.mod_utc) }}</span></template></el-table-column>
       </el-table>
     </div>
 
@@ -169,7 +169,7 @@
       <el-table :data="rulesets" size="small" border>
         <el-table-column prop="file" label="规则集文件" />
         <el-table-column prop="size_bytes" label="大小 (B)" width="120" />
-        <el-table-column prop="mod_utc" label="更新时间" width="200" />
+        <el-table-column label="更新时间" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.mod_utc) }}</span></template></el-table-column>
       </el-table>
     </div>
 
@@ -223,6 +223,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { apiRequest as apiFetch } from '../../core/api'
+import { formatLocalDateTime } from '../../core/time'
 
 const props = defineProps<{ activeId: string; contractVersion: string; role?: string }>()
 const readonly = computed(() => props.role === 'readonly')
