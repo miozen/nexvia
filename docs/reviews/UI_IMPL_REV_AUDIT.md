@@ -145,3 +145,20 @@
 1. 将 `UI-R1A` + `D83` + `UI-R1B` + `UI-R2` + `UI-R3` 合并回 `dev`，执行同 SHA 全量交叉回归（Go `-race`、Web 零 CDN、文档/OpenAPI 一致性）。
 2. 基于最新统一源码构建新版 Debian 13 简体中文离线测试 ISO（含 `D83` 简体中文安装器 + 中文本地控制台 + 全套 `UI-R1`～`UI-R3` 产品化界面），并在隔离 KVM 完成断网安装、中文控制台、Web 初始化继承、多网口 RJ45 实拍与 3× 冷启动复核。
 3. 交付新版测试 ISO、SHA256 与安装指引，供用户在隔离 N3710 物理机开展 `L5` 实机验收（含 `N3710-D01`～`D06` 实机关闭复核）。
+
+---
+
+## 11. `UI-R4` 最终收口与新版简体中文测试 ISO 交付记录（2026-12-15）
+
+1. **用户体验补充修复（提交 `63c28da`，已合入 `dev`）**：
+   - 全站时间戳统一通过 `web/src/core/time.ts` 转换为浏览器本地时区（`YYYY-MM-DD HH:mm:ss` / `HH:mm:ss`），消除 `LogsAlertsPanel.vue`、`SystemOpsPanel.vue`、`SystemCorePanel.vue`、`BaseRoutingPanel.vue`、`MonitoringPanel.vue`、`OmniaWorkspace.vue` 的原始 UTC/Unix 时间戳显示；
+   - `OverviewPanel.vue` 5 秒后台自动刷新改为静默刷新（不触发按钮 `:loading` 旋转），并固定刷新按钮与采样时间宽度，彻底消除自动刷新导致的右侧控件横向抖动。
+2. **同 SHA 全量回归与新版测试 ISO 制品**：
+   - `go test -race ./...`（19/19 包通过）、`cd web && npm run typecheck && npm run build`（零报错、零 CDN、零可见 `UTC` 文本）、`python3 scripts/check_docs.py --mode all && python3 -m unittest discover -s tests`（10/10 通过）。
+   - 新版 Debian 13 简体中文离线测试 ISO 已持久化于宿主机 `~/nexvia-iso-artifacts/nexvia-base-0.19.0-uir4-debian13-amd64.iso`（844 MiB，UEFI + Legacy BIOS，内嵌 178 个离线 Debian 依赖 + `nexvia-base_0.19.0-uir4_amd64.deb` + `zh_CN.UTF-8` 中文安装器 + 中文本地可信控制台 + `UI-R1`～`UI-R4` 全套产品化界面）：
+     - `nexvia-base-0.19.0-uir4-debian13-amd64.iso` SHA256：`72b7488fb02350b5554d6370a67f31e454737d8c74a7ace276f5c542e1b622fb`
+     - `nexvia-base_0.19.0-uir4_amd64.deb` SHA256：`3b78a695af4662ede5ba139c22faea1138f6bf420af9382cffe805291aa2df65`
+3. **隔离 KVM 复核（`0.19.0-uir4`，PASS）**：
+   - UEFI GRUB / Legacy ISOLINUX / `preseed.cfg` `zh_CN.UTF-8` 校验 PASS；
+   - `N3710-D02`（`10.10.20.1/24` → DHCP `10.10.20.155` + HTTPS 443）、`N3710-D01`（控制台 LAN/WAN 无重复继承）、`N3710-D03`（7 项核心服务 `active`，UDP `53/5354/5335` 正常，`nexvia.home.arpa -> 10.10.20.1`）、`N3710-D06`（`systemd-analyze` `10.760s`，连续 3 次冷启动网关/WAN `12.19s–12.20s`、HTTPS `12.19s–13.71s`、DNS `13.70s–13.71s`）全部 PASS。
+   - **物理机实测界限**：上述 KVM 与浏览器验收结果不替代 N3710 物理机实测；现已具备交付用户在隔离 N3710 物理机开展 `L5` 实机验收的完整制品与指引。
