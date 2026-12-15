@@ -1,34 +1,25 @@
 # Nexvia — HANDOFF
 
 日期：2026-12-15
-阶段：**已完成 `L4-Full：Nexvia 基础系统离线 ISO 构建与完整安装验收`（任务分支 `feature/l4-full-offline-iso`，基于 `dev` `41100f1` / `3e88ac8`）。已构建持久化 Debian 13.8 UEFI+Legacy 离线测试 ISO（`~/nexvia-iso-artifacts/nexvia-base-0.18.0-l4full-debian13-amd64.iso`，SHA256 `dba5e2d16937893d19b7b1d42237f69d9d5cc67580bbe3ef0adabc3e64ea173a`），并在隔离 QEMU/KVM 完整通过 `PART_A_OFFLINE_INSTALL: PASS` 与 `L4FULL_KVM_RUNTIME_E2E: PASS`。详见 [L4_FULL_OFFLINE_ISO_REPORT.md](reviews/L4_FULL_OFFLINE_ISO_REPORT.md)。当前停止，等待用户审阅并授权合入 `dev` 及进入 N3710 物理机验收（`L5`）**。
+阶段：**已完成 `UI-IMPL-REV：产品界面实现一致性专项审查`（只读审查与整改规划，未改业务代码、未触碰 N3710/J4125、未重建 ISO）。完整差异矩阵、5 项 N3710 实机缺陷源码根因与 `UI-R1`～`UI-R4` 分批整改计划已归档于 [UI_IMPL_REV_AUDIT.md](reviews/UI_IMPL_REV_AUDIT.md)；当前停止，等待用户确认启动 `UI-R1：N3710 实机阻塞修复与全局外壳/概览/初始化产品化`**。
 
-## 本轮 `L4-Full` 关键成果
+## 本轮 `UI-IMPL-REV` 核心发现
 
-1. **同步 `D82` 产品决策并修补缺口**：
-   - 新增独立 Debian 维护账号与按需公钥 SSH/sudo 模块（[maint_ssh.go](../internal/ops/maint_ssh.go)、`GET/POST /api/v1/system/maint-ssh`、OpenAPI 84 路由零差集、`SYS-09` 前端面板），默认关闭、禁止 root、撤销即停服锁号。
-   - 增强 `nexvia-rescue`（`-wan-iface` 默认 DHCP 与 `-mode console` 可信本地控制台）与 `nexvia-console.service`（`tty1` 无公开默认密码）。
-   - `build_local_repo.sh` 支持离线传递依赖闭包（178 个 `.deb` 含 `dbus`/`dns-root-data`/`firmware-realtek`/`firmware-misc-nonfree`/`openssh-server`）并将 `nexvia-omnia` 标注为 `preview_unverified_prf04`。
-2. **真实 KVM 装机与 PID 1 `systemd` 实测拦截并根治 5 项实机级缺陷**：
-   - 引导参数去 `auto=true`、root 密码锁定、`partman/confirm` 补 `seen false`、`netinst` 置空 `tasksel`、`in-target` 内部管道校验、补齐 `dbus` + `dns-root-data` + `/etc/unbound/nexvia`、`unbound`/`dnsdist` `restart` 及 `nexvia-api` 延迟 500ms 异步重启。
-3. **隔离 KVM 完整安装与运行态实测全绿**：
-   - `PART_A_OFFLINE_INSTALL: PASS`（零网络引导、取消不擦盘 + 确认写入、离线装 `nexvia-base` 与 178 个依赖、干净重启）。
-   - `L4FULL_KVM_RUNTIME_E2E: PASS`（UEFI OVMF 引导、PID 1 `systemd` 7 服务全 `active`、`tty1` 绑定 `ens3`/`ens4`、LAN 实获 DHCP `10.10.10.182`、HTTPS 443 初始化、WAN DHCP `192.0.2.10` + WAN 443 丢弃、409 拦截与回退、独立维护 SSH 真实登录+`sudo`+撤销、零 Omnia/Docker、整机重启持久化）。
+1. **四类系统性 UI 偏差（对比 `UI-P01`～`UI-P03` 全量原型）**：
+   - 视觉外壳仍为深黑不可折叠侧栏（`#141820`），未落实已确认的浅色冷灰蓝专业风格（`#f3f6fa`/`#172b43`/`#2563eb`）与可折叠侧栏；
+   - 系统概览 `OVW` 被错误拆分为 9 个子菜单且单卡互斥展示，违背 `D65`/`UI-D34` 单首页九区域 + 原创物理网口可视化规范；
+   - 全站 15 个 Vue 文件共 182+ 处直接暴露内部工程代号（`OVW-01`～`SYS-11`、`D56/D79`、`D75`、`D82`、`Contract 1.0.0`、`nexvia-ctl`、`fwmark 0x10`、`last_good`）及已废止的 `J4125 16GB` 文案；侧栏违规展示 `EXT-04`/`EXT-05` 预留禁用项；
+   - 业务页面极度扁平化（全站仅 2 个 `el-tabs`、1 个弹窗/抽屉、0 个图表/网口图，vs `UI-P03` 77 页/141 页签/滑出编辑抽屉），且部分已实现的后端接口（监控历史、异步抓包、通知测试、备份恢复、APT 更新）未在前端接齐操作入口。
+2. **三项 N3710 实机运行缺陷源码根因**：
+   - **`N3710-D01`（WAN 初始化未继承 & 重复选口）**：`nexvia-rescue` 未落盘引导端口状态，`handleInitStatus`/`InitWizard.vue` 未继承已绑定 LAN/WAN，`handleInitApply` 以空 `WANs` 提交 `BaseConfig` 覆写网络配置导致 WAN 丢失；
+   - **`N3710-D02`（控制台管理地址不可修改）**：`cmd/nexvia-rescue/main.go:417` 硬编码 `"10.10.10.1/24"`，无法在控制台自定义管理网段及联动更新首启 DHCP 池；
+   - **`N3710-D03`（`dnsdist` 首启异常）**：`packaging/deb/build_debs.sh:220-231` 未预置首启 `/etc/dnsdist/dnsdist.conf`（5354）与 `unbound`（5335），Debian 默认 `dnsdist` 与 `nexvia-dnsmasq` 发生 53 端口冲突。
 
-## 诚实验证边界（`ENG-D02`）
+## Git 与同步状态
 
-- **已验证（`L4-Full` 隔离 KVM 闭环）**：零网络 ISO 装机、UEFI/Legacy 双引导、PID 1 `systemd`、本地控制台绑定、LAN/WAN DHCP、HTTPS 443、WAN 隔离、独立维护 SSH 启停、整机重启持久化。
-- **留待隔离 N3710 物理机（`L5`）**：真实 ISP PPPoE/IPv6-PD、4×Realtek `r8169` 物理多网口转发压测、多盘实机选盘、断电来电自启与真实浏览器桌面/390px 交互。
-- **`PRF-04` Omnia 独立轨道（`D81`）**：`O01–O04` 保持 `OPEN` 追踪，不阻塞基础系统 N3710 验收。
-
-## Git 与持久化制品状态
-
-- 任务分支：`feature/l4-full-offline-iso`（已推送至 `origin`，CI 状态见汇报第五部分）。
-- 持久化测试 ISO：`~/nexvia-iso-artifacts/nexvia-base-0.18.0-l4full-debian13-amd64.iso`（SHA256 `dba5e2d16937893d19b7b1d42237f69d9d5cc67580bbe3ef0adabc3e64ea173a`）。
-- 未触碰 N3710 / J4125、未修改原 Omnia 仓库、未创建正式发布版本或 `release/*` 分支。
+- 当前分支：`feature/l4-full-offline-iso`（本次仅新增审查报告与更新计划/接力文档，未修改任何 Go/Vue/打包业务代码；提交推送及 CI 状态见汇报第五部分）。
+- 持久化测试 ISO 保持原样于 `~/nexvia-iso-artifacts/nexvia-base-0.18.0-l4full-debian13-amd64.iso`（SHA256 `dba5e2d1...`）。
 
 ## 下一步停止点
 
-- 等待用户验收 `feature/l4-full-offline-iso` 并授权：
-  1. 将 `feature/l4-full-offline-iso` 合入 `dev`；
-  2. 使用上述测试 ISO 与 [L4_FULL_OFFLINE_ISO_REPORT.md](reviews/L4_FULL_OFFLINE_ISO_REPORT.md) §4 指引进入 **隔离 N3710 物理机验收（`L5`）**。
+- 等待用户确认 [UI_IMPL_REV_AUDIT.md](reviews/UI_IMPL_REV_AUDIT.md) 的审查结论与 `UI-R1`～`UI-R4` 整改计划，并授权启动 **`UI-R1：N3710 实机阻塞修复与全局外壳/概览/初始化产品化`**。
