@@ -1,24 +1,21 @@
 # Nexvia — HANDOFF
 
 日期：2026-12-15
-阶段：**已完成 `UI-R2：基础网络、安全与 DNS 业务页面产品化`（覆盖 `NET-01`～`NET-08`、`SEC-01`～`SEC-07`、`DNS-01`～`DNS-07`），完成前端零 CDN 构建、真实浏览器桌面（`1440×900`）+ 窄屏（`390×844`）全流程交互与真实后端保存验收；当前停止等待用户验收，不自动进入 `UI-R3`**。
+阶段：**已完成 `UI-R3：监控中心、对象管理、分流策略与系统运维页面产品化`（覆盖 `MON-01`～`05`、`OBJ-01`～`08`、`POL-01`～`06`、`SYS-03`/`04`、`EXT-01`～`03`、`DIA-01`～`09`、`LOG-01`～`06`、`SYS-01`/`02`/`05`/`06`/`08`/`09`/`10`/`11`），并通过前端零 CDN 构建、真实浏览器桌面（`1440×900`）+ 窄屏（`390×844`）验收；至此 Nexvia 基础系统全部 77 个导航页（除独立 `PRF-04` Omnia 内部业务外）已完成产品化改造，当前停止等待用户验收并授权进入 `UI-R4`**。
 
-## 本轮 `UI-R2` 完成摘要
+## 本轮 `UI-R3` 完成摘要
 
-1. **统一页面结构与视觉体系（[theme.css](../web/src/styles/theme.css)）**：
-   - 新增通用页头（`nx-pagehead`）、3 列 KPI 摘要（`nx-kpi-grid`）、工具栏（`nx-toolbar`）、三段链路流程图（`nx-flow`）与安全提示条（`nx-notice-bar`），与 `UI-P01`～`UI-P03` 保持完全一致。
-2. **网络配置（`NET-01`～`NET-08`）**：
-   - `NET-01` 物理/逻辑双页签 + RJ45 端口卡片 + 闪灯定位；`NET-02` 3 列 KPI + 搜索 + WAN 滑出编辑抽屉（DHCP/PPPoE/静态动态切换）；`NET-03` 防失联横幅 + LAN 抽屉 + 120s 试生效密码复核；`NET-04` 外网 DHCPv6-PD / 内网 RA 双页签；`NET-05` 四页签（地址池/静态保留/实时租约/高级说明）+ 双抽屉；`NET-06` VLAN 列表/端口成员双页签 + 抽屉；`NET-07` 双栈静态路由抽屉；`NET-08` 三页签路由表 + 搜索 + 简洁/高级列切换。
-3. **安全设置（`SEC-01`～`SEC-07`）**：
-   - `SEC-01` 基础防火墙 3 列基线 KPI 卡片；`SEC-02` ACL 动作筛选 + 首条匹配上移/下移排序 + 滑出抽屉 + 真实后端保存；`SEC-03` NAT 三页签（基础/自定义/边界）+ 抽屉；`SEC-04` 端口映射双页签 + 抽屉；`SEC-05` ARP/NDP 实时邻居与静态绑定三页签 + 搜索 + 抽屉；`SEC-06` 访问限制抽屉；`SEC-07` 高级安全双页签。
-4. **DNS 服务（`DNS-01`～`DNS-07`）**：
-   - `DNS-01` 三段独立解析链路可视化图（`dnsmasq :53` → `dnsdist :5354` → `unbound :5335`）；`DNS-03` 系统上游主备列表 + 抽屉；`DNS-04` 解析策略首条匹配排序 + 抽屉；`DNS-05` 本地 DNS 搜索 + 抽屉；`DNS-06` DNS 安全卡片化开关与逐项说明。
+1. **监控中心（[MonitoringPanel.vue](../web/src/core/MonitoringPanel.vue)）**：`MON-01` 接入 1h/24h/7d/30d `/api/v1/monitoring/history` 历史趋势图与人性化字节格式化；`MON-02` 搜索筛选；`MON-03` conntrack 搜索与分页；`MON-04` 分流 KPI 卡片；`MON-05` 资源与核心服务徽章表。
+2. **对象管理（[ObjectsPanel.vue](../web/src/core/ObjectsPanel.vue)）**：`OBJ-08` 重构为四页签（生效状态 / 导入更新 / 3 版历史回滚 / 真实地址命中查询）；`OBJ-01`～`07` 全部升级为整洁列表 + `el-drawer` 滑出编辑抽屉。
+3. **分流策略（[PolicyControlPanel.vue](../web/src/core/PolicyControlPanel.vue)）**：`POL-01` 三段式分流流向图 + 双栈开关；`POL-04` 徽章列表 + 滑出抽屉；`POL-05` 双出站与严格代理安全提示；`POL-06` 真实路径推演验证通过。
+4. **组件中心与扩展服务（[ComponentsExtPanel.vue](../web/src/core/ComponentsExtPanel.vue)）**：`SYS-03` 升级为响应式卡片网格，接入真实本地仓安装/启动/停止/卸载；单组件页接入 `/api/v1/components/outbound-check` 出站可用性检测。
+5. **诊断、日志告警与系统运维（[DiagnosticsPanel.vue](../web/src/core/DiagnosticsPanel.vue)、[LogsAlertsPanel.vue](../web/src/core/LogsAlertsPanel.vue)、[SystemCorePanel.vue](../web/src/core/SystemCorePanel.vue)、[SystemOpsPanel.vue](../web/src/core/SystemOpsPanel.vue)）**：接入异步抓包起停（`/api/v1/ops/diagnostics/capture/start|cancel`）、日志/审计关键词筛选、通知测试（`/api/v1/logs/notify/test`）、管理账号四页签 + 新增抽屉 + 危险操作确认弹窗、加密备份恢复（`/api/v1/system/backups/restore`）及 Debian 安全更新确认。
 
 ## Git 与同步状态
 
-- 当前分支：`feature/ui-r2-base-net-sec-dns`（基于 `feature/ui-r1-foundation-shell` `4d3230d` 切出；推送与 CI 状态见本轮汇报第五部分）。
+- 当前分支：`feature/ui-r3-mon-obj-pol-ops`（基于 `feature/ui-r2-base-net-sec-dns` `401ea8a` 切出；推送与 CI 状态见本轮汇报第五部分）。
 - 未提前制作正式 ISO，未擦盘 N3710，未触碰 J4125。
 
 ## 下一步停止点
 
-- 等待用户验收 `UI-R2` 成果并授权启动 **`UI-R3：监控中心、对象管理、分流策略与系统运维页面产品化`**（范围详见 [UI_IMPL_REV_AUDIT.md](reviews/UI_IMPL_REV_AUDIT.md) §9.2）。
+- 等待用户验收 `UI-R3` 成果，并授权进入 **`UI-R4：全站一致性回归、中文离线测试 ISO 整合与 N3710 物理机验收准入`**（详见 [UI_IMPL_REV_AUDIT.md](reviews/UI_IMPL_REV_AUDIT.md) §10.2）。

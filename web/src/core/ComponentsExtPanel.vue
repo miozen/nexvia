@@ -1,145 +1,155 @@
 <template>
-  <el-card shadow="never" v-loading="loading">
-    <template #header>
-      <div class="bar">
-        <strong>{{ activeId }} · {{ titles[activeId] }}</strong>
-        <el-button size="small" @click="load">刷新真实探测状态</el-button>
+  <div class="comp-panel" v-loading="loading">
+    <div class="nx-pagehead">
+      <div>
+        <h1>{{ titles[activeId] || '组件管理' }}</h1>
+        <div class="nx-pagehead-sub">{{ subtitles[activeId] || '按需安装与管理独立可选组件，基础路由运行不依赖可选组件。' }}</div>
+      </div>
+      <div class="nx-pagehead-actions">
+        <el-button size="small" @click="load">刷新探测状态</el-button>
+      </div>
+    </div>
+
+    <el-alert v-if="err" :title="err" type="error" :closable="false" style="margin-bottom: 12px" />
+    <el-alert v-if="ok" :title="ok" type="success" :closable="true" @close="ok = ''" style="margin-bottom: 12px" />
+
+    <!-- SYS-03: 组件管理中心（三列卡片网格） -->
+    <template v-if="activeId === 'SYS-03'">
+      <div class="nx-notice-bar">
+        <span>ⓘ</span>
+        <div>独立可选组件边界：基础系统默认不安装任何可选组件；各组件独立管理包、数据与双出站策略，安装前自动校验当前可用磁盘空间并清理临时缓存。</div>
+      </div>
+
+      <div class="comp-grid">
+        <section v-for="c in components" :key="c.id" class="comp-card">
+          <div class="comp-card-head">
+            <div>
+              <div class="comp-name">{{ c.display_name }}</div>
+              <div class="comp-id nx-mono">{{ c.id }} · {{ c.license || '开源组件' }}</div>
+            </div>
+            <span class="nx-badge" :class="c.state === 'RUNNING' ? 'ok' : c.installed ? 'warn' : ''">
+              {{ stateLabel(c.state, c.installed) }}
+            </span>
+          </div>
+          <div class="comp-kv">
+            <span>已装版本</span><span class="nx-mono">{{ c.version || '—' }}</span>
+            <span>本地绑定</span><span class="nx-mono">{{ c.loopback_bind || '无监听端口' }}</span>
+            <span>运行出站</span><span>{{ outboundLabel(c.runtime_outbound?.mode) }}</span>
+            <span>更新出站</span><span>{{ outboundLabel(c.updater_outbound?.mode) }}</span>
+            <span>实探详情</span><span class="comp-detail" :title="c.probe_detail">{{ c.probe_detail || '-' }}</span>
+          </div>
+          <div class="comp-card-foot">
+            <template v-if="!c.installed">
+              <el-button size="small" type="primary" :disabled="!isSuperAdmin" @click="installComp(c.id)">本地仓安装</el-button>
+            </template>
+            <template v-else>
+              <el-button v-if="c.state !== 'RUNNING'" size="small" type="success" plain :disabled="!isSuperAdmin" @click="controlComp(c.id, 'start')">启动</el-button>
+              <el-button v-else size="small" type="warning" plain :disabled="!isSuperAdmin" @click="controlComp(c.id, 'stop')">停止</el-button>
+              <el-popconfirm title="确认卸载该可选组件？" @confirm="uninstallComp(c.id)">
+                <template #reference>
+                  <el-button size="small" type="danger" plain :disabled="!isSuperAdmin">卸载</el-button>
+                </template>
+              </el-popconfirm>
+            </template>
+          </div>
+        </section>
       </div>
     </template>
 
-    <el-alert v-if="err" :title="err" type="error" :closable="false" style="margin-bottom: 12px" />
-    <el-alert v-if="ok" :title="ok" type="success" :closable="false" style="margin-bottom: 12px" />
+    <!-- Single component configuration pages -->
+    <template v-else-if="currentComp">
+      <el-card shadow="never" style="margin-bottom: 14px">
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="组件名称">{{ currentComp.display_name }}</el-descriptions-item>
+          <el-descriptions-item label="当前状态">
+            <span class="nx-badge" :class="currentComp.state === 'RUNNING' ? 'ok' : currentComp.installed ? 'warn' : ''">
+              {{ stateLabel(currentComp.state, currentComp.installed) }}
+            </span>
+          </el-descriptions-item>
+          <el-descriptions-item label="开源许可">{{ currentComp.license }}</el-descriptions-item>
+          <el-descriptions-item label="本地回环端点"><span class="nx-mono">{{ currentComp.loopback_bind || '无监听端口' }}</span></el-descriptions-item>
+        </el-descriptions>
+      </el-card>
 
-    <!-- SYS-03: 组件管理中心 -->
-    <div v-if="activeId === 'SYS-03'">
-      <el-alert
-        type="info"
-        :closable="false"
-        style="margin-bottom: 12px"
-        title="独立可选组件边界：基础系统默认不安装任何可选组件；所有组件独立管理包、数据与双出站策略，安装前自动校验当前可用磁盘余量并清理临时缓存。"
-      />
-      <el-table :data="components" size="small" border>
-        <el-table-column prop="id" label="组件 ID" width="110" />
-        <el-table-column prop="display_name" label="组件名称" min-width="190" />
-        <el-table-column label="实探状态" width="130">
-          <template #default="{ row }">
-            <el-tag :type="row.state === 'RUNNING' ? 'success' : row.installed ? 'warning' : 'info'">
-              {{ row.state }}
-            </el-tag>
+      <div v-if="currentComp.cgnat_warning" class="nx-notice-bar warn">
+        <span>ⓘ</span>
+        <div>检测到 WAN IP 属于 CGNAT 私网段（100.64.0.0/10），IPv4 DDNS 外部直连可能不可达，建议优先使用 IPv6 或 cloudflared 隧道。</div>
+      </div>
+
+      <el-card shadow="never">
+        <el-form label-width="180px" size="small" style="max-width: 620px">
+          <el-form-item label="运行期出站策略">
+            <el-select v-model="form.runtimeMode" :disabled="!isSuperAdmin" style="width: 100%">
+              <el-option label="直连 WAN" value="direct_wan" />
+              <el-option label="严格经代理" value="strict_proxy" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="安装与更新出站策略">
+            <el-select v-model="form.updaterMode" :disabled="!isSuperAdmin" style="width: 100%">
+              <el-option label="直连 WAN" value="direct_wan" />
+              <el-option label="严格经代理" value="strict_proxy" />
+            </el-select>
+          </el-form-item>
+
+          <template v-if="compID === 'docker'">
+            <el-form-item label="Docker 数据根目录">
+              <el-input v-model="form.settings.data_root" placeholder="/var/lib/docker" :disabled="!isSuperAdmin" />
+            </el-form-item>
+            <el-form-item label="网桥防火墙隔离">
+              <span class="nx-badge ok">自动保持 bridge-nf-call-iptables=0 隔离</span>
+            </el-form-item>
           </template>
-        </el-table-column>
-        <el-table-column prop="version" label="已装版本" width="110" />
-        <el-table-column prop="loopback_bind" label="本地绑定" width="160" />
-        <el-table-column label="运行/更新出站" width="170">
-          <template #default="{ row }">
-            {{ row.runtime_outbound?.mode || 'direct_wan' }} / {{ row.updater_outbound?.mode || 'direct_wan' }}
+
+          <template v-else-if="compID === 'paopaodns'">
+            <el-form-item label="本地监听地址">
+              <el-input v-model="form.settings.listen" placeholder="127.0.0.1:5353" :disabled="!isSuperAdmin" />
+            </el-form-item>
+            <el-form-item label="上游模式">
+              <el-input v-model="form.settings.upstream_mode" placeholder="recursive" :disabled="!isSuperAdmin" />
+            </el-form-item>
           </template>
-        </el-table-column>
-        <el-table-column prop="probe_detail" label="实探详情" min-width="150" />
-        <el-table-column label="操作（超管）" width="160">
-          <template #default="{ row }">
-            <el-button v-if="!row.installed" size="small" type="primary" :disabled="!isSuperAdmin" @click="installComp(row.id)">本地仓安装</el-button>
-            <el-button v-else size="small" type="danger" :disabled="!isSuperAdmin" @click="uninstallComp(row.id)">卸载</el-button>
+
+          <template v-else-if="compID === 'substore'">
+            <el-form-item label="本地回环端口">
+              <el-input v-model="form.settings.listen" placeholder="127.0.0.1:3001" :disabled="!isSuperAdmin" />
+            </el-form-item>
+            <el-form-item label="访问路径前缀">
+              <el-input v-model="form.settings.backend_path" placeholder="/api" :disabled="!isSuperAdmin" />
+            </el-form-item>
           </template>
-        </el-table-column>
-      </el-table>
-    </div>
 
-    <!-- Single component configuration pages: SYS-04 (docker), DNS-02 (paopaodns), EXT-01 (substore), EXT-02 (cloudflared), EXT-03 (ddns) -->
-    <div v-else-if="currentComp">
-      <el-descriptions :column="2" border size="small" style="margin-bottom: 14px">
-        <el-descriptions-item label="组件">{{ currentComp.display_name }}</el-descriptions-item>
-        <el-descriptions-item label="实探状态">
-          <el-tag :type="currentComp.state === 'RUNNING' ? 'success' : 'info'">{{ currentComp.state }}</el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="许可证">{{ currentComp.license }}</el-descriptions-item>
-        <el-descriptions-item label="本地回环端点">{{ currentComp.loopback_bind || '无监听端口' }}</el-descriptions-item>
-      </el-descriptions>
+          <template v-else-if="compID === 'cloudflared'">
+            <el-form-item label="隧道名称">
+              <el-input v-model="form.settings.tunnel_name" placeholder="nexvia-home" :disabled="!isSuperAdmin" />
+            </el-form-item>
+            <el-form-item label="Tunnel Token（只写掩码）">
+              <el-input v-model="form.settings.tunnel_token" type="password" show-password placeholder="留空保留已存 Token" :disabled="!isSuperAdmin" />
+            </el-form-item>
+          </template>
 
-      <el-alert
-        v-if="currentComp.cgnat_warning"
-        type="warning"
-        :closable="false"
-        style="margin-bottom: 12px"
-        title="检测到 WAN IP 属于 RFC 6598 CGNAT 网段 (100.64.0.0/10)，IPv4 DDNS 外部直连可能不可达，建议优先使用 IPv6 或 cloudflared 隧道。"
-      />
+          <template v-else-if="compID === 'ddns'">
+            <el-form-item label="DDNS 服务商">
+              <el-input v-model="form.settings.provider" placeholder="cloudflare / alidns / dnspod" :disabled="!isSuperAdmin" />
+            </el-form-item>
+            <el-form-item label="域名">
+              <el-input v-model="form.settings.domain" placeholder="home.example.com" :disabled="!isSuperAdmin" />
+            </el-form-item>
+            <el-form-item label="检测到的 WAN IP">
+              <el-input v-model="form.settings.detected_wan_ip" placeholder="如 100.64.1.2 将触发 CGNAT 提示" :disabled="!isSuperAdmin" />
+            </el-form-item>
+            <el-form-item label="API Token（只写掩码）">
+              <el-input v-model="form.settings.api_token" type="password" show-password placeholder="留空保留已存 Token" :disabled="!isSuperAdmin" />
+            </el-form-item>
+          </template>
 
-      <el-form label-width="180px" style="max-width: 620px">
-        <el-form-item label="运行期出站策略">
-          <el-select v-model="form.runtimeMode" :disabled="!isSuperAdmin">
-            <el-option label="直连 WAN (direct_wan)" value="direct_wan" />
-            <el-option label="严格代理 (strict_proxy)" value="strict_proxy" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="安装与更新出站策略">
-          <el-select v-model="form.updaterMode" :disabled="!isSuperAdmin">
-            <el-option label="直连 WAN (direct_wan)" value="direct_wan" />
-            <el-option label="严格代理 (strict_proxy)" value="strict_proxy" />
-          </el-select>
-        </el-form-item>
-
-        <!-- SYS-04 Docker -->
-        <template v-if="compID === 'docker'">
-          <el-form-item label="Docker 数据根目录">
-            <el-input v-model="form.settings.data_root" placeholder="/var/lib/docker" :disabled="!isSuperAdmin" />
+          <el-form-item>
+            <el-button type="primary" :disabled="!isSuperAdmin" :loading="saving" @click="saveCompConfig">保存配置</el-button>
+            <el-button :loading="saving" @click="checkOutbound">检查出站可用性</el-button>
           </el-form-item>
-          <el-form-item label="网桥防火墙隔离">
-            <el-tag type="success">自动落盘 /etc/sysctl.d/99-nexvia-docker.conf (bridge-nf-call-iptables=0)</el-tag>
-          </el-form-item>
-        </template>
-
-        <!-- DNS-02 PaoPaoDNS -->
-        <template v-else-if="compID === 'paopaodns'">
-          <el-form-item label="本地监听地址">
-            <el-input v-model="form.settings.listen" placeholder="127.0.0.1:5353" :disabled="!isSuperAdmin" />
-          </el-form-item>
-          <el-form-item label="上游模式">
-            <el-input v-model="form.settings.upstream_mode" placeholder="recursive" :disabled="!isSuperAdmin" />
-          </el-form-item>
-        </template>
-
-        <!-- EXT-01 Sub-Store -->
-        <template v-else-if="compID === 'substore'">
-          <el-form-item label="本地回环端口">
-            <el-input v-model="form.settings.listen" placeholder="127.0.0.1:3001" :disabled="!isSuperAdmin" />
-          </el-form-item>
-          <el-form-item label="访问路径前缀">
-            <el-input v-model="form.settings.backend_path" placeholder="/api" :disabled="!isSuperAdmin" />
-          </el-form-item>
-        </template>
-
-        <!-- EXT-02 cloudflared -->
-        <template v-else-if="compID === 'cloudflared'">
-          <el-form-item label="隧道名称">
-            <el-input v-model="form.settings.tunnel_name" placeholder="nexvia-home" :disabled="!isSuperAdmin" />
-          </el-form-item>
-          <el-form-item label="Tunnel Token（只写掩码）">
-            <el-input v-model="form.settings.tunnel_token" type="password" show-password placeholder="留空保留已存 Token" :disabled="!isSuperAdmin" />
-          </el-form-item>
-        </template>
-
-        <!-- EXT-03 DDNS -->
-        <template v-else-if="compID === 'ddns'">
-          <el-form-item label="DDNS 服务商">
-            <el-input v-model="form.settings.provider" placeholder="cloudflare / alidns / dnspod" :disabled="!isSuperAdmin" />
-          </el-form-item>
-          <el-form-item label="域名">
-            <el-input v-model="form.settings.domain" placeholder="home.example.com" :disabled="!isSuperAdmin" />
-          </el-form-item>
-          <el-form-item label="检测到的 WAN IP">
-            <el-input v-model="form.settings.detected_wan_ip" placeholder="如 100.64.1.2 将触发 CGNAT 提示" :disabled="!isSuperAdmin" />
-          </el-form-item>
-          <el-form-item label="API Token（只写掩码）">
-            <el-input v-model="form.settings.api_token" type="password" show-password placeholder="留空保留已存 Token" :disabled="!isSuperAdmin" />
-          </el-form-item>
-        </template>
-
-        <el-form-item>
-          <el-button type="primary" :disabled="!isSuperAdmin" :loading="saving" @click="saveCompConfig">保存并落盘配置（超管）</el-button>
-        </el-form-item>
-      </el-form>
-    </div>
-  </el-card>
+        </el-form>
+      </el-card>
+    </template>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -150,12 +160,21 @@ const props = defineProps<{ activeId: string; role: string }>()
 const isSuperAdmin = computed(() => props.role === 'superadmin')
 
 const titles: Record<string, string> = {
-  'SYS-03': '组件管理中心（独立包/本地仓/磁盘余量/双出站）',
-  'SYS-04': 'Docker 容器引擎治理（bridge-nf 隔离）',
-  'DNS-02': 'PaoPaoDNS 自建递归 DNS',
-  'EXT-01': 'Sub-Store 订阅转换扩展',
-  'EXT-02': 'cloudflared 内网穿透隧道',
-  'EXT-03': 'DDNS 动态域名服务',
+  'SYS-03': '组件管理中心',
+  'SYS-04': 'Docker 管理',
+  'DNS-02': '自建 DNS（PaoPaoDNS）',
+  'EXT-01': 'Sub-Store',
+  'EXT-02': 'cloudflared 隧道',
+  'EXT-03': 'DDNS 动态域名',
+}
+
+const subtitles: Record<string, string> = {
+  'SYS-03': '按需安装、启停与卸载独立可选组件，双出站策略各自独立。',
+  'SYS-04': '管理 Docker 公共运行环境与网桥防火墙隔离边界。',
+  'DNS-02': '管理独立可选的 PaoPaoDNS 递归解析组件与本地回环绑定。',
+  'EXT-01': '管理本地回环运行的 Sub-Store 订阅转换服务。',
+  'EXT-02': '管理 Cloudflare Tunnel 内网穿透隧道与凭据保护。',
+  'EXT-03': '管理动态域名解析与 CGNAT 环境提示。',
 }
 
 const idMap: Record<string, string> = {
@@ -180,6 +199,16 @@ const form = reactive({
 })
 
 const currentComp = computed(() => components.value.find((c) => c.id === compID.value) || null)
+
+function stateLabel(state: string, installed: boolean): string {
+  if (state === 'RUNNING') return '运行中'
+  if (installed) return '已安装 · 未启动'
+  return '未安装'
+}
+
+function outboundLabel(mode?: string): string {
+  return mode === 'strict_proxy' ? '严格代理' : '直连 WAN'
+}
 
 function syncForm() {
   const c = currentComp.value
@@ -230,6 +259,39 @@ async function saveCompConfig() {
   }
 }
 
+async function checkOutbound() {
+  if (!compID.value) return
+  saving.value = true
+  err.value = ''
+  ok.value = ''
+  try {
+    const res = await apiFetch<any>('/api/v1/components/outbound-check', {
+      method: 'POST',
+      body: JSON.stringify({ id: compID.value, phase: 'runtime' }),
+    })
+    ok.value = `出站检查完成：${res.detail || res.status || '可用'}`
+  } catch (e: any) {
+    err.value = e.message || String(e)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function controlComp(id: string, action: 'start' | 'stop') {
+  err.value = ''
+  ok.value = ''
+  try {
+    await apiFetch<any>('/api/v1/components/control', {
+      method: 'POST',
+      body: JSON.stringify({ id, action }),
+    })
+    ok.value = `已执行 ${action === 'start' ? '启动' : '停止'}：${id}`
+    await load()
+  } catch (e: any) {
+    err.value = e.message || String(e)
+  }
+}
+
 async function installComp(id: string) {
   err.value = ''
   ok.value = ''
@@ -265,5 +327,76 @@ onMounted(load)
 </script>
 
 <style scoped>
-.bar { display: flex; justify-content: space-between; align-items: center; }
+.comp-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.comp-card {
+  background: var(--nx-white);
+  border: 1px solid var(--nx-border);
+  border-radius: 8px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.comp-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.comp-name {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--nx-ink);
+}
+
+.comp-id {
+  font-size: 11px;
+  color: var(--nx-muted);
+  margin-top: 2px;
+}
+
+.comp-kv {
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  gap: 6px 10px;
+  font-size: 12px;
+  padding: 10px 0;
+  border-top: 1px solid #edf2f7;
+  border-bottom: 1px solid #edf2f7;
+}
+
+.comp-kv > span:nth-child(odd) {
+  color: var(--nx-muted);
+}
+
+.comp-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comp-card-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 1120px) {
+  .comp-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .comp-grid {
+    grid-template-columns: 1fr;
+  }
+}
 </style>

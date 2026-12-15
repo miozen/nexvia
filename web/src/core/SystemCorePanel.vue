@@ -3,155 +3,210 @@
     <el-alert v-if="msg" :title="msg" :type="msgType" :closable="true" @close="msg = ''" style="margin-bottom: 12px" />
 
     <!-- SYS-01 基础设置 -->
-    <el-card v-if="activeId === 'SYS-01' && cfg" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>系统基础设置（主机名 / 时区 / NTP 时间同步）</span>
+    <template v-if="activeId === 'SYS-01' && cfg">
+      <div class="nx-pagehead">
+        <div>
+          <h1>系统基础设置</h1>
+          <div class="nx-pagehead-sub">管理主机名、系统时区与 NTP 时间同步服务器。</div>
+        </div>
+        <div class="nx-pagehead-actions">
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="saveSystemSettings">保存并应用</el-button>
         </div>
-      </template>
-      <el-form label-width="160px" size="small" :disabled="readonly">
-        <el-form-item label="主机名"><el-input v-model="sysForm.hostname" placeholder="nexvia" /></el-form-item>
-        <el-form-item label="时区"><el-input v-model="sysForm.timezone" placeholder="Asia/Shanghai" /></el-form-item>
-        <el-form-item label="NTP 服务器（逗号分隔）"><el-input v-model="ntpText" placeholder="ntp.aliyun.com, time.cloudflare.com" /></el-form-item>
-      </el-form>
-    </el-card>
+      </div>
 
-    <!-- SYS-02 硬件环境 -->
-    <el-card v-else-if="activeId === 'SYS-02'" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>硬件及系统环境（实时只读采集）</span>
+      <el-card shadow="never">
+        <el-form label-width="170px" size="small" style="max-width: 580px" :disabled="readonly">
+          <el-form-item label="主机名"><el-input v-model="sysForm.hostname" placeholder="nexvia" /></el-form-item>
+          <el-form-item label="系统时区"><el-input v-model="sysForm.timezone" placeholder="Asia/Shanghai" /></el-form-item>
+          <el-form-item label="NTP 服务器（逗号分隔）"><el-input v-model="ntpText" placeholder="ntp.aliyun.com, time.cloudflare.com" /></el-form-item>
+        </el-form>
+      </el-card>
+    </template>
+
+    <!-- SYS-02 硬件及系统环境 -->
+    <template v-else-if="activeId === 'SYS-02'">
+      <div class="nx-pagehead">
+        <div>
+          <h1>硬件及系统环境</h1>
+          <div class="nx-pagehead-sub">实时只读采集主机架构、引导模式、CPU、内存、磁盘与物理网卡驱动信息。</div>
+        </div>
+        <div class="nx-pagehead-actions">
           <el-button size="small" @click="loadHardware">刷新硬件信息</el-button>
         </div>
-      </template>
-      <el-descriptions :column="2" border size="small" v-if="hw" style="margin-bottom: 14px">
-        <el-descriptions-item label="架构 / 引导模式">{{ hw.arch }} / {{ hw.boot_mode }}</el-descriptions-item>
-        <el-descriptions-item label="CPU 型号">{{ hw.cpu_model }} ({{ hw.cpu_cores }} 核)</el-descriptions-item>
-        <el-descriptions-item label="内存总量">{{ hw.mem_total_mib }} MiB</el-descriptions-item>
-        <el-descriptions-item label="根分区（可用 / 总计）">{{ hw.root_free_mib }} MiB / {{ hw.root_total_mib }} MiB</el-descriptions-item>
-        <el-descriptions-item label="操作系统">{{ hw.os_pretty_name }}</el-descriptions-item>
-        <el-descriptions-item label="内核版本">{{ hw.kernel_release }}</el-descriptions-item>
-      </el-descriptions>
-      <el-table :data="hw?.nics || []" size="small" border>
-        <el-table-column prop="name" label="网口" width="130" />
-        <el-table-column prop="mac" label="MAC" width="170" />
-        <el-table-column prop="driver" label="内核驱动" width="150" />
-        <el-table-column label="状态">
-          <template #default="{ row }"><el-tag size="small" :type="row.up ? 'success' : 'info'">{{ row.up ? 'UP' : 'DOWN' }}</el-tag></template>
-        </el-table-column>
-      </el-table>
-    </el-card>
-
-    <!-- SYS-09 权限与访问管理 -->
-    <el-card v-else-if="activeId === 'SYS-09'" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>管理账号及安全（分级角色权限 · 会话治理 · 两步验证）</span>
-          <el-button size="small" @click="loadUsers">刷新用户与会话</el-button>
-        </div>
-      </template>
-      <el-form v-if="isSuperAdmin" :inline="true" size="small" style="margin-bottom: 14px" @submit.prevent="createUser">
-        <el-form-item label="账号"><el-input v-model="newUser.username" /></el-form-item>
-        <el-form-item label="密码(>=10位)"><el-input v-model="newUser.password" type="password" show-password /></el-form-item>
-        <el-form-item label="角色">
-          <el-select v-model="newUser.role" style="width: 130px">
-            <el-option label="superadmin" value="superadmin" />
-            <el-option label="operator" value="operator" />
-            <el-option label="readonly" value="readonly" />
-          </el-select>
-        </el-form-item>
-        <el-form-item><el-button type="primary" native-type="submit" :loading="saving">新增用户</el-button></el-form-item>
-      </el-form>
-      <el-table :data="users" size="small" border style="margin-bottom: 16px">
-        <el-table-column prop="username" label="用户名" />
-        <el-table-column prop="role" label="固定角色" width="120" />
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag size="small" :type="row.disabled ? 'danger' : 'success'">{{ row.disabled ? '已禁用' : '启用' }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="TOTP" width="90">
-          <template #default="{ row }">
-            <el-tag size="small" :type="row.totp_enabled ? 'success' : 'info'">{{ row.totp_enabled ? '已启用' : '未启用' }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="200" v-if="isSuperAdmin">
-          <template #default="{ row }">
-            <el-button size="small" plain @click="toggleUserDisabled(row.username, !row.disabled)">{{ row.disabled ? '启用' : '禁用' }}</el-button>
-            <el-button size="small" type="danger" plain @click="deleteUser(row.username)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <el-divider content-position="left">密码修改（修改后立即吊销该账号全部会话）</el-divider>
-      <el-form :inline="true" size="small" style="margin-bottom: 16px" @submit.prevent="changePassword">
-        <el-form-item label="目标账号（留空为本人）" v-if="isSuperAdmin"><el-input v-model="pwForm.username" placeholder="本人" /></el-form-item>
-        <el-form-item label="当前密码"><el-input v-model="pwForm.current_password" type="password" show-password /></el-form-item>
-        <el-form-item label="新密码(>=10位)"><el-input v-model="pwForm.new_password" type="password" show-password /></el-form-item>
-        <el-form-item><el-button type="warning" native-type="submit" :loading="saving">修改密码</el-button></el-form-item>
-      </el-form>
-
-      <el-divider content-position="left">离线 TOTP 两步验证与恢复码</el-divider>
-      <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap">
-        <el-button size="small" type="primary" plain :loading="saving" @click="setupTOTP">生成/重置我的 TOTP 密钥</el-button>
-        <el-input v-model="totpVerifyCode" size="small" style="width: 180px" placeholder="6位验证码或离线恢复码" />
-        <el-button size="small" :loading="saving" @click="verifyTOTP">验证 TOTP</el-button>
       </div>
-      <el-alert v-if="totpEnroll" type="info" :closable="true" @close="totpEnroll = null" style="margin-bottom: 14px" :title="`TOTP 密钥: ${totpEnroll.secret} · 一次性离线恢复码: ${(totpEnroll.recovery_codes || []).join(' / ')}`" />
 
-      <el-divider content-position="left">当前活跃会话（空闲 30 分钟自动失效）</el-divider>
-      <el-table :data="sessions" size="small" border style="margin-bottom: 16px">
-        <el-table-column prop="username" label="账号" width="140" />
-        <el-table-column prop="role" label="角色" width="120" />
-        <el-table-column prop="last_seen_at" label="最近活跃" />
-        <el-table-column prop="expires_at" label="绝对过期时间" />
-      </el-table>
+      <el-card shadow="never" style="margin-bottom: 14px" v-if="hw">
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="架构 / 引导模式"><span class="nx-mono">{{ hw.arch }} / {{ hw.boot_mode }}</span></el-descriptions-item>
+          <el-descriptions-item label="CPU 型号">{{ hw.cpu_model }} ({{ hw.cpu_cores }} 核)</el-descriptions-item>
+          <el-descriptions-item label="内存总量"><span class="nx-mono">{{ hw.mem_total_mib }} MiB</span></el-descriptions-item>
+          <el-descriptions-item label="根分区（可用 / 总计）"><span class="nx-mono">{{ hw.root_free_mib }} / {{ hw.root_total_mib }} MiB</span></el-descriptions-item>
+          <el-descriptions-item label="操作系统">{{ hw.os_pretty_name }}</el-descriptions-item>
+          <el-descriptions-item label="内核版本"><span class="nx-mono">{{ hw.kernel_release }}</span></el-descriptions-item>
+        </el-descriptions>
+      </el-card>
 
-      <template v-if="isSuperAdmin">
-        <el-divider content-position="left">Debian 独立维护账号与 SSH 按需访问（默认关闭 · 仅公钥认证）</el-divider>
-        <el-form label-width="170px" size="small">
-          <el-form-item label="启用 Debian 维护 SSH">
-            <el-switch v-model="maintForm.enabled" />
-            <span style="margin-left: 10px; color: #64748b">独立于 Web 管理员账号，禁用时自动停服并锁定账号</span>
-          </el-form-item>
-          <el-form-item label="维护账号名称">
-            <el-input v-model="maintForm.username" style="max-width: 240px" placeholder="nexvia-maint" />
-          </el-form-item>
-          <el-form-item label="授予必要 sudo 权限">
-            <el-switch v-model="maintForm.sudo_enabled" />
-          </el-form-item>
-          <el-form-item label="授权 SSH 公钥（每行一条）">
-            <el-input v-model="maintKeysText" type="textarea" :rows="3" placeholder="ssh-ed25519 AAAAC3... ops@workstation" />
-          </el-form-item>
-          <el-form-item>
-            <el-button type="primary" :loading="saving" @click="saveMaintSSH">保存维护访问策略</el-button>
-            <el-button type="danger" plain :loading="saving" @click="revokeMaintSSH">立即撤销维护账号与 SSH</el-button>
-          </el-form-item>
-        </el-form>
-      </template>
-    </el-card>
+      <el-card shadow="never">
+        <template #header>物理网卡与驱动</template>
+        <el-table :data="hw?.nics || []" size="small" border>
+          <el-table-column label="网口" width="130"><template #default="{ row }"><span class="nx-mono">{{ row.name }}</span></template></el-table-column>
+          <el-table-column label="MAC" width="170"><template #default="{ row }"><span class="nx-mono">{{ row.mac }}</span></template></el-table-column>
+          <el-table-column label="内核驱动" width="150"><template #default="{ row }"><span class="nx-mono">{{ row.driver || '-' }}</span></template></el-table-column>
+          <el-table-column label="链路状态">
+            <template #default="{ row }"><span class="nx-badge" :class="row.up ? 'ok' : ''">{{ row.up ? '已连接' : '未连接' }}</span></template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+    </template>
+
+    <!-- SYS-09 管理账号及安全（四页签 + 抽屉） -->
+    <template v-else-if="activeId === 'SYS-09'">
+      <div class="nx-pagehead">
+        <div>
+          <h1>管理账号及安全</h1>
+          <div class="nx-pagehead-sub">管理 Web 角色账号、密码与离线两步验证、活跃会话，以及按需启停的独立 Debian 维护 SSH。</div>
+        </div>
+        <div class="nx-pagehead-actions">
+          <el-button v-if="isSuperAdmin" size="small" @click="userDrawerOpen = true">＋ 新增管理账号</el-button>
+          <el-button size="small" @click="loadUsers">刷新</el-button>
+        </div>
+      </div>
+
+      <el-tabs v-model="secTab" type="border-card">
+        <el-tab-pane label="管理账号" name="users">
+          <el-table :data="users" size="small" border>
+            <el-table-column prop="username" label="用户名" />
+            <el-table-column prop="role" label="角色" width="130" />
+            <el-table-column label="状态" width="100">
+              <template #default="{ row }">
+                <span class="nx-badge" :class="row.disabled ? 'err' : 'ok'">{{ row.disabled ? '已禁用' : '启用' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="两步验证" width="100">
+              <template #default="{ row }">
+                <span class="nx-badge" :class="row.totp_enabled ? 'ok' : ''">{{ row.totp_enabled ? '已启用' : '未启用' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="180" v-if="isSuperAdmin">
+              <template #default="{ row }">
+                <el-button size="small" link type="primary" @click="toggleUserDisabled(row.username, !row.disabled)">{{ row.disabled ? '启用' : '禁用' }}</el-button>
+                <el-popconfirm :title="`确认删除用户 ${row.username}？`" @confirm="deleteUser(row.username)">
+                  <template #reference>
+                    <el-button size="small" link type="danger">删除</el-button>
+                  </template>
+                </el-popconfirm>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane label="密码与两步验证" name="auth">
+          <el-form label-width="150px" size="small" style="max-width: 520px; margin-bottom: 18px" @submit.prevent="changePassword">
+            <el-form-item label="目标账号（留空为本人）" v-if="isSuperAdmin"><el-input v-model="pwForm.username" placeholder="本人" /></el-form-item>
+            <el-form-item label="当前密码"><el-input v-model="pwForm.current_password" type="password" show-password /></el-form-item>
+            <el-form-item label="新密码（至少 10 位）"><el-input v-model="pwForm.new_password" type="password" show-password /></el-form-item>
+            <el-form-item><el-button type="warning" native-type="submit" :loading="saving">修改密码并吊销旧会话</el-button></el-form-item>
+          </el-form>
+          <el-divider content-position="left">离线 TOTP 两步验证与恢复码</el-divider>
+          <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap">
+            <el-button size="small" type="primary" plain :loading="saving" @click="setupTOTP">生成/重置 TOTP 密钥</el-button>
+            <el-input v-model="totpVerifyCode" size="small" style="width: 190px" placeholder="6 位验证码或恢复码" />
+            <el-button size="small" :loading="saving" @click="verifyTOTP">验证</el-button>
+          </div>
+          <el-alert
+            v-if="totpEnroll"
+            type="info"
+            :closable="true"
+            @close="totpEnroll = null"
+            :title="`TOTP 密钥: ${totpEnroll.secret} · 一次性离线恢复码: ${(totpEnroll.recovery_codes || []).join(' / ')}`"
+          />
+        </el-tab-pane>
+
+        <el-tab-pane label="活跃会话" name="sessions">
+          <el-table :data="sessions" size="small" border>
+            <el-table-column prop="username" label="账号" width="140" />
+            <el-table-column prop="role" label="角色" width="120" />
+            <el-table-column prop="last_seen_at" label="最近活跃" />
+            <el-table-column prop="expires_at" label="过期时间" />
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane v-if="isSuperAdmin" label="Debian 维护 SSH" name="maint">
+          <div class="nx-notice-bar">
+            <span>ⓘ</span>
+            <div>独立于 Web 管理员账号，默认关闭、仅允许公钥认证；禁用时自动停止 SSH 服务并锁定维护账号。</div>
+          </div>
+          <el-form label-width="170px" size="small" style="max-width: 620px">
+            <el-form-item label="启用 Debian 维护 SSH"><el-switch v-model="maintForm.enabled" /></el-form-item>
+            <el-form-item label="维护账号名称"><el-input v-model="maintForm.username" style="max-width: 240px" placeholder="nexvia-maint" /></el-form-item>
+            <el-form-item label="授予必要 sudo 权限"><el-switch v-model="maintForm.sudo_enabled" /></el-form-item>
+            <el-form-item label="授权 SSH 公钥（每行一条）">
+              <el-input v-model="maintKeysText" type="textarea" :rows="3" placeholder="ssh-ed25519 AAAAC3... ops@workstation" />
+            </el-form-item>
+            <el-form-item>
+              <el-button type="primary" :loading="saving" @click="saveMaintSSH">保存维护访问策略</el-button>
+              <el-popconfirm title="确认立即停用 SSH 并撤销维护账号？" @confirm="revokeMaintSSH">
+                <template #reference>
+                  <el-button type="danger" plain :loading="saving">立即撤销</el-button>
+                </template>
+              </el-popconfirm>
+            </el-form-item>
+          </el-form>
+        </el-tab-pane>
+      </el-tabs>
+    </template>
 
     <!-- SYS-11 维护与故障恢复 -->
-    <el-card v-else-if="activeId === 'SYS-11'" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>维护与故障恢复（配置状态边界 · 恢复点回退 · 人工应急模式）</span>
-          <el-button size="small" @click="loadRuntime">刷新恢复点</el-button>
+    <template v-else-if="activeId === 'SYS-11'">
+      <div class="nx-pagehead">
+        <div>
+          <h1>维护与故障恢复</h1>
+          <div class="nx-pagehead-sub">查看最近有效配置恢复点状态，支持一键回退或显式切换人工应急模式。</div>
         </div>
-      </template>
-      <el-descriptions :column="2" border size="small" v-if="boundaries" style="margin-bottom: 16px">
-        <el-descriptions-item label="已应用版本 (applied)">{{ boundaries.has_applied ? 'v' + boundaries.applied_version : '无' }}</el-descriptions-item>
-        <el-descriptions-item label="最近有效恢复点">{{ boundaries.has_last_good ? 'v' + boundaries.last_good_version : '无' }}</el-descriptions-item>
-        <el-descriptions-item label="恢复点校验值 (SHA256)">{{ boundaries.last_good_sha256 || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="120s 试生效状态">{{ boundaries.trial_pending ? '待确认' : '正常' }}</el-descriptions-item>
-      </el-descriptions>
-      <div style="display: flex; gap: 10px" v-if="isSuperAdmin">
-        <el-button type="warning" size="small" :loading="saving" @click="triggerRollback">立即恢复最近有效配置</el-button>
-        <el-button type="danger" plain size="small" :loading="saving" @click="setEmergency(true)">进入人工应急模式</el-button>
-        <el-button type="success" plain size="small" :loading="saving" @click="setEmergency(false)">退出人工应急模式</el-button>
+        <div class="nx-pagehead-actions">
+          <el-button size="small" @click="loadRuntime">刷新状态</el-button>
+        </div>
       </div>
-    </el-card>
+
+      <el-card shadow="never">
+        <el-descriptions :column="2" border size="small" v-if="boundaries" style="margin-bottom: 16px">
+          <el-descriptions-item label="当前已应用版本">{{ boundaries.has_applied ? 'v' + boundaries.applied_version : '无' }}</el-descriptions-item>
+          <el-descriptions-item label="最近有效恢复点">{{ boundaries.has_last_good ? 'v' + boundaries.last_good_version : '无' }}</el-descriptions-item>
+          <el-descriptions-item label="恢复点校验值 (SHA256)"><span class="nx-mono">{{ boundaries.last_good_sha256 || '-' }}</span></el-descriptions-item>
+          <el-descriptions-item label="120 秒试生效保护">
+            <span class="nx-badge" :class="boundaries.trial_pending ? 'warn' : 'ok'">{{ boundaries.trial_pending ? '待确认' : '正常' }}</span>
+          </el-descriptions-item>
+        </el-descriptions>
+        <div style="display: flex; gap: 10px; flex-wrap: wrap" v-if="isSuperAdmin">
+          <el-popconfirm title="确认立即回滚到最近有效配置恢复点？" @confirm="triggerRollback">
+            <template #reference>
+              <el-button type="warning" size="small" :loading="saving">立即恢复最近有效配置</el-button>
+            </template>
+          </el-popconfirm>
+          <el-button type="danger" plain size="small" :loading="saving" @click="setEmergency(true)">进入人工应急模式</el-button>
+          <el-button type="success" plain size="small" :loading="saving" @click="setEmergency(false)">退出人工应急模式</el-button>
+        </div>
+      </el-card>
+    </template>
+
+    <!-- 新增管理账号抽屉 -->
+    <el-drawer v-model="userDrawerOpen" title="新增管理账号" size="400px">
+      <el-form label-position="top" size="small">
+        <el-form-item label="登录账号"><el-input v-model="newUser.username" placeholder="例如 ops" /></el-form-item>
+        <el-form-item label="初始密码（至少 10 位）"><el-input v-model="newUser.password" type="password" show-password /></el-form-item>
+        <el-form-item label="固定角色">
+          <el-select v-model="newUser.role" style="width: 100%">
+            <el-option label="超级管理员 (superadmin)" value="superadmin" />
+            <el-option label="运维操作员 (operator)" value="operator" />
+            <el-option label="只读审计员 (readonly)" value="readonly" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="userDrawerOpen = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="createUser">确认创建</el-button>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
@@ -172,6 +227,8 @@ const boundaries = ref<Record<string, any> | null>(null)
 const saving = ref(false)
 const msg = ref('')
 const msgType = ref<'success' | 'error' | 'info'>('info')
+const secTab = ref('users')
+const userDrawerOpen = ref(false)
 
 const sysForm = reactive({ hostname: '', timezone: 'Asia/Shanghai' })
 const ntpText = ref('ntp.aliyun.com, time.cloudflare.com')
@@ -210,7 +267,7 @@ async function saveSystemSettings() {
     })
     cfg.value.version = res.version
     msgType.value = 'success'
-    msg.value = `SYS-01 基础设置已应用（chrony NTP 配置已落盘，v${res.version}）`
+    msg.value = `系统基础设置已应用（NTP 同步配置已更新，v${res.version}）`
   } catch (e: any) {
     msgType.value = 'error'
     msg.value = e?.message || '保存失败'
@@ -294,9 +351,10 @@ async function createUser() {
     await apiRequest('/api/v1/users', { method: 'POST', body: JSON.stringify(newUser) })
     newUser.username = ''
     newUser.password = ''
+    userDrawerOpen.value = false
     await loadUsers()
     msgType.value = 'success'
-    msg.value = '用户创建成功（已持久化至 SQLite）'
+    msg.value = '用户创建成功'
   } catch (e: any) {
     msgType.value = 'error'
     msg.value = e?.message || '创建失败'
@@ -325,7 +383,7 @@ async function triggerRollback() {
     const res = await apiRequest<any>('/api/v1/system/maintenance/rollback', { method: 'POST', body: '{}' })
     await loadRuntime()
     msgType.value = 'success'
-    msg.value = `已真实恢复最近有效配置 v${res.restored_version}`
+    msg.value = `已恢复最近有效配置 v${res.restored_version}`
   } catch (e: any) {
     msgType.value = 'error'
     msg.value = e?.message || '恢复失败'
@@ -361,7 +419,7 @@ async function loadMaintSSH() {
 async function saveMaintSSH() {
   saving.value = true
   try {
-    const keys = maintKeysText.value.split('\n').map(s => s.trim()).filter(Boolean)
+    const keys = maintKeysText.value.split('\n').map((s) => s.trim()).filter(Boolean)
     const res = await apiRequest<any>('/api/v1/system/maint-ssh', {
       method: 'POST',
       body: JSON.stringify({ ...maintForm, authorized_keys: keys }),
@@ -383,12 +441,15 @@ async function revokeMaintSSH() {
   await saveMaintSSH()
 }
 
-watch(() => props.activeId, () => {
-  if (props.activeId === 'SYS-01') loadConfig()
-  if (props.activeId === 'SYS-02') loadHardware()
-  if (props.activeId === 'SYS-09') { loadUsers(); loadMaintSSH() }
-  if (props.activeId === 'SYS-11') loadRuntime()
-})
+watch(
+  () => props.activeId,
+  () => {
+    if (props.activeId === 'SYS-01') loadConfig()
+    if (props.activeId === 'SYS-02') loadHardware()
+    if (props.activeId === 'SYS-09') { loadUsers(); loadMaintSSH() }
+    if (props.activeId === 'SYS-11') loadRuntime()
+  },
+)
 
 onMounted(async () => {
   if (props.activeId === 'SYS-01') await loadConfig()
@@ -397,7 +458,3 @@ onMounted(async () => {
   if (props.activeId === 'SYS-11') await loadRuntime()
 })
 </script>
-
-<style scoped>
-.card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-</style>
