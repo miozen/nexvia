@@ -6,7 +6,7 @@
     <el-card v-if="activeId === 'SYS-05'" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>SYS-05 · Debian Stable 软件源与内核保留（默认手动，不自动重启）</span>
+          <span>Debian Stable 软件源与内核保留（默认手动更新，不自动重启）</span>
           <el-button size="small" @click="loadAPT">刷新</el-button>
         </div>
       </template>
@@ -22,7 +22,7 @@
     <el-card v-else-if="activeId === 'SYS-06'" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>SYS-06 · 产品独立升级与状态检测（独立于 Omnia / sing-box）</span>
+          <span>产品版本升级与状态检测（与代理核心独立升级）</span>
           <el-button size="small" @click="loadUpgrade">刷新</el-button>
         </div>
       </template>
@@ -38,7 +38,7 @@
     <el-card v-else-if="activeId === 'SYS-08'" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>SYS-08 · age 加密基础备份与恶意归档校验（7 份留存 · D75 排除可选组件）</span>
+          <span>基础配置加密备份与恢复（最多保留 7 份 · 独立于可选组件数据）</span>
           <el-button size="small" @click="loadBackups">刷新备份列表</el-button>
         </div>
       </template>
@@ -62,7 +62,7 @@
     <el-card v-else-if="activeId === 'SYS-10'" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>SYS-10 · 计划任务（任务互斥 · NTP 异常防错补跑）</span>
+          <span>计划任务（任务互斥 · 时间异常保护）</span>
           <div style="display: flex; gap: 8px">
             <el-button size="small" :disabled="readonly" @click="addTask">新增任务</el-button>
             <el-button size="small" type="primary" :disabled="readonly" :loading="busy" @click="saveSchedules">保存</el-button>

@@ -1,25 +1,28 @@
 # Nexvia — HANDOFF
 
 日期：2026-12-15
-阶段：**已完成 `UI-IMPL-REV：产品界面实现一致性专项审查`（只读审查与整改规划，未改业务代码、未触碰 N3710/J4125、未重建 ISO）。完整差异矩阵、5 项 N3710 实机缺陷源码根因与 `UI-R1`～`UI-R4` 分批整改计划已归档于 [UI_IMPL_REV_AUDIT.md](reviews/UI_IMPL_REV_AUDIT.md)；当前停止，等待用户确认启动 `UI-R1：N3710 实机阻塞修复与全局外壳/概览/初始化产品化`**。
+阶段：**已完成 `UI-R1A：基础运行及首启稳定性整改`（含 `D83 / UI-D40` 简体中文离线安装器与中文本地可信控制台）及 `UI-R1B：全局界面产品化`，并完成 Debian 13 KVM 隔离实测（含连续 3 次冷启动计时）、Go `-race`（19/19）、前端零 CDN 构建及真实浏览器（桌面 `1440×900` + 窄屏 `390×844`）可视化验收；当前停止等待用户验收，不自动进入 `UI-R2`**。
 
-## 本轮 `UI-IMPL-REV` 核心发现
+## 本轮 `UI-R1A` + `UI-R1B` + `D83` 完成摘要
 
-1. **四类系统性 UI 偏差（对比 `UI-P01`～`UI-P03` 全量原型）**：
-   - 视觉外壳仍为深黑不可折叠侧栏（`#141820`），未落实已确认的浅色冷灰蓝专业风格（`#f3f6fa`/`#172b43`/`#2563eb`）与可折叠侧栏；
-   - 系统概览 `OVW` 被错误拆分为 9 个子菜单且单卡互斥展示，违背 `D65`/`UI-D34` 单首页九区域 + 原创物理网口可视化规范；
-   - 全站 15 个 Vue 文件共 182+ 处直接暴露内部工程代号（`OVW-01`～`SYS-11`、`D56/D79`、`D75`、`D82`、`Contract 1.0.0`、`nexvia-ctl`、`fwmark 0x10`、`last_good`）及已废止的 `J4125 16GB` 文案；侧栏违规展示 `EXT-04`/`EXT-05` 预留禁用项；
-   - 业务页面极度扁平化（全站仅 2 个 `el-tabs`、1 个弹窗/抽屉、0 个图表/网口图，vs `UI-P03` 77 页/141 页签/滑出编辑抽屉），且部分已实现的后端接口（监控历史、异步抓包、通知测试、备份恢复、APT 更新）未在前端接齐操作入口。
-2. **三项 N3710 实机运行缺陷源码根因**：
-   - **`N3710-D01`（WAN 初始化未继承 & 重复选口）**：`nexvia-rescue` 未落盘引导端口状态，`handleInitStatus`/`InitWizard.vue` 未继承已绑定 LAN/WAN，`handleInitApply` 以空 `WANs` 提交 `BaseConfig` 覆写网络配置导致 WAN 丢失；
-   - **`N3710-D02`（控制台管理地址不可修改）**：`cmd/nexvia-rescue/main.go:417` 硬编码 `"10.10.10.1/24"`，无法在控制台自定义管理网段及联动更新首启 DHCP 池；
-   - **`N3710-D03`（`dnsdist` 首启异常）**：`packaging/deb/build_debs.sh:220-231` 未预置首启 `/etc/dnsdist/dnsdist.conf`（5354）与 `unbound`（5335），Debian 默认 `dnsdist` 与 `nexvia-dnsmasq` 发生 53 端口冲突。
+1. **`UI-R1A：基础运行及首启稳定性整改`（KVM 隔离 Debian 13 实测 PASS，待 N3710 实机最终复核）**：
+   - **`N3710-D01`（控制台 → Web 配置继承）**：`nexvia-rescue` 持久化 `/var/lib/nexvia/bootstrap_ports.json`，`/api/v1/init/status` 返回 `console_bound`，`/api/v1/init/apply` 自动继承控制台绑定的 `LAN/WAN/CIDR`，KVM 实测仅提交账号密码即完整保留 `WAN=ens4 DHCP` 与 `LAN=ens3 10.10.20.1/24`（零重复选口、零 WAN 丢失）。
+   - **`N3710-D02`（自定义管理 LAN 网段）**：控制台支持交互修改管理 CIDR（默认仍 `10.10.10.1/24`），自动联动 `/etc/dnsmasq.d/nexvia.conf` 地址池、HTTPS 443 监听、TLS SAN 证书与防火墙；KVM 实测 `10.10.20.1/24` 下 LAN 客户端成功获取 `10.10.20.142` 并通过 HTTPS 443 访问。
+   - **`N3710-D03`（`dnsdist` 首启与 DNS 链路）**：`nexvia-base` `postinst` 预置首启 `dnsdist.conf`（`127.0.0.1:5354`、`setSecurityPollSuffix("")`）与 `unbound-nexvia.conf`（`127.0.0.1:5335`），补齐 `dnsdist.service` → `unbound.service` 与 `nexvia-dnsmasq.service` → `dnsdist.service` 启动顺序；KVM 实测 7 项核心服务全部 `active`，UDP `53/5354/5335` 正常监听，真实 UDP 查询 `nexvia.home.arpa -> 10.10.20.1`。
+   - **`N3710-D06`（冷启动网络恢复耗时排查与 3× 隔离冷启动）**：`systemd-networkd-wait-online.service` 配置 `--any --timeout=5`（解决未插线网口阻塞 120s 问题），并修复 `dnsdist` 离线 `secpoll` 阻塞及 `maint-ssh` Debian 13 `ssh.socket`/0 字节 hostkey/`usermod` 解锁三项实机问题；KVM 连续 3 次隔离冷启动实测：`systemd-analyze time` `9.856s`，三次重启网关/HTTPS 443/WAN DHCP 均在 `12.19s–12.20s` 恢复、真实 DNS 解析 `13.71s` 恢复。注：真实物理机 N3710 宽带环境下外网 DoT 上游（默认 `1.1.1.1:853`）在时钟未同步前的冷启动表现仍需在物理机复核。
+   - **`D83 / UI-D40`（简体中文安装器与中文本地可信控制台）**：规范写入 [UI_SPECIFICATION.md](UI_SPECIFICATION.md)（§109）与 [DECISIONS.md](DECISIONS.md)；`preseed-nexvia.cfg` 与 `build_iso_recipe.sh` 默认 `zh_CN.UTF-8`；`nexvia-rescue -mode console` 升级为 8 项中文菜单 + `[L]` 中英文切换（含 `ethtool -p` 网卡闪灯识别、WAN/LAN 绑定与自定义 CIDR、WAN1 DHCP/静态/PPPoE、核心服务体检、重置管理访问、恢复 `last_good`、二次确认恢复出厂、重启/关机，严守无默认密码/无默认 SSH/不开放底层 Shell）。
+2. **`UI-R1B：全局界面产品化`（浏览器真实视觉验收 PASS）**：
+   - 落实 `UI-P01` 浅色冷灰蓝视觉体系（`web/src/styles/theme.css`）、可折叠浅色左侧栏（`218px`/`64px`）与简洁顶部栏（`web/src/App.vue`、`web/src/core/nav.ts`）；
+   - `系统概览` 恢复为 `D65`/`UI-D34` 单首页九区域（`web/src/core/OverviewPanel.vue`），含原创 RJ45 物理网口图、5 秒增量真实 SVG 流量曲线、真实系统资源与组件状态、授权快捷跳转；
+   - `InitWizard.vue` 支持展示并继承本地控制台配置，免重复绑定；
+   - 全站 12 个业务面板清除暴露的内部编号（`OVW-01`～`SYS-11`、`Contract 1.0.0`、`D56/D79`、`D75`、`D82`、`nexvia-ctl`、`fwmark`、`last_good`）与已废止的 `J4125 16GB` 文案；隐藏 `EXT-04`/`EXT-05` 预留空壳菜单；
+   - `OmniaMount.vue` / `OmniaWorkspace.vue` 仅统一外部视觉与术语，详细业务保留于 `PRF-04` 独立轨道。
 
 ## Git 与同步状态
 
-- 当前分支：`feature/l4-full-offline-iso`（本次仅新增审查报告与更新计划/接力文档，未修改任何 Go/Vue/打包业务代码；提交推送及 CI 状态见汇报第五部分）。
-- 持久化测试 ISO 保持原样于 `~/nexvia-iso-artifacts/nexvia-base-0.18.0-l4full-debian13-amd64.iso`（SHA256 `dba5e2d1...`）。
+- 当前分支：`feature/ui-r1-foundation-shell`（基于 `feature/l4-full-offline-iso` `2e3e82a` 切出；推送及 CI 结果见本轮汇报第五部分）。
+- 阶段验证用 DEB 包已构建于 `/tmp/nexvia-uir1a-debs/nexvia-base_0.19.0-uir1_amd64.deb`（未重新制作正式发布 ISO，保留既有 `L4-Full` 测试 ISO）。
 
 ## 下一步停止点
 
-- 等待用户确认 [UI_IMPL_REV_AUDIT.md](reviews/UI_IMPL_REV_AUDIT.md) 的审查结论与 `UI-R1`～`UI-R4` 整改计划，并授权启动 **`UI-R1：N3710 实机阻塞修复与全局外壳/概览/初始化产品化`**。
+- 当前停止等待用户验收 `UI-R1A` + `UI-R1B` + `D83` 成果，并授权合并及启动下一阶段 **`UI-R2：基础网络、安全与 DNS 业务页面产品化`**（范围详见 [UI_IMPL_REV_AUDIT.md](reviews/UI_IMPL_REV_AUDIT.md) 末尾计划与 [UI_PAGE_ACCEPTANCE_MATRIX.md](reviews/UI_PAGE_ACCEPTANCE_MATRIX.md)）。

@@ -16,7 +16,7 @@
         type="info"
         :closable="false"
         style="margin-bottom: 12px"
-        title="独立可选组件边界：基础 ISO 默认零安装可选组件；所有组件独立管理包/数据/双出站，安装前执行 J4125 16GB 磁盘余量校验（>=1024 MiB）并自动清理临时缓存。"
+        title="独立可选组件边界：基础系统默认不安装任何可选组件；所有组件独立管理包、数据与双出站策略，安装前自动校验当前可用磁盘余量并清理临时缓存。"
       />
       <el-table :data="components" size="small" border>
         <el-table-column prop="id" label="组件 ID" width="110" />
@@ -65,13 +65,13 @@
       />
 
       <el-form label-width="180px" style="max-width: 620px">
-        <el-form-item label="运行期出站 (POL-05)">
+        <el-form-item label="运行期出站策略">
           <el-select v-model="form.runtimeMode" :disabled="!isSuperAdmin">
             <el-option label="直连 WAN (direct_wan)" value="direct_wan" />
             <el-option label="严格代理 (strict_proxy)" value="strict_proxy" />
           </el-select>
         </el-form-item>
-        <el-form-item label="安装与更新出站 (POL-05)">
+        <el-form-item label="安装与更新出站策略">
           <el-select v-model="form.updaterMode" :disabled="!isSuperAdmin">
             <el-option label="直连 WAN (direct_wan)" value="direct_wan" />
             <el-option label="严格代理 (strict_proxy)" value="strict_proxy" />

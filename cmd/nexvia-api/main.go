@@ -213,6 +213,30 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type bootstrapPortsState struct {
+	LANIface  string `json:"lan_iface,omitempty"`
+	WANIface  string `json:"wan_iface,omitempty"`
+	WANMode   string `json:"wan_mode,omitempty"`
+	LANCIDR   string `json:"lan_cidr,omitempty"`
+	MgmtIP    string `json:"mgmt_ip,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+}
+
+func readBootstrapPorts() *bootstrapPortsState {
+	raw, err := os.ReadFile("/var/lib/nexvia/bootstrap_ports.json")
+	if err != nil {
+		return nil
+	}
+	var st bootstrapPortsState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return nil
+	}
+	if st.LANIface == "" && st.WANIface == "" && st.LANCIDR == "" {
+		return nil
+	}
+	return &st
+}
+
 func (s *Server) handleInitStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
@@ -221,14 +245,23 @@ func (s *Server) handleInitStatus(w http.ResponseWriter, r *http.Request) {
 	hostname, _ := os.Hostname()
 	initSt := s.Auth.InitStatus()
 	ifaces := discoverPhysicalInterfaces()
-	writeJSON(w, http.StatusOK, map[string]any{
+	boot := readBootstrapPorts()
+	defaultLAN := initwizard.DefaultLANSubnet
+	if boot != nil && boot.LANCIDR != "" {
+		defaultLAN = boot.LANCIDR
+	}
+	resp := map[string]any{
 		"initialized": initSt.Initialized,
 		"lan_prefix":  initSt.LANPrefix,
-		"default_lan": initwizard.DefaultLANSubnet,
+		"default_lan": defaultLAN,
 		"hostname":    hostname,
 		"interfaces":  ifaces,
 		"mgmt_listen": s.ListenAddr,
-	})
+	}
+	if boot != nil {
+		resp["console_bound"] = boot
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleInitApply(w http.ResponseWriter, r *http.Request) {
@@ -248,6 +281,21 @@ func (s *Server) handleInitApply(w http.ResponseWriter, r *http.Request) {
 	if len(req.AllPhysicalPorts) == 0 {
 		req.AllPhysicalPorts = discoverPhysicalInterfaces()
 	}
+	// N3710-D01: Inherit console-bound LAN/WAN/CIDR when Web wizard leaves them unspecified
+	if boot := readBootstrapPorts(); boot != nil {
+		if req.LANPrefix == "" && boot.LANCIDR != "" {
+			req.LANPrefix = boot.LANCIDR
+		}
+		if len(req.BoundPorts) == 0 && boot.LANIface != "" {
+			req.BoundPorts = []string{boot.LANIface}
+		}
+		if req.WANInterface == "" && boot.WANIface != "" {
+			req.WANInterface = boot.WANIface
+		}
+		if req.WANMode == "" && boot.WANMode != "" {
+			req.WANMode = boot.WANMode
+		}
+	}
 	mach := initwizard.NewMachine()
 	res, err := mach.Apply(req)
 	if err != nil {
@@ -264,8 +312,26 @@ func (s *Server) handleInitApply(w http.ResponseWriter, r *http.Request) {
 		dhcpStart = netip.AddrFrom4([4]byte{b4[0], b4[1], b4[2], 100}).String()
 		dhcpEnd = netip.AddrFrom4([4]byte{b4[0], b4[1], b4[2], 199}).String()
 	}
+	var initialWANs []domain.WANConfig
+	if req.WANInterface != "" && req.WANMode != "none" {
+		wMode := domain.WANModeDHCP
+		if req.WANMode == string(domain.WANModePPPoE) {
+			wMode = domain.WANModePPPoE
+		} else if req.WANMode == string(domain.WANModeStatic) {
+			wMode = domain.WANModeStatic
+		}
+		initialWANs = append(initialWANs, domain.WANConfig{
+			Name:         "wan1",
+			Interface:    req.WANInterface,
+			Mode:         wMode,
+			MTU:          1500,
+			RouteTable:   201,
+			EnableIPv6PD: true,
+		})
+	}
 	initialCfg := domain.BaseConfig{
 		Version: 0,
+		WANs:    initialWANs,
 		LANs: []domain.LANConfig{
 			{
 				Name:          "lan1",

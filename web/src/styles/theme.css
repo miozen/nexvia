@@ -1,0 +1,108 @@
+:root {
+  --nx-bg: #f3f6fa;
+  --nx-white: #ffffff;
+  --nx-ink: #172b43;
+  --nx-muted: #526579;
+  --nx-border: #dce4ed;
+  --nx-blue: #2563eb;
+  --nx-blue-soft: #e8efff;
+  --nx-green: #15803d;
+  --nx-green-soft: #e8f5ec;
+  --nx-orange: #9a5800;
+  --nx-orange-soft: #fff2db;
+  --nx-red: #b42318;
+  --nx-red-soft: #fce8e7;
+  --nx-grey: #64748b;
+  --nx-nav-w: 218px;
+  --nx-top-h: 57px;
+
+  --el-color-primary: #2563eb;
+  --el-color-success: #15803d;
+  --el-color-warning: #9a5800;
+  --el-color-danger: #b42318;
+  --el-text-color-primary: #172b43;
+  --el-text-color-regular: #40556f;
+  --el-text-color-secondary: #526579;
+  --el-border-color: #dce4ed;
+  --el-border-color-light: #e7edf4;
+  --el-bg-color-page: #f3f6fa;
+  --el-border-radius-base: 6px;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--nx-bg);
+  color: var(--nx-ink);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.el-card {
+  border: 1px solid var(--nx-border) !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+}
+
+.el-card__header {
+  border-bottom: 1px solid #e7edf4 !important;
+  padding: 13px 16px !important;
+  font-weight: 600;
+  color: var(--nx-ink);
+  font-size: 15px;
+}
+
+.el-table th.el-table__cell {
+  background: #f5f8fb !important;
+  color: var(--nx-muted) !important;
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.nx-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.nx-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  border-radius: 4px;
+  padding: 3px 8px;
+  background: #edf1f5;
+  color: var(--nx-grey);
+}
+
+.nx-badge::before {
+  content: '•';
+  font-size: 13px;
+  line-height: 1;
+}
+
+.nx-badge.ok {
+  color: var(--nx-green);
+  background: var(--nx-green-soft);
+}
+
+.nx-badge.warn {
+  color: var(--nx-orange);
+  background: var(--nx-orange-soft);
+}
+
+.nx-badge.err {
+  color: var(--nx-red);
+  background: var(--nx-red-soft);
+}
+
+.nx-badge.info {
+  color: #235ac3;
+  background: var(--nx-blue-soft);
+}

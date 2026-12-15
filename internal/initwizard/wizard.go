@@ -25,6 +25,8 @@ type InitRequest struct {
 	AdminPassword      string   `json:"admin_password"`
 	LANPrefix          string   `json:"lan_prefix"`           // default 10.10.10.1/24
 	WANPrefix          string   `json:"wan_prefix,omitempty"` // optional for conflict check
+	WANInterface       string   `json:"wan_interface,omitempty"`
+	WANMode            string   `json:"wan_mode,omitempty"` // default dhcp
 	BoundPorts         []string `json:"bound_ports"`
 	AllPhysicalPorts   []string `json:"all_physical_ports"`
 	InstallOptionalNow []string `json:"install_optional_now,omitempty"`

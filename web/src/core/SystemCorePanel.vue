@@ -6,7 +6,7 @@
     <el-card v-if="activeId === 'SYS-01' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>SYS-01 · 基础设置（主机名 / 时区 / chrony NTP）</span>
+          <span>系统基础设置（主机名 / 时区 / NTP 时间同步）</span>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="saveSystemSettings">保存并应用</el-button>
         </div>
       </template>
@@ -21,7 +21,7 @@
     <el-card v-else-if="activeId === 'SYS-02'" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>SYS-02 · 硬件与系统环境（只读真实采集）</span>
+          <span>硬件及系统环境（实时只读采集）</span>
           <el-button size="small" @click="loadHardware">刷新硬件信息</el-button>
         </div>
       </template>
@@ -47,7 +47,7 @@
     <el-card v-else-if="activeId === 'SYS-09'" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>SYS-09 · 权限与访问管理（Argon2id · 3 固定角色 RBAC · 会话治理 · TOTP）</span>
+          <span>管理账号及安全（分级角色权限 · 会话治理 · 两步验证）</span>
           <el-button size="small" @click="loadUsers">刷新用户与会话</el-button>
         </div>
       </template>
@@ -109,7 +109,7 @@
       </el-table>
 
       <template v-if="isSuperAdmin">
-        <el-divider content-position="left">Debian 独立维护账号与 SSH 按需访问（D82 · 默认关闭 · 仅公钥认证）</el-divider>
+        <el-divider content-position="left">Debian 独立维护账号与 SSH 按需访问（默认关闭 · 仅公钥认证）</el-divider>
         <el-form label-width="170px" size="small">
           <el-form-item label="启用 Debian 维护 SSH">
             <el-switch v-model="maintForm.enabled" />
@@ -136,18 +136,18 @@
     <el-card v-else-if="activeId === 'SYS-11'" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>SYS-11 · 维护与故障恢复（四态边界 · 真实 last_good 恢复 · 人工应急模式）</span>
+          <span>维护与故障恢复（配置状态边界 · 恢复点回退 · 人工应急模式）</span>
           <el-button size="small" @click="loadRuntime">刷新恢复点</el-button>
         </div>
       </template>
       <el-descriptions :column="2" border size="small" v-if="boundaries" style="margin-bottom: 16px">
         <el-descriptions-item label="已应用版本 (applied)">{{ boundaries.has_applied ? 'v' + boundaries.applied_version : '无' }}</el-descriptions-item>
-        <el-descriptions-item label="最近有效恢复点 (last_good)">{{ boundaries.has_last_good ? 'v' + boundaries.last_good_version : '无' }}</el-descriptions-item>
-        <el-descriptions-item label="last_good SHA256">{{ boundaries.last_good_sha256 || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="最近有效恢复点">{{ boundaries.has_last_good ? 'v' + boundaries.last_good_version : '无' }}</el-descriptions-item>
+        <el-descriptions-item label="恢复点校验值 (SHA256)">{{ boundaries.last_good_sha256 || '-' }}</el-descriptions-item>
         <el-descriptions-item label="120s 试生效状态">{{ boundaries.trial_pending ? '待确认' : '正常' }}</el-descriptions-item>
       </el-descriptions>
       <div style="display: flex; gap: 10px" v-if="isSuperAdmin">
-        <el-button type="warning" size="small" :loading="saving" @click="triggerRollback">立即恢复最近有效配置 (last_good)</el-button>
+        <el-button type="warning" size="small" :loading="saving" @click="triggerRollback">立即恢复最近有效配置</el-button>
         <el-button type="danger" plain size="small" :loading="saving" @click="setEmergency(true)">进入人工应急模式</el-button>
         <el-button type="success" plain size="small" :loading="saving" @click="setEmergency(false)">退出人工应急模式</el-button>
       </div>

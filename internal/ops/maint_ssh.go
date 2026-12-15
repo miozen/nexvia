@@ -145,8 +145,8 @@ func ApplyMaintSSH(ctx context.Context, paths MaintSSHPaths, cfg MaintSSHConfig,
 					return MaintSSHConfig{}, fmt.Errorf("create maintenance user %s: %w: %s", cfg.Username, err, strings.TrimSpace(string(out)))
 				}
 			}
-			// Unlock account expiry (-e "") while keeping password unusable (no password login allowed by sshd).
-			_ = exec.CommandContext(ctx, "usermod", "-e", "", "-s", "/bin/bash", cfg.Username).Run()
+			// Unlock account expiry (-e "") and shadow lock (-p '*') for pubkey login while keeping password login impossible.
+			_ = exec.CommandContext(ctx, "usermod", "-p", "*", "-e", "", "-s", "/bin/bash", cfg.Username).Run()
 		}
 
 		sshDir := filepath.Join(paths.HomeBaseDir, cfg.Username, ".ssh")
@@ -182,17 +182,31 @@ func ApplyMaintSSH(ctx context.Context, paths MaintSSHPaths, cfg MaintSSHConfig,
 		}
 
 		if applySystem {
+			_ = os.MkdirAll("/run/sshd", 0o755)
+			if fi, err := os.Stat("/etc/ssh/ssh_host_ed25519_key"); err != nil || fi.Size() == 0 {
+				if matches, _ := filepath.Glob("/etc/ssh/ssh_host_*_key*"); len(matches) > 0 {
+					for _, m := range matches {
+						if mfi, merr := os.Stat(m); merr == nil && mfi.Size() == 0 {
+							_ = os.Remove(m)
+						}
+					}
+				}
+				if kg, err := exec.LookPath("ssh-keygen"); err == nil {
+					_ = exec.CommandContext(ctx, kg, "-A").Run()
+				}
+			}
 			if _, err := os.Stat("/run/systemd/system"); err == nil {
+				_ = exec.CommandContext(ctx, "systemctl", "disable", "--now", "ssh.socket").Run()
 				if out, err := exec.CommandContext(ctx, "systemctl", "enable", "--now", "ssh.service").CombinedOutput(); err != nil {
 					return MaintSSHConfig{}, fmt.Errorf("enable ssh.service: %w: %s", err, strings.TrimSpace(string(out)))
 				}
 			}
 		}
 	} else {
-		// Revoke: disable SSH service, remove authorized_keys & sudoers, lock maintenance account.
+		// Revoke: disable SSH service and socket, remove authorized_keys & sudoers, lock maintenance account.
 		if applySystem {
 			if _, err := os.Stat("/run/systemd/system"); err == nil {
-				_ = exec.CommandContext(ctx, "systemctl", "disable", "--now", "ssh.service").Run()
+				_ = exec.CommandContext(ctx, "systemctl", "disable", "--now", "ssh.service", "ssh.socket").Run()
 			}
 			if err := exec.CommandContext(ctx, "id", cfg.Username).Run(); err == nil {
 				_ = exec.CommandContext(ctx, "usermod", "-L", "-e", "1", "-s", "/usr/sbin/nologin", cfg.Username).Run()

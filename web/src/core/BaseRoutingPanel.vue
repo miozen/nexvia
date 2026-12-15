@@ -7,7 +7,7 @@
     <el-card v-if="activeId === 'NET-01'" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>NET-01 · 接口管理（物理口识别与角色绑定）</span>
+          <span>接口管理（物理口识别与角色绑定）</span>
           <el-button size="small" @click="reloadAll" :loading="loading">刷新真实接口</el-button>
         </div>
       </template>
@@ -45,7 +45,7 @@
     <el-card v-else-if="activeId === 'NET-02' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>NET-02 · 外网配置（DHCP / PPPoE / 静态 IP 与光猫受控访问）</span>
+          <span>外网设置（DHCP / PPPoE / 静态 IP 与光猫受控访问）</span>
           <div class="actions">
             <el-button size="small" :disabled="readonly" @click="addWAN">新增 WAN</el-button>
             <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用到 Linux</el-button>
@@ -105,7 +105,7 @@
     <el-card v-else-if="activeId === 'NET-03' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>NET-03 · 内网配置（网桥 / 成员口绑定 / 120 秒防失联保护）</span>
+          <span>内网设置（网桥 / 成员口绑定 / 120 秒防失联保护）</span>
           <div class="actions">
             <el-button size="small" :disabled="readonly" @click="addLAN">新增 LAN</el-button>
             <el-button size="small" type="warning" :disabled="readonly" :loading="saving" @click="startTrialApply">120s 试生效应用</el-button>
@@ -142,7 +142,7 @@
     <el-card v-else-if="activeId === 'NET-05' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>NET-05 · DHCP 服务（按 LAN 地址池、静态保留与实时租约）</span>
+          <span>DHCP 服务（按 LAN 地址池、静态保留与实时租约）</span>
           <div class="actions">
             <el-button size="small" @click="loadLeases">刷新实时租约</el-button>
             <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
@@ -202,7 +202,7 @@
     <el-card v-else-if="activeId === 'SEC-01' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>SEC-01 · 基础防火墙（WAN 默认拒绝 / 跨 LAN 隔离）</span>
+          <span>基础防火墙（WAN 默认拒绝 / 跨 LAN 隔离）</span>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
       </template>
@@ -224,7 +224,7 @@
     <el-card v-else-if="activeId === 'SEC-03' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>SEC-03 · NAT 规则（自动 IPv4 NAT / 自定义 SNAT 与豁免 / 零 NAT66）</span>
+          <span>NAT 设置（自动 IPv4 NAT / 自定义 SNAT 与豁免 / 零 NAT66）</span>
           <div class="actions">
             <el-button size="small" :disabled="readonly" @click="addNATRule">新增自定义 NAT 规则</el-button>
             <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
@@ -317,7 +317,7 @@
 
     <!-- 120s 试生效倒计时确认弹窗 -->
     <el-dialog v-model="trialDialog" title="120 秒高风险配置试生效保护" width="480px" :close-on-click-modal="false">
-      <p>新配置已应用到 Linux 内核与配置文件（<code>last_good</code> 尚未覆盖）。</p>
+      <p>新配置已应用到系统，尚未写入最近有效恢复点。</p>
       <p><strong>剩余确认时间：{{ trialCountdown }} 秒</strong>（超时未确认将由独立 <code>nexvia-rescue</code> 自动回滚至最近有效配置）。</p>
       <el-alert type="warning" :closable="false" :title="`Trial ID: ${trialID} · 确认入口: ${trialEntry}`" style="margin: 12px 0" />
       <el-form label-width="110px" size="small" style="margin-top: 12px" @submit.prevent="confirmTrial">
@@ -327,7 +327,7 @@
       </el-form>
       <template #footer>
         <el-button @click="trialDialog = false">暂不确认（等待自动回滚）</el-button>
-        <el-button type="primary" :loading="saving" :disabled="!trialReauthPassword" @click="confirmTrial">验证密码并写入 last_good</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!trialReauthPassword" @click="confirmTrial">验证密码并确认生效</el-button>
       </template>
     </el-dialog>
   </div>

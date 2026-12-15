@@ -68,6 +68,7 @@
 | **N3710-D03** | **P1** | 真实运行故障 | N3710 首次安装启动后 `dnsdist.service` 启动异常 | `packaging/deb/build_debs.sh:220-231` `postinst` 仅拷贝了 `br_lan1` 与 `dnsmasq` 首启模板，**未提供首启 `/etc/dnsdist/dnsdist.conf`（与 `/etc/unbound/unbound.conf.d/nexvia.conf`）**；Debian 13 `dnsdist` 原生默认配置监听 `127.0.0.1:53` 与 `nexvia-dnsmasq` 发生 53 端口冲突，导致初始化前 `dnsdist.service` 启动报错 | 在 `nexvia-base` `/usr/share/nexvia/bootstrap/` 增加受管首启 `dnsdist.conf`（`setLocal("127.0.0.1:5354")`）与 `unbound` 首启配置（`port: 5335`），首次安装拷贝且升级零覆盖（`I04`）；安装后首次开机 `systemctl is-active dnsdist unbound nexvia-dnsmasq` 全部 `active` 零报错 |
 | **N3710-D04** | **P1** | UI 实现偏差 | 界面呈深黑工程原型风格、OVW 被拆成 9 个子菜单、满屏暴露内部编号/契约/`16GB` 过期文案 | `App.vue`、`nav.ts`、`OverviewPanel.vue` 及 12 个面板共 182+ 处暴露内部代号与工程术语，未按 `UI-P01`～`UI-P03` 浅色冷灰蓝主题与单首页九区域实现 | 完成 `UI-R1` 后，全局切为浅色冷灰蓝可折叠外壳、`OVW` 合并为单首页九区域+物理网口图、侧栏隐藏预留项、全站零内部编号/契约/16GB 文本裸露 |
 | **N3710-D05** | **P2** | UI 实现偏差 | 业务页面多为裸表格与平铺输入框，缺少页签分组、滑出式编辑抽屉、实时趋势图及部分已有后端接口的前端操作入口 | `BaseRoutingPanel.vue`、`FullBaseNetworkPanel.vue`、`MonitoringPanel.vue`、`DiagnosticsPanel.vue`、`LogsAlertsPanel.vue`、`SystemOpsPanel.vue` 结构扁平（全站仅 2 页签、1 抽屉、0 图表） | 按 `UI-R2`、`UI-R3` 分批对齐 `UI-P02`/`UI-P03` 交互模板并接齐已实现的监控历史、异步抓包、通知测试、备份恢复与 APT 更新前端入口 |
+| **N3710-D06** | **P1** | 待复现与根因定位（已观察） | N3710 系统冷启动后网络访问缓慢（**不预先认定为 DNS 故障**，须全面排查 WAN DHCP、默认路由、IPv6、DNS 解析、时间同步、CPU/磁盘负载及 `systemd` 服务启动时序） | 待通过 3 次隔离冷启动实测采集 `systemd-analyze blame`、WAN 租约/路由/IPv6/DNS 解析/时间同步全链路耗时定位确切根因 | 区分首次安装启动与正常冷启动，完成至少 3 次隔离冷启动实测，记录网关连通、公网/上游 IP 连通、真实 DNS 解析及网络恢复耗时并根治确认瓶颈 |
 
 ---
 
@@ -75,9 +76,39 @@
 
 | 批次代号与完整中文任务名称 | 覆盖范围 | 核心交付目标 | 验收准出条件 |
 |---|---|---|---|
-| **UI-R1：N3710 实机阻塞修复与全局外壳/概览/初始化产品化** | `N3710-D01`、`N3710-D02`、`N3710-D03`、`N3710-D04`（外壳 + `OVW` + `InitWizard` + 登录页 + 全局去代号） | 1. 修复 `nexvia-rescue` 支持控制台自定义 LAN CIDR、联动更新首启 DHCP 池并持久化 `bootstrap_ports.json`；<br>2. 修复 `handleInitStatus`/`handleInitApply`/`InitWizard.vue` 无缝继承控制台已绑定的 LAN/WAN 与管理地址，初始化不再重复选口、不再丢失 WAN；<br>3. 修复 `nexvia-base` 预置首启 `dnsdist.conf`（5354）与 `unbound` 配置（5335）消除首次开机 `dnsdist` 异常；<br>4. 重构 `App.vue` + `nav.ts` 为已确认**浅色冷灰蓝可折叠侧栏**（`#f3f6fa`/`#172b43`/`#2563eb`）、隐藏 `EXT-04`/`EXT-05`、彻底清除全站 182+ 处内部编号/契约/`16GB` 文案；<br>5. 重构 `OverviewPanel.vue` 为 **`D65`/`UI-D34` 单首页九区域 + 原创物理网口可视化图 + 授权快捷跳转**。 | Go `-race` 全绿；`vue-tsc` + `vite build` 零 CDN；全站零工程编号正则扫描通过；隔离 KVM 复验 `N3710-D01/D02/D03` 全部关闭（含自定义管理 IP、WAN 自动继承、`dnsdist` 首启即 `active`）。 |
+| **UI-R1A：基础运行及首启稳定性整改** | `N3710-D01`、`N3710-D02`、`N3710-D03`、`N3710-D06` | 1. 修复 `nexvia-rescue` 支持控制台自定义 LAN CIDR（默认 `10.10.10.1/24`）、联动更新首启 DHCP 池并落盘 `bootstrap_ports.json`；<br>2. 修复 `handleInitStatus`/`handleInitApply`/`InitWizard.vue` 无缝继承控制台已绑定的 LAN/WAN 与管理地址；<br>3. 修复 `nexvia-base` 首启受管 `dnsdist.conf`（5354）与 `unbound`（5335）配置及启动依赖，并以真实 DNS 解析而非仅 `systemctl active` 验收；<br>4. 排查 `N3710-D06` 冷启动慢（排查 WAN DHCP/默认路由/IPv6/DNS/chrony/CPU-IO/`systemd` 时序），执行至少 3 次隔离冷启动实测并记录恢复时间。 | Go `-race` 全绿；通过 DEB 升级与隔离 KVM 实测 `10.10.20.1/24` 非默认网段、WAN 继承、真实 DNS 解析与 3 次冷启动计时验收。 |
+| **UI-R1B：全局界面产品化** | `N3710-D04`（外壳 + 导航 + `OVW` + 登录/初始化 + 全站去代号/16GB/预留） | 1. 落地已确认**浅色冷灰蓝**视觉体系、可折叠左侧导航与统一顶部栏；<br>2. 将系统概览恢复为 **`D65`/`UI-D34` 单首页九区域**，提供原创物理网口状态图、真实流量趋势及系统状态；<br>3. 完善登录页与首次初始化向导；普通用户界面去除内部需求编号、契约编号、无关工程术语与过期 `16GB` 文案，隐藏预留空壳菜单；<br>4. Omnia 仅统一外部视觉与产品术语（详细业务留待 `PRF-04`）。 | `vue-tsc` + `vite build` 零 CDN；全站普通 UI 零内部代号检查通过；完成真实浏览器桌面（1440×900）与窄屏（390px）验收并留存截图证据。 |
 | **UI-R2：基础网络、安全与 DNS 高频页面对齐 `UI-P02/P03`** | `NET-01`～`08`、`SEC-01`～`07`、`DNS-01`～`07` | 1. 拆分混装的大组件，按 `UI-P02`/`UI-P03` 落地**顶部状态摘要条 + 分功能页签（接口双页签、DHCP 四页签、VLAN 双页签、NAT 三页签、端口映射双栈双页签、ARP/NDP 双页签）+ 滑出式编辑抽屉**；<br>2. 优化 WAN/LAN/ACL/NAT/DNS 表单分组与中文提示，保留全部真实 `/api/v1/config/base` 校验、RBAC 权限与 120s 试生效防失联流程。 | `vue-tsc` + `vite build` + 后端回归全绿；全部 `NET`/`SEC`/`DNS` 真实配置读写与回读零回归。 |
 | **UI-R3：对象、分流、扩展与监控/诊断/日志/系统运维页面对齐 `UI-P03`** | `OBJ-01`～`08`、`POL-01`～`06`、`EXT-01`～`03`、`MON-01`～`05`、`DIA-01`～`09`、`LOG-01`～`06`、`SYS-01`～`11` | 1. 对象管理落地统一列表+抽屉与 IP 库四页签；分流策略落地出站三页签与诊断四页签（去除内核实现黑话，使用产品术语）；<br>2. 监控中心接入 `/api/v1/monitoring/history`（1h/24h/7d/30d 切换 + 轻量零外链 SVG 趋势图 + 5s 刷新控制）；<br>3. 诊断/日志/系统运维接齐已有后端入口（异步抓包起停、通知测试、备份恢复、APT 更新与危险操作二次确认弹窗）。 | `vue-tsc` + `vite build` + OpenAPI 契约测试零差集 + 真实 API 联调全绿。 |
 | **UI-R4：多分辨率浏览器验收与 N3710 更新 ISO 实机复验** | 1440×900 / 1280×720 / 390px 窄屏 + 重新合成基础测试 ISO | 1. 在桌面与 390px 窄屏完成真实浏览器布局、抽屉、表格与交互验收；<br>2. 获用户授权后基于整改基线重新合成基础测试 ISO 并通过隔离 KVM + N3710 实机复验。 | 桌面+窄屏视觉交互无截断重叠；KVM 与 N3710 实机验收全项通过。 |
 
 > **独立轨道说明（`D81`）**：`PRO-01`～`PRO-10`（Omnia 内部业务及详细界面迁移）继续保留在独立 **`PRF-04：Omnia 完整业务迁移（独立轨道，D81）`** 推进；`UI-R1` 仅统一其外层容器视觉与去除外壳暴露的工程编号。
+
+---
+
+## 7. `UI-R1A` + `UI-R1B` 实施与验证记录（2026-12-15）
+
+### 7.1 `UI-R1A：基础运行及首启稳定性整改` + `D83` 验证结果
+- **KVM 隔离 Debian 13 实测脚本**：`packaging/iso/verify_uir1a_kvm.py`（基于 `nexvia-base_0.19.0-uir1_amd64.deb` 升级既有 KVM 磁盘并重置为洁净首启态）：
+  - `N3710-D02`：控制台自定义 `10.10.20.1/24` → LAN 客户端获取 DHCP `10.10.20.142`、HTTPS 443 正常响应（**KVM PASS**，待 N3710 实机复核）。
+  - `N3710-D01`：`/api/v1/init/status` 返回 `console_bound`，仅提交管理员账号密码后 `/api/v1/config/base` 完整保留 `WAN=ens4 DHCP` 与 `LAN=ens3 10.10.20.1/24`（**KVM PASS**，待 N3710 实机复核）。
+  - `N3710-D03`：7 项核心服务全部 `active`，UDP `:53`（dnsmasq）、`:5354`（dnsdist）、`:5335`（unbound）正常监听，真实 UDP 查询 `nexvia.home.arpa -> 10.10.20.1`（**KVM PASS**，待 N3710 实机复核）。
+  - `N3710-D06`：`systemd-networkd-wait-online` 加 `--any --timeout=5`、`dnsdist` 禁用离线 `secpoll`；`systemd-analyze time` `9.856s`；连续 3 次隔离冷重启均在 `12.19s–12.20s` 恢复网关/HTTPS/WAN DHCP、`13.71s` 恢复 DNS 解析（**KVM PASS**；真实物理机宽带环境冷启动慢现象仍待 N3710 实机复核）。
+  - `D83 / UI-D40`：简体中文离线安装配置（`zh_CN.UTF-8`）与 8 项中文本地可信控制台（含 `[L]` 中英切换、`ethtool -p` 闪灯定位、WAN/LAN 绑定与基础外网设置、核心服务体检、管理访问恢复、`last_good` 恢复、二次确认恢复出厂、重启/关机）已落库并完成 Go 编译与静态检查（低分辨率显示与 UEFI/Legacy 完整中文引导体验待后续重制测试 ISO 时在 KVM/N3710 实测）。
+
+### 7.2 `UI-R1B：全局界面产品化` 真实浏览器验收结果
+- **软件与构建验证**：`go test -race ./...` 19/19 包通过；`cd web && npm run typecheck && npm run build` 通过且零外部 CDN 引用。
+- **真实浏览器可视化验收（`http://127.0.0.1:18080`，桌面 `1440×900` + 窄屏 `390×844`）**：
+  - InitWizard 浅色冷灰蓝主题与无 `SYS-07` 编号验证通过；
+  - 单首页九区域 `系统概览`、可折叠左侧栏（`218px`↔`64px`）、零内部工程编号/零 `16GB` 文案/零 `EXT-04/05` 空壳菜单验证通过；
+  - 登出登录页与 `390×844` 窄屏无横向溢出验证通过（注：WSL2 沙箱宿主机无物理以太网口，物理网口 RJ45 图标在实机/KVM 多网口环境进一步展示）。
+
+---
+
+## 8. 下一阶段实施计划：`UI-R2：基础网络、安全与 DNS 业务页面产品化`
+
+待用户验收 `UI-R1A` + `UI-R1B` 并授权后，新建任务分支 `feature/ui-r2-base-net-sec-dns` 实施：
+1. **网络配置（`NET-01`～`NET-08`，`BaseRoutingPanel.vue` / `FullBaseNetworkPanel.vue` 拆分产品化）**：按 `UI-P02` / `UI-P03` 落实物理/逻辑双页签 + 闪灯定位按钮、WAN 列表卡片 + 滑出编辑抽屉（DHCP/PPPoE/静态/光猫）、LAN 网桥抽屉 + 120s 防失联确认弹窗、DHCP 四页签（地址池/静态绑定/活跃租约/高级选项）、IPv6 双页签、VLAN 端口成员矩阵、双栈静态路由与只读路由表简洁/高级切换。
+2. **安全设置（`SEC-01`～`SEC-07`）**：基础防火墙五区概览、ACL 按方向筛选 + 首条匹配排序 + 抽屉编辑、NAT 三页签、端口映射 IPv4/IPv6 双页签、ARP/NDP 双页签、访问限制快捷入口、高级安全三页签。
+3. **DNS 服务（`DNS-01`～`DNS-07`）**：三段 DNS 链路状态图、自建 DNS 独立组件状态、上游 DNS 主备排序与 DoT 严格不降级开关、解析策略首条匹配抽屉、本地 DNS、DNS 安全与诊断。
+4. **验收门槛**：保持全量后端真实执行与防失联事务，继续执行 Go `-race`、Web 零 CDN 构建、DEB 升级与真实浏览器桌面/窄屏操作验收。

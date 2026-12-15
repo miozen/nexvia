@@ -15,7 +15,7 @@
           <el-tag :type="runtime.singbox?.running ? 'success' : 'warning'">{{ runtime.singbox?.state }}</el-tag>
           <span v-if="runtime.singbox?.pid"> (PID {{ runtime.singbox.pid }})</span>
         </el-descriptions-item>
-        <el-descriptions-item label="人工暂停状态">{{ runtime.manual_stopped ? '已人工暂停（D56/D79 保护不自动拉起）' : '正常运行态' }}</el-descriptions-item>
+        <el-descriptions-item label="人工暂停状态">{{ runtime.manual_stopped ? '已人工暂停（受保护不自动拉起）' : '正常运行态' }}</el-descriptions-item>
         <el-descriptions-item label="节点 / 订阅 / 策略组">{{ runtime.node_count }} / {{ runtime.subscription_count }} / {{ runtime.policy_group_count }}</el-descriptions-item>
       </el-descriptions>
       <div style="display: flex; gap: 8px; flex-wrap: wrap">
@@ -23,7 +23,7 @@
         <el-button size="small" type="success" :disabled="readonly" @click="controlSingBox('start')">启动 sing-box</el-button>
         <el-button size="small" type="warning" :disabled="readonly" @click="controlSingBox('manual_pause')">人工暂停</el-button>
         <el-button size="small" :disabled="readonly" @click="controlSingBox('resume')">解除暂停</el-button>
-        <el-button size="small" type="primary" :disabled="role !== 'superadmin'" @click="exportOmniaBackup">导出 D75 独立备份</el-button>
+        <el-button size="small" type="primary" :disabled="role !== 'superadmin'" @click="exportOmniaBackup">导出代理独立备份</el-button>
       </div>
     </div>
 
@@ -89,7 +89,7 @@
 
     <!-- PRO-04: 节点管理 -->
     <div v-else-if="activeId === 'PRO-04'">
-      <el-table :data="nodes" size="small" border empty-text="当前无持久化节点（请在 PRO-03 导入或拉取订阅）">
+      <el-table :data="nodes" size="small" border empty-text="当前无持久化节点（请在订阅管理导入或拉取订阅）">
         <el-table-column prop="name" label="节点名称" min-width="180" />
         <el-table-column prop="type" label="协议" width="110" />
         <el-table-column prop="server" label="服务器" width="180" />
@@ -189,7 +189,7 @@
     <div v-else-if="activeId === 'PRO-09'">
       <el-button size="small" type="primary" @click="load" style="margin-bottom: 12px">执行实时诊断探活</el-button>
       <el-descriptions v-if="diag" :column="2" border size="small">
-        <el-descriptions-item label="故障分类 (D56/D79)">
+        <el-descriptions-item label="故障分类">
           <el-tag :type="diag.report?.classification === 'HEALTHY' ? 'success' : 'danger'">{{ diag.report?.classification }}</el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="基础网络影响">{{ diag.report?.base_network_affected ? '受影响' : '零影响（隔离）' }}</el-descriptions-item>

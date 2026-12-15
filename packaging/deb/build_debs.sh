@@ -8,7 +8,7 @@ umask 022
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${1:-/tmp/nexvia-r1a-debs}"
-BASE_VER="${NEXVIA_BASE_VER:-0.18.0-l4full}"
+BASE_VER="${NEXVIA_BASE_VER:-0.19.0-uir1}"
 OMNIA_VER="${NEXVIA_OMNIA_VER:-0.5.0-r5}"
 PREBUILT_BIN_DIR="${NEXVIA_PREBUILT_BIN_DIR:-}"
 
@@ -93,10 +93,48 @@ stop-dns-rebind
 dhcp-range=10.10.10.100,10.10.10.199,12h
 EOF
 
+cat <<'EOF' > "$BASE_STAGE/usr/share/nexvia/bootstrap/dnsdist.conf"
+-- Managed by Nexvia bootstrap (N3710-D03: bind 127.0.0.1:5354, never conflict with dnsmasq on port 53)
+setSecurityPollSuffix("")
+setLocal("127.0.0.1:5354")
+setACL({"127.0.0.0/8", "::1/128"})
+newServer({address="127.0.0.1:5335", name="nexvia-unbound-primary", order=1, checkType="A", checkName="localhost.", checkInterval=15})
+setServerPolicy(firstAvailable)
+EOF
+
+cat <<'EOF' > "$BASE_STAGE/usr/share/nexvia/bootstrap/unbound-nexvia.conf"
+# Managed by Nexvia bootstrap (N3710-D03)
+server:
+    interface: 127.0.0.1
+    port: 5335
+    do-daemonize: no
+    directory: "/etc/unbound/nexvia"
+    pidfile: ""
+    module-config: "iterator"
+    access-control: 127.0.0.0/8 allow
+EOF
+
+mkdir -p "$BASE_STAGE/lib/systemd/system/dnsdist.service.d" "$BASE_STAGE/lib/systemd/system/systemd-networkd-wait-online.service.d"
+cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/dnsdist.service.d/10-nexvia.conf"
+[Unit]
+After=unbound.service
+Wants=unbound.service
+
+[Service]
+Restart=on-failure
+RestartSec=2
+EOF
+
+cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/systemd-networkd-wait-online.service.d/10-nexvia.conf"
+[Service]
+ExecStart=
+ExecStart=/lib/systemd/systemd-networkd-wait-online --any --timeout=5
+EOF
+
 cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/nexvia-dnsmasq.service"
 [Unit]
 Description=Nexvia Managed dnsmasq (LAN DHCP & Local DNS)
-After=systemd-networkd.service
+After=systemd-networkd.service dnsdist.service
 
 [Service]
 Type=simple
@@ -251,6 +289,16 @@ if [ -z "${2:-}" ]; then
   if [ ! -f /etc/dnsmasq.d/nexvia.conf ]; then
     cp -p /usr/share/nexvia/bootstrap/nexvia.conf /etc/dnsmasq.d/nexvia.conf
   fi
+fi
+
+# N3710-D03: Replace stock Debian port-53 dnsdist.conf with Nexvia 127.0.0.1:5354 bootstrap config (never overwrite user-managed Nexvia config)
+if [ ! -f /etc/dnsdist/dnsdist.conf ] || ! grep -q "Managed by Nexvia" /etc/dnsdist/dnsdist.conf; then
+  cp -p /usr/share/nexvia/bootstrap/dnsdist.conf /etc/dnsdist/dnsdist.conf
+  chmod 0644 /etc/dnsdist/dnsdist.conf
+fi
+if [ ! -f /etc/unbound/unbound.conf.d/nexvia.conf ]; then
+  cp -p /usr/share/nexvia/bootstrap/unbound-nexvia.conf /etc/unbound/unbound.conf.d/nexvia.conf
+  chmod 0644 /etc/unbound/unbound.conf.d/nexvia.conf
 fi
 
 if [ -f /etc/nftables.conf ] && ! grep -q '/etc/nftables.d/\*.nft' /etc/nftables.conf; then

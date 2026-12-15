@@ -1,151 +1,220 @@
 <template>
-  <div class="nexvia-root">
-    <div v-if="bootLoading" class="login-shell">
-      <el-card class="login-card">正在检测系统初始化与会话状态...</el-card>
+  <div class="nx-root" :class="{ 'is-collapsed': sidebarCollapsed, 'mobile-open': mobileNavOpen }">
+    <div v-if="bootLoading" class="nx-auth-shell">
+      <div class="nx-auth-card" style="text-align: center; padding: 36px 24px">
+        <div class="nx-logo-mark" style="margin: 0 auto 14px">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="3" y="11" width="18" height="8" rx="2" />
+            <path d="M7 11V6m10 5V6M7 15h1m3 0h1m3 0h2" />
+          </svg>
+        </div>
+        <div style="font-weight: 600; margin-bottom: 6px">Nexvia 软路由管理平台</div>
+        <div style="color: var(--nx-muted); font-size: 13px">正在检测系统初始化与会话状态...</div>
+      </div>
     </div>
 
     <InitWizard
       v-else-if="!initialized"
       :default-lan="initDefaultLan"
       :interfaces="initInterfaces"
+      :console-bound="initConsoleBound"
       @initialized="onInitialized"
     />
 
-    <div v-else-if="!session" class="login-shell">
-      <el-card class="login-card">
-        <h2>Nexvia 软路由管理平台</h2>
-        <p class="sub">Debian 13 自治底座 · 零外部 CDN · 本地离线 HTTPS 管理</p>
+    <div v-else-if="!session" class="nx-auth-shell">
+      <div class="nx-auth-card">
+        <div class="nx-auth-brand">
+          <div class="nx-logo-mark">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <rect x="3" y="11" width="18" height="8" rx="2" />
+              <path d="M7 11V6m10 5V6M7 15h1m3 0h1m3 0h2" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="nx-auth-title">Nexvia</h1>
+            <div class="nx-auth-sub">Debian 自治软路由管理平台</div>
+          </div>
+        </div>
         <el-form @submit.prevent="doLogin" label-position="top">
           <el-form-item label="管理员账号">
-            <el-input v-model="loginForm.username" autocomplete="username" />
+            <el-input v-model="loginForm.username" placeholder="请输入管理员账号" autocomplete="username" />
           </el-form-item>
           <el-form-item label="密码">
-            <el-input v-model="loginForm.password" type="password" show-password autocomplete="current-password" />
+            <el-input v-model="loginForm.password" type="password" show-password placeholder="请输入密码" autocomplete="current-password" />
           </el-form-item>
-          <el-alert v-if="loginErr" :title="loginErr" type="error" :closable="false" style="margin-bottom: 12px" />
-          <el-button type="primary" native-type="submit" :loading="loading" style="width: 100%">登录</el-button>
+          <el-alert v-if="loginErr" :title="loginErr" type="error" :closable="false" style="margin-bottom: 14px" />
+          <el-button type="primary" native-type="submit" :loading="loading" style="width: 100%; height: 38px">登录管理平台</el-button>
         </el-form>
-      </el-card>
+        <div class="nx-auth-foot">本地局域网 HTTPS 安全管理 · 无默认密码</div>
+      </div>
     </div>
 
-    <el-container v-else class="app-shell">
-      <el-aside width="240px" class="sidebar">
-        <div class="brand">Nexvia</div>
-        <el-menu :default-active="activeId" @select="onSelect" background-color="#141820" text-color="#cbd5e1" active-text-color="#38bdf8">
-          <el-sub-menu v-for="g in NAV_GROUPS" :key="g.code" :index="g.code">
-            <template #title>{{ g.code }} · {{ g.title }}</template>
-            <el-menu-item v-for="item in g.items" :key="item.id" :index="item.id" :disabled="item.owner === 'reserved'">
-              {{ item.id }} {{ item.label }}
-            </el-menu-item>
-          </el-sub-menu>
-        </el-menu>
-      </el-aside>
-
-      <el-container>
-        <el-header class="topbar">
-          <div>
-            <strong>{{ activeTitle }}</strong>
-            <el-tag size="small" style="margin-left: 8px">Contract {{ overview?.contract_version || '1.0.0' }}</el-tag>
-            <el-tag size="small" :type="overview?.ctl_connected ? 'success' : 'danger'" style="margin-left: 8px">
-              {{ overview?.ctl_connected ? 'nexvia-ctl 已连接' : 'nexvia-ctl 未连接' }}
-            </el-tag>
+    <template v-else>
+      <header class="nx-topbar">
+        <div class="nx-brand">
+          <div class="nx-logo-mark">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <rect x="3" y="11" width="18" height="8" rx="2" />
+              <path d="M7 11V6m10 5V6M7 15h1m3 0h1m3 0h2" />
+            </svg>
           </div>
-          <div style="display: flex; gap: 12px; align-items: center;">
-            <el-tag type="success">{{ session.username }} ({{ session.role }})</el-tag>
-            <el-button size="small" @click="doLogout">退出</el-button>
-          </div>
-        </el-header>
+          <span class="nx-brand-name">Nexvia</span>
+        </div>
+        <button class="nx-icon-btn" type="button" aria-label="折叠或展开导航" title="折叠导航" @click="toggleSidebar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+        </button>
+        <div class="nx-topbar-crumb">
+          <span>{{ activeGroupTitle }}</span>
+          <template v-if="activeItemTitle">
+            <span class="nx-crumb-sep">/</span>
+            <strong>{{ activeItemTitle }}</strong>
+          </template>
+        </div>
+        <div class="nx-spacer" />
+        <span class="nx-badge nx-hide-xs" :class="overview?.ctl_connected ? 'ok' : 'err'">
+          {{ overview?.ctl_connected ? '系统服务正常' : '控制服务未就绪' }}
+        </span>
+        <button class="nx-top-link nx-hide-xs" type="button" @click="onSelect('LOG-05')">告警</button>
+        <span class="nx-top-sep nx-hide-xs" />
+        <span class="nx-user-pill">
+          <span class="nx-user-dot" />
+          <span>{{ session.username }}</span>
+          <span class="nx-role-label">{{ roleLabel(session.role) }}</span>
+        </span>
+        <button class="nx-logout-btn" type="button" @click="doLogout">退出</button>
+      </header>
 
-        <el-main>
-          <OmniaMount
-            v-if="activeId.startsWith('PRO-')"
-            :active-id="activeId"
-            :installed="Boolean(overview?.omnia_installed)"
-            :contract-version="overview?.contract_version || '1.0.0'"
-            :role="session.role"
-          />
-          <OverviewPanel
-            v-else-if="activeId.startsWith('OVW-')"
-            :active-id="activeId"
-          />
-          <ObjectsPanel
-            v-else-if="activeId.startsWith('OBJ-')"
-            :active-id="activeId"
-            :readonly="session.role === 'readonly'"
-          />
-          <SystemCorePanel
-            v-else-if="R2_SYS_MENU_IDS.includes(activeId)"
-            :active-id="activeId"
-            :role="session.role"
-          />
-          <MonitoringPanel
-            v-else-if="activeId.startsWith('MON-')"
-            :active-id="activeId"
-          />
-          <DiagnosticsPanel
-            v-else-if="activeId.startsWith('DIA-') || activeId === 'DNS-07'"
-            :active-id="activeId"
-            :role="session.role"
-          />
-          <LogsAlertsPanel
-            v-else-if="activeId.startsWith('LOG-')"
-            :active-id="activeId"
-            :role="session.role"
-          />
-          <SystemOpsPanel
-            v-else-if="R3_SYS_MENU_IDS.includes(activeId)"
-            :active-id="activeId"
-            :role="session.role"
-          />
-          <BaseRoutingPanel
-            v-else-if="R1B_MENU_IDS.includes(activeId)"
-            :active-id="activeId"
-            :readonly="session.role === 'readonly'"
-          />
-          <FullBaseNetworkPanel
-            v-else-if="R1C_MENU_IDS.includes(activeId)"
-            :active-id="activeId"
-            :readonly="session.role === 'readonly'"
-          />
-          <PolicyControlPanel
-            v-else-if="R4_POL_MENU_IDS.includes(activeId)"
-            :active-id="activeId"
-            :readonly="session.role === 'readonly'"
-          />
-          <ComponentsExtPanel
-            v-else-if="R4_COMP_MENU_IDS.includes(activeId)"
-            :active-id="activeId"
-            :role="session.role"
-          />
-          <el-card v-else-if="activeId === 'SYS-07'" shadow="never">
-            <template #header>SYS-07 · 初始化向导（当前系统已完成首次初始化）</template>
-            <el-descriptions :column="2" border size="small">
-              <el-descriptions-item label="初始化状态"><el-tag type="success" size="small">已完成</el-tag></el-descriptions-item>
-              <el-descriptions-item label="管理 LAN 网段">{{ overview?.lan_prefix || initDefaultLan }}</el-descriptions-item>
-              <el-descriptions-item label="控制面状态">{{ overview?.ctl_connected ? '已连接' : '未连接' }}</el-descriptions-item>
-              <el-descriptions-item label="当前管理员">{{ session.username }} ({{ session.role }})</el-descriptions-item>
-            </el-descriptions>
-          </el-card>
-          <el-card v-else shadow="never">
-            <template #header>{{ activeTitle }}</template>
-            <el-alert
-              type="info"
-              :closable="false"
-              title="该菜单为首版规划预留项（EXT-04 远程组网 / EXT-05 简单流控）"
-              description="按 V0.75 产品需求与 91 项追溯矩阵，该项首版不实现。"
-            />
-          </el-card>
-        </el-main>
-      </el-container>
-    </el-container>
+      <div v-if="mobileNavOpen" class="nx-mobile-mask" @click="mobileNavOpen = false" />
+
+      <aside class="nx-sidebar" aria-label="主导航">
+        <div class="nx-sidebar-scroll">
+          <template v-for="sec in NAV_SECTIONS" :key="sec">
+            <div class="nx-sec-label">{{ sec }}</div>
+            <template v-for="g in groupsBySection(sec)" :key="g.code">
+              <button
+                type="button"
+                class="nx-nav-main"
+                :class="{ active: isGroupActive(g) }"
+                :title="g.title"
+                @click="onGroupClick(g)"
+              >
+                <svg class="nx-nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" v-html="g.iconPath" />
+                <span class="nx-nav-text">{{ g.title }}</span>
+                <span v-if="g.items.length > 0" class="nx-nav-arrow">
+                  {{ expandedGroup === g.code ? '⌄' : '›' }}
+                </span>
+              </button>
+              <div v-if="g.items.length > 0 && expandedGroup === g.code && (!sidebarCollapsed || mobileNavOpen)" class="nx-sub-list">
+                <button
+                  v-for="item in g.items"
+                  :key="item.id"
+                  type="button"
+                  class="nx-nav-sub"
+                  :class="{ active: activeId === item.id }"
+                  @click="onSelect(item.id)"
+                >
+                  {{ item.label }}
+                </button>
+              </div>
+            </template>
+          </template>
+        </div>
+        <div class="nx-sidebar-foot">
+          <div>Debian Stable · amd64</div>
+          <div class="nx-foot-sub">独立基础路由底座</div>
+        </div>
+      </aside>
+
+      <main class="nx-main">
+        <OmniaMount
+          v-if="activeId.startsWith('PRO-')"
+          :active-id="activeId"
+          :installed="Boolean(overview?.omnia_installed)"
+          :contract-version="overview?.contract_version || '1.0.0'"
+          :role="session.role"
+        />
+        <OverviewPanel
+          v-else-if="activeId === 'OVW' || activeId.startsWith('OVW-')"
+          @navigate="onSelect"
+        />
+        <ObjectsPanel
+          v-else-if="activeId.startsWith('OBJ-')"
+          :active-id="activeId"
+          :readonly="session.role === 'readonly'"
+        />
+        <SystemCorePanel
+          v-else-if="R2_SYS_MENU_IDS.includes(activeId)"
+          :active-id="activeId"
+          :role="session.role"
+        />
+        <MonitoringPanel
+          v-else-if="activeId.startsWith('MON-')"
+          :active-id="activeId"
+        />
+        <DiagnosticsPanel
+          v-else-if="activeId.startsWith('DIA-') || activeId === 'DNS-07'"
+          :active-id="activeId"
+          :role="session.role"
+        />
+        <LogsAlertsPanel
+          v-else-if="activeId.startsWith('LOG-')"
+          :active-id="activeId"
+          :role="session.role"
+        />
+        <SystemOpsPanel
+          v-else-if="R3_SYS_MENU_IDS.includes(activeId)"
+          :active-id="activeId"
+          :role="session.role"
+        />
+        <BaseRoutingPanel
+          v-else-if="R1B_MENU_IDS.includes(activeId)"
+          :active-id="activeId"
+          :readonly="session.role === 'readonly'"
+        />
+        <FullBaseNetworkPanel
+          v-else-if="R1C_MENU_IDS.includes(activeId)"
+          :active-id="activeId"
+          :readonly="session.role === 'readonly'"
+        />
+        <PolicyControlPanel
+          v-else-if="R4_POL_MENU_IDS.includes(activeId)"
+          :active-id="activeId"
+          :readonly="session.role === 'readonly'"
+        />
+        <ComponentsExtPanel
+          v-else-if="R4_COMP_MENU_IDS.includes(activeId)"
+          :active-id="activeId"
+          :role="session.role"
+        />
+        <el-card v-else-if="activeId === 'SYS-07'" shadow="never">
+          <template #header>安装与初始化状态</template>
+          <el-descriptions :column="2" border size="small">
+            <el-descriptions-item label="初始化状态">
+              <span class="nx-badge ok">已完成首次初始化</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="管理 LAN 网段">
+              <span class="nx-mono">{{ overview?.lan_prefix || initDefaultLan }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="系统服务状态">
+              {{ overview?.ctl_connected ? '正常' : '未就绪' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="当前管理员">
+              {{ session.username }}（{{ roleLabel(session.role) }}）
+            </el-descriptions-item>
+          </el-descriptions>
+        </el-card>
+      </main>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { NAV_GROUPS } from './core/nav'
+import { NAV_GROUPS, NAV_SECTIONS, type NavGroup } from './core/nav'
 import { apiRequest, setCSRFToken, type SessionInfo } from './core/api'
-import InitWizard from './core/InitWizard.vue'
+import InitWizard, { type ConsoleBoundInfo } from './core/InitWizard.vue'
 import OverviewPanel from './core/OverviewPanel.vue'
 import ObjectsPanel from './core/ObjectsPanel.vue'
 import SystemCorePanel from './core/SystemCorePanel.vue'
@@ -170,34 +239,89 @@ const bootLoading = ref(true)
 const initialized = ref(true)
 const initDefaultLan = ref('10.10.10.1/24')
 const initInterfaces = ref<string[]>([])
+const initConsoleBound = ref<ConsoleBoundInfo | null>(null)
 
 const session = ref<SessionInfo | null>(null)
 const overview = ref<Record<string, any> | null>(null)
-const runtimeState = ref<Record<string, any> | null>(null)
-const activeId = ref('OVW-01')
+const activeId = ref('OVW')
+const expandedGroup = ref('OVW')
+const sidebarCollapsed = ref(false)
+const mobileNavOpen = ref(false)
 const loading = ref(false)
 const loginErr = ref('')
 const loginForm = reactive({ username: '', password: '' })
 
-const activeTitle = computed(() => {
-  for (const g of NAV_GROUPS) {
-    const found = g.items.find((i) => i.id === activeId.value)
-    if (found) return `${found.id} · ${found.label}`
-  }
-  return activeId.value
+function groupsBySection(sec: string): NavGroup[] {
+  return NAV_GROUPS.filter((g) => g.section === sec)
+}
+
+function isGroupActive(g: NavGroup): boolean {
+  if (g.code === 'OVW') return activeId.value === 'OVW' || activeId.value.startsWith('OVW-')
+  return activeId.value.startsWith(`${g.code}-`)
+}
+
+function roleLabel(role: string): string {
+  if (role === 'superadmin') return '超级管理员'
+  if (role === 'readonly') return '只读账号'
+  return role || '管理员'
+}
+
+const activeGroupTitle = computed(() => {
+  if (activeId.value === 'OVW' || activeId.value.startsWith('OVW-')) return '系统概览'
+  const prefix = activeId.value.split('-')[0]
+  const g = NAV_GROUPS.find((x) => x.code === prefix)
+  return g ? g.title : '系统概览'
 })
 
+const activeItemTitle = computed(() => {
+  if (activeId.value === 'OVW' || activeId.value.startsWith('OVW-')) return ''
+  for (const g of NAV_GROUPS) {
+    const found = g.items.find((i) => i.id === activeId.value)
+    if (found) return found.label
+  }
+  return ''
+})
+
+function toggleSidebar() {
+  if (window.innerWidth <= 900) {
+    mobileNavOpen.value = !mobileNavOpen.value
+    return
+  }
+  sidebarCollapsed.value = !sidebarCollapsed.value
+}
+
+function onGroupClick(g: NavGroup) {
+  if (g.items.length === 0) {
+    activeId.value = g.code
+    expandedGroup.value = g.code
+    mobileNavOpen.value = false
+    window.scrollTo({ top: 0 })
+    return
+  }
+  if (sidebarCollapsed.value && window.innerWidth > 900) {
+    sidebarCollapsed.value = false
+  }
+  if (expandedGroup.value === g.code) {
+    expandedGroup.value = ''
+  } else {
+    expandedGroup.value = g.code
+    if (!isGroupActive(g)) {
+      activeId.value = g.items[0].id
+      window.scrollTo({ top: 0 })
+    }
+  }
+}
+
 function onSelect(id: string) {
-  activeId.value = id
+  const normalized = id.startsWith('OVW-') ? 'OVW' : id
+  activeId.value = normalized
+  expandedGroup.value = normalized === 'OVW' ? 'OVW' : normalized.split('-')[0]
+  mobileNavOpen.value = false
+  window.scrollTo({ top: 0 })
 }
 
 async function loadDashboard() {
   overview.value = await apiRequest<Record<string, any>>('/api/v1/overview')
-  try {
-    runtimeState.value = await apiRequest<Record<string, any>>('/api/v1/runtime/status')
-  } catch {
-    runtimeState.value = null
-  }
 }
 
 async function onInitialized(s: SessionInfo) {
@@ -217,6 +341,8 @@ async function doLogin() {
     })
     session.value = s
     setCSRFToken(s.csrf_token)
+    activeId.value = 'OVW'
+    expandedGroup.value = 'OVW'
     await loadDashboard()
   } catch (e: any) {
     loginErr.value = e?.message || '登录失败'
@@ -236,10 +362,16 @@ async function doLogout() {
 
 onMounted(async () => {
   try {
-    const st = await apiRequest<{ initialized: boolean; default_lan: string; interfaces: string[] }>('/api/v1/init/status')
+    const st = await apiRequest<{
+      initialized: boolean
+      default_lan: string
+      interfaces: string[]
+      console_bound?: ConsoleBoundInfo
+    }>('/api/v1/init/status')
     initialized.value = st.initialized
     initDefaultLan.value = st.default_lan || '10.10.10.1/24'
     initInterfaces.value = st.interfaces || []
+    initConsoleBound.value = st.console_bound || null
     if (st.initialized) {
       try {
         const me = await apiRequest<SessionInfo>('/api/v1/auth/me')
@@ -257,17 +389,375 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.nexvia-root { min-height: 100vh; background: #f1f5f9; font-family: system-ui, -apple-system, sans-serif; }
-.login-shell { display: flex; justify-content: center; align-items: center; min-height: 100vh; padding: 16px; }
-.login-card { width: 100%; max-width: 380px; }
-.sub { color: #64748b; font-size: 13px; margin-top: 0; }
-.app-shell { min-height: 100vh; }
-.sidebar { background: #141820; color: #fff; overflow-y: auto; max-height: 100vh; }
-.brand { padding: 16px 20px; font-size: 18px; font-weight: 700; color: #38bdf8; border-bottom: 1px solid #1e293b; }
-.topbar { background: #fff; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-@media (max-width: 768px) {
-  .app-shell { flex-direction: column; }
-  .sidebar { width: 100% !important; max-height: 220px; }
-  .topbar { height: auto !important; padding: 8px 12px; }
+.nx-root {
+  min-height: 100vh;
+  background: var(--nx-bg);
+  color: var(--nx-ink);
+}
+
+.nx-auth-shell {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  padding: 20px;
+  background: linear-gradient(180deg, #eef3fa 0%, #f3f6fa 100%);
+}
+
+.nx-auth-card {
+  width: 100%;
+  max-width: 400px;
+  background: var(--nx-white);
+  border: 1px solid var(--nx-border);
+  border-radius: 10px;
+  padding: 28px 28px 22px;
+  box-shadow: 0 8px 24px rgba(23, 43, 67, 0.06);
+}
+
+.nx-auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.nx-auth-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--nx-ink);
+}
+
+.nx-auth-sub {
+  font-size: 12px;
+  color: var(--nx-muted);
+  margin-top: 2px;
+}
+
+.nx-auth-foot {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid #edf2f7;
+  text-align: center;
+  font-size: 12px;
+  color: var(--nx-muted);
+}
+
+.nx-logo-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--nx-blue);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.nx-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--nx-top-h);
+  z-index: 20;
+  background: var(--nx-white);
+  border-bottom: 1px solid var(--nx-border);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 18px;
+}
+
+.nx-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 160px;
+}
+
+.nx-brand-name {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.nx-icon-btn {
+  border: 1px solid var(--nx-border);
+  background: var(--nx-white);
+  color: var(--nx-ink);
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.nx-icon-btn:hover {
+  background: #eef4fc;
+}
+
+.nx-topbar-crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--nx-muted);
+}
+
+.nx-topbar-crumb strong {
+  color: var(--nx-ink);
+  font-weight: 600;
+}
+
+.nx-crumb-sep {
+  color: #9fb0c3;
+}
+
+.nx-spacer {
+  flex: 1;
+}
+
+.nx-top-link {
+  border: 0;
+  background: transparent;
+  color: var(--nx-blue);
+  font-size: 13px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.nx-top-link:hover {
+  background: var(--nx-blue-soft);
+}
+
+.nx-top-sep {
+  width: 1px;
+  height: 22px;
+  background: var(--nx-border);
+}
+
+.nx-user-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--nx-ink);
+}
+
+.nx-user-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--nx-green);
+}
+
+.nx-role-label {
+  font-size: 11px;
+  color: var(--nx-muted);
+  background: #eef2f7;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.nx-logout-btn {
+  border: 1px solid var(--nx-border);
+  background: var(--nx-white);
+  color: var(--nx-ink);
+  padding: 5px 11px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.nx-logout-btn:hover {
+  background: #eef4fc;
+}
+
+.nx-sidebar {
+  position: fixed;
+  top: var(--nx-top-h);
+  left: 0;
+  bottom: 0;
+  width: var(--nx-nav-w);
+  background: var(--nx-white);
+  border-right: 1px solid var(--nx-border);
+  display: flex;
+  flex-direction: column;
+  z-index: 15;
+  transition: width 0.16s ease;
+}
+
+.nx-sidebar-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 10px 14px;
+}
+
+.nx-sec-label {
+  font-size: 11px;
+  color: #8191a3;
+  margin: 14px 10px 6px;
+  letter-spacing: 0.06em;
+}
+
+.nx-sec-label:first-child {
+  margin-top: 4px;
+}
+
+.nx-nav-main {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: #40556f;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 6px;
+  min-height: 38px;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nx-nav-main:hover {
+  background: #f4f7fb;
+}
+
+.nx-nav-main.active {
+  background: var(--nx-blue-soft);
+  color: #1e55c4;
+  font-weight: 600;
+}
+
+.nx-nav-ico {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.nx-nav-arrow {
+  margin-left: auto;
+  font-size: 12px;
+  color: #8191a3;
+}
+
+.nx-sub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 6px;
+}
+
+.nx-nav-sub {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: #526579;
+  text-align: left;
+  padding: 7px 10px 7px 38px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.nx-nav-sub:hover {
+  background: #f5f8fc;
+  color: var(--nx-ink);
+}
+
+.nx-nav-sub.active {
+  background: #f0f5ff;
+  color: var(--nx-blue);
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--nx-blue);
+}
+
+.nx-sidebar-foot {
+  border-top: 1px solid var(--nx-border);
+  padding: 10px 14px;
+  font-size: 12px;
+  color: var(--nx-muted);
+}
+
+.nx-foot-sub {
+  font-size: 11px;
+  color: #8191a3;
+  margin-top: 2px;
+}
+
+.nx-main {
+  margin: var(--nx-top-h) 0 0 var(--nx-nav-w);
+  padding: 20px 24px 28px;
+  max-width: 1680px;
+  transition: margin-left 0.16s ease;
+}
+
+.is-collapsed .nx-sidebar {
+  width: 64px;
+}
+
+.is-collapsed .nx-main {
+  margin-left: 64px;
+}
+
+.is-collapsed .nx-nav-main {
+  justify-content: center;
+  padding: 9px 0;
+}
+
+.is-collapsed .nx-nav-text,
+.is-collapsed .nx-nav-arrow,
+.is-collapsed .nx-sec-label,
+.is-collapsed .nx-sidebar-foot {
+  display: none;
+}
+
+.nx-mobile-mask {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .nx-brand {
+    min-width: 0;
+  }
+  .nx-topbar {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .nx-role-label {
+    display: none;
+  }
+  .nx-sidebar {
+    transform: translateX(-100%);
+    width: 230px;
+    transition: transform 0.18s ease;
+  }
+  .mobile-open .nx-sidebar {
+    transform: translateX(0);
+    box-shadow: 10px 0 28px rgba(23, 43, 67, 0.22);
+  }
+  .mobile-open .nx-mobile-mask {
+    display: block;
+    position: fixed;
+    inset: var(--nx-top-h) 0 0 0;
+    background: rgba(23, 43, 67, 0.35);
+    z-index: 14;
+  }
+  .nx-main,
+  .is-collapsed .nx-main {
+    margin-left: 0;
+    padding: 14px 12px 24px;
+  }
+}
+
+@media (max-width: 540px) {
+  .nx-hide-xs,
+  .nx-topbar-crumb {
+    display: none;
+  }
 }
 </style>

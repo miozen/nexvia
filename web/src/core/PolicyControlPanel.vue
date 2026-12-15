@@ -16,7 +16,7 @@
         type="info"
         :closable="false"
         style="margin-bottom: 12px"
-        title="方案 A 一级分流边界：未命中 OBJ-08 国内双栈集合（cn_ip_v4 / cn_ip_v6）且非内网/组播/端口映射豁免的流量标流 fwmark 0x10 交接至 px_in；国内与本机回流零入 TUN。"
+        title="一级分流边界：未命中生效国内双栈 IP 地址库且非内网、组播或端口映射豁免的公网流量将交付代理服务 TUN 接入；国内与本机回流保持原生直连。"
       />
       <el-form label-width="190px" style="max-width: 640px">
         <el-form-item label="启用 IPv4 一级国内直连分流">
@@ -115,12 +115,12 @@
           <el-tag :type="diagRes.decision === 'PROXY_TUN_FWMARK_0x10' ? 'warning' : 'success'">{{ diagRes.decision }}</el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="命中规则">{{ diagRes.matched_rule }}</el-descriptions-item>
-        <el-descriptions-item label="命中 OBJ-08 国内库">{{ diagRes.in_cn_ip_set ? '是' : '否' }}</el-descriptions-item>
+        <el-descriptions-item label="命中国内 IP 地址库">{{ diagRes.in_cn_ip_set ? '是' : '否' }}</el-descriptions-item>
         <el-descriptions-item label="应急直连状态">{{ diagRes.emergency_direct ? '已启用（人工暂停标流）' : '未启用' }}</el-descriptions-item>
         <el-descriptions-item label="Omnia 组件状态">
           {{ diagRes.omnia_installed ? (diagRes.omnia_running ? '已安装且运行中' : '已安装但已停止') : '未安装（基础路由独立运行）' }}
         </el-descriptions-item>
-        <el-descriptions-item label="D56/D79 接入故障回退直连" :span="2">
+        <el-descriptions-item label="代理整体接入故障回退直连" :span="2">
           {{ diagRes.d56_fallback_direct ? '是（未安装/进程故障时一级分流回退直连，不影响基础路由）' : '否（代理接入健康）' }}
         </el-descriptions-item>
       </el-descriptions>

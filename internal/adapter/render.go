@@ -905,6 +905,7 @@ func RenderUnbound(cfg domain.BaseConfig) string {
 func RenderDnsdist(cfg domain.BaseConfig) string {
 	var b strings.Builder
 	b.WriteString("-- Managed by Nexvia (DNS-01 / N07)\n")
+	b.WriteString("setSecurityPollSuffix(\"\")\n")
 	b.WriteString("setLocal(\"127.0.0.1:5354\")\n")
 	b.WriteString("setACL({\"127.0.0.0/8\", \"::1/128\"})\n")
 	b.WriteString("newServer({address=\"127.0.0.1:5335\", name=\"nexvia-unbound-primary\", order=1, checkType=\"A\", checkName=\"localhost.\", checkInterval=15})\n")

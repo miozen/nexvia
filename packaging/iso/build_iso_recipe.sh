@@ -44,15 +44,15 @@ cat <<'EOF' > "$WORK_DIR/grub.cfg.new"
 set default=0
 set timeout=5
 
-menuentry 'Nexvia Debian 13 Offline Installer (Interactive Disk Selection)' {
+menuentry 'Nexvia 离线安装 (交互式选择系统盘 / Interactive Disk Selection)' {
     set background_color=black
-    linux    /install.amd/vmlinuz vga=788 locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
+    linux    /install.amd/vmlinuz vga=788 locale=zh_CN.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
     initrd   /install.amd/initrd.gz
 }
 
-menuentry 'Nexvia Debian 13 Offline Installer (Serial Console ttyS0)' {
+menuentry 'Nexvia 离线安装 (串口控制台 ttyS0 / Serial Console)' {
     set background_color=black
-    linux    /install.amd/vmlinuz console=ttyS0,115200n8 locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
+    linux    /install.amd/vmlinuz console=ttyS0,115200n8 locale=zh_CN.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
     initrd   /install.amd/initrd.gz
 }
 
@@ -70,14 +70,14 @@ chmod u+w "$WORK_DIR/txt.cfg"
 cat <<'EOF' > "$WORK_DIR/txt.cfg.new"
 default nexvia
 label nexvia
-	menu label ^Nexvia Debian 13 Offline Installer (Interactive Disk Selection)
+	menu label ^Nexvia Debian 13 Offline Installer (zh_CN / Interactive Disk Selection)
 	menu default
 	kernel /install.amd/vmlinuz
-	append vga=788 initrd=/install.amd/initrd.gz locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
+	append vga=788 initrd=/install.amd/initrd.gz locale=zh_CN.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
 label nexvia-serial
 	menu label Nexvia Debian 13 Offline Installer (^Serial Console ttyS0)
 	kernel /install.amd/vmlinuz
-	append console=ttyS0,115200n8 initrd=/install.amd/initrd.gz locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
+	append console=ttyS0,115200n8 initrd=/install.amd/initrd.gz locale=zh_CN.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
 EOF
 sed 's/^\s*menu default//' "$WORK_DIR/txt.cfg" >> "$WORK_DIR/txt.cfg.new"
 mv "$WORK_DIR/txt.cfg.new" "$WORK_DIR/txt.cfg"

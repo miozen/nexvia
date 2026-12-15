@@ -2,7 +2,7 @@
   <div class="dia-panel">
     <!-- DIA-01 Ping -->
     <el-card v-if="activeId === 'DIA-01'" shadow="never">
-      <template #header>DIA-01 · Ping 诊断（真实 ICMP）</template>
+      <template #header>Ping 诊断（ICMP 连通性探测）</template>
       <el-form :inline="true" size="small" @submit.prevent="runPing">
         <el-form-item label="目标"><el-input v-model="pingForm.target" placeholder="127.0.0.1" /></el-form-item>
         <el-form-item label="出接口（可选）"><el-input v-model="pingForm.iface" placeholder="enp1s0" /></el-form-item>
@@ -14,7 +14,7 @@
 
     <!-- DIA-02 Traceroute -->
     <el-card v-else-if="activeId === 'DIA-02'" shadow="never">
-      <template #header>DIA-02 · Traceroute 诊断</template>
+      <template #header>Traceroute 路由追踪</template>
       <el-form :inline="true" size="small" @submit.prevent="runTrace">
         <el-form-item label="目标"><el-input v-model="traceForm.target" placeholder="223.5.5.5" /></el-form-item>
         <el-form-item label="出接口（可选）"><el-input v-model="traceForm.iface" /></el-form-item>
@@ -41,7 +41,7 @@
 
     <!-- DIA-04 抓包工具 -->
     <el-card v-else-if="activeId === 'DIA-04'" shadow="never">
-      <template #header>DIA-04 · 有界抓包工具（限时 <=30s / 限量 <=1000 包，仅超管）</template>
+      <template #header>有界抓包工具（限时 ≤30s / 限量 ≤1000 包，仅超级管理员）</template>
       <el-form :inline="true" size="small" @submit.prevent="runCapture">
         <el-form-item label="接口"><el-input v-model="capForm.iface" placeholder="lo" /></el-form-item>
         <el-form-item label="时长(s)"><el-input-number v-model="capForm.seconds" :min="1" :max="30" /></el-form-item>
@@ -53,7 +53,7 @@
 
     <!-- DIA-05 线路测速 -->
     <el-card v-else-if="activeId === 'DIA-05'" shadow="never">
-      <template #header>DIA-05 · 线路测速（手动触发有界探测）</template>
+      <template #header>线路测速（手动触发有界探测）</template>
       <el-alert type="info" :closable="false" title="手动触发单次 ICMP/RTT 探测以评估线路延迟，避免高并发测速拖垮数据面转发。" style="margin-bottom: 12px" />
       <el-button size="small" type="primary" :disabled="readonly" :loading="busy" @click="runPing">运行线路延迟探测</el-button>
       <pre class="mono-box" v-if="output" style="margin-top: 10px">{{ output }}</pre>
@@ -63,7 +63,7 @@
     <el-card v-else-if="activeId === 'DIA-06'" shadow="never">
       <template #header>
         <div style="display: flex; justify-content: space-between; align-items: center;">
-          <span>DIA-06 · 路由只读体检（绝不自动修改配置）</span>
+          <span>路由只读体检（不自动修改配置）</span>
           <el-button size="small" type="primary" :loading="busy" @click="runHealth">运行体检</el-button>
         </div>
       </template>
@@ -80,7 +80,7 @@
 
     <!-- DIA-07 网络唤醒 WOL -->
     <el-card v-else-if="activeId === 'DIA-07'" shadow="never">
-      <template #header>DIA-07 · 网络唤醒 (Wake-on-LAN Magic Packet)</template>
+      <template #header>网络唤醒 (Wake-on-LAN)</template>
       <el-form :inline="true" size="small" @submit.prevent="runWOL">
         <el-form-item label="目标 MAC"><el-input v-model="wolForm.mac" placeholder="aa:bb:cc:dd:ee:01" /></el-form-item>
         <el-form-item label="广播地址"><el-input v-model="wolForm.broadcast" placeholder="255.255.255.255" /></el-form-item>
@@ -91,7 +91,7 @@
 
     <!-- DIA-08 子网计算 -->
     <el-card v-else-if="activeId === 'DIA-08'" shadow="never">
-      <template #header>DIA-08 · 双栈 CIDR 子网计算（纯离线）</template>
+      <template #header>双栈 CIDR 子网计算（纯离线）</template>
       <el-form :inline="true" size="small" @submit.prevent="runSubnet">
         <el-form-item label="CIDR"><el-input v-model="subnetCIDR" placeholder="2001:db8:5600::1/56" style="width: 260px" /></el-form-item>
         <el-form-item><el-button type="primary" native-type="submit" :loading="busy">计算</el-button></el-form-item>
@@ -101,7 +101,7 @@
 
     <!-- DIA-09 IP 查询 -->
     <el-card v-else-if="activeId === 'DIA-09'" shadow="never">
-      <template #header>DIA-09 · 本地 IP 库命中查询（基于 OBJ-08 生效版本，不猜测外部地理位置）</template>
+      <template #header>本地 IP 地址库命中查询（基于当前生效国内地址库）</template>
       <el-form :inline="true" size="small" @submit.prevent="runIPLookup">
         <el-form-item label="IPv4 / IPv6 地址"><el-input v-model="lookupIP" placeholder="1.0.1.1" style="width: 240px" /></el-form-item>
         <el-form-item><el-button type="primary" native-type="submit" :loading="busy">本地查询</el-button></el-form-item>

@@ -6,7 +6,7 @@
     <el-card v-if="activeId === 'OBJ-08'" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>OBJ-08 · 国内双栈 IP 地址库（3 份有效版本留存 · 原子替换与失败保旧）</span>
+          <span>国内双栈 IP 地址库（最多留存 3 份有效版本 · 原子替换与失败保旧）</span>
           <el-button size="small" @click="loadIPList">刷新版本</el-button>
         </div>
       </template>
@@ -40,7 +40,7 @@
     <el-card v-else-if="activeId === 'OBJ-01' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>OBJ-01 · 终端及设备组</span>
+          <span>终端及设备组</span>
           <div class="actions">
             <el-button size="small" :disabled="readonly" @click="addDevice">新增终端</el-button>
             <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitObjects">保存</el-button>
@@ -60,7 +60,7 @@
     <el-card v-else-if="activeId === 'OBJ-07' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>OBJ-07 · 时间组（支持跨午夜，时钟不可信时保守维持安全状态）</span>
+          <span>时间组（支持跨午夜，时钟不可信时保守维持安全状态）</span>
           <div class="actions">
             <el-button size="small" :disabled="readonly" @click="addTimeGroup">新增时间组</el-button>
             <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitObjects">保存</el-button>

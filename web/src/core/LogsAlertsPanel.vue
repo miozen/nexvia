@@ -18,7 +18,7 @@
     <el-card v-else-if="activeId === 'LOG-04'" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>LOG-04 · 持久化操作审计日志（SQLite WAL · 敏感字段自动脱敏）</span>
+          <span>操作审计日志（敏感字段自动脱敏）</span>
           <el-button size="small" @click="loadAudit" :loading="loading">刷新审计</el-button>
         </div>
       </template>
@@ -36,7 +36,7 @@
     <el-card v-else-if="activeId === 'LOG-05'" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>LOG-05 · 告警中心（去重防抖与人工确认）</span>
+          <span>告警管理（去重防抖与人工确认）</span>
           <el-button size="small" @click="loadOpsState" :loading="loading">刷新告警</el-button>
         </div>
       </template>
@@ -61,7 +61,7 @@
     <el-card v-else-if="activeId === 'LOG-06'" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>LOG-06 · 通知渠道配置（独立于 Omnia 通知，独立出站）</span>
+          <span>通知渠道配置（独立于代理服务通知，独立出站）</span>
           <el-button size="small" type="primary" :disabled="role !== 'superadmin'" @click="saveNotify">保存配置</el-button>
         </div>
       </template>

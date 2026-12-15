@@ -7,7 +7,7 @@
     <el-card v-if="activeId === 'NET-04' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>NET-04 · IPv6 配置（DHCPv6-PD / RA / SLAAC · 零 NAT66）</span>
+          <span>IPv6 设置（DHCPv6-PD / RA / SLAAC · 原生双栈零 NAT66）</span>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
       </template>
@@ -40,7 +40,7 @@
     <el-card v-else-if="activeId === 'NET-06' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>NET-06 · 802.1Q VLAN 配置（Access / Trunk / 桥接归属）</span>
+          <span>802.1Q VLAN 管理（Access / Trunk / 桥接归属）</span>
           <div class="actions">
             <el-button size="small" :disabled="readonly" @click="addVLAN">新增 VLAN</el-button>
             <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
@@ -73,7 +73,7 @@
     <el-card v-else-if="activeId === 'NET-07' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>NET-07 · 双栈静态路由（禁止与默认 WAN 冲突）</span>
+          <span>双栈静态路由（禁止与默认 WAN 冲突）</span>
           <div class="actions">
             <el-button size="small" :disabled="readonly" @click="addStaticRoute">新增静态路由</el-button>
             <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
@@ -93,7 +93,7 @@
     <el-card v-else-if="activeId === 'NET-08'" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>NET-08 · 实时双栈路由表与策略规则（只读，来自 Linux iproute2）</span>
+          <span>实时双栈路由表与策略规则（只读）</span>
           <el-button size="small" @click="loadRoutes" :loading="loading">刷新路由表</el-button>
         </div>
       </template>
@@ -131,7 +131,7 @@
     <el-card v-else-if="activeId === 'POL-02' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>POL-02 · 多 WAN 主备管理与健康探测（不做负载均衡）</span>
+          <span>多 WAN 主备管理与健康探测（主备切换，不做负载均衡）</span>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
       </template>
@@ -163,7 +163,7 @@
     <el-card v-else-if="activeId === 'POL-03' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>POL-03 · 线路分流（首条匹配 · 严格指定断线不越权回退）</span>
+          <span>线路分流（首条匹配 · 严格指定断线不越权回退）</span>
           <div class="actions">
             <el-button size="small" :disabled="readonly" @click="addLineRule">新增线路规则</el-button>
             <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
@@ -192,7 +192,7 @@
     <el-card v-else-if="activeId === 'SEC-02' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>SEC-02 · ACL 规则（首条匹配 · 拒绝规则立即作用于新旧连接）</span>
+          <span>ACL 访问控制（首条匹配 · 拒绝规则立即作用于新旧连接）</span>
           <div class="actions">
             <el-button size="small" :disabled="readonly" @click="addACL">新增 ACL</el-button>
             <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
@@ -230,7 +230,7 @@
     <el-card v-else-if="activeId === 'SEC-04' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>SEC-04 · 端口映射（DNAT · 回流默认关闭 · ct mark 零入 TUN）</span>
+          <span>端口映射（DNAT · 回流默认关闭 · 入站连接不进入代理 TUN）</span>
           <div class="actions">
             <el-button size="small" :disabled="readonly" @click="addPortForward">新增映射</el-button>
             <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
@@ -260,7 +260,7 @@
     <el-card v-else-if="activeId === 'SEC-05' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>SEC-05 · ARP/NDP 邻居管理（实时邻居表与静态绑定）</span>
+          <span>ARP / NDP 邻居管理（实时邻居表与静态绑定）</span>
           <div class="actions">
             <el-button size="small" @click="loadNeighbors">刷新实时邻居</el-button>
             <el-button size="small" :disabled="readonly" @click="addNeighbor">新增静态绑定</el-button>
@@ -299,7 +299,7 @@
     <el-card v-else-if="activeId === 'SEC-06' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>SEC-06 · 访问限制（快捷禁网与域名限制）</span>
+          <span>访问限制（快捷禁网与域名限制）</span>
           <div class="actions">
             <el-button size="small" :disabled="readonly" @click="addRestriction">新增限制</el-button>
             <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
@@ -330,7 +330,7 @@
     <el-card v-else-if="activeId === 'SEC-07' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>SEC-07 · 高级安全（单 IP 连接数上限保护）</span>
+          <span>高级安全（单 IP 连接数上限保护）</span>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
       </template>
@@ -346,7 +346,7 @@
     <el-card v-else-if="activeId === 'DNS-04' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>DNS-04 · 系统解析策略（首条匹配 · 真实双栈与 --nftset 协同）</span>
+          <span>系统解析策略（首条匹配 · 原生双栈协同）</span>
           <div class="actions">
             <el-button size="small" :disabled="readonly" @click="addResolvePolicy">新增解析策略</el-button>
             <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
@@ -366,7 +366,7 @@
     <el-card v-else-if="activeId === 'DNS-06' && cfg" shadow="never">
       <template #header>
         <div class="card-head">
-          <span>DNS-06 · DNS 安全（重绑定保护 / DNSSEC / 外部 53 防护）</span>
+          <span>DNS 安全（重绑定保护 / DNSSEC / 外部 53 防护）</span>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
       </template>

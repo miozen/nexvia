@@ -338,6 +338,19 @@ table inet nexvia_base {
 
 	apiDef := fmt.Sprintf("# Managed by Nexvia bind-mgmt-port (A01/D82 explicit management LAN IP only, never 0.0.0.0)\nNEXVIA_API_LISTEN=\"%s:443\"\nNEXVIA_API_EXTRA_ARGS=\"\"\n", mgmtIP)
 
+	// N3710-D02: Keep bootstrap dnsmasq DHCP pool & listen-address synchronized with custom management CIDR
+	dhcpLine := ""
+	if pfx, err := netip.ParsePrefix(lanCIDR); err == nil && pfx.Addr().Is4() && pfx.Bits() == 24 {
+		b4 := pfx.Masked().Addr().As4()
+		startIP := netip.AddrFrom4([4]byte{b4[0], b4[1], b4[2], 100}).String()
+		endIP := netip.AddrFrom4([4]byte{b4[0], b4[1], b4[2], 199}).String()
+		dhcpLine = fmt.Sprintf("dhcp-range=%s,%s,12h\ndhcp-option=option:router,%s\ndhcp-option=option:dns-server,%s\n", startIP, endIP, mgmtIP, mgmtIP)
+	}
+	bootstrapDnsmasq := fmt.Sprintf(
+		"# Managed by Nexvia bind-mgmt-port (N3710-D02)\nbind-interfaces\nno-resolv\nno-hosts\ndomain-needed\nbogus-priv\nport=53\ninterface=br_lan1\nlisten-address=%s\nserver=127.0.0.1#5354\nlocal=/home.arpa/\naddress=/nexvia.home.arpa/%s\n%sdhcp-leasefile=/var/lib/misc/dnsmasq.leases\n",
+		mgmtIP, mgmtIP, dhcpLine,
+	)
+
 	files := map[string]string{
 		filepath.Join(paths.NetworkdDir, "10-nexvia-br_lan1.netdev"):                             netdev,
 		filepath.Join(paths.NetworkdDir, fmt.Sprintf("15-nexvia-br_lan1-%s.network", lanIface)): memberNet,
@@ -345,9 +358,26 @@ table inet nexvia_base {
 		filepath.Join(paths.NftablesDir, "nexvia_base.nft"):                                      bootstrapNft,
 		paths.APIDefaultFile:                                                                     apiDef,
 	}
+	if paths.DnsmasqDir != "" {
+		files[filepath.Join(paths.DnsmasqDir, "nexvia.conf")] = bootstrapDnsmasq
+	}
 	if wanIface != "" && wanMode != "none" {
 		files[filepath.Join(paths.NetworkdDir, "25-nexvia-wan1.network")] = fmt.Sprintf("[Match]\nName=%s\n\n[Network]\nDHCP=yes\nIPv6AcceptRA=yes\n", wanIface)
 	}
+	// N3710-D01: Persist structured console port binding so Web InitWizard inherits LAN/WAN/CIDR seamlessly
+	bootMeta, _ := json.MarshalIndent(map[string]any{
+		"lan_iface":  lanIface,
+		"wan_iface":  wanIface,
+		"wan_mode":   wanMode,
+		"lan_cidr":   lanCIDR,
+		"mgmt_ip":    mgmtIP,
+		"updated_at": time.Now().UTC().Format(time.RFC3339),
+	}, "", "  ")
+	bootMetaPath := "/var/lib/nexvia/bootstrap_ports.json"
+	if paths.NetworkdDir != "/etc/systemd/network" {
+		bootMetaPath = filepath.Join(filepath.Dir(paths.NetworkdDir), "bootstrap_ports.json")
+	}
+	files[bootMetaPath] = string(bootMeta) + "\n"
 	for p, content := range files {
 		if p == "" {
 			continue
@@ -380,66 +410,248 @@ table inet nexvia_base {
 
 func runLocalConsole(paths adapter.SystemPaths, art store.ArtifactStore, artDir string, applySystem bool) {
 	reader := bufio.NewReader(os.Stdin)
+	zh := true
+	tr := func(cn, en string) string {
+		if zh {
+			return cn
+		}
+		return en
+	}
+	readPrompt := func(prompt string) (string, bool) {
+		fmt.Print(prompt)
+		s, err := reader.ReadString('\n')
+		if err != nil {
+			return "", false
+		}
+		return strings.TrimSpace(s), true
+	}
 	for {
-		fmt.Println("\n============================================================")
-		fmt.Println("  Nexvia Local Trusted Console (D82 · Offline & No Default Password)")
-		fmt.Println("============================================================")
+		fmt.Println("\n======================================================================")
+		fmt.Println(tr(
+			"  Nexvia 本地可信控制台（离线维护 · 无默认密码 · 不开放底层 Shell）",
+			"  Nexvia Local Trusted Console (Offline · No Default Password · No Root Shell)",
+		))
+		fmt.Println("======================================================================")
+		host, _ := os.Hostname()
+		mgmtAddr := "10.10.10.1/24"
+		lanBound, wanBound := "-", "-"
+		if raw, err := os.ReadFile("/var/lib/nexvia/bootstrap_ports.json"); err == nil {
+			var bm map[string]string
+			if json.Unmarshal(raw, &bm) == nil {
+				if bm["lan_cidr"] != "" {
+					mgmtAddr = bm["lan_cidr"]
+				}
+				if bm["lan_iface"] != "" {
+					lanBound = bm["lan_iface"]
+				}
+				if bm["wan_iface"] != "" {
+					wanBound = bm["wan_iface"]
+				}
+			}
+		}
+		fmt.Printf(tr("主机: %s | 管理地址: https://%s | LAN: %s | WAN: %s\n", "Host: %s | Mgmt: https://%s | LAN: %s | WAN: %s\n"),
+			host, strings.Split(mgmtAddr, "/")[0], lanBound, wanBound)
 		if out, err := exec.Command("ip", "-br", "link").CombinedOutput(); err == nil {
-			fmt.Println("Detected interfaces:")
+			fmt.Println(tr("当前网口状态:", "Detected interfaces:"))
 			fmt.Print(string(out))
 		}
-		fmt.Println("------------------------------------------------------------")
-		fmt.Println("1) Bind LAN & WAN ports (default LAN 10.10.10.1/24, WAN DHCP)")
-		fmt.Println("2) Show last-good & emergency status")
-		fmt.Println("3) Emergency restore last-good configuration")
-		fmt.Println("q) Exit console menu")
-		fmt.Print("Select [1/2/3/q]: ")
-		choice, err := reader.ReadString('\n')
-		if err != nil {
+		fmt.Println("----------------------------------------------------------------------")
+		fmt.Println(tr("1) 绑定 LAN / WAN 网口与设置管理地址（默认 10.10.10.1/24，WAN 默认 DHCP）", "1) Bind LAN / WAN ports & Management CIDR (default 10.10.10.1/24, WAN DHCP)"))
+		fmt.Println(tr("2) 查看物理网口详情与网卡闪灯识别 (ethtool -p)", "2) Physical NIC details & LED blink identify (ethtool -p)"))
+		fmt.Println(tr("3) 基础外网设置（WAN1 切换 DHCP / 静态 IP / PPPoE）", "3) Basic WAN1 setup (DHCP / Static IP / PPPoE)"))
+		fmt.Println(tr("4) 检查核心网络服务状态与本地 DNS 连通性", "4) Check core network services & local DNS health"))
+		fmt.Println(tr("5) 恢复管理访问（重置 LAN 管理地址为 10.10.10.1/24 并重启网关）", "5) Restore management access (reset LAN to 10.10.10.1/24)"))
+		fmt.Println(tr("6) 恢复上次正常配置 (last_good)", "6) Restore last verified configuration (last_good)"))
+		fmt.Println(tr("7) 恢复出厂配置（仅清除 Nexvia 业务配置，不擦除系统盘）", "7) Factory reset Nexvia config (preserves Debian OS)"))
+		fmt.Println(tr("8) 重启系统 / 关机", "8) Reboot / Poweroff"))
+		fmt.Println(tr("L) 切换显示语言 (中文 / English)    q) 退出菜单", "L) Switch Language (zh/en)    q) Exit menu"))
+
+		choice, ok := readPrompt(tr("请选择操作 [1-8/L/q]: ", "Select [1-8/L/q]: "))
+		if !ok {
 			return
 		}
-		switch strings.TrimSpace(choice) {
+		switch strings.ToLower(choice) {
+		case "l":
+			zh = !zh
 		case "1":
-			fmt.Print("Enter LAN physical NIC name (e.g. enp1s0 or ens3): ")
-			lanIn, _ := reader.ReadString('\n')
-			lanIface := strings.TrimSpace(lanIn)
+			lanIface, ok := readPrompt(tr("请输入 LAN 物理网口名（如 enp1s0 或 ens3）: ", "Enter LAN physical NIC (e.g. enp1s0 or ens3): "))
+			if !ok {
+				return
+			}
 			if !safeIfaceRe.MatchString(lanIface) || lanIface == "lo" {
-				fmt.Printf("Invalid LAN interface: %q\n", lanIface)
+				fmt.Printf(tr("无效的 LAN 网口名: %q\n", "Invalid LAN interface: %q\n"), lanIface)
 				continue
 			}
-			fmt.Print("Enter WAN physical NIC name (optional, Enter to skip, default DHCP): ")
-			wanIn, _ := reader.ReadString('\n')
-			wanIface := strings.TrimSpace(wanIn)
+			wanIface, ok := readPrompt(tr("请输入 WAN 物理网口名（可选，直接回车跳过，默认 DHCP）: ", "Enter WAN physical NIC (optional, Enter to skip, default DHCP): "))
+			if !ok {
+				return
+			}
 			if wanIface != "" && (!safeIfaceRe.MatchString(wanIface) || wanIface == "lo" || wanIface == lanIface) {
-				fmt.Printf("Invalid WAN interface: %q\n", wanIface)
+				fmt.Printf(tr("无效的 WAN 网口名: %q\n", "Invalid WAN interface: %q\n"), wanIface)
 				continue
 			}
-			if err := applyBindPorts(paths, lanIface, wanIface, "dhcp", "10.10.10.1/24", "10.10.10.1", applySystem); err != nil {
-				fmt.Printf("Bind failed: %v\n", err)
+			lanCIDR, ok := readPrompt(tr("请输入管理 LAN 网段 [默认 10.10.10.1/24]: ", "Enter Management LAN CIDR [10.10.10.1/24]: "))
+			if !ok {
+				return
+			}
+			if lanCIDR == "" {
+				lanCIDR = "10.10.10.1/24"
+			}
+			pfx, err := netip.ParsePrefix(lanCIDR)
+			if err != nil || !pfx.Addr().Is4() {
+				fmt.Printf(tr("无效的 IPv4 网段: %q\n", "Invalid IPv4 LAN CIDR: %q\n"), lanCIDR)
+				continue
+			}
+			mgmtIP := pfx.Addr().String()
+			if err := applyBindPorts(paths, lanIface, wanIface, "dhcp", lanCIDR, mgmtIP, applySystem); err != nil {
+				fmt.Printf(tr("绑定失败: %v\n", "Bind failed: %v\n"), err)
 			} else {
-				fmt.Printf("Bound LAN=%s (br_lan1 10.10.10.1/24) WAN=%q (DHCP). Open https://10.10.10.1 from LAN.\n", lanIface, wanIface)
+				fmt.Printf(tr("已绑定 LAN=%s (br_lan1 %s) WAN=%q (DHCP)。请从 LAN 访问 https://%s 完成初始化。\n",
+					"Bound LAN=%s (br_lan1 %s) WAN=%q (DHCP). Open https://%s from LAN.\n"), lanIface, lanCIDR, wanIface, mgmtIP)
 			}
 		case "2":
-			fmt.Printf("manual_emergency=%v boundaries=%+v\n", isInManualEmergency(artDir), art.BoundaryState())
+			if out, err := exec.Command("ip", "-br", "addr").CombinedOutput(); err == nil {
+				fmt.Print(string(out))
+			}
+			nic, ok := readPrompt(tr("输入要闪灯识别 10 秒的物理网口名（回车返回）: ", "Enter NIC name to blink LED for 10s (Enter to skip): "))
+			if !ok {
+				return
+			}
+			if nic != "" && safeIfaceRe.MatchString(nic) && nic != "lo" {
+				if out, err := exec.Command("ethtool", "-p", nic, "10").CombinedOutput(); err != nil {
+					fmt.Printf(tr("闪灯识别不支持或失败（部分网卡驱动如 r8169 不支持闪灯，可单口插拔网线识别）: %v %s\n",
+						"LED blink unsupported/failed: %v %s\n"), err, strings.TrimSpace(string(out)))
+				} else {
+					fmt.Println(tr("闪灯识别完成。", "LED blink completed."))
+				}
+			}
 		case "3":
-			fmt.Print("Confirm emergency restore of verified last-good? [yes/NO]: ")
-			ans, _ := reader.ReadString('\n')
-			if strings.TrimSpace(ans) != "yes" {
-				fmt.Println("Cancelled.")
+			wIf, ok := readPrompt(tr("请输入 WAN1 物理网口名: ", "Enter WAN1 physical NIC: "))
+			if !ok {
+				return
+			}
+			if !safeIfaceRe.MatchString(wIf) || wIf == "lo" {
+				fmt.Printf(tr("无效网口: %q\n", "Invalid NIC: %q\n"), wIf)
+				continue
+			}
+			modeIn, ok := readPrompt(tr("请选择 WAN1 模式 [1=DHCP / 2=静态IP / 3=PPPoE]: ", "Select WAN1 mode [1=DHCP / 2=Static / 3=PPPoE]: "))
+			if !ok {
+				return
+			}
+			switch modeIn {
+			case "1":
+				content := fmt.Sprintf("[Match]\nName=%s\n\n[Network]\nDHCP=yes\nIPv6AcceptRA=yes\n", wIf)
+				if err := store.AtomicWriteFile(filepath.Join(paths.NetworkdDir, "25-nexvia-wan1.network"), []byte(content), 0o644); err != nil {
+					fmt.Printf("write failed: %v\n", err)
+				} else if applySystem {
+					_, _ = exec.Command("networkctl", "reload").CombinedOutput()
+					fmt.Println(tr("WAN1 已切换为 DHCP 模式。", "WAN1 switched to DHCP."))
+				}
+			case "2":
+				cidr, _ := readPrompt(tr("静态 IP/掩码（如 192.168.1.2/24）: ", "Static IP/CIDR (e.g. 192.168.1.2/24): "))
+				gw, _ := readPrompt(tr("默认网关（如 192.168.1.1）: ", "Gateway (e.g. 192.168.1.1): "))
+				if _, err := netip.ParsePrefix(cidr); err != nil {
+					fmt.Println(tr("无效 CIDR。", "Invalid CIDR."))
+					continue
+				}
+				if _, err := netip.ParseAddr(gw); err != nil {
+					fmt.Println(tr("无效网关 IP。", "Invalid gateway IP."))
+					continue
+				}
+				content := fmt.Sprintf("[Match]\nName=%s\n\n[Network]\nAddress=%s\nGateway=%s\n", wIf, cidr, gw)
+				if err := store.AtomicWriteFile(filepath.Join(paths.NetworkdDir, "25-nexvia-wan1.network"), []byte(content), 0o644); err != nil {
+					fmt.Printf("write failed: %v\n", err)
+				} else if applySystem {
+					_, _ = exec.Command("networkctl", "reload").CombinedOutput()
+					fmt.Println(tr("WAN1 静态 IP 已应用。", "WAN1 Static IP applied."))
+				}
+			case "3":
+				user, _ := readPrompt(tr("PPPoE 宽带账号: ", "PPPoE username: "))
+				pass, _ := readPrompt(tr("PPPoE 宽带密码: ", "PPPoE password: "))
+				if user == "" || pass == "" {
+					fmt.Println(tr("账号和密码不能为空。", "Username and password required."))
+					continue
+				}
+				peer := fmt.Sprintf("plugin pppoe.so %s\nuser %q\nnoauth\ndefaultroute\nreplacedefaultroute\npersist\nmaxfail 0\nholdoff 5\nmtu 1492\nmru 1492\n+ipv6\nipv6cp-use-ipaddr\n", wIf, user)
+				secret := fmt.Sprintf("%q * %q *\n", user, pass)
+				_ = store.AtomicWriteFile(filepath.Join(paths.PPPPeersDir, "nexvia-wan1"), []byte(peer), 0o600)
+				_ = store.AtomicWriteFile(filepath.Join(paths.PPPDir, "chap-secrets"), []byte(secret), 0o600)
+				_ = store.AtomicWriteFile(filepath.Join(paths.PPPDir, "pap-secrets"), []byte(secret), 0o600)
+				if applySystem {
+					_, _ = exec.Command("systemctl", "enable", "--now", "nexvia-pppoe@wan1.service").CombinedOutput()
+				}
+				fmt.Println(tr("WAN1 PPPoE 拨号已启动。", "WAN1 PPPoE dialer started."))
+			}
+		case "4":
+			fmt.Println(tr("--- 核心网络与管理服务状态 ---", "--- Core Services Status ---"))
+			for _, u := range []string{"systemd-networkd", "nftables", "unbound", "dnsdist", "nexvia-dnsmasq", "nexvia-ctl", "nexvia-api"} {
+				out, _ := exec.Command("systemctl", "is-active", u).CombinedOutput()
+				fmt.Printf("  %-20s : %s\n", u, strings.TrimSpace(string(out)))
+			}
+			fmt.Printf("  manual_emergency=%v boundaries=%+v\n", isInManualEmergency(artDir), art.BoundaryState())
+		case "5":
+			ans, _ := readPrompt(tr("确认将管理地址重置为 10.10.10.1/24 并重启管理服务？[yes/NO]: ", "Confirm reset mgmt IP to 10.10.10.1/24? [yes/NO]: "))
+			if ans != "yes" {
+				fmt.Println(tr("已取消。", "Cancelled."))
+				continue
+			}
+			targetLAN := lanBound
+			if targetLAN == "" || targetLAN == "-" {
+				targetLAN, _ = readPrompt(tr("请输入 LAN 物理网口名: ", "Enter LAN physical NIC: "))
+			}
+			if !safeIfaceRe.MatchString(targetLAN) || targetLAN == "lo" {
+				fmt.Println(tr("无效 LAN 网口。", "Invalid LAN NIC."))
+				continue
+			}
+			if err := applyBindPorts(paths, targetLAN, "", "none", "10.10.10.1/24", "10.10.10.1", applySystem); err != nil {
+				fmt.Printf(tr("恢复失败: %v\n", "Restore failed: %v\n"), err)
+			} else {
+				fmt.Println(tr("管理访问已重置为 https://10.10.10.1。", "Management access restored to https://10.10.10.1."))
+			}
+		case "6":
+			ans, _ := readPrompt(tr("确认恢复最近一次有效配置 (last_good)？[yes/NO]: ", "Confirm restore verified last-good? [yes/NO]: "))
+			if ans != "yes" {
+				fmt.Println(tr("已取消。", "Cancelled."))
 				continue
 			}
 			env, err := art.LoadVerifiedLastGood()
 			if err != nil {
-				fmt.Printf("Load last-good failed: %v\n", err)
+				fmt.Printf(tr("读取恢复点失败: %v\n", "Load last-good failed: %v\n"), err)
 				continue
 			}
 			applier := adapter.NewSystemApplier(paths, applySystem)
 			if _, err := applier.Apply(context.Background(), env.Config); err != nil {
-				fmt.Printf("Restore failed: %v\n", err)
+				fmt.Printf(tr("恢复失败: %v\n", "Restore failed: %v\n"), err)
 			} else {
-				fmt.Printf("Restored last-good v%d (sha256=%s)\n", env.Version, env.SHA256)
+				fmt.Printf(tr("已恢复至有效配置 v%d (sha256=%s)\n", "Restored last-good v%d (sha256=%s)\n"), env.Version, env.SHA256)
 			}
-		case "q", "Q":
+		case "7":
+			ans, _ := readPrompt(tr("高风险：将清除 Nexvia 业务配置与 Web 管理员账号（不擦除系统盘）。请输入 FACTORY 确认: ",
+				"HIGH RISK: Clears Nexvia config & Web admin (OS intact). Type FACTORY to confirm: "))
+			if ans != "FACTORY" {
+				fmt.Println(tr("已取消。", "Cancelled."))
+				continue
+			}
+			if applySystem {
+				_, _ = exec.Command("systemctl", "stop", "nexvia-api.service", "nexvia-ctl.service").CombinedOutput()
+				for _, p := range []string{"/var/lib/nexvia-api", "/var/lib/nexvia/nexvia.db", "/var/lib/nexvia/nexvia.db-wal", "/var/lib/nexvia/nexvia.db-shm", "/var/lib/nexvia/last-good", "/var/lib/nexvia/bootstrap_ports.json"} {
+					_ = os.RemoveAll(p)
+				}
+				_ = os.MkdirAll("/var/lib/nexvia-api", 0o750)
+				_ = os.MkdirAll("/var/lib/nexvia/last-good", 0o700)
+				_, _ = exec.Command("systemctl", "start", "nexvia-ctl.service", "nexvia-api.service").CombinedOutput()
+			}
+			fmt.Println(tr("出厂配置重置完成，请重新绑定网口并访问 Web 初始化。", "Factory config reset complete. Re-bind ports and initialize via Web."))
+		case "8":
+			act, _ := readPrompt(tr("输入 reboot 重启系统，或输入 poweroff 关机（其他取消）: ", "Type 'reboot' or 'poweroff' (other to cancel): "))
+			if act == "reboot" && applySystem {
+				_, _ = exec.Command("systemctl", "reboot").CombinedOutput()
+			} else if act == "poweroff" && applySystem {
+				_, _ = exec.Command("systemctl", "poweroff").CombinedOutput()
+			} else {
+				fmt.Println(tr("已取消。", "Cancelled."))
+			}
+		case "q":
 			return
 		}
 	}

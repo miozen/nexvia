@@ -5,7 +5,7 @@
     </div>
 
     <el-card v-if="activeId === 'MON-01'" shadow="never">
-      <template #header>MON-01 · 线路监控（按 WAN 实时接口与 64 位流量计数）</template>
+      <template #header>线路监控（按 WAN 实时接口与流量计数）</template>
       <el-table :data="wanMetrics" size="small" border empty-text="当前未配置 WAN">
         <el-table-column prop="name" label="WAN" width="110" />
         <el-table-column prop="interface" label="物理口" width="110" />
@@ -16,7 +16,7 @@
     </el-card>
 
     <el-card v-else-if="activeId === 'MON-02'" shadow="never">
-      <template #header>MON-02 · 终端监控（DHCP 租约与在线终端，非行为审计）</template>
+      <template #header>终端监控（实时 DHCP 租约与在线终端）</template>
       <el-table :data="full?.dhcp_leases?.leases || []" size="small" border empty-text="当前无活跃租约">
         <el-table-column prop="ip" label="IP" width="150" />
         <el-table-column prop="mac" label="MAC" width="170" />
@@ -26,22 +26,22 @@
     </el-card>
 
     <el-card v-else-if="activeId === 'MON-03'" shadow="never">
-      <template #header>MON-03 · 连接监控（Linux conntrack 实时连接元组）</template>
+      <template #header>连接监控（实时活跃连接状态）</template>
       <el-alert v-if="conntrack.note" :title="conntrack.note" type="info" :closable="false" style="margin-bottom: 10px" />
       <pre class="mono-box">{{ (conntrack.entries || []).join('\n') || '当前无活跃 conntrack 记录' }}</pre>
     </el-card>
 
     <el-card v-else-if="activeId === 'MON-04'" shadow="never">
-      <template #header>MON-04 · 分流监控（一级直连/代理分类边界，不叠加双计）</template>
+      <template #header>分流监控（一级直连与代理分类边界）</template>
       <el-descriptions :column="2" border size="small" v-if="full">
         <el-descriptions-item label="一级 IPv4 / IPv6 分流">{{ full.base_config?.config?.policy?.enable_level1_cn_v4 ? '开' : '关' }} / {{ full.base_config?.config?.policy?.enable_level1_cn_v6 ? '开' : '关' }}</el-descriptions-item>
-        <el-descriptions-item label="OBJ-08 国内库当前版本">{{ full.iplist?.active_id || '未导入' }}</el-descriptions-item>
+        <el-descriptions-item label="国内 IP 库当前版本">{{ full.iplist?.active_id || '未导入' }}</el-descriptions-item>
         <el-descriptions-item label="Omnia 组件状态">{{ full.omnia_installed ? '已安装' : '未安装（纯原生直连）' }}</el-descriptions-item>
       </el-descriptions>
     </el-card>
 
     <el-card v-else-if="activeId === 'MON-05'" shadow="never">
-      <template #header>MON-05 · 资源及服务健康监控</template>
+      <template #header>资源及服务健康监控</template>
       <el-descriptions :column="2" border size="small" v-if="full?.resources" style="margin-bottom: 14px">
         <el-descriptions-item label="CPU / 负载">{{ full.resources.cpu_cores }} 核 · {{ full.resources.load_avg }}</el-descriptions-item>
         <el-descriptions-item label="内存可用 / 总计">{{ full.resources.mem_avail_mib }} / {{ full.resources.mem_total_mib }} MiB</el-descriptions-item>
