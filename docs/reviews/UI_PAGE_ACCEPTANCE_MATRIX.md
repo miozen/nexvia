@@ -11,14 +11,14 @@
 | 4 | 监控中心 | 连接监控 | `MON-03` | 有界分页 `conntrack` 连接表 + 协议/地址筛选 | `MonitoringPanel.vue` | UI-R3 | PENDING |
 | 5 | 监控中心 | 分流监控 | `MON-04` | 直连/代理分层统计（不双计）与真实状态提示 | `MonitoringPanel.vue` | UI-R3 | PENDING |
 | 6 | 监控中心 | 资源及服务 | `MON-05` | CPU/内存/磁盘（`/` + `/var`）与核心服务状态 | `MonitoringPanel.vue` | UI-R3 | PENDING |
-| 7 | 网络配置 | 网络接口管理 | `NET-01` | 物理/逻辑双页签 + 角色绑定抽屉 + 闪灯定位 | `BaseRoutingPanel.vue` | UI-R2 | PENDING |
-| 8 | 网络配置 | 外网设置 | `NET-02` | WAN 列表卡片 + 新增/编辑抽屉（DHCP/PPPoE/静态/光猫） | `BaseRoutingPanel.vue` | UI-R2 | PENDING |
-| 9 | 网络配置 | 内网设置 | `NET-03` | LAN 网桥列表 + 抽屉编辑 + 120s 管理防失联 | `BaseRoutingPanel.vue` | UI-R2 | PENDING |
-| 10 | 网络配置 | IPv6 设置 | `NET-04` | 外网/内网双页签（PD/RA/SLAAC/零 NAT66） | `FullBaseNetworkPanel.vue` | UI-R2 | PENDING |
-| 11 | 网络配置 | DHCP 服务 | `NET-05` | 四页签（地址池/静态绑定/活跃租约/高级选项） | `BaseRoutingPanel.vue` | UI-R2 | PENDING |
-| 12 | 网络配置 | VLAN 管理 | `NET-06` | VLAN 列表与端口成员矩阵双页签（Access/Trunk/PVID） | `FullBaseNetworkPanel.vue` | UI-R2 | PENDING |
-| 13 | 网络配置 | 静态路由 | `NET-07` | 双栈统一列表 + 抽屉新增/校验 | `FullBaseNetworkPanel.vue` | UI-R2 | PENDING |
-| 14 | 网络配置 | 路由表 | `NET-08` | 双栈只读实际路由与策略规则 + 简洁/高级切换 | `FullBaseNetworkPanel.vue` | UI-R2 | PENDING |
+| 7 | 网络配置 | 网络接口管理 | `NET-01` | 物理/逻辑双页签 + 角色绑定抽屉 + 闪灯定位 | `BaseRoutingPanel.vue` | UI-R2 | **UI-R2 PASS**（双页签 + RJ45 + 闪灯） |
+| 8 | 网络配置 | 外网设置 | `NET-02` | WAN 列表卡片 + 新增/编辑抽屉（DHCP/PPPoE/静态/光猫） | `BaseRoutingPanel.vue` | UI-R2 | **UI-R2 PASS**（3 KPI + 抽屉动态表单） |
+| 9 | 网络配置 | 内网设置 | `NET-03` | LAN 网桥列表 + 抽屉编辑 + 120s 管理防失联 | `BaseRoutingPanel.vue` | UI-R2 | **UI-R2 PASS**（抽屉 + 120s 试生效） |
+| 10 | 网络配置 | IPv6 设置 | `NET-04` | 外网/内网双页签（PD/RA/SLAAC/零 NAT66） | `FullBaseNetworkPanel.vue` | UI-R2 | **UI-R2 PASS**（外网/内网双页签） |
+| 11 | 网络配置 | DHCP 服务 | `NET-05` | 四页签（地址池/静态绑定/活跃租约/高级选项） | `BaseRoutingPanel.vue` | UI-R2 | **UI-R2 PASS**（四页签 + 双抽屉） |
+| 12 | 网络配置 | VLAN 管理 | `NET-06` | VLAN 列表与端口成员矩阵双页签（Access/Trunk/PVID） | `FullBaseNetworkPanel.vue` | UI-R2 | **UI-R2 PASS**（双页签 + 抽屉） |
+| 13 | 网络配置 | 静态路由 | `NET-07` | 双栈统一列表 + 抽屉新增/校验 | `FullBaseNetworkPanel.vue` | UI-R2 | **UI-R2 PASS**（双栈徽章 + 抽屉） |
+| 14 | 网络配置 | 路由表 | `NET-08` | 双栈只读实际路由与策略规则 + 简洁/高级切换 | `FullBaseNetworkPanel.vue` | UI-R2 | **UI-R2 PASS**（三页签 + 搜索 + 简洁/高级） |
 | 15 | 对象管理 | 终端管理 | `OBJ-01` | 终端档案与设备组双页签 + 抽屉编辑 | `ObjectsPanel.vue` | UI-R3 | PENDING |
 | 16 | 对象管理 | IP 地址组 | `OBJ-02` | 统一列表 + 抽屉编辑 + 引用删除保护 | `ObjectsPanel.vue` | UI-R3 | PENDING |
 | 17 | 对象管理 | MAC 地址组 | `OBJ-03` | 统一列表 + 抽屉编辑 + 引用删除保护 | `ObjectsPanel.vue` | UI-R3 | PENDING |
@@ -33,20 +33,20 @@
 | 26 | 分流策略 | 自定义分流 | `POL-04` | 三动作首条匹配规则表 + 抽屉编辑 | `PolicyControlPanel.vue` | UI-R3 | PENDING |
 | 27 | 分流策略 | 本机及组件出站 | `POL-05` | 系统/组件/代理三页签 + 运行与更新独立出站 | `PolicyControlPanel.vue` | UI-R3 | PENDING |
 | 28 | 分流策略 | 分流诊断与故障处理 | `POL-06` | 四页签（概览/路径诊断/连接追踪/限期应急直连） | `PolicyControlPanel.vue` | UI-R3 | PENDING |
-| 29 | 安全设置 | 基础防火墙 | `SEC-01` | 单页五区状态与管理边界 + 120s 防失联 | `BaseRoutingPanel.vue` | UI-R2 | PENDING |
-| 30 | 安全设置 | ACL 访问控制 | `SEC-02` | 按方向筛选 + 首条匹配排序 + 抽屉编辑 | `FullBaseNetworkPanel.vue` | UI-R2 | PENDING |
-| 31 | 安全设置 | NAT 设置 | `SEC-03` | 基础/自定义源 NAT/状态三页签（零 NAT66） | `BaseRoutingPanel.vue` | UI-R2 | PENDING |
-| 32 | 安全设置 | 端口映射 | `SEC-04` | IPv4/IPv6 双页签 + 逐规则回流开关 + 抽屉编辑 | `FullBaseNetworkPanel.vue` | UI-R2 | PENDING |
-| 33 | 安全设置 | ARP / NDP 管理 | `SEC-05` | ARP 与 NDP 双页签 + 动态邻居/静态绑定 | `FullBaseNetworkPanel.vue` | UI-R2 | PENDING |
-| 34 | 安全设置 | 访问限制 | `SEC-06` | 四类快捷限制入口（关联共享 ACL/DNS） | `FullBaseNetworkPanel.vue` | UI-R2 | PENDING |
-| 35 | 安全设置 | 高级安全 | `SEC-07` | 三页签（连接上限/人工封禁/异常告警） | `FullBaseNetworkPanel.vue` | UI-R2 | PENDING |
-| 36 | DNS 服务 | 基础设置 | `DNS-01` | 三段链路状态 + 监听与端口概览 | `BaseRoutingPanel.vue` | UI-R2 | PENDING |
-| 37 | DNS 服务 | 自建 DNS | `DNS-02` | PaoPaoDNS 独立组件状态与授权引用 | `ComponentsExtPanel.vue` | UI-R2 | PENDING |
-| 38 | DNS 服务 | 系统上游 DNS | `DNS-03` | 主备排序 + DoT 严格不降级开关 + 抽屉编辑 | `BaseRoutingPanel.vue` | UI-R2 | PENDING |
-| 39 | DNS 服务 | 系统 DNS 解析策略 | `DNS-04` | 域名分流/上游策略表 + 抽屉编辑 | `FullBaseNetworkPanel.vue` | UI-R2 | PENDING |
-| 40 | DNS 服务 | 本地 DNS | `DNS-05` | 本地 A/AAAA/CNAME 记录 + 默认管理域名 | `BaseRoutingPanel.vue` | UI-R2 | PENDING |
-| 41 | DNS 服务 | DNS 安全 | `DNS-06` | 重绑定保护/DNSSEC/零泄漏开关 | `FullBaseNetworkPanel.vue` | UI-R2 | PENDING |
-| 42 | DNS 服务 | DNS 诊断 | `DNS-07` | 真实解析查询与否定/超时/拒绝分类展示 | `DiagnosticsPanel.vue` | UI-R2 | PENDING |
+| 29 | 安全设置 | 基础防火墙 | `SEC-01` | 单页五区状态与管理边界 + 120s 防失联 | `BaseRoutingPanel.vue` | UI-R2 | **UI-R2 PASS**（3 KPI + 基线表单） |
+| 30 | 安全设置 | ACL 访问控制 | `SEC-02` | 按方向筛选 + 首条匹配排序 + 抽屉编辑 | `FullBaseNetworkPanel.vue` | UI-R2 | **UI-R2 PASS**（筛选 + 排序 + 抽屉 + 真实保存） |
+| 31 | 安全设置 | NAT 设置 | `SEC-03` | 基础/自定义源 NAT/状态三页签（零 NAT66） | `BaseRoutingPanel.vue` | UI-R2 | **UI-R2 PASS**（三页签 + 抽屉） |
+| 32 | 安全设置 | 端口映射 | `SEC-04` | IPv4/IPv6 双页签 + 逐规则回流开关 + 抽屉编辑 | `FullBaseNetworkPanel.vue` | UI-R2 | **UI-R2 PASS**（双页签 + 抽屉） |
+| 33 | 安全设置 | ARP / NDP 管理 | `SEC-05` | ARP 与 NDP 双页签 + 动态邻居/静态绑定 | `FullBaseNetworkPanel.vue` | UI-R2 | **UI-R2 PASS**（三页签 + 搜索 + 抽屉） |
+| 34 | 安全设置 | 访问限制 | `SEC-06` | 四类快捷限制入口（关联共享 ACL/DNS） | `FullBaseNetworkPanel.vue` | UI-R2 | **UI-R2 PASS**（共享规则表 + 抽屉） |
+| 35 | 安全设置 | 高级安全 | `SEC-07` | 三页签（连接上限/人工封禁/异常告警） | `FullBaseNetworkPanel.vue` | UI-R2 | **UI-R2 PASS**（双页签 + 防护边界） |
+| 36 | DNS 服务 | 基础设置 | `DNS-01` | 三段链路状态 + 监听与端口概览 | `BaseRoutingPanel.vue` | UI-R2 | **UI-R2 PASS**（三段流程图 + 桌面/窄屏） |
+| 37 | DNS 服务 | 自建 DNS | `DNS-02` | PaoPaoDNS 独立组件状态与授权引用 | `ComponentsExtPanel.vue` | UI-R2 | **UI-R2 PASS**（术语与外壳统一；深入组件中心交互见 UI-R3） |
+| 38 | DNS 服务 | 系统上游 DNS | `DNS-03` | 主备排序 + DoT 严格不降级开关 + 抽屉编辑 | `BaseRoutingPanel.vue` | UI-R2 | **UI-R2 PASS**（主备徽章 + 抽屉） |
+| 39 | DNS 服务 | 系统 DNS 解析策略 | `DNS-04` | 域名分流/上游策略表 + 抽屉编辑 | `FullBaseNetworkPanel.vue` | UI-R2 | **UI-R2 PASS**（首条匹配排序 + 抽屉） |
+| 40 | DNS 服务 | 本地 DNS | `DNS-05` | 本地 A/AAAA/CNAME 记录 + 默认管理域名 | `BaseRoutingPanel.vue` | UI-R2 | **UI-R2 PASS**（搜索 + 抽屉） |
+| 41 | DNS 服务 | DNS 安全 | `DNS-06` | 重绑定保护/DNSSEC/零泄漏开关 | `FullBaseNetworkPanel.vue` | UI-R2 | **UI-R2 PASS**（卡片化开关与说明） |
+| 42 | DNS 服务 | DNS 诊断 | `DNS-07` | 真实解析查询与否定/超时/拒绝分类展示 | `DiagnosticsPanel.vue` | UI-R2 | **UI-R2 PASS**（术语统一；诊断工具组统一交互见 UI-R3） |
 | 43–48 | 代理服务 | 概览 / 核心与 TUN / 订阅 / 节点 / 策略组 / Profile | `PRO-01`～`06` | 统一浅色冷灰蓝外壳与“代理服务”术语；未装时展示清晰引导卡片 | `OmniaMount.vue` / `OmniaWorkspace.vue` | **UI-R1B（外壳） / PRF-04（业务）** | **UI-R1B PASS（外壳）** / `INDEPENDENT(PRF-04)` |
 | 49–51 | 扩展服务 | Sub-Store / cloudflared / DDNS（隐藏预留 `EXT-04`/`05`） | `EXT-01`～`03` | 独立生命周期卡片 + 双出站配置 + 密钥保留 | `ComponentsExtPanel.vue` | UI-R3 | PENDING |
 | 52–60 | 诊断工具 | Ping / Traceroute / DNS 查询 / 抓包 / 测速 / 体检 / 网络唤醒 / 子网计算 / IP 地址查询 | `DIA-01`～`09` | 统一输入区 + 结构化结果区 + 异步抓包起停 + 保留必要技术诊断输出 | `DiagnosticsPanel.vue` | UI-R3 | PENDING |

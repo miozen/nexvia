@@ -1,392 +1,695 @@
 <template>
-  <div class="r1c-panel">
+  <div class="r2-full-panel">
     <el-alert v-if="loadErr" :title="loadErr" type="error" :closable="false" style="margin-bottom: 12px" />
     <el-alert v-if="statusMsg" :title="statusMsg" :type="statusType" :closable="true" @close="statusMsg = ''" style="margin-bottom: 12px" />
 
-    <!-- NET-04 IPv6 配置 -->
-    <el-card v-if="activeId === 'NET-04' && cfg" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>IPv6 设置（DHCPv6-PD / RA / SLAAC · 原生双栈零 NAT66）</span>
+    <!-- NET-04 IPv6 设置（双页签） -->
+    <template v-if="activeId === 'NET-04' && cfg">
+      <div class="nx-pagehead">
+        <div>
+          <h1>IPv6 设置</h1>
+          <div class="nx-pagehead-sub">按 WAN 申请 DHCPv6-PD 前缀并向内网 LAN 委派 RA / SLAAC，严格保持原生双栈零 NAT66。</div>
+        </div>
+        <div class="nx-pagehead-actions">
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
-      </template>
-      <el-alert type="info" :closable="false" title="架构基线强制保持零 NAT66，外网按 WAN 申请 DHCPv6-PD，内网按 LAN 委派子前缀并发送 RA/SLAAC。" style="margin-bottom: 12px" />
-      <h4>外网 WAN DHCPv6-PD</h4>
-      <el-table :data="cfg.wans" size="small" border style="margin-bottom: 16px" empty-text="尚未配置 WAN">
-        <el-table-column prop="name" label="WAN" width="120" />
-        <el-table-column prop="interface" label="接口" width="120" />
-        <el-table-column label="启用 DHCPv6-PD" width="140">
-          <template #default="{ row }"><el-switch v-model="row.enable_ipv6_pd" :disabled="readonly" /></template>
-        </el-table-column>
-        <el-table-column label="前缀提示（如 ::/56 或 ::/64）">
-          <template #default="{ row }"><el-input size="small" v-model="row.ipv6_pd_hint" :disabled="readonly || !row.enable_ipv6_pd" placeholder="::/56" /></template>
-        </el-table-column>
-      </el-table>
-      <h4>内网 LAN RA / SLAAC 与子前缀</h4>
-      <el-table :data="cfg.lans" size="small" border>
-        <el-table-column prop="name" label="LAN" width="120" />
-        <el-table-column prop="bridge_name" label="网桥" width="120" />
-        <el-table-column label="发送 RA/PD" width="130">
-          <template #default="{ row }"><el-switch v-model="row.enable_ipv6_ra" :disabled="readonly" /></template>
-        </el-table-column>
-        <el-table-column label="Subnet ID（如 0x1 / auto）">
-          <template #default="{ row }"><el-input size="small" v-model="row.ipv6_subnet_id" :disabled="readonly || !row.enable_ipv6_ra" placeholder="auto" /></template>
-        </el-table-column>
-      </el-table>
-    </el-card>
+      </div>
 
-    <!-- NET-06 VLAN 配置 -->
-    <el-card v-else-if="activeId === 'NET-06' && cfg" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>802.1Q VLAN 管理（Access / Trunk / 桥接归属）</span>
-          <div class="actions">
-            <el-button size="small" :disabled="readonly" @click="addVLAN">新增 VLAN</el-button>
-            <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
-          </div>
+      <div class="nx-notice-bar">
+        <span>ⓘ</span>
+        <div>系统默认开启原生 IPv6 双栈转发并禁止 NAT66；外网前缀变化时内网 RA 将自动联动更新。</div>
+      </div>
+
+      <el-tabs v-model="ipv6Tab" type="border-card">
+        <el-tab-pane label="外网 DHCPv6-PD" name="wan">
+          <el-table :data="cfg.wans" size="small" border empty-text="尚未配置 WAN 线路">
+            <el-table-column prop="name" label="WAN" width="110" />
+            <el-table-column label="接口" width="120"><template #default="{ row }"><span class="nx-mono">{{ row.interface }}</span></template></el-table-column>
+            <el-table-column label="启用 DHCPv6-PD" width="150">
+              <template #default="{ row }"><el-switch v-model="row.enable_ipv6_pd" :disabled="readonly" /></template>
+            </el-table-column>
+            <el-table-column label="前缀提示（如 ::/56 或 ::/64）">
+              <template #default="{ row }"><el-input size="small" v-model="row.ipv6_pd_hint" :disabled="readonly || !row.enable_ipv6_pd" placeholder="::/56" /></template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane label="内网 RA / SLAAC" name="lan">
+          <el-table :data="cfg.lans" size="small" border>
+            <el-table-column prop="name" label="LAN" width="110" />
+            <el-table-column label="网桥" width="120"><template #default="{ row }"><span class="nx-mono">{{ row.bridge_name }}</span></template></el-table-column>
+            <el-table-column label="发送 RA / SLAAC" width="150">
+              <template #default="{ row }"><el-switch v-model="row.enable_ipv6_ra" :disabled="readonly" /></template>
+            </el-table-column>
+            <el-table-column label="子网 ID（如 0x1 / auto）">
+              <template #default="{ row }"><el-input size="small" v-model="row.ipv6_subnet_id" :disabled="readonly || !row.enable_ipv6_ra" placeholder="auto" /></template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+    </template>
+
+    <!-- NET-06 VLAN 管理（双页签 + 抽屉） -->
+    <template v-else-if="activeId === 'NET-06' && cfg">
+      <div class="nx-pagehead">
+        <div>
+          <h1>VLAN 管理</h1>
+          <div class="nx-pagehead-sub">管理 802.1Q VLAN 子接口（Access / Trunk 模式）及其逻辑 LAN 网桥归属。</div>
         </div>
-      </template>
-      <el-table :data="cfg.vlans || []" size="small" border empty-text="当前未创建额外 VLAN">
-        <el-table-column label="父物理接口"><template #default="{ row }"><el-input size="small" v-model="row.parent_iface" :disabled="readonly" placeholder="enp2s0" /></template></el-table-column>
-        <el-table-column label="VID (1-4094)" width="130"><template #default="{ row }"><el-input-number size="small" v-model="row.vid" :min="1" :max="4094" :disabled="readonly" style="width: 100%" /></template></el-table-column>
-        <el-table-column label="模式" width="120">
-          <template #default="{ row }">
-            <el-select size="small" v-model="row.mode" :disabled="readonly">
-              <el-option label="trunk" value="trunk" />
-              <el-option label="access" value="access" />
-            </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column label="归属 LAN" width="140">
-          <template #default="{ row }">
-            <el-select size="small" v-model="row.lan_name" :disabled="readonly">
-              <el-option v-for="l in cfg.lans" :key="l.name" :label="l.name" :value="l.name" />
-            </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column width="70" label="操作"><template #default="{ $index }"><el-button size="small" type="danger" plain :disabled="readonly" @click="cfg.vlans?.splice($index, 1)">删</el-button></template></el-table-column>
-      </el-table>
-    </el-card>
-
-    <!-- NET-07 静态路由 -->
-    <el-card v-else-if="activeId === 'NET-07' && cfg" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>双栈静态路由（禁止与默认 WAN 冲突）</span>
-          <div class="actions">
-            <el-button size="small" :disabled="readonly" @click="addStaticRoute">新增静态路由</el-button>
-            <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
-          </div>
+        <div class="nx-pagehead-actions">
+          <el-button size="small" :disabled="readonly" @click="openVlanDrawer(-1)">＋ 新增 VLAN</el-button>
+          <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
-      </template>
-      <el-table :data="cfg.static_routes || []" size="small" border empty-text="暂无自定义静态路由">
-        <el-table-column label="目的网段 CIDR"><template #default="{ row }"><el-input size="small" v-model="row.destination" :disabled="readonly" placeholder="192.168.50.0/24" /></template></el-table-column>
-        <el-table-column label="下一跳网关"><template #default="{ row }"><el-input size="small" v-model="row.gateway" :disabled="readonly" placeholder="10.10.10.254" /></template></el-table-column>
-        <el-table-column label="出接口"><template #default="{ row }"><el-input size="small" v-model="row.interface" :disabled="readonly" placeholder="br_lan1" /></template></el-table-column>
-        <el-table-column label="Metric" width="110"><template #default="{ row }"><el-input-number size="small" v-model="row.metric" :min="0" :max="65535" :disabled="readonly" style="width: 100%" /></template></el-table-column>
-        <el-table-column width="70" label="操作"><template #default="{ $index }"><el-button size="small" type="danger" plain :disabled="readonly" @click="cfg.static_routes?.splice($index, 1)">删</el-button></template></el-table-column>
-      </el-table>
-    </el-card>
+      </div>
 
-    <!-- NET-08 路由表查看 -->
-    <el-card v-else-if="activeId === 'NET-08'" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>实时双栈路由表与策略规则（只读）</span>
+      <el-tabs v-model="vlanTab" type="border-card">
+        <el-tab-pane label="VLAN 列表" name="list">
+          <el-table :data="cfg.vlans || []" size="small" border empty-text="当前未配置额外 802.1Q VLAN">
+            <el-table-column label="父物理接口" width="140"><template #default="{ row }"><span class="nx-mono">{{ row.parent_iface }}</span></template></el-table-column>
+            <el-table-column label="VLAN ID" width="110"><template #default="{ row }"><span class="nx-mono">{{ row.vid }}</span></template></el-table-column>
+            <el-table-column label="端口模式" width="110"><template #default="{ row }"><span class="nx-badge info">{{ row.mode }}</span></template></el-table-column>
+            <el-table-column prop="lan_name" label="归属 LAN" width="130" />
+            <el-table-column label="操作" width="130">
+              <template #default="{ $index }">
+                <el-button size="small" link type="primary" :disabled="readonly" @click="openVlanDrawer($index)">编辑</el-button>
+                <el-button size="small" link type="danger" :disabled="readonly" @click="cfg.vlans?.splice($index, 1)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane label="端口成员视图" name="matrix">
+          <el-table :data="vlanPortMatrix" size="small" border empty-text="尚未在物理口上挂载 VLAN">
+            <el-table-column prop="iface" label="父物理接口" width="150" />
+            <el-table-column label="已挂载 VLAN">
+              <template #default="{ row }">
+                <el-tag v-for="item in row.tags" :key="item" size="small" style="margin-right: 6px">{{ item }}</el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+    </template>
+
+    <!-- NET-07 静态路由（双栈 + 抽屉） -->
+    <template v-else-if="activeId === 'NET-07' && cfg">
+      <div class="nx-pagehead">
+        <div>
+          <h1>静态路由</h1>
+          <div class="nx-pagehead-sub">配置自定义 IPv4 / IPv6 静态路由条目，系统自动校验避免与默认 WAN 路由冲突。</div>
+        </div>
+        <div class="nx-pagehead-actions">
+          <el-button size="small" :disabled="readonly" @click="openStaticRouteDrawer(-1)">＋ 新增静态路由</el-button>
+          <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
+        </div>
+      </div>
+
+      <el-card shadow="never">
+        <el-table :data="cfg.static_routes || []" size="small" border empty-text="暂无自定义静态路由">
+          <el-table-column label="地址族" width="90">
+            <template #default="{ row }">
+              <span class="nx-badge info">{{ String(row.destination || '').includes(':') ? 'IPv6' : 'IPv4' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="目的网段 CIDR"><template #default="{ row }"><span class="nx-mono">{{ row.destination }}</span></template></el-table-column>
+          <el-table-column label="下一跳网关"><template #default="{ row }"><span class="nx-mono">{{ row.gateway || '-' }}</span></template></el-table-column>
+          <el-table-column label="出接口" width="120"><template #default="{ row }"><span class="nx-mono">{{ row.interface }}</span></template></el-table-column>
+          <el-table-column label="跃点数 (Metric)" width="120"><template #default="{ row }"><span class="nx-mono">{{ row.metric }}</span></template></el-table-column>
+          <el-table-column label="操作" width="130">
+            <template #default="{ $index }">
+              <el-button size="small" link type="primary" :disabled="readonly" @click="openStaticRouteDrawer($index)">编辑</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly" @click="cfg.static_routes?.splice($index, 1)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+    </template>
+
+    <!-- NET-08 路由表（三页签 + 搜索 + 简洁/高级切换） -->
+    <template v-else-if="activeId === 'NET-08'">
+      <div class="nx-pagehead">
+        <div>
+          <h1>实时路由表</h1>
+          <div class="nx-pagehead-sub">只读查看系统当前生效的 IPv4 / IPv6 路由表与策略路由规则。</div>
+        </div>
+        <div class="nx-pagehead-actions">
+          <el-switch v-model="routeAdvanced" size="small" active-text="高级列" inactive-text="简洁视图" />
           <el-button size="small" @click="loadRoutes" :loading="loading">刷新路由表</el-button>
         </div>
-      </template>
+      </div>
+
+      <div class="nx-toolbar">
+        <el-input v-model="routeSearch" size="small" placeholder="筛选目的网段、网关或接口" clearable style="max-width: 280px" />
+        <span class="muted">IPv4 {{ filteredV4Routes.length }} 条 · IPv6 {{ filteredV6Routes.length }} 条 · 策略规则 {{ routes.ipv4_rules.length }} 条</span>
+      </div>
+
       <el-tabs v-model="routeTab" type="border-card">
         <el-tab-pane label="IPv4 路由" name="v4">
-          <el-table :data="routes.ipv4_routes" size="small" border max-height="360">
-            <el-table-column prop="dst" label="目的" width="160" />
-            <el-table-column prop="gateway" label="网关" width="150" />
-            <el-table-column prop="dev" label="接口" width="120" />
-            <el-table-column prop="table" label="路由表" width="100" />
-            <el-table-column prop="protocol" label="来源" />
+          <el-table :data="filteredV4Routes" size="small" border max-height="380">
+            <el-table-column label="目的" width="170"><template #default="{ row }"><span class="nx-mono">{{ row.dst }}</span></template></el-table-column>
+            <el-table-column label="网关" width="160"><template #default="{ row }"><span class="nx-mono">{{ row.gateway || '-' }}</span></template></el-table-column>
+            <el-table-column label="接口" width="120"><template #default="{ row }"><span class="nx-mono">{{ row.dev }}</span></template></el-table-column>
+            <el-table-column v-if="routeAdvanced" prop="table" label="路由表" width="100" />
+            <el-table-column v-if="routeAdvanced" prop="protocol" label="来源" />
           </el-table>
         </el-tab-pane>
         <el-tab-pane label="IPv6 路由" name="v6">
-          <el-table :data="routes.ipv6_routes" size="small" border max-height="360">
-            <el-table-column prop="dst" label="目的" width="220" />
-            <el-table-column prop="gateway" label="网关" width="180" />
-            <el-table-column prop="dev" label="接口" width="120" />
-            <el-table-column prop="table" label="路由表" width="100" />
+          <el-table :data="filteredV6Routes" size="small" border max-height="380">
+            <el-table-column label="目的" width="230"><template #default="{ row }"><span class="nx-mono">{{ row.dst }}</span></template></el-table-column>
+            <el-table-column label="网关" width="190"><template #default="{ row }"><span class="nx-mono">{{ row.gateway || '-' }}</span></template></el-table-column>
+            <el-table-column label="接口" width="120"><template #default="{ row }"><span class="nx-mono">{{ row.dev }}</span></template></el-table-column>
+            <el-table-column v-if="routeAdvanced" prop="table" label="路由表" width="100" />
           </el-table>
         </el-tab-pane>
-        <el-tab-pane label="策略规则 (ip rule)" name="rules">
-          <el-table :data="routes.ipv4_rules" size="small" border max-height="360">
+        <el-tab-pane label="策略路由规则" name="rules">
+          <el-table :data="routes.ipv4_rules" size="small" border max-height="380">
             <el-table-column prop="priority" label="优先级" width="90" />
-            <el-table-column prop="src" label="源" width="150" />
+            <el-table-column prop="src" label="源地址" width="150" />
             <el-table-column prop="iif" label="入接口" width="120" />
-            <el-table-column prop="fwmark" label="FWMark" width="100" />
-            <el-table-column prop="table" label="目标表" />
+            <el-table-column v-if="routeAdvanced" prop="fwmark" label="标记" width="100" />
+            <el-table-column prop="table" label="目标路由表" />
           </el-table>
         </el-tab-pane>
       </el-tabs>
-    </el-card>
+    </template>
 
     <!-- POL-02 多 WAN 管理 -->
-    <el-card v-else-if="activeId === 'POL-02' && cfg" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>多 WAN 主备管理与健康探测（主备切换，不做负载均衡）</span>
+    <template v-else-if="activeId === 'POL-02' && cfg">
+      <div class="nx-pagehead">
+        <div>
+          <h1>多 WAN 管理</h1>
+          <div class="nx-pagehead-sub">配置主备 WAN 切换顺序与健康探测参数（主备容灾模式，不做负载均衡）。</div>
+        </div>
+        <div class="nx-pagehead-actions">
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
-      </template>
-      <el-form label-width="150px" size="small" :disabled="readonly" style="margin-bottom: 16px">
-        <el-form-item label="主用默认 WAN">
-          <el-select v-model="cfg.policy.default_wan" style="width: 240px">
-            <el-option v-for="w in cfg.wans" :key="w.name" :label="`${w.name} (${w.interface})`" :value="w.name" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="备用 WAN 切换顺序">
-          <el-select v-model="cfg.policy.backup_wans" multiple style="width: 360px">
-            <el-option v-for="w in cfg.wans" :key="w.name" :label="w.name" :value="w.name" />
-          </el-select>
-        </el-form-item>
-      </el-form>
-      <el-table :data="cfg.wans" size="small" border>
-        <el-table-column prop="name" label="WAN" width="110" />
-        <el-table-column prop="route_table" label="路由表 ID" width="100" />
-        <el-table-column label="健康探测目标 IP">
-          <template #default="{ row }"><el-input size="small" v-model="row.health_probe_target" :disabled="readonly" placeholder="223.5.5.5" /></template>
-        </el-table-column>
-        <el-table-column label="探测间隔（秒）" width="140">
-          <template #default="{ row }"><el-input-number size="small" v-model="row.health_interval_sec" :min="3" :max="300" :disabled="readonly" style="width: 100%" /></template>
-        </el-table-column>
-      </el-table>
-    </el-card>
+      </div>
 
-    <!-- POL-03 线路分流 -->
-    <el-card v-else-if="activeId === 'POL-03' && cfg" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>线路分流（首条匹配 · 严格指定断线不越权回退）</span>
-          <div class="actions">
-            <el-button size="small" :disabled="readonly" @click="addLineRule">新增线路规则</el-button>
-            <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
-          </div>
-        </div>
-      </template>
-      <el-table :data="cfg.policy.line_rules || []" size="small" border empty-text="暂无线路分流规则">
-        <el-table-column label="规则名"><template #default="{ row }"><el-input size="small" v-model="row.name" :disabled="readonly" /></template></el-table-column>
-        <el-table-column label="源 CIDR"><template #default="{ row }"><el-input size="small" v-model="row.src_cidr" :disabled="readonly" placeholder="10.10.10.50/32" /></template></el-table-column>
-        <el-table-column label="目的 CIDR"><template #default="{ row }"><el-input size="small" v-model="row.dst_cidr" :disabled="readonly" placeholder="可选" /></template></el-table-column>
-        <el-table-column label="目标 WAN" width="130">
-          <template #default="{ row }">
-            <el-select size="small" v-model="row.target_wan" :disabled="readonly">
+      <el-card shadow="never">
+        <el-form label-width="150px" size="small" :disabled="readonly" style="margin-bottom: 16px">
+          <el-form-item label="主用默认 WAN">
+            <el-select v-model="cfg.policy.default_wan" style="width: 240px">
+              <el-option v-for="w in cfg.wans" :key="w.name" :label="`${w.name} (${w.interface})`" :value="w.name" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="备用 WAN 切换顺序">
+            <el-select v-model="cfg.policy.backup_wans" multiple style="width: 360px">
               <el-option v-for="w in cfg.wans" :key="w.name" :label="w.name" :value="w.name" />
             </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column label="严格线路（黑洞保护）" width="150">
-          <template #default="{ row }"><el-switch v-model="row.strict" :disabled="readonly" /></template>
-        </el-table-column>
-        <el-table-column width="70" label="操作"><template #default="{ $index }"><el-button size="small" type="danger" plain :disabled="readonly" @click="cfg.policy.line_rules?.splice($index, 1)">删</el-button></template></el-table-column>
-      </el-table>
-    </el-card>
+          </el-form-item>
+        </el-form>
+        <el-table :data="cfg.wans" size="small" border>
+          <el-table-column prop="name" label="WAN" width="110" />
+          <el-table-column prop="route_table" label="路由表 ID" width="100" />
+          <el-table-column label="健康探测目标 IP">
+            <template #default="{ row }"><el-input size="small" v-model="row.health_probe_target" :disabled="readonly" placeholder="223.5.5.5" /></template>
+          </el-table-column>
+          <el-table-column label="探测间隔（秒）" width="140">
+            <template #default="{ row }"><el-input-number size="small" v-model="row.health_interval_sec" :min="3" :max="300" :disabled="readonly" style="width: 100%" /></template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+    </template>
 
-    <!-- SEC-02 ACL 规则 -->
-    <el-card v-else-if="activeId === 'SEC-02' && cfg" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>ACL 访问控制（首条匹配 · 拒绝规则立即作用于新旧连接）</span>
-          <div class="actions">
-            <el-button size="small" :disabled="readonly" @click="addACL">新增 ACL</el-button>
-            <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
-          </div>
+    <!-- POL-03 线路分流 -->
+    <template v-else-if="activeId === 'POL-03' && cfg">
+      <div class="nx-pagehead">
+        <div>
+          <h1>线路分流</h1>
+          <div class="nx-pagehead-sub">按首条匹配将指定网段流量绑定到目标 WAN；严格线路断线时保持黑洞保护不越权回退。</div>
         </div>
-      </template>
-      <el-table :data="cfg.security.acl_rules || []" size="small" border empty-text="暂无自定义 ACL 规则">
-        <el-table-column label="名称"><template #default="{ row }"><el-input size="small" v-model="row.name" :disabled="readonly" /></template></el-table-column>
-        <el-table-column label="源 CIDR"><template #default="{ row }"><el-input size="small" v-model="row.src_cidr" :disabled="readonly" placeholder="10.10.10.0/24" /></template></el-table-column>
-        <el-table-column label="目的 CIDR"><template #default="{ row }"><el-input size="small" v-model="row.dst_cidr" :disabled="readonly" placeholder="可选" /></template></el-table-column>
-        <el-table-column label="协议" width="100">
-          <template #default="{ row }">
-            <el-select size="small" v-model="row.proto" :disabled="readonly">
-              <el-option label="any" value="any" />
-              <el-option label="tcp" value="tcp" />
-              <el-option label="udp" value="udp" />
-            </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column label="目的端口" width="100"><template #default="{ row }"><el-input-number size="small" v-model="row.dst_port" :min="0" :max="65535" :disabled="readonly" style="width: 100%" /></template></el-table-column>
-        <el-table-column label="动作" width="110">
-          <template #default="{ row }">
-            <el-select size="small" v-model="row.action" :disabled="readonly">
-              <el-option label="drop" value="drop" />
-              <el-option label="reject" value="reject" />
-              <el-option label="accept" value="accept" />
-            </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column width="70" label="操作"><template #default="{ $index }"><el-button size="small" type="danger" plain :disabled="readonly" @click="cfg.security.acl_rules?.splice($index, 1)">删</el-button></template></el-table-column>
-      </el-table>
-    </el-card>
+        <div class="nx-pagehead-actions">
+          <el-button size="small" :disabled="readonly" @click="addLineRule">＋ 新增线路规则</el-button>
+          <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
+        </div>
+      </div>
 
-    <!-- SEC-04 端口映射 -->
-    <el-card v-else-if="activeId === 'SEC-04' && cfg" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>端口映射（DNAT · 回流默认关闭 · 入站连接不进入代理 TUN）</span>
-          <div class="actions">
-            <el-button size="small" :disabled="readonly" @click="addPortForward">新增映射</el-button>
-            <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
-          </div>
-        </div>
-      </template>
-      <el-table :data="cfg.security.port_forwards || []" size="small" border empty-text="暂无端口映射规则">
-        <el-table-column label="名称"><template #default="{ row }"><el-input size="small" v-model="row.name" :disabled="readonly" /></template></el-table-column>
-        <el-table-column label="WAN" width="110"><template #default="{ row }"><el-input size="small" v-model="row.wan_name" :disabled="readonly" placeholder="wan1" /></template></el-table-column>
-        <el-table-column label="协议" width="90">
-          <template #default="{ row }">
-            <el-select size="small" v-model="row.proto" :disabled="readonly">
-              <el-option label="tcp" value="tcp" />
-              <el-option label="udp" value="udp" />
-            </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column label="外网端口" width="100"><template #default="{ row }"><el-input-number size="small" v-model="row.ext_port" :min="1" :max="65535" :disabled="readonly" style="width: 100%" /></template></el-table-column>
-        <el-table-column label="内网 IP"><template #default="{ row }"><el-input size="small" v-model="row.int_ip" :disabled="readonly" placeholder="10.10.10.50" /></template></el-table-column>
-        <el-table-column label="内网端口" width="100"><template #default="{ row }"><el-input-number size="small" v-model="row.int_port" :min="1" :max="65535" :disabled="readonly" style="width: 100%" /></template></el-table-column>
-        <el-table-column label="NAT 回流" width="90"><template #default="{ row }"><el-switch v-model="row.hairpin_nat" :disabled="readonly" /></template></el-table-column>
-        <el-table-column width="70" label="操作"><template #default="{ $index }"><el-button size="small" type="danger" plain :disabled="readonly" @click="cfg.security.port_forwards?.splice($index, 1)">删</el-button></template></el-table-column>
-      </el-table>
-    </el-card>
+      <el-card shadow="never">
+        <el-table :data="cfg.policy.line_rules || []" size="small" border empty-text="暂无线路分流规则">
+          <el-table-column label="规则名"><template #default="{ row }"><el-input size="small" v-model="row.name" :disabled="readonly" /></template></el-table-column>
+          <el-table-column label="源 CIDR"><template #default="{ row }"><el-input size="small" v-model="row.src_cidr" :disabled="readonly" placeholder="10.10.10.50/32" /></template></el-table-column>
+          <el-table-column label="目的 CIDR"><template #default="{ row }"><el-input size="small" v-model="row.dst_cidr" :disabled="readonly" placeholder="可选" /></template></el-table-column>
+          <el-table-column label="目标 WAN" width="130">
+            <template #default="{ row }">
+              <el-select size="small" v-model="row.target_wan" :disabled="readonly">
+                <el-option v-for="w in cfg.wans" :key="w.name" :label="w.name" :value="w.name" />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="严格线路" width="100"><template #default="{ row }"><el-switch v-model="row.strict" :disabled="readonly" /></template></el-table-column>
+          <el-table-column width="70" label="操作"><template #default="{ $index }"><el-button size="small" link type="danger" :disabled="readonly" @click="cfg.policy.line_rules?.splice($index, 1)">删除</el-button></template></el-table-column>
+        </el-table>
+      </el-card>
+    </template>
 
-    <!-- SEC-05 ARP/NDP 邻居管理 -->
-    <el-card v-else-if="activeId === 'SEC-05' && cfg" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>ARP / NDP 邻居管理（实时邻居表与静态绑定）</span>
-          <div class="actions">
-            <el-button size="small" @click="loadNeighbors">刷新实时邻居</el-button>
-            <el-button size="small" :disabled="readonly" @click="addNeighbor">新增静态绑定</el-button>
-            <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存静态绑定</el-button>
-          </div>
+    <!-- SEC-02 ACL 访问控制（筛选 + 排序 + 抽屉） -->
+    <template v-else-if="activeId === 'SEC-02' && cfg">
+      <div class="nx-pagehead">
+        <div>
+          <h1>ACL 访问控制</h1>
+          <div class="nx-pagehead-sub">统一访问控制规则列表，按顺序首条匹配；拒绝规则同时阻断新旧连接，不可绕过基础防火墙底线。</div>
         </div>
-      </template>
-      <el-tabs v-model="neighTab" type="border-card" style="margin-bottom: 14px">
-        <el-tab-pane label="IPv4 ARP 邻居" name="arp">
-          <el-table :data="neighbors.arp" size="small" border max-height="240">
-            <el-table-column prop="dst" label="IP" width="160" />
-            <el-table-column prop="lladdr" label="MAC" width="170" />
-            <el-table-column prop="dev" label="接口" width="120" />
-            <el-table-column label="状态"><template #default="{ row }">{{ (row.state || []).join(',') }}</template></el-table-column>
+        <div class="nx-pagehead-actions">
+          <el-button size="small" :disabled="readonly" @click="openAclDrawer(-1)">＋ 新增 ACL 规则</el-button>
+          <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
+        </div>
+      </div>
+
+      <el-card shadow="never">
+        <div class="nx-toolbar">
+          <div style="display: flex; gap: 8px; flex-wrap: wrap">
+            <el-select v-model="aclActionFilter" size="small" style="width: 130px">
+              <el-option label="全部动作" value="all" />
+              <el-option label="DROP (丢弃)" value="drop" />
+              <el-option label="REJECT (拒绝)" value="reject" />
+              <el-option label="ACCEPT (放行)" value="accept" />
+            </el-select>
+            <el-input v-model="aclSearch" size="small" placeholder="搜索规则名或 CIDR" clearable style="width: 220px" />
+          </div>
+          <span class="muted">共 {{ filteredAcls.length }} 条规则 · 首条匹配生效</span>
+        </div>
+
+        <el-table :data="filteredAcls" size="small" border empty-text="暂无自定义 ACL 规则">
+          <el-table-column label="顺序" width="60">
+            <template #default="{ row }"><span class="nx-mono">#{{ (cfg.security.acl_rules || []).indexOf(row) + 1 }}</span></template>
+          </el-table-column>
+          <el-table-column prop="name" label="规则名称" min-width="130" />
+          <el-table-column label="源 CIDR" width="150"><template #default="{ row }"><span class="nx-mono">{{ row.src_cidr || '任意' }}</span></template></el-table-column>
+          <el-table-column label="目的 CIDR" width="150"><template #default="{ row }"><span class="nx-mono">{{ row.dst_cidr || '任意' }}</span></template></el-table-column>
+          <el-table-column label="协议 / 端口" width="115">
+            <template #default="{ row }"><span class="nx-mono">{{ row.proto || 'any' }}{{ row.dst_port ? ':' + row.dst_port : '' }}</span></template>
+          </el-table-column>
+          <el-table-column label="动作" width="100">
+            <template #default="{ row }">
+              <span class="nx-badge" :class="row.action === 'accept' ? 'ok' : row.action === 'reject' ? 'warn' : 'err'">
+                {{ String(row.action || 'drop').toUpperCase() }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="180">
+            <template #default="{ row }">
+              <el-button size="small" link :disabled="readonly" @click="moveRule(cfg.security.acl_rules, row, -1)">上移</el-button>
+              <el-button size="small" link :disabled="readonly" @click="moveRule(cfg.security.acl_rules, row, 1)">下移</el-button>
+              <el-button size="small" link type="primary" :disabled="readonly" @click="openAclDrawer((cfg.security.acl_rules || []).indexOf(row))">编辑</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly" @click="cfg.security.acl_rules?.splice((cfg.security.acl_rules || []).indexOf(row), 1)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+    </template>
+
+    <!-- SEC-04 端口映射（双页签 + 抽屉） -->
+    <template v-else-if="activeId === 'SEC-04' && cfg">
+      <div class="nx-pagehead">
+        <div>
+          <h1>端口映射</h1>
+          <div class="nx-pagehead-sub">将外网 WAN 端口映射到指定内网主机；入站回程自动豁免不进入代理通道，NAT 回流默认关闭。</div>
+        </div>
+        <div class="nx-pagehead-actions">
+          <el-button size="small" :disabled="readonly" @click="openPfDrawer(-1)">＋ 新增端口映射</el-button>
+          <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
+        </div>
+      </div>
+
+      <el-tabs v-model="pfTab" type="border-card">
+        <el-tab-pane label="IPv4 端口映射 (DNAT)" name="v4">
+          <el-table :data="cfg.security.port_forwards || []" size="small" border empty-text="暂无端口映射规则">
+            <el-table-column prop="name" label="名称" width="130" />
+            <el-table-column prop="wan_name" label="WAN" width="90" />
+            <el-table-column label="协议" width="80"><template #default="{ row }"><span class="nx-badge info">{{ String(row.proto).toUpperCase() }}</span></template></el-table-column>
+            <el-table-column label="外网端口" width="100"><template #default="{ row }"><span class="nx-mono">{{ row.ext_port }}</span></template></el-table-column>
+            <el-table-column label="内网目标" min-width="160"><template #default="{ row }"><span class="nx-mono">{{ row.int_ip }}:{{ row.int_port }}</span></template></el-table-column>
+            <el-table-column label="NAT 回流" width="100">
+              <template #default="{ row }"><span class="nx-badge" :class="row.hairpin_nat ? 'warn' : ''">{{ row.hairpin_nat ? '已开启' : '关闭' }}</span></template>
+            </el-table-column>
+            <el-table-column label="操作" width="130">
+              <template #default="{ $index }">
+                <el-button size="small" link type="primary" :disabled="readonly" @click="openPfDrawer($index)">编辑</el-button>
+                <el-button size="small" link type="danger" :disabled="readonly" @click="cfg.security.port_forwards?.splice($index, 1)">删除</el-button>
+              </template>
+            </el-table-column>
           </el-table>
         </el-tab-pane>
-        <el-tab-pane label="IPv6 NDP 邻居" name="ndp">
-          <el-table :data="neighbors.ndp" size="small" border max-height="240">
-            <el-table-column prop="dst" label="IPv6" width="240" />
-            <el-table-column prop="lladdr" label="MAC" width="170" />
+
+        <el-tab-pane label="IPv6 放行与回流说明" name="v6info">
+          <div class="nx-notice-bar">
+            <span>ⓘ</span>
+            <div>IPv6 采用原生公网地址，不使用端口映射（零 NAT66）；如需向公网开放内网 IPv6 服务端口，请在「安全设置 → ACL 访问控制」中添加明确的 WAN → LAN 放行规则。</div>
+          </div>
+        </el-tab-pane>
+      </el-tabs>
+    </template>
+
+    <!-- SEC-05 ARP / NDP 邻居（双页签 + 搜索 + 抽屉） -->
+    <template v-else-if="activeId === 'SEC-05' && cfg">
+      <div class="nx-pagehead">
+        <div>
+          <h1>ARP / NDP 邻居管理</h1>
+          <div class="nx-pagehead-sub">实时查看局域网 IPv4 ARP 与 IPv6 NDP 邻居表，并管理静态 IP-MAC 绑定。</div>
+        </div>
+        <div class="nx-pagehead-actions">
+          <el-button size="small" @click="loadNeighbors">刷新实时邻居</el-button>
+          <el-button size="small" :disabled="readonly" @click="openNeighborDrawer(-1)">＋ 新增静态绑定</el-button>
+          <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存静态绑定</el-button>
+        </div>
+      </div>
+
+      <el-tabs v-model="neighTab" type="border-card">
+        <el-tab-pane label="IPv4 ARP 实时邻居" name="arp">
+          <div class="nx-toolbar">
+            <el-input v-model="neighSearch" size="small" placeholder="搜索 IP、MAC 或接口" clearable style="max-width: 260px" />
+          </div>
+          <el-table :data="filteredArp" size="small" border max-height="300" empty-text="暂无 ARP 邻居">
+            <el-table-column label="IPv4" width="160"><template #default="{ row }"><span class="nx-mono">{{ row.dst }}</span></template></el-table-column>
+            <el-table-column label="MAC" width="170"><template #default="{ row }"><span class="nx-mono">{{ row.lladdr || '-' }}</span></template></el-table-column>
             <el-table-column prop="dev" label="接口" width="120" />
-            <el-table-column label="状态"><template #default="{ row }">{{ (row.state || []).join(',') }}</template></el-table-column>
+            <el-table-column label="状态"><template #default="{ row }">{{ (row.state || []).join(', ') }}</template></el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane label="IPv6 NDP 实时邻居" name="ndp">
+          <el-table :data="neighbors.ndp" size="small" border max-height="300" empty-text="暂无 NDP 邻居">
+            <el-table-column label="IPv6" width="240"><template #default="{ row }"><span class="nx-mono">{{ row.dst }}</span></template></el-table-column>
+            <el-table-column label="MAC" width="170"><template #default="{ row }"><span class="nx-mono">{{ row.lladdr || '-' }}</span></template></el-table-column>
+            <el-table-column prop="dev" label="接口" width="120" />
+            <el-table-column label="状态"><template #default="{ row }">{{ (row.state || []).join(', ') }}</template></el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane label="静态 IP-MAC 绑定" name="static">
+          <el-table :data="cfg.security.static_neighbors || []" size="small" border empty-text="暂无静态 ARP/NDP 绑定">
+            <el-table-column label="接口" width="120"><template #default="{ row }"><span class="nx-mono">{{ row.interface }}</span></template></el-table-column>
+            <el-table-column label="IP 地址" width="170"><template #default="{ row }"><span class="nx-mono">{{ row.ip }}</span></template></el-table-column>
+            <el-table-column label="MAC 地址" width="170"><template #default="{ row }"><span class="nx-mono">{{ row.mac }}</span></template></el-table-column>
+            <el-table-column prop="remark" label="备注" />
+            <el-table-column label="操作" width="130">
+              <template #default="{ $index }">
+                <el-button size="small" link type="primary" :disabled="readonly" @click="openNeighborDrawer($index)">编辑</el-button>
+                <el-button size="small" link type="danger" :disabled="readonly" @click="cfg.security.static_neighbors?.splice($index, 1)">删除</el-button>
+              </template>
+            </el-table-column>
           </el-table>
         </el-tab-pane>
       </el-tabs>
-      <el-table :data="cfg.security.static_neighbors || []" size="small" border empty-text="暂无静态 ARP/NDP 绑定">
-        <el-table-column label="接口" width="130"><template #default="{ row }"><el-input size="small" v-model="row.interface" :disabled="readonly" placeholder="br_lan1" /></template></el-table-column>
-        <el-table-column label="IP"><template #default="{ row }"><el-input size="small" v-model="row.ip" :disabled="readonly" placeholder="10.10.10.50" /></template></el-table-column>
-        <el-table-column label="MAC"><template #default="{ row }"><el-input size="small" v-model="row.mac" :disabled="readonly" placeholder="aa:bb:cc:dd:ee:01" /></template></el-table-column>
-        <el-table-column label="备注"><template #default="{ row }"><el-input size="small" v-model="row.remark" :disabled="readonly" /></template></el-table-column>
-        <el-table-column width="70" label="操作"><template #default="{ $index }"><el-button size="small" type="danger" plain :disabled="readonly" @click="cfg.security.static_neighbors?.splice($index, 1)">删</el-button></template></el-table-column>
-      </el-table>
-    </el-card>
+    </template>
 
-    <!-- SEC-06 访问限制 -->
-    <el-card v-else-if="activeId === 'SEC-06' && cfg" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>访问限制（快捷禁网与域名限制）</span>
-          <div class="actions">
-            <el-button size="small" :disabled="readonly" @click="addRestriction">新增限制</el-button>
-            <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
-          </div>
+    <!-- SEC-06 访问限制（快捷入口 + 抽屉） -->
+    <template v-else-if="activeId === 'SEC-06' && cfg">
+      <div class="nx-pagehead">
+        <div>
+          <h1>访问限制</h1>
+          <div class="nx-pagehead-sub">针对指定终端快速配置禁止公网访问或域名拦截，与系统 ACL 和 DNS 策略统一生效，不产生隐藏规则。</div>
         </div>
-      </template>
-      <el-table :data="cfg.security.access_restrictions || []" size="small" border empty-text="暂无快捷访问限制">
-        <el-table-column label="名称"><template #default="{ row }"><el-input size="small" v-model="row.name" :disabled="readonly" /></template></el-table-column>
-        <el-table-column label="终端 IP"><template #default="{ row }"><el-input size="small" v-model="row.client_ip" :disabled="readonly" placeholder="10.10.10.80" /></template></el-table-column>
-        <el-table-column label="禁止公网" width="95"><template #default="{ row }"><el-switch v-model="row.block_wan" :disabled="readonly" /></template></el-table-column>
-        <el-table-column label="拦截域名（逗号分隔）">
-          <template #default="{ row }">
-            <el-input
-              size="small"
-              :model-value="(row.block_domains || []).join(',')"
-              @update:model-value="(v: string) => row.block_domains = v.split(',').map((s: string) => s.trim()).filter(Boolean)"
-              :disabled="readonly"
-              placeholder="ads.example.com"
-            />
-          </template>
-        </el-table-column>
-        <el-table-column label="启用" width="80"><template #default="{ row }"><el-switch v-model="row.enabled" :disabled="readonly" /></template></el-table-column>
-        <el-table-column width="70" label="操作"><template #default="{ $index }"><el-button size="small" type="danger" plain :disabled="readonly" @click="cfg.security.access_restrictions?.splice($index, 1)">删</el-button></template></el-table-column>
-      </el-table>
-    </el-card>
-
-    <!-- SEC-07 高级安全 -->
-    <el-card v-else-if="activeId === 'SEC-07' && cfg" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>高级安全（单 IP 连接数上限保护）</span>
+        <div class="nx-pagehead-actions">
+          <el-button size="small" :disabled="readonly" @click="openRestrictionDrawer(-1)">＋ 新增访问限制</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
-      </template>
-      <el-form label-width="200px" size="small" :disabled="readonly">
-        <el-form-item label="单 IP 最大新建并发连接数">
-          <el-input-number v-model="cfg.security.conn_limit_per_ip" :min="0" :max="65535" />
-          <span class="hint">设为 0 表示关闭限制（默认关闭，避免误伤正常设备）</span>
-        </el-form-item>
-      </el-form>
-    </el-card>
+      </div>
 
-    <!-- DNS-04 系统解析策略 -->
-    <el-card v-else-if="activeId === 'DNS-04' && cfg" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>系统解析策略（首条匹配 · 原生双栈协同）</span>
-          <div class="actions">
-            <el-button size="small" :disabled="readonly" @click="addResolvePolicy">新增解析策略</el-button>
-            <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
-          </div>
+      <el-card shadow="never">
+        <el-table :data="cfg.security.access_restrictions || []" size="small" border empty-text="暂无快捷访问限制规则">
+          <el-table-column prop="name" label="规则名称" width="150" />
+          <el-table-column label="目标终端 IP" width="150"><template #default="{ row }"><span class="nx-mono">{{ row.client_ip || '全部' }}</span></template></el-table-column>
+          <el-table-column label="禁止公网" width="100">
+            <template #default="{ row }"><span class="nx-badge" :class="row.block_wan ? 'err' : ''">{{ row.block_wan ? '已禁网' : '未禁网' }}</span></template>
+          </el-table-column>
+          <el-table-column label="拦截域名列表">
+            <template #default="{ row }"><span class="nx-mono">{{ (row.block_domains || []).join(', ') || '-' }}</span></template>
+          </el-table-column>
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }"><el-switch v-model="row.enabled" :disabled="readonly" /></template>
+          </el-table-column>
+          <el-table-column label="操作" width="130">
+            <template #default="{ $index }">
+              <el-button size="small" link type="primary" :disabled="readonly" @click="openRestrictionDrawer($index)">编辑</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly" @click="cfg.security.access_restrictions?.splice($index, 1)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+    </template>
+
+    <!-- SEC-07 高级安全（双页签） -->
+    <template v-else-if="activeId === 'SEC-07' && cfg">
+      <div class="nx-pagehead">
+        <div>
+          <h1>高级安全</h1>
+          <div class="nx-pagehead-sub">配置单 IP 并发连接数上限保护，防止异常设备或扫描流量耗尽系统连接跟踪表。</div>
         </div>
-      </template>
-      <el-table :data="cfg.dns.resolve_policies || []" size="small" border empty-text="暂无自定义解析策略">
-        <el-table-column label="策略名"><template #default="{ row }"><el-input size="small" v-model="row.name" :disabled="readonly" /></template></el-table-column>
-        <el-table-column label="匹配域名"><template #default="{ row }"><el-input size="small" v-model="row.domain" :disabled="readonly" placeholder="corp.example.cn" /></template></el-table-column>
-        <el-table-column label="指定上游（可选 IP#端口）"><template #default="{ row }"><el-input size="small" v-model="row.upstream" :disabled="readonly" placeholder="223.5.5.5" /></template></el-table-column>
-        <el-table-column label="写入直连 nftset" width="140"><template #default="{ row }"><el-switch v-model="row.direct_nftset" :disabled="readonly" /></template></el-table-column>
-        <el-table-column width="70" label="操作"><template #default="{ $index }"><el-button size="small" type="danger" plain :disabled="readonly" @click="cfg.dns.resolve_policies?.splice($index, 1)">删</el-button></template></el-table-column>
-      </el-table>
-    </el-card>
+        <div class="nx-pagehead-actions">
+          <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
+        </div>
+      </div>
+
+      <el-tabs v-model="advSecTab" type="border-card">
+        <el-tab-pane label="单 IP 连接数上限" name="connlimit">
+          <el-form label-width="210px" size="small" :disabled="readonly">
+            <el-form-item label="单 IP 最大新建并发连接数">
+              <el-input-number v-model="cfg.security.conn_limit_per_ip" :min="0" :max="65535" />
+              <span class="hint">设为 0 表示关闭限制（默认关闭，避免误伤 P2P 或高并发终端）</span>
+            </el-form-item>
+          </el-form>
+        </el-tab-pane>
+        <el-tab-pane label="防护边界说明" name="guard">
+          <div class="nx-notice-bar">
+            <span>ⓘ</span>
+            <div>本页配置直接下发至内核防火墙连接限制链；如发生异常扫描告警，请结合「监控中心 → 连接监控」与「安全设置 → ACL 访问控制」进行人工处置。</div>
+          </div>
+        </el-tab-pane>
+      </el-tabs>
+    </template>
+
+    <!-- DNS-04 系统解析策略（排序 + 抽屉） -->
+    <template v-else-if="activeId === 'DNS-04' && cfg">
+      <div class="nx-pagehead">
+        <div>
+          <h1>系统解析策略</h1>
+          <div class="nx-pagehead-sub">按首条匹配为特定域名指定专用上游 DNS 或自动写入原生直连集合。</div>
+        </div>
+        <div class="nx-pagehead-actions">
+          <el-button size="small" :disabled="readonly" @click="openDnsPolDrawer(-1)">＋ 新增解析策略</el-button>
+          <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
+        </div>
+      </div>
+
+      <el-card shadow="never">
+        <el-table :data="cfg.dns.resolve_policies || []" size="small" border empty-text="暂无自定义域名解析策略">
+          <el-table-column label="顺序" width="60"><template #default="{ $index }"><span class="nx-mono">#{{ $index + 1 }}</span></template></el-table-column>
+          <el-table-column prop="name" label="策略名称" width="150" />
+          <el-table-column label="匹配域名"><template #default="{ row }"><span class="nx-mono">{{ row.domain }}</span></template></el-table-column>
+          <el-table-column label="指定上游"><template #default="{ row }"><span class="nx-mono">{{ row.upstream || '跟随系统默认上游' }}</span></template></el-table-column>
+          <el-table-column label="写入直连集合" width="120">
+            <template #default="{ row }"><span class="nx-badge" :class="row.direct_nftset ? 'ok' : ''">{{ row.direct_nftset ? '启用' : '关闭' }}</span></template>
+          </el-table-column>
+          <el-table-column label="操作" width="180">
+            <template #default="{ row, $index }">
+              <el-button size="small" link :disabled="readonly" @click="moveRule(cfg.dns.resolve_policies, row, -1)">上移</el-button>
+              <el-button size="small" link :disabled="readonly" @click="moveRule(cfg.dns.resolve_policies, row, 1)">下移</el-button>
+              <el-button size="small" link type="primary" :disabled="readonly" @click="openDnsPolDrawer($index)">编辑</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly" @click="cfg.dns.resolve_policies?.splice($index, 1)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+    </template>
 
     <!-- DNS-06 DNS 安全 -->
-    <el-card v-else-if="activeId === 'DNS-06' && cfg" shadow="never">
-      <template #header>
-        <div class="card-head">
-          <span>DNS 安全（重绑定保护 / DNSSEC / 外部 53 防护）</span>
+    <template v-else-if="activeId === 'DNS-06' && cfg">
+      <div class="nx-pagehead">
+        <div>
+          <h1>DNS 安全</h1>
+          <div class="nx-pagehead-sub">管理防 DNS 重绑定、DNSSEC 校验、明文降级禁止及局域网直连外部 53 端口防护。</div>
+        </div>
+        <div class="nx-pagehead-actions">
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
-      </template>
-      <el-form label-width="210px" size="small" :disabled="readonly">
-        <el-form-item label="DNS 重绑定保护 (stop-dns-rebind)"><el-switch v-model="rebindProt" /></el-form-item>
-        <el-form-item label="启用 Unbound DNSSEC 校验"><el-switch v-model="cfg.dns.enable_dnssec" /></el-form-item>
-        <el-form-item label="严格禁止上游明文降级"><el-switch v-model="cfg.dns.no_plaintext_fallback" /></el-form-item>
-        <el-form-item label="阻断局域网直连外部 53 端口">
-          <el-switch v-model="cfg.dns.block_external_dns53" />
-          <span class="hint">默认关闭，开启后仅允许使用本机系统 DNS</span>
+      </div>
+
+      <el-card shadow="never">
+        <el-form label-width="220px" size="small" :disabled="readonly">
+          <el-form-item label="DNS 重绑定保护">
+            <el-switch v-model="rebindProt" />
+            <span class="hint">阻止外部域名解析返回内网私有地址，防范 DNS 重绑定攻击</span>
+          </el-form-item>
+          <el-form-item label="启用 DNSSEC 完整性校验">
+            <el-switch v-model="cfg.dns.enable_dnssec" />
+            <span class="hint">由本机递归解析器验证 DNS 应答签名，防范缓存投毒</span>
+          </el-form-item>
+          <el-form-item label="严格禁止上游明文降级">
+            <el-switch v-model="cfg.dns.no_plaintext_fallback" />
+            <span class="hint">加密上游不可达时不自动降级为明文 UDP 53 查询</span>
+          </el-form-item>
+          <el-form-item label="阻断局域网直连外部 53 端口">
+            <el-switch v-model="cfg.dns.block_external_dns53" />
+            <span class="hint">默认关闭；开启后强制局域网终端仅通过本机 DNS 解析，防止绕过</span>
+          </el-form-item>
+        </el-form>
+      </el-card>
+    </template>
+
+    <!-- VLAN 抽屉 -->
+    <el-drawer v-model="vlanDrawerOpen" :title="vlanEditIdx < 0 ? '新增 802.1Q VLAN' : '编辑 VLAN'" size="420px">
+      <el-form label-position="top" size="small" :disabled="readonly">
+        <el-form-item label="父物理接口"><el-input v-model="vlanDraft.parent_iface" placeholder="enp2s0" /></el-form-item>
+        <el-form-item label="VLAN ID (1–4094)"><el-input-number v-model="vlanDraft.vid" :min="1" :max="4094" style="width: 100%" /></el-form-item>
+        <el-form-item label="端口模式">
+          <el-select v-model="vlanDraft.mode" style="width: 100%">
+            <el-option label="Trunk (带标签)" value="trunk" />
+            <el-option label="Access (无标签接入)" value="access" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="归属 LAN">
+          <el-select v-model="vlanDraft.lan_name" style="width: 100%">
+            <el-option v-for="l in cfg?.lans || []" :key="l.name" :label="l.name" :value="l.name" />
+          </el-select>
         </el-form-item>
       </el-form>
-    </el-card>
+      <template #footer>
+        <el-button @click="vlanDrawerOpen = false">取消</el-button>
+        <el-button type="primary" :disabled="readonly" @click="saveVlanDraft">确认写入草稿</el-button>
+      </template>
+    </el-drawer>
+
+    <!-- 静态路由抽屉 -->
+    <el-drawer v-model="srDrawerOpen" :title="srEditIdx < 0 ? '新增静态路由' : '编辑静态路由'" size="420px">
+      <el-form label-position="top" size="small" :disabled="readonly">
+        <el-form-item label="目的网段 CIDR（支持 IPv4 / IPv6）"><el-input v-model="srDraft.destination" placeholder="192.168.50.0/24" /></el-form-item>
+        <el-form-item label="下一跳网关"><el-input v-model="srDraft.gateway" placeholder="10.10.10.254" /></el-form-item>
+        <el-form-item label="出接口"><el-input v-model="srDraft.interface" placeholder="br_lan1" /></el-form-item>
+        <el-form-item label="跃点数 (Metric)"><el-input-number v-model="srDraft.metric" :min="0" :max="65535" style="width: 100%" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="srDrawerOpen = false">取消</el-button>
+        <el-button type="primary" :disabled="readonly" @click="saveSrDraft">确认写入草稿</el-button>
+      </template>
+    </el-drawer>
+
+    <!-- ACL 抽屉 -->
+    <el-drawer v-model="aclDrawerOpen" :title="aclEditIdx < 0 ? '新增 ACL 访问控制规则' : '编辑 ACL 规则'" size="440px">
+      <el-form label-position="top" size="small" :disabled="readonly">
+        <el-form-item label="规则名称"><el-input v-model="aclDraft.name" /></el-form-item>
+        <el-form-item label="源网段 CIDR（留空表示任意）"><el-input v-model="aclDraft.src_cidr" placeholder="10.10.10.0/24" /></el-form-item>
+        <el-form-item label="目的网段 CIDR（留空表示任意）"><el-input v-model="aclDraft.dst_cidr" placeholder="可选" /></el-form-item>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="协议">
+              <el-select v-model="aclDraft.proto" style="width: 100%">
+                <el-option label="任意 (any)" value="any" />
+                <el-option label="TCP" value="tcp" />
+                <el-option label="UDP" value="udp" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="目的端口（0 表示全部）"><el-input-number v-model="aclDraft.dst_port" :min="0" :max="65535" style="width: 100%" /></el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="匹配动作">
+          <el-select v-model="aclDraft.action" style="width: 100%">
+            <el-option label="DROP（静默丢弃，阻断新旧连接）" value="drop" />
+            <el-option label="REJECT（明确拒绝，阻断新旧连接）" value="reject" />
+            <el-option label="ACCEPT（放行）" value="accept" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="aclDrawerOpen = false">取消</el-button>
+        <el-button type="primary" :disabled="readonly" @click="saveAclDraft">确认写入草稿</el-button>
+      </template>
+    </el-drawer>
+
+    <!-- 端口映射抽屉 -->
+    <el-drawer v-model="pfDrawerOpen" :title="pfEditIdx < 0 ? '新增端口映射' : '编辑端口映射'" size="440px">
+      <el-form label-position="top" size="small" :disabled="readonly">
+        <el-form-item label="规则名称"><el-input v-model="pfDraft.name" /></el-form-item>
+        <el-form-item label="所属 WAN">
+          <el-select v-model="pfDraft.wan_name" filterable allow-create style="width: 100%">
+            <el-option v-for="w in cfg?.wans || []" :key="w.name" :label="w.name" :value="w.name" />
+          </el-select>
+        </el-form-item>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="协议">
+              <el-select v-model="pfDraft.proto" style="width: 100%">
+                <el-option label="TCP" value="tcp" />
+                <el-option label="UDP" value="udp" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="外网端口"><el-input-number v-model="pfDraft.ext_port" :min="1" :max="65535" style="width: 100%" /></el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="12">
+          <el-col :span="14"><el-form-item label="内网目标 IP"><el-input v-model="pfDraft.int_ip" placeholder="10.10.10.50" /></el-form-item></el-col>
+          <el-col :span="10"><el-form-item label="内网端口"><el-input-number v-model="pfDraft.int_port" :min="1" :max="65535" style="width: 100%" /></el-form-item></el-col>
+        </el-row>
+        <el-form-item label="启用 NAT 回流（默认关闭）"><el-switch v-model="pfDraft.hairpin_nat" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="pfDrawerOpen = false">取消</el-button>
+        <el-button type="primary" :disabled="readonly" @click="savePfDraft">确认写入草稿</el-button>
+      </template>
+    </el-drawer>
+
+    <!-- 静态邻居抽屉 -->
+    <el-drawer v-model="neighDrawerOpen" :title="neighEditIdx < 0 ? '新增静态 IP-MAC 绑定' : '编辑静态绑定'" size="400px">
+      <el-form label-position="top" size="small" :disabled="readonly">
+        <el-form-item label="所在接口"><el-input v-model="neighDraft.interface" placeholder="br_lan1" /></el-form-item>
+        <el-form-item label="IP 地址"><el-input v-model="neighDraft.ip" placeholder="10.10.10.50" /></el-form-item>
+        <el-form-item label="MAC 地址"><el-input v-model="neighDraft.mac" placeholder="aa:bb:cc:dd:ee:01" /></el-form-item>
+        <el-form-item label="备注"><el-input v-model="neighDraft.remark" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="neighDrawerOpen = false">取消</el-button>
+        <el-button type="primary" :disabled="readonly" @click="saveNeighborDraft">确认写入草稿</el-button>
+      </template>
+    </el-drawer>
+
+    <!-- 访问限制抽屉 -->
+    <el-drawer v-model="restDrawerOpen" :title="restEditIdx < 0 ? '新增访问限制' : '编辑访问限制'" size="420px">
+      <el-form label-position="top" size="small" :disabled="readonly">
+        <el-form-item label="规则名称"><el-input v-model="restDraft.name" /></el-form-item>
+        <el-form-item label="目标终端 IP"><el-input v-model="restDraft.client_ip" placeholder="10.10.10.80" /></el-form-item>
+        <el-form-item label="禁止访问公网"><el-switch v-model="restDraft.block_wan" /></el-form-item>
+        <el-form-item label="拦截域名列表（逗号分隔）"><el-input v-model="restDomainsText" placeholder="ads.example.com, tracker.example.net" /></el-form-item>
+        <el-form-item label="启用规则"><el-switch v-model="restDraft.enabled" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="restDrawerOpen = false">取消</el-button>
+        <el-button type="primary" :disabled="readonly" @click="saveRestrictionDraft">确认写入草稿</el-button>
+      </template>
+    </el-drawer>
+
+    <!-- DNS 解析策略抽屉 -->
+    <el-drawer v-model="dnsPolDrawerOpen" :title="dnsPolEditIdx < 0 ? '新增系统解析策略' : '编辑解析策略'" size="420px">
+      <el-form label-position="top" size="small" :disabled="readonly">
+        <el-form-item label="策略名称"><el-input v-model="dnsPolDraft.name" /></el-form-item>
+        <el-form-item label="匹配域名"><el-input v-model="dnsPolDraft.domain" placeholder="corp.example.cn" /></el-form-item>
+        <el-form-item label="指定上游（可选 IP 或 IP#端口）"><el-input v-model="dnsPolDraft.upstream" placeholder="223.5.5.5" /></el-form-item>
+        <el-form-item label="解析结果写入直连集合"><el-switch v-model="dnsPolDraft.direct_nftset" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dnsPolDrawerOpen = false">取消</el-button>
+        <el-button type="primary" :disabled="readonly" @click="saveDnsPolDraft">确认写入草稿</el-button>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { apiRequest } from './api'
-import type { BaseConfig } from './types'
+import type {
+  ACLRule,
+  AccessRestriction,
+  BaseConfig,
+  DNSResolvePolicy,
+  PortForwardRule,
+  StaticNeighbor,
+  StaticRoute,
+  VLANConfig,
+} from './types'
 
 const props = defineProps<{
   activeId: string
@@ -400,8 +703,18 @@ const statusMsg = ref('')
 const statusType = ref<'success' | 'warning' | 'error' | 'info'>('info')
 
 const cfg = ref<BaseConfig | null>(null)
+const ipv6Tab = ref('wan')
+const vlanTab = ref('list')
 const routeTab = ref('v4')
+const routeAdvanced = ref(false)
+const routeSearch = ref('')
+const pfTab = ref('v4')
 const neighTab = ref('arp')
+const neighSearch = ref('')
+const advSecTab = ref('connlimit')
+const aclActionFilter = ref('all')
+const aclSearch = ref('')
+
 const routes = reactive<{ ipv4_routes: any[]; ipv6_routes: any[]; ipv4_rules: any[] }>({
   ipv4_routes: [],
   ipv6_routes: [],
@@ -409,12 +722,94 @@ const routes = reactive<{ ipv4_routes: any[]; ipv6_routes: any[]; ipv4_rules: an
 })
 const neighbors = reactive<{ arp: any[]; ndp: any[] }>({ arp: [], ndp: [] })
 
+// Drawers
+const vlanDrawerOpen = ref(false)
+const vlanEditIdx = ref(-1)
+const vlanDraft = reactive<VLANConfig>({ parent_iface: 'enp2s0', vid: 10, mode: 'trunk', lan_name: 'lan1' })
+
+const srDrawerOpen = ref(false)
+const srEditIdx = ref(-1)
+const srDraft = reactive<StaticRoute>({ destination: '192.168.50.0/24', gateway: '10.10.10.254', interface: 'br_lan1', metric: 100 })
+
+const aclDrawerOpen = ref(false)
+const aclEditIdx = ref(-1)
+const aclDraft = reactive<ACLRule>({ name: 'acl-1', src_cidr: '10.10.10.100/32', dst_cidr: '', proto: 'any', dst_port: 0, action: 'drop' })
+
+const pfDrawerOpen = ref(false)
+const pfEditIdx = ref(-1)
+const pfDraft = reactive<PortForwardRule>({ name: 'pf-1', wan_name: 'wan1', proto: 'tcp', ext_port: 8443, int_ip: '10.10.10.50', int_port: 443, hairpin_nat: false })
+
+const neighDrawerOpen = ref(false)
+const neighEditIdx = ref(-1)
+const neighDraft = reactive<StaticNeighbor>({ interface: 'br_lan1', ip: '10.10.10.50', mac: 'aa:bb:cc:dd:ee:01', remark: '' })
+
+const restDrawerOpen = ref(false)
+const restEditIdx = ref(-1)
+const restDraft = reactive<AccessRestriction>({ name: 'limit-1', client_ip: '', block_wan: false, block_domains: [], enabled: true })
+const restDomainsText = ref('')
+
+const dnsPolDrawerOpen = ref(false)
+const dnsPolEditIdx = ref(-1)
+const dnsPolDraft = reactive<DNSResolvePolicy>({ name: 'dns-pol-1', domain: 'example.cn', upstream: '', direct_nftset: true })
+
 const rebindProt = computed({
   get: () => cfg.value?.dns.rebind_protection !== false,
   set: (v: boolean) => {
     if (cfg.value) cfg.value.dns.rebind_protection = v
   },
 })
+
+const vlanPortMatrix = computed(() => {
+  const map = new Map<string, string[]>()
+  for (const v of cfg.value?.vlans || []) {
+    const key = v.parent_iface || 'unknown'
+    const list = map.get(key) || []
+    list.push(`VID ${v.vid} (${v.mode} → ${v.lan_name})`)
+    map.set(key, list)
+  }
+  return Array.from(map.entries()).map(([iface, tags]) => ({ iface, tags }))
+})
+
+const filteredV4Routes = computed(() => {
+  const q = routeSearch.value.trim().toLowerCase()
+  if (!q) return routes.ipv4_routes
+  return routes.ipv4_routes.filter((r) => JSON.stringify(r).toLowerCase().includes(q))
+})
+
+const filteredV6Routes = computed(() => {
+  const q = routeSearch.value.trim().toLowerCase()
+  if (!q) return routes.ipv6_routes
+  return routes.ipv6_routes.filter((r) => JSON.stringify(r).toLowerCase().includes(q))
+})
+
+const filteredAcls = computed(() => {
+  const list = cfg.value?.security.acl_rules || []
+  const q = aclSearch.value.trim().toLowerCase()
+  return list.filter((r) => {
+    if (aclActionFilter.value !== 'all' && r.action !== aclActionFilter.value) return false
+    if (!q) return true
+    return (
+      (r.name || '').toLowerCase().includes(q) ||
+      (r.src_cidr || '').toLowerCase().includes(q) ||
+      (r.dst_cidr || '').toLowerCase().includes(q)
+    )
+  })
+})
+
+const filteredArp = computed(() => {
+  const q = neighSearch.value.trim().toLowerCase()
+  if (!q) return neighbors.arp
+  return neighbors.arp.filter((n) => JSON.stringify(n).toLowerCase().includes(q))
+})
+
+function moveRule<T>(arr: T[] | undefined, item: T, delta: number) {
+  if (!arr) return
+  const idx = arr.indexOf(item)
+  const target = idx + delta
+  if (idx < 0 || target < 0 || target >= arr.length) return
+  const [moved] = arr.splice(idx, 1)
+  arr.splice(target, 0, moved)
+}
 
 async function loadConfig() {
   loading.value = true
@@ -465,29 +860,141 @@ async function loadNeighbors() {
   }
 }
 
-function addVLAN() {
-  cfg.value?.vlans?.push({ parent_iface: 'enp2s0', vid: 10, mode: 'trunk', lan_name: cfg.value.lans[0]?.name || 'lan1' })
-}
-function addStaticRoute() {
-  cfg.value?.static_routes?.push({ destination: '192.168.50.0/24', gateway: '10.10.10.254', interface: 'br_lan1', metric: 100 })
-}
 function addLineRule() {
-  cfg.value?.policy.line_rules?.push({ name: `line-${(cfg.value.policy.line_rules?.length || 0) + 1}`, src_cidr: '10.10.10.0/24', target_wan: cfg.value.wans[0]?.name || 'wan1', strict: true })
+  cfg.value?.policy.line_rules?.push({
+    name: `line-${(cfg.value.policy.line_rules?.length || 0) + 1}`,
+    src_cidr: '10.10.10.0/24',
+    target_wan: cfg.value.wans[0]?.name || 'wan1',
+    strict: true,
+  })
 }
-function addACL() {
-  cfg.value?.security.acl_rules?.push({ name: `acl-${(cfg.value.security.acl_rules?.length || 0) + 1}`, src_cidr: '10.10.10.100/32', proto: 'tcp', dst_port: 0, action: 'drop' })
+
+// Drawer openers & savers
+function openVlanDrawer(idx: number) {
+  vlanEditIdx.value = idx
+  const list = cfg.value?.vlans || []
+  if (idx >= 0 && list[idx]) Object.assign(vlanDraft, list[idx])
+  else Object.assign(vlanDraft, { parent_iface: 'enp2s0', vid: 10, mode: 'trunk', lan_name: cfg.value?.lans[0]?.name || 'lan1' })
+  vlanDrawerOpen.value = true
 }
-function addPortForward() {
-  cfg.value?.security.port_forwards?.push({ name: `pf-${(cfg.value.security.port_forwards?.length || 0) + 1}`, wan_name: cfg.value.wans[0]?.name || 'wan1', proto: 'tcp', ext_port: 8443, int_ip: '10.10.10.50', int_port: 443, hairpin_nat: false })
+
+function saveVlanDraft() {
+  if (!cfg.value) return
+  cfg.value.vlans = cfg.value.vlans || []
+  const copy = { ...vlanDraft }
+  if (vlanEditIdx.value >= 0) cfg.value.vlans[vlanEditIdx.value] = copy
+  else cfg.value.vlans.push(copy)
+  vlanDrawerOpen.value = false
 }
-function addNeighbor() {
-  cfg.value?.security.static_neighbors?.push({ interface: 'br_lan1', ip: '10.10.10.50', mac: 'aa:bb:cc:dd:ee:01', remark: '' })
+
+function openStaticRouteDrawer(idx: number) {
+  srEditIdx.value = idx
+  const list = cfg.value?.static_routes || []
+  if (idx >= 0 && list[idx]) Object.assign(srDraft, { gateway: '', ...list[idx] })
+  else Object.assign(srDraft, { destination: '192.168.50.0/24', gateway: '10.10.10.254', interface: 'br_lan1', metric: 100 })
+  srDrawerOpen.value = true
 }
-function addRestriction() {
-  cfg.value?.security.access_restrictions?.push({ name: `limit-${(cfg.value.security.access_restrictions?.length || 0) + 1}`, client_ip: '', block_wan: false, block_domains: [], enabled: true })
+
+function saveSrDraft() {
+  if (!cfg.value) return
+  cfg.value.static_routes = cfg.value.static_routes || []
+  const copy = { ...srDraft }
+  if (srEditIdx.value >= 0) cfg.value.static_routes[srEditIdx.value] = copy
+  else cfg.value.static_routes.push(copy)
+  srDrawerOpen.value = false
 }
-function addResolvePolicy() {
-  cfg.value?.dns.resolve_policies?.push({ name: `dns-pol-${(cfg.value.dns.resolve_policies?.length || 0) + 1}`, domain: 'example.cn', upstream: '', direct_nftset: true })
+
+function openAclDrawer(idx: number) {
+  aclEditIdx.value = idx
+  const list = cfg.value?.security.acl_rules || []
+  if (idx >= 0 && list[idx]) Object.assign(aclDraft, { src_cidr: '', dst_cidr: '', proto: 'any', dst_port: 0, ...list[idx] })
+  else Object.assign(aclDraft, { name: `acl-${list.length + 1}`, src_cidr: '10.10.10.100/32', dst_cidr: '', proto: 'any', dst_port: 0, action: 'drop' })
+  aclDrawerOpen.value = true
+}
+
+function saveAclDraft() {
+  if (!cfg.value) return
+  cfg.value.security.acl_rules = cfg.value.security.acl_rules || []
+  const copy = { ...aclDraft }
+  if (aclEditIdx.value >= 0) cfg.value.security.acl_rules[aclEditIdx.value] = copy
+  else cfg.value.security.acl_rules.push(copy)
+  aclDrawerOpen.value = false
+}
+
+function openPfDrawer(idx: number) {
+  pfEditIdx.value = idx
+  const list = cfg.value?.security.port_forwards || []
+  if (idx >= 0 && list[idx]) Object.assign(pfDraft, list[idx])
+  else Object.assign(pfDraft, { name: `pf-${list.length + 1}`, wan_name: cfg.value?.wans[0]?.name || 'wan1', proto: 'tcp', ext_port: 8443, int_ip: '10.10.10.50', int_port: 443, hairpin_nat: false })
+  pfDrawerOpen.value = true
+}
+
+function savePfDraft() {
+  if (!cfg.value) return
+  cfg.value.security.port_forwards = cfg.value.security.port_forwards || []
+  const copy = { ...pfDraft }
+  if (pfEditIdx.value >= 0) cfg.value.security.port_forwards[pfEditIdx.value] = copy
+  else cfg.value.security.port_forwards.push(copy)
+  pfDrawerOpen.value = false
+}
+
+function openNeighborDrawer(idx: number) {
+  neighEditIdx.value = idx
+  const list = cfg.value?.security.static_neighbors || []
+  if (idx >= 0 && list[idx]) Object.assign(neighDraft, { remark: '', ...list[idx] })
+  else Object.assign(neighDraft, { interface: 'br_lan1', ip: '10.10.10.50', mac: 'aa:bb:cc:dd:ee:01', remark: '' })
+  neighDrawerOpen.value = true
+}
+
+function saveNeighborDraft() {
+  if (!cfg.value) return
+  cfg.value.security.static_neighbors = cfg.value.security.static_neighbors || []
+  const copy = { ...neighDraft }
+  if (neighEditIdx.value >= 0) cfg.value.security.static_neighbors[neighEditIdx.value] = copy
+  else cfg.value.security.static_neighbors.push(copy)
+  neighDrawerOpen.value = false
+}
+
+function openRestrictionDrawer(idx: number) {
+  restEditIdx.value = idx
+  const list = cfg.value?.security.access_restrictions || []
+  if (idx >= 0 && list[idx]) {
+    Object.assign(restDraft, { client_ip: '', block_domains: [], ...list[idx] })
+    restDomainsText.value = (list[idx].block_domains || []).join(', ')
+  } else {
+    Object.assign(restDraft, { name: `limit-${list.length + 1}`, client_ip: '', block_wan: false, block_domains: [], enabled: true })
+    restDomainsText.value = ''
+  }
+  restDrawerOpen.value = true
+}
+
+function saveRestrictionDraft() {
+  if (!cfg.value) return
+  cfg.value.security.access_restrictions = cfg.value.security.access_restrictions || []
+  const copy: AccessRestriction = {
+    ...restDraft,
+    block_domains: restDomainsText.value.split(',').map((s) => s.trim()).filter(Boolean),
+  }
+  if (restEditIdx.value >= 0) cfg.value.security.access_restrictions[restEditIdx.value] = copy
+  else cfg.value.security.access_restrictions.push(copy)
+  restDrawerOpen.value = false
+}
+
+function openDnsPolDrawer(idx: number) {
+  dnsPolEditIdx.value = idx
+  const list = cfg.value?.dns.resolve_policies || []
+  if (idx >= 0 && list[idx]) Object.assign(dnsPolDraft, { upstream: '', ...list[idx] })
+  else Object.assign(dnsPolDraft, { name: `dns-pol-${list.length + 1}`, domain: 'example.cn', upstream: '', direct_nftset: true })
+  dnsPolDrawerOpen.value = true
+}
+
+function saveDnsPolDraft() {
+  if (!cfg.value) return
+  cfg.value.dns.resolve_policies = cfg.value.dns.resolve_policies || []
+  const copy = { ...dnsPolDraft }
+  if (dnsPolEditIdx.value >= 0) cfg.value.dns.resolve_policies[dnsPolEditIdx.value] = copy
+  else cfg.value.dns.resolve_policies.push(copy)
+  dnsPolDrawerOpen.value = false
 }
 
 async function commitConfig() {
@@ -497,24 +1004,27 @@ async function commitConfig() {
   try {
     const res = await apiRequest<{ version: number }>('/api/v1/config/base', {
       method: 'POST',
-      headers: { 'Idempotency-Key': `ui-r1c-${Date.now()}` },
+      headers: { 'Idempotency-Key': `ui-r2-${Date.now()}` },
       body: JSON.stringify({ expected_version: cfg.value.version, config: cfg.value }),
     })
     cfg.value.version = res.version
     statusType.value = 'success'
-    statusMsg.value = `配置已提交并真实应用到 Linux（当前版本 v${res.version}，last_good 已更新）`
+    statusMsg.value = `配置已提交并真实应用到系统（当前版本 v${res.version}，最近有效恢复点已更新）`
   } catch (e: any) {
     statusType.value = 'error'
-    statusMsg.value = `提交失败（last_good 保持不变）：${e?.message || '未知错误'}`
+    statusMsg.value = `提交失败（原有恢复点保持不变）：${e?.message || '未知错误'}`
   } finally {
     saving.value = false
   }
 }
 
-watch(() => props.activeId, () => {
-  if (props.activeId === 'NET-08') loadRoutes()
-  if (props.activeId === 'SEC-05') loadNeighbors()
-})
+watch(
+  () => props.activeId,
+  () => {
+    if (props.activeId === 'NET-08') loadRoutes()
+    if (props.activeId === 'SEC-05') loadNeighbors()
+  },
+)
 
 onMounted(async () => {
   await loadConfig()
@@ -524,7 +1034,14 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.actions { display: flex; gap: 8px; }
-.hint { margin-left: 10px; color: #64748b; font-size: 12px; }
+.hint {
+  margin-left: 10px;
+  color: var(--nx-muted);
+  font-size: 12px;
+}
+
+.muted {
+  color: var(--nx-muted);
+  font-size: 12px;
+}
 </style>
