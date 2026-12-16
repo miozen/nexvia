@@ -1,15 +1,31 @@
-// Local time formatting utilities for Nexvia Web UI.
-// Converts ISO-8601 UTC strings or Unix epoch seconds into the browser's local timezone.
+// Device-timezone-aware time formatting utilities for Nexvia Web UI (UI-G08 / D86).
+// Defaults to Asia/Shanghai (UTC+8) and synchronizes with the device's configured timezone.
+// Timezone display changes NEVER rewrite historical stored timestamps or duplicate cron triggers.
 
-function pad2(n: number): string {
-  return String(n).padStart(2, '0')
+import { ref } from 'vue'
+
+export const deviceTimezone = ref<string>('Asia/Shanghai')
+
+export function setDeviceTimezone(tz?: string | null) {
+  const clean = (tz || '').trim()
+  if (!clean) return
+  try {
+    // Validate IANA timezone identifier via Intl
+    new Intl.DateTimeFormat('en-US', { timeZone: clean }).format(new Date())
+    deviceTimezone.value = clean
+  } catch {
+    // Keep previous valid timezone if invalid string received
+  }
+}
+
+export function getDeviceTimezone(): string {
+  return deviceTimezone.value
 }
 
 function parseDate(input?: string | number | null): Date | null {
   if (input === null || input === undefined) return null
   const raw = String(input).trim()
   if (!raw || raw === '-') return null
-  // Pure integer string: Unix epoch seconds (e.g. dnsmasq lease expiry)
   if (/^\d{9,13}$/.test(raw)) {
     const num = Number(raw)
     if (!Number.isFinite(num) || num <= 0) return null
@@ -21,21 +37,36 @@ function parseDate(input?: string | number | null): Date | null {
   return Number.isNaN(d.getTime()) ? null : d
 }
 
-export function formatLocalDateTime(input?: string | number | null): string {
+function formatParts(d: Date, tz: string): Record<string, string> {
+  const fmt = new Intl.DateTimeFormat('en-GB', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  })
+  const out: Record<string, string> = {}
+  for (const p of fmt.formatToParts(d)) {
+    if (p.type !== 'literal') out[p.type] = p.value
+  }
+  if (out.hour === '24') out.hour = '00'
+  return out
+}
+
+export function formatLocalDateTime(input?: string | number | null, tz = deviceTimezone.value): string {
   if (input === 0 || input === '0') return '永久'
   const d = parseDate(input)
   if (!d) return input ? String(input) : '-'
-  const y = d.getFullYear()
-  const mo = pad2(d.getMonth() + 1)
-  const da = pad2(d.getDate())
-  const h = pad2(d.getHours())
-  const mi = pad2(d.getMinutes())
-  const s = pad2(d.getSeconds())
-  return `${y}-${mo}-${da} ${h}:${mi}:${s}`
+  const p = formatParts(d, tz)
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`
 }
 
-export function formatLocalClock(input?: string | number | null): string {
+export function formatLocalClock(input?: string | number | null, tz = deviceTimezone.value): string {
   const d = parseDate(input)
   if (!d) return input ? String(input) : '-'
-  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+  const p = formatParts(d, tz)
+  return `${p.hour}:${p.minute}:${p.second}`
 }
