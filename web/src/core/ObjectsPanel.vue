@@ -5,100 +5,8 @@
       <el-button size="small" type="danger" plain @click="reloadCurrent">重试</el-button>
     </div>
 
-    <!-- OBJ-08 国内双栈 IP 地址库（四页签） -->
-    <template v-if="activeId === 'OBJ-08'">
-      <div class="nx-pagehead">
-        <div>
-          <h1>国内双栈 IP 地址库</h1>
-          <div class="nx-pagehead-sub">管理一级分流使用的国内 IPv4 / IPv6 地址库，最多留存 3 份有效快照，坏数据自动拒绝并保留旧版。</div>
-        </div>
-        <div class="nx-pagehead-actions">
-          <el-button size="small" @click="loadIPList">
-            <NxIcon name="refresh" :size="14" style="margin-right: 4px" />刷新
-          </el-button>
-        </div>
-      </div>
-
-      <ResourceSourceCard
-        title="国内双栈 IP 地址库"
-        description="默认国内库直连更新不依赖代理组件；多库完整 URL、备用来源与自动更新计划将在后续专项中接入。"
-        :status-tone="ipCatalog?.active_id ? 'ok' : 'warn'"
-        :status-label="ipCatalog?.active_id ? '已生效' : '未导入'"
-        :current-version="ipCatalog?.active_id || '未导入'"
-        :outbound-label="outboundLabel(ipCatalog?.outbound_mode)"
-        style="margin-bottom: 14px"
-      />
-
-      <el-tabs v-model="ipTab" type="border-card">
-        <el-tab-pane label="生效状态" name="status">
-          <div class="nx-kpi-grid" v-if="ipCatalog">
-            <div class="nx-kpi-card">
-              <div class="nx-kpi-label">当前生效版本</div>
-              <div class="nx-kpi-value nx-mono" style="font-size: 15px; padding-top: 4px">{{ ipCatalog.active_id || '未导入' }}</div>
-            </div>
-            <div class="nx-kpi-card">
-              <div class="nx-kpi-label">已保留有效快照</div>
-              <div class="nx-kpi-value">{{ (ipCatalog.versions || []).length }} / 3</div>
-            </div>
-            <div class="nx-kpi-card">
-              <div class="nx-kpi-label">默认更新出站</div>
-              <div class="nx-kpi-value" style="font-size: 15px; padding-top: 4px">{{ outboundLabel(ipCatalog.outbound_mode) }}</div>
-            </div>
-          </div>
-        </el-tab-pane>
-
-        <el-tab-pane label="导入与更新" name="import">
-          <el-form label-position="top" size="small" :disabled="readonly">
-            <el-form-item label="选择本地 CIDR 文本文件（可选，.txt/.list，上限 10 MB）">
-              <input type="file" accept=".txt,.list,.cidr,text/plain" :disabled="readonly" @change="onSelectIPFile" />
-            </el-form-item>
-            <el-form-item label="双栈 CIDR 列表（每行一个 IPv4 / IPv6 CIDR，校验通过后原子替换）">
-              <el-input v-model="ipImportRaw" type="textarea" :rows="6" placeholder="1.0.1.0/24&#10;114.114.114.0/24&#10;240e::/20" />
-            </el-form-item>
-            <el-button type="primary" size="small" :loading="saving" @click="importIPList">导入并应用</el-button>
-          </el-form>
-        </el-tab-pane>
-
-        <el-tab-pane label="历史版本与回滚" name="history">
-          <el-table :data="ipCatalog?.versions || []" size="small" border empty-text="尚未导入任何 IP 地址库快照">
-            <el-table-column label="版本 ID" width="210"><template #default="{ row }"><span class="nx-mono">{{ row.version_id }}</span></template></el-table-column>
-            <el-table-column prop="ipv4_count" label="IPv4 条数" width="100" />
-            <el-table-column prop="ipv6_count" label="IPv6 条数" width="100" />
-            <el-table-column label="来源" width="110">
-              <template #default="{ row }">{{ sourceLabel(row.source) }}</template>
-            </el-table-column>
-            <el-table-column label="SHA256" min-width="180">
-              <template #default="{ row }">
-                <div style="display: flex; align-items: center; gap: 6px">
-                  <span class="nx-mono" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ row.sha256 || '-' }}</span>
-                  <el-button v-if="row.sha256" link size="small" @click="copyText(row.sha256, 'SHA256')">
-                    <NxIcon name="copy" :size="13" />
-                  </el-button>
-                </div>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="120" fixed="right">
-              <template #default="{ row }">
-                <StatusBadge v-if="row.version_id === ipCatalog?.active_id" tone="ok" label="当前生效" />
-                <el-button v-else size="small" link type="primary" :disabled="readonly" @click="rollbackIPList(row.version_id)">回退</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </el-tab-pane>
-
-        <el-tab-pane label="地址命中查询" name="lookup">
-          <el-form inline size="small" @submit.prevent="lookupIPInSet">
-            <el-form-item label="目标 IP (IPv4/IPv6)">
-              <el-input v-model="lookupTarget" placeholder="1.0.1.1 或 8.8.8.8" style="width: 240px" />
-            </el-form-item>
-            <el-form-item>
-              <el-button type="primary" native-type="submit" :loading="lookupBusy">查询</el-button>
-            </el-form-item>
-          </el-form>
-          <pre v-if="lookupResult" class="mono-box">{{ lookupResult }}</pre>
-        </el-tab-pane>
-      </el-tabs>
-    </template>
+    <!-- OBJ-08 多库远程更新与管理（UI-ALIGN-03A） -->
+    <IPListManager v-if="activeId === 'OBJ-08'" :readonly="readonly" />
 
     <!-- OBJ-01 终端及设备组 -->
     <template v-else-if="activeId === 'OBJ-01' && cfg">
@@ -309,23 +217,17 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { apiRequest, createSubmitLock, formatErrorMessage } from './api'
-import { copyText, readTextFile, useFormDirty, usePagination } from './composables'
+import { copyText, useFormDirty, usePagination } from './composables'
 import { confirmDanger, confirmUnsavedLeave } from './confirm'
 import { notifyError, notifySuccess, notifyWarning } from './notify'
+import IPListManager from './IPListManager.vue'
 import NxIcon from './NxIcon.vue'
-import ResourceSourceCard from './ResourceSourceCard.vue'
 import StatusBadge from './StatusBadge.vue'
 import type { BaseConfig, DeviceEntry, TimeGroup } from './types'
 
 const props = defineProps<{ activeId: string; readonly: boolean }>()
 
 const cfg = ref<BaseConfig | null>(null)
-const ipCatalog = ref<Record<string, any> | null>(null)
-const ipTab = ref('status')
-const ipImportRaw = ref('')
-const lookupTarget = ref('1.0.1.1')
-const lookupBusy = ref(false)
-const lookupResult = ref('')
 const saving = ref(false)
 const loadErr = ref('')
 const searchQuery = ref('')
@@ -451,47 +353,8 @@ async function loadConfig() {
   }
 }
 
-async function loadIPList() {
-  loadErr.value = ''
-  try {
-    ipCatalog.value = await apiRequest<Record<string, any>>('/api/v1/objects/iplist')
-  } catch (e: any) {
-    loadErr.value = formatErrorMessage(e)
-  }
-}
-
 function reloadCurrent() {
-  if (props.activeId === 'OBJ-08') void loadIPList()
-  else void loadConfig()
-}
-
-async function onSelectIPFile(ev: Event) {
-  const input = ev.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!file) return
-  try {
-    ipImportRaw.value = await readTextFile(file)
-    notifySuccess('已读取本地地址库文件', `${file.name}（${ipImportRaw.value.split('\n').filter(Boolean).length} 行）`)
-  } catch (e: any) {
-    notifyError('读取文件失败', formatErrorMessage(e))
-  } finally {
-    input.value = ''
-  }
-}
-
-async function lookupIPInSet() {
-  lookupBusy.value = true
-  lookupResult.value = ''
-  try {
-    const res = await apiRequest<any>(`/api/v1/ops/diagnostics/iplookup?ip=${encodeURIComponent(lookupTarget.value.trim())}`)
-    lookupResult.value = JSON.stringify(res, null, 2)
-  } catch (e: any) {
-    const msg = formatErrorMessage(e)
-    lookupResult.value = `查询失败：${msg}`
-    notifyError('IP 命中查询失败', msg)
-  } finally {
-    lookupBusy.value = false
-  }
+  void loadConfig()
 }
 
 function openDeviceDrawer(idx: number) {
@@ -635,67 +498,15 @@ async function commitObjects() {
   })
 }
 
-async function importIPList() {
-  if (!ipImportRaw.value.trim()) {
-    notifyWarning('请先输入或导入 CIDR 地址列表')
-    return
-  }
-  await submitLock.run('import-iplist', async () => {
-    saving.value = true
-    try {
-      const res = await apiRequest<any>('/api/v1/objects/iplist/import', {
-        method: 'POST',
-        body: JSON.stringify({ raw: ipImportRaw.value, source: 'web_ui', outbound: 'direct_wan' }),
-      })
-      ipImportRaw.value = ''
-      await loadIPList()
-      notifySuccess(
-        '国内 IP 地址库已激活',
-        `版本 ${res.meta?.version_id}（IPv4=${res.meta?.ipv4_count}，IPv6=${res.meta?.ipv6_count}）`,
-      )
-    } catch (e: any) {
-      notifyError('导入 IP 地址库失败', `${formatErrorMessage(e)}（旧版已完整保留，当前输入内容未清空）`)
-    } finally {
-      saving.value = false
-    }
-  })
-}
-
-async function rollbackIPList(versionId: string) {
-  const ok = await confirmDanger({
-    title: '回退 IP 地址库版本',
-    message: `确认将生效中的国内 IP 地址库回退至版本 ${versionId} 吗？`,
-    confirmText: '确认回退',
-  })
-  if (!ok) return
-  await submitLock.run('rollback-iplist', async () => {
-    saving.value = true
-    try {
-      await apiRequest('/api/v1/objects/iplist/rollback', {
-        method: 'POST',
-        body: JSON.stringify({ version_id: versionId }),
-      })
-      await loadIPList()
-      notifySuccess(`已回退至版本 ${versionId}`)
-    } catch (e: any) {
-      notifyError('回退 IP 地址库失败', formatErrorMessage(e))
-    } finally {
-      saving.value = false
-    }
-  })
-}
-
 watch(
   () => props.activeId,
   () => {
     searchQuery.value = ''
-    if (props.activeId === 'OBJ-08') void loadIPList()
   },
 )
 
 onMounted(async () => {
   await loadConfig()
-  if (props.activeId === 'OBJ-08') await loadIPList()
 })
 </script>
 

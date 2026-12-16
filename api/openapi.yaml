@@ -159,6 +159,60 @@ paths:
       responses:
         "200":
           description: Rolled back
+  /api/v1/objects/iplist/libraries:
+    get:
+      summary: Query OBJ-08 multi-library registry and auto-update schedule (UI-ALIGN-03A)
+      responses:
+        "200":
+          description: Multi-library registry
+  /api/v1/objects/iplist/libraries/save:
+    post:
+      summary: Create custom IP library or update library editable sources and flags
+      responses:
+        "200":
+          description: Library saved
+  /api/v1/objects/iplist/libraries/delete:
+    post:
+      summary: Delete a custom IP library (built-in libraries protected)
+      responses:
+        "200":
+          description: Library deleted
+  /api/v1/objects/iplist/libraries/reset:
+    post:
+      summary: Reset a built-in IP library to default editable URLs and outbound
+      responses:
+        "200":
+          description: Library defaults restored
+  /api/v1/objects/iplist/libraries/test:
+    post:
+      summary: Test a single exact download URL using its own configured outbound
+      responses:
+        "200":
+          description: Source connectivity and validation test result
+  /api/v1/objects/iplist/libraries/update:
+    post:
+      summary: Remotely update one IP library or all enabled libraries with fault isolation
+      responses:
+        "200":
+          description: Remote update result
+  /api/v1/objects/iplist/libraries/import:
+    post:
+      summary: Import raw or file CIDR entries into a specific IP library
+      responses:
+        "200":
+          description: Library import result
+  /api/v1/objects/iplist/libraries/rollback:
+    post:
+      summary: Roll back a specific IP library to a retained snapshot version
+      responses:
+        "200":
+          description: Library rolled back
+  /api/v1/objects/iplist/schedule:
+    post:
+      summary: Update automatic weekly OBJ-08 update schedule (device timezone)
+      responses:
+        "200":
+          description: Schedule saved
   /api/v1/system/hardware:
     get:
       summary: Read host hardware, UEFI/BIOS, CPU, memory, disk, and NIC drivers (SYS-02)

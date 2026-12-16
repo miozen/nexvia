@@ -58,7 +58,7 @@
 | `OBJ-05` | 端口组 | 同上 | 渲染至 `nftables` | `L4-Stage` | `前端操作遗漏` | 同上。 |
 | `OBJ-06` | 标准协议组 | 同上 | 同上 | `L4-Stage` | `前端操作遗漏` | 同上。 |
 | `OBJ-07` | 时间组 | 同上（依赖设备时区） | 策略时间窗口校验 | `L4-Stage` | `前端操作遗漏` | 需与设备配置时区保持一致；缺删除确认与未保存确认。 |
-| **`OBJ-08`** | **国内/运营商/自定义 IP 地址库** | 仅手动粘贴 + 3 版回滚 + 命中查询 | `internal/iplist/iplist.go` 仅单库手动导入 | **`L2`** | **`后端功能遗漏` + `前端操作遗漏`** | **高优先专项（`UI-ALIGN-03A`，详见 §二）**。 |
+| **`OBJ-08`** | **国内/运营商/自定义 IP 地址库** | `IPListManager.vue` + 9 条多库/测试/更新/定时 API | `internal/iplist/libraries.go` 多库远程更新、按源独立出站与 `nftables` 合并同步 | **`L3`** | **`已完整实现`（软件，待 `UI-ALIGN-04` / `L5`）** | 已在 `UI-ALIGN-03A` 完成多库注册表、可编辑主/备完整 URL、独立直连/代理出站（fail-closed）、单源测试、每周定时、去重 3 版与实网浏览器验收，详见 [UI_ALIGN_03A_VERIFICATION_REPORT.md](reviews/UI_ALIGN_03A_VERIFICATION_REPORT.md)。 |
 
 ### 5. 分流策略（`POL-01`～`POL-06`，`PolicyControlPanel.vue`）
 | 编号 | 功能名称 | 前端/字段与 API | 真实执行与状态回读 | 当前成熟度 | 缺口分类 | 缺口说明与证据关联 |
@@ -155,15 +155,15 @@
 
 ---
 
-## 二、`OBJ-08` IP 地址库专项缺口核查（`UI-ALIGN-03A` 最高优先实施）
+## 二、`OBJ-08` IP 地址库专项缺口核查（已在 `UI-ALIGN-03A` 完成 `L3` 软件闭环）
 
-对照现行源码（[iplist.go](../internal/iplist/iplist.go)、[ObjectsPanel.vue](../web/src/core/ObjectsPanel.vue)），逐项核查结果：
+对照现行源码（[libraries.go](../internal/iplist/libraries.go)、[IPListManager.vue](../web/src/core/IPListManager.vue)）及实测报告（[UI_ALIGN_03A_VERIFICATION_REPORT.md](reviews/UI_ALIGN_03A_VERIFICATION_REPORT.md)）：
 
-| 核查项 | 当前状态 | 缺口分类 | 实施要求（`UI-ALIGN-03A`） |
+| 核查项 | 当前状态 | 缺口分类 | 实施与验收结果（`UI-ALIGN-03A`） |
 |---|---|---|---|
-| **多库与独立边界**（国内双栈、运营商 IPv4/IPv6、自定义库） | 仅单一 `catalog.json` | `后端功能遗漏` | 多数据集独立管理与独立 3 版快照；保持与 Omnia 内部规则集完全独立。 |
-| **主/备完整下载 URL**（禁止拆分仓库/分支/路径/CDN，禁止前后端拼接改写） | 仅有未使用字段 `SourceURL` | `后端功能遗漏` + `前端操作遗漏` | 主来源与备用来源均持久化用户输入的完整 URL（备用来源必须对应同一逻辑数据集），支持编辑、替换与恢复默认，严格原样请求。 |
-| **每来源独立直连/代理出站** | 仅库级占位字段 | `后端功能遗漏` + `前端操作遗漏` | **每个下载来源独立配置直连或代理出站**（不仅按库统一配置）；默认国内库直连不依赖 Omnia；来源测试采用该来源自身出站；**代理不可用严禁降级为直连**。 |
-| **默认候选地址**（`gaoyifan/china-operator-ip`） | 未预置 | `后端功能遗漏` | 预置候选：IPv4 `https://testingcf.jsdelivr.net/gh/gaoyifan/china-operator-ip@ip-lists/china.txt`、IPv6 `https://testingcf.jsdelivr.net/gh/gaoyifan/china-operator-ip@ip-lists/china6.txt`；**待 `UI-ALIGN-03A` 实测可达性、许可、格式与缓存时效**。 |
-| **校验分层与防重复版本** | 已有基础 CIDR 校验与本地 SHA256 | `后端功能遗漏` | 明确区分：CIDR 格式校验、地址族校验、异常覆盖检查、**本地 SHA256 内容指纹**（不误作上游真实性证明）与**上游可信摘要/签名验证**；**内容未变化时不生成重复版本**。 |
-| **更新调度、单库隔离与文件导入** | 仅手动粘贴 | `后端功能遗漏` + `前端操作遗漏` | 默认每周自动更新（设备配置时区）、整体更新与单库更新、单库失败不影响其他库、保留最近 3 份有效版本、支持本地 `.txt` 文件导入。 |
+| **多库与独立边界**（国内双栈、运营商 IPv4/IPv6、自定义库） | **已实现（`L3`）** | `已完整实现`（软件） | `libraries.json` 独立管理 5 内置库 + 自定义库增删，每库独立 3 版快照；与 Omnia 内部规则集完全独立。 |
+| **主/备完整下载 URL**（禁止拆分仓库/分支/路径/CDN，禁止前后端拼接改写） | **已实现（`L3`）** | `已完整实现`（软件） | 主来源与有序备用来源均持久化完整 URL，支持编辑、替换与一键恢复默认，严格原样请求。 |
+| **每来源独立直连/代理出站** | **已实现（`L3`）** | `已完整实现`（软件） | 每条来源独立配置 `direct_wan` / `strict_proxy`；实测主源直连无需 Omnia、备源 `strict_proxy` 不可用时 fail-closed 报错零降级。 |
+| **默认候选地址**（`gaoyifan/china-operator-ip`） | **已实测核验（`L3`）** | `已完整实现`（软件） | 实测 `china.txt`（HTTP 200，4144 条 IPv4）与 `china6.txt`（HTTP 200，1291 条 IPv6）直连可达且格式纯净，CDN 边缘 `s-maxage=43200`。 |
+| **校验分层与防重复版本** | **已实现（`L3`）** | `已完整实现`（软件） | 已区分 CIDR 格式/地址族/异常覆盖校验、本地 SHA256 内容指纹与上游可信摘要校验；实测内容无变化返回 `UNCHANGED` 不生成重复版本。 |
+| **更新调度、单库隔离与文件导入** | **已实现（`L3`）** | `已完整实现`（软件） | 默认每周一 04:00（`Asia/Shanghai`）自动更新（窗口去重），整体/单库更新单库故障隔离，支持本地 `.txt` 文件导入与 3 版回滚。 |

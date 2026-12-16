@@ -25,7 +25,7 @@
 | **网络配置** | `NET-07` 静态路由 | `FullBaseNetworkPanel.vue` | 存在偏差 | 缺分页/搜索工具栏、删除确认弹窗与全局悬浮消息。 | `UI-ALIGN-03` |
 | **网络配置** | `NET-08` 路由表 | `FullBaseNetworkPanel.vue` | 存在偏差 | 缺默认 20 条分页、刷新/筛选工具栏、长文本复制及清晰的高级内部接口说明。 | `UI-ALIGN-03` |
 | **对象管理** | `OBJ-01`～`OBJ-07` 对象分组 | `ObjectsPanel.vue` | 存在偏差 | 行内「删除」直接 splice 内存无确认弹窗；按钮含 `＋ 新增` 字符与「保存并应用」不区分保存/应用；缺分页、搜索与未保存提示。 | `UI-ALIGN-03` |
-| **对象管理** | `OBJ-08` IP 地址库 | `ObjectsPanel.vue` | **较大偏差 + 功能缺口** | 暴露原始英文 `direct_wan`（L30）；仅支持手动粘贴，缺完整可编辑 URL/备用 URL/测试/远程定时更新/整体与单库更新/文件上传 UI；回退无危险确认框。 | `UI-ALIGN-03` |
+| **对象管理** | `OBJ-08` IP 地址库 | `ObjectsPanel.vue` / `IPListManager.vue` | **已对齐（03A 实测通过）** | 已在 `UI-ALIGN-03A` 落地多库注册表、完整可编辑主/备 URL、每来源独立出站、单源测试、整体/单库更新、每周定时、去重 3 版与本地文件导入，1440/390px 实测通过。 | 已完成（`UI-ALIGN-03A`） |
 | **分流策略** | `POL-01`～`POL-06` | `PolicyControlPanel.vue` | 存在偏差 | 使用局部 `<el-alert>` 与旧 `.nx-badge`；规则增删缺对象下拉选择器（`C22`）与删除确认；未接入公共试生效弹窗；`POL-06` 应急直连需独立危险确认。 | `UI-ALIGN-03` |
 | **安全设置** | `SEC-01`～`SEC-07` | `BaseRoutingPanel.vue`、`FullBaseNetworkPanel.vue` | 存在偏差 | ACL/端口映射/访问限制删除无确认弹窗；ACL 需显式锁定不破坏首条匹配优先级的排序边界；ARP/NDP 列表缺分页与搜索；未接入对象选择器与 `StatusBadge`。 | `UI-ALIGN-03` |
 | **DNS 服务** | `DNS-01`、`DNS-03`～`07` | `BaseRoutingPanel.vue`、`FullBaseNetworkPanel.vue`、`DiagnosticsPanel.vue` | 部分对齐 | 已有三段链路图；需统一 `StatusBadge`、全局悬浮消息、解析策略/本地记录分页与删除确认；`DNS-02` 归组件页规范。 | `UI-ALIGN-03` |

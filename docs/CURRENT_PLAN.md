@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-16（**已在分支 `feature/ui-global-alignment` 完成 `UI-ALIGN-01`、`UI-ALIGN-01-R`（`D85 / UI-D43`、`D86 / UI-D44`）及 `UI-ALIGN-02：公共组件及全局交互机制统一实施`（含 `App.vue` 全局接入、5 类代表性业务页面接入、`golang:1.26-bookworm` 19/19 Go 无缓存 `-race` 测试、前端生产构建与零 CDN 检查、`1440×900` / `1280×720` / `390×844` 三视口真实浏览器验收，详见 [UI_ALIGN_02_VERIFICATION_REPORT.md](reviews/UI_ALIGN_02_VERIFICATION_REPORT.md)）；停止等待审阅并授权进入 `UI-ALIGN-03A：OBJ-08 IP 地址库远程更新及多库管理专项`；保留中文控制台与启动稳定性物理机验收事项待 `L5` 实测；未重建 ISO、未擦除物理机**）
+版本：2026-12-16（**已在分支 `feature/ui-global-alignment` 依次完成 `UI-ALIGN-01`/`01-R`、`UI-ALIGN-02：公共组件及全局交互机制统一实施`（`dc3fae1`）与 `UI-ALIGN-03A：OBJ-08 IP 地址库远程更新及多库管理专项`（详见 [UI_ALIGN_03A_VERIFICATION_REPORT.md](reviews/UI_ALIGN_03A_VERIFICATION_REPORT.md)，实测通过 19/19 Go `-race`、OpenAPI 92 路由零差集、前端零 CDN 构建及实网浏览器端到端验收）；停止等待审阅并授权进入 `UI-ALIGN-03B：网络、安全、对象、分流及 DNS 页面全面对齐`；保留中文控制台与启动稳定性物理机验收事项待 `L5` 实测；未重建 ISO、未擦除物理机**）
 
 > **权威入口**：
 > - 全局 UI 规范与对齐计划：[UI_GLOBAL_STANDARDS.md](UI_GLOBAL_STANDARDS.md) | [UI_TERMINOLOGY.md](UI_TERMINOLOGY.md) | [UI_COMPONENT_MATRIX.md](UI_COMPONENT_MATRIX.md) | [UI_ALIGNMENT_MATRIX.md](UI_ALIGNMENT_MATRIX.md) | [FEATURE_GAP_MATRIX.md](FEATURE_GAP_MATRIX.md) | [UI_ALIGNMENT_PLAN.md](UI_ALIGNMENT_PLAN.md)

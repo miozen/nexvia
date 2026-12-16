@@ -121,6 +121,46 @@ func main() {
 	// M01/M02: Bounded telemetry ring (1h/24h/7d/30d) & cancellable async capture manager
 	metricsRing := ops.NewMetricsRing(4096)
 	captureMgr := ops.NewCaptureManager(filepath.Join(*stateDir, "captures"))
+
+	// UI-ALIGN-03A: OBJ-08 per-source outbound fetcher (fail-closed strict_proxy, never falls back to direct)
+	ipListFetcher := iplist.DefaultHTTPFetch(func(ctx context.Context) (string, error) {
+		for _, c := range compExec.ListWithProbe(ctx) {
+			if c.ID == "omnia" {
+				if !c.Installed || c.State != components.StateRunning {
+					return "", fmt.Errorf("Omnia 代理组件当前状态为 %s（需已安装且运行中）", c.State)
+				}
+				return "http://127.0.0.1:7890", nil
+			}
+		}
+		return "", errors.New("未找到 Omnia 代理组件")
+	})
+
+	// Weekly/scheduled OBJ-08 auto-updater (respects device timezone; deduped per window)
+	go func() {
+		ticker := time.NewTicker(15 * time.Minute)
+		defer ticker.Stop()
+		for range ticker.C {
+			reg, err := ipListMgr.GetRegistry()
+			if err != nil {
+				continue
+			}
+			nowUTC := time.Now().UTC()
+			if iplist.ShouldRunScheduledUpdate(reg.Schedule, nowUTC) {
+				ipListMgr.MarkAutoRun(nowUTC)
+				bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				res, uErr := ipListMgr.UpdateAll(bgCtx, ipListFetcher, func(snap iplist.Snapshot) error {
+					return applyIPListNft(bgCtx, applier, paths.NftablesDir, snap)
+				})
+				cancel()
+				if uErr != nil {
+					log.Printf("WARN scheduled OBJ-08 auto-update failed: %v", uErr)
+				} else {
+					log.Printf("scheduled OBJ-08 auto-update finished: ok=%d unchanged=%d failed=%d skipped=%d",
+						res.Succeeded, res.Unchanged, res.Failed, res.Skipped)
+				}
+			}
+		}
+	}()
 	recordSample := func() {
 		hr := adapter.ReadHostResources()
 		var memUsed, rxSum, txSum uint64
@@ -298,6 +338,101 @@ func main() {
 					return nil, err
 				}
 				return map[string]any{"meta": meta, "nft_applied": *applySystem}, nil
+			},
+			"iplist_libraries_get": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return ipListMgr.GetRegistry()
+			},
+			"iplist_library_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p iplist.LibraryConfig
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return ipListMgr.UpsertLibrary(p)
+			},
+			"iplist_library_delete": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					ID string `json:"id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if err := ipListMgr.DeleteCustomLibrary(p.ID); err != nil {
+					return nil, err
+				}
+				return map[string]any{"deleted": true, "id": p.ID}, nil
+			},
+			"iplist_library_reset": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					ID string `json:"id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return ipListMgr.ResetLibraryDefault(p.ID)
+			},
+			"iplist_library_test": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Source iplist.SourceEntry `json:"source"`
+					Family string             `json:"family"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if p.Family == "" {
+					p.Family = "dual"
+				}
+				return ipListMgr.TestSource(ctx, p.Source, p.Family, ipListFetcher), nil
+			},
+			"iplist_library_update": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					ID string `json:"id"`
+				}
+				if len(req.Payload) > 0 {
+					_ = json.Unmarshal(req.Payload, &p)
+				}
+				activateFn := func(snap iplist.Snapshot) error {
+					return applyIPListNft(ctx, applier, paths.NftablesDir, snap)
+				}
+				if strings.TrimSpace(p.ID) == "" {
+					return ipListMgr.UpdateAll(ctx, ipListFetcher, activateFn)
+				}
+				return ipListMgr.UpdateLibrary(ctx, p.ID, ipListFetcher, activateFn)
+			},
+			"iplist_library_import": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					ID     string `json:"id"`
+					Raw    string `json:"raw"`
+					Source string `json:"source"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return ipListMgr.ImportLibraryRaw(p.ID, p.Raw, p.Source, func(snap iplist.Snapshot) error {
+					return applyIPListNft(ctx, applier, paths.NftablesDir, snap)
+				})
+			},
+			"iplist_library_rollback": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					ID        string `json:"id"`
+					VersionID string `json:"version_id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				meta, err := ipListMgr.RollbackLibrary(p.ID, p.VersionID, func(snap iplist.Snapshot) error {
+					return applyIPListNft(ctx, applier, paths.NftablesDir, snap)
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"meta": meta, "nft_applied": *applySystem}, nil
+			},
+			"iplist_schedule_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p iplist.UpdateSchedule
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return ipListMgr.UpdateSchedule(p)
 			},
 			"maintenance_rollback": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				env, err := artStore.LoadVerifiedLastGood()
