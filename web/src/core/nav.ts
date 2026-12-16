@@ -116,7 +116,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     code: 'PRO',
-    section: '可选业务',
+    section: '应用服务',
     title: '代理服务',
     iconPath: '<path d="M5 6h14v12H5zM9 10l-2 2 2 2m6-4 2 2-2 2M11 16l2-8"/>',
     items: [
@@ -134,14 +134,10 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     code: 'EXT',
-    section: '可选业务',
+    section: '应用服务',
     title: '扩展服务',
     iconPath: '<path d="M3 3h8v8H3zM13 13h8v8h-8zM13 3h8v8h-8zM3 13h8v8H3z"/>',
-    items: [
-      { id: 'EXT-01', label: 'Sub-Store', owner: 'ext' },
-      { id: 'EXT-02', label: 'cloudflared', owner: 'ext' },
-      { id: 'EXT-03', label: 'DDNS', owner: 'ext' },
-    ],
+    items: [],
   },
   {
     code: 'DIA',
@@ -196,4 +192,4 @@ export const NAV_GROUPS: NavGroup[] = [
   },
 ]
 
-export const NAV_SECTIONS = ['总览与监控', '网络与策略', '可选业务', '运维管理'] as const
+export const NAV_SECTIONS = ['总览与监控', '网络与策略', '应用服务', '运维管理'] as const

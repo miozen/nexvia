@@ -638,6 +638,24 @@ paths:
       responses:
         "200":
           description: Offline bundle inspection result
+  /api/v1/apps/entries:
+    get:
+      summary: List fixed proxy entry, dynamically registered extension service entries, and controlled DNS directory (APP-05)
+      responses:
+        "200":
+          description: Dynamic service entries snapshot
+  /api/v1/apps/register:
+    post:
+      summary: Validate trust and register an installed app into dynamic service entries (APP-05, superadmin)
+      responses:
+        "200":
+          description: App registered
+  /api/v1/apps/unregister:
+    post:
+      summary: Uninstall/unregister an app, revoking dynamic menu entry and DNS endpoints while preserving data (APP-05, superadmin)
+      responses:
+        "200":
+          description: App unregistered and entry revoked
   /api/v1/monitoring/history:
     post:
       summary: Query bounded 1h/24h/7d/30d telemetry history window (M01)
