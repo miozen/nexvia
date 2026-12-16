@@ -1,14 +1,17 @@
 # NexVia — HANDOFF
 
 日期：2026-12-16
-阶段：**已完成 Track A（`APP-00`～`06`，`d475f3f`）、Track D（`UI-REFINE` 核心，`0c8019f`）与 Track B 前置阶段 `NexProxy` `D3` 统一标识与无损兼容迁移底座（分支 `feature/nexproxy-d3-migration` 已合入 `dev`）**（未重建 ISO、未擦除 N3710 或操作 J4125、未合入 `main`）。
+阶段：**已完成四条并行轨道的关键软件与集成里程碑并全部合入 `dev`**：
+- **Track A（`APP-00`～`APP-06`）**：全部完成 `L3` 软件与双视口真实浏览器端到端验收（`d475f3f`）；
+- **Track D（`UI-REFINE` 核心）**：系统盘整体真实容量统计（去重 Overlay/bind mount/tmpfs 与跨盘分离）、`NexVia`/`NexProxy` 品牌统一与 OBJ-08 术语精修完成（`0c8019f`）；
+- **Track B（`NexProxy` 前置 `D3` + 详细设计）**：`D3` 正式内部标识、无损兼容迁移与故障回退引擎、`cmd/nexproxy` 与 `NEXPROXY_DETAILED_DESIGN.md` 完成（`1a7d226`）；
+- **Track C（`INST-01`～`INST-04`）**：`NexVia` UEFI GRUB + Legacy ISOLINUX 引导品牌（中文默认 + 英文回退 + 串口 ttyS0 + 救援模式）、`preseed-nexvia.cfg` 防误擦盘与 `GRUB_DISTRIBUTOR="NexVia"`、`InitWizard.vue` 品牌与 HTTPS 提示及 `TestINST01To04BrandingAndSafetyInvariants` 门禁全部落地（本轮合入 `dev`）。
 
-## 本轮 Track B（`NexProxy` `D3` + 详细设计）完成摘要
+## 严格保留未越界事项
 
-1. **`D3` 正式内部标识契约**：在 [contract.go](../internal/contract/contract.go) 保留旧 `Omnia*` 兼容常量的同时新增全部 `NexProxy*` 正式标识常量（`nexproxy`、`nexproxy.service`、`/run/nexvia/nexproxy.sock`、`/var/lib/nexvia/apps/nexproxy`、`/etc/nexvia/apps/nexproxy`）。
-2. **无损兼容迁移与故障回退引擎**：新增 [migration.go](../internal/omnia/migration.go) 与 [migration_test.go](../internal/omnia/migration_test.go)，实现双 Socket 单实例防重复硬拒（`ERR_NEXPROXY_DUPLICATE_INSTANCE`）、迁移前 SHA256 tar.gz 快照备份、逐文件读回校验、中途故障注入自动清理半成品并零损保留旧数据，以及幂等重复执行。
-3. **统一守护进程入口与详细设计**：新增 [cmd/nexproxy/main.go](../cmd/nexproxy/main.go)（默认启用自动无损迁移并监听 `/run/nexvia/nexproxy.sock`）与 [NEXPROXY_DETAILED_DESIGN.md](NEXPROXY_DETAILED_DESIGN.md)（细化 `O01`～`O04` 实施路径）。
+- 未重建/烧录物理机 ISO，未擦除 N3710，未操作 J4125 生产设备，未修改原 `miozen/Omnia` 仓库，未合入 `main`。
 
-## 下一步推进计划（已获连续研发授权）
+## 下一步推进计划
 
-- 推进 **Track C（`INST-01`～`05` 安装与交付专项：`NexVia` ISO 引导品牌、中文离线安装向导、本地控制台中文/英文回退、物理网口绑定与 Web 初始化继承、隔离 KVM `L4-Full` 离线安装及整盘空间峰值基线实测）**，随后按授权完成 `O01`～`O04` 业务闭环并提交 N3710 正式物理机验收候选版本。
+1. **Track B 后续（`O01`～`O04`）**：按 [NEXPROXY_DETAILED_DESIGN.md](NEXPROXY_DETAILED_DESIGN.md) 完成 `NexProxy` 完整代理业务迁移与独立 `nexproxy` DEB 打包；
+2. **Track C 收官（`INST-05`）**：在隔离 KVM 中基于最新洁净 `dev` 构建离线 ISO，完成 `L4-Full` 断网安装、整盘空间基线记录与验证，形成 **N3710 正式物理机验收候选版本**后提请用户授权实机安装测试。
