@@ -17,46 +17,9 @@
       <el-button size="small" type="danger" plain @click="load">重试</el-button>
     </div>
 
-    <!-- SYS-03: 组件管理中心（三列卡片网格） -->
+    <!-- SYS-03: 统一软件中心（APP-R02） -->
     <template v-if="activeId === 'SYS-03'">
-      <div class="nx-notice-bar">
-        <span>ⓘ</span>
-        <div>独立可选组件边界：基础系统默认不安装任何可选组件；各组件独立管理包、数据与双出站策略，安装前自动校验当前可用磁盘空间并清理临时缓存。</div>
-      </div>
-
-      <div class="comp-grid">
-        <section v-for="c in components" :key="c.id" class="comp-card">
-          <div class="comp-card-head">
-            <div>
-              <div class="comp-name">{{ c.display_name }}</div>
-              <div class="comp-id nx-mono">{{ c.id }} · {{ c.license || '开源组件' }}</div>
-            </div>
-            <div style="display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end">
-              <StatusBadge :tone="c.installed ? 'info' : 'neutral'" :label="c.installed ? '已安装' : '未安装'" />
-              <StatusBadge :tone="runTone(c.state, c.installed)" :label="runLabel(c.state, c.installed)" />
-            </div>
-          </div>
-          <div class="comp-kv">
-            <span>已装版本</span><span class="nx-mono">{{ c.version || '—' }}</span>
-            <span>本地绑定</span><span class="nx-mono">{{ c.loopback_bind || '无监听端口' }}</span>
-            <span>运行出站</span><span>{{ outboundLabel(c.runtime_outbound?.mode) }}</span>
-            <span>更新出站</span><span>{{ outboundLabel(c.updater_outbound?.mode) }}</span>
-            <span>实探详情</span><span class="comp-detail" :title="c.probe_detail">{{ c.probe_detail || '-' }}</span>
-          </div>
-          <div class="comp-card-foot">
-            <el-button size="small" link type="primary" :disabled="!isSuperAdmin" @click="openRenameDrawer(c)">自定义名称</el-button>
-            <span style="flex: 1" />
-            <template v-if="!c.installed">
-              <el-button size="small" type="primary" :disabled="!isSuperAdmin" @click="installComp(c.id)">本地仓安装</el-button>
-            </template>
-            <template v-else>
-              <el-button v-if="c.state !== 'RUNNING'" size="small" type="success" plain :disabled="!isSuperAdmin || saving" @click="controlComp(c.id, 'start', c.display_name)">启动</el-button>
-              <el-button v-else size="small" type="warning" plain :disabled="!isSuperAdmin || saving" @click="controlComp(c.id, 'stop', c.display_name)">停止</el-button>
-              <el-button size="small" type="danger" plain :disabled="!isSuperAdmin || saving" @click="uninstallComp(c.id, c.display_name)">卸载</el-button>
-            </template>
-          </div>
-        </section>
-      </div>
+      <SoftwareCenterPanel :role="role" />
     </template>
 
     <!-- Single component configuration pages -->
@@ -181,6 +144,7 @@ import { useFormDirty } from './composables'
 import { confirmDanger } from './confirm'
 import { notifyError, notifySuccess } from './notify'
 import NxIcon from './NxIcon.vue'
+import SoftwareCenterPanel from './SoftwareCenterPanel.vue'
 import StatusBadge from './StatusBadge.vue'
 
 const props = defineProps<{ activeId: string; role: string }>()

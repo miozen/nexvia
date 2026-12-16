@@ -436,14 +436,18 @@ async function onSelect(id: string) {
   window.scrollTo({ top: 0 })
 }
 
-async function loadDashboard() {
-  overview.value = await apiRequest<Record<string, any>>('/api/v1/overview')
+async function refreshDynamicExtensions() {
   try {
     const entries = await apiRequest<{ extensions?: DynamicServiceEntry[] }>('/api/v1/apps/entries')
     dynamicExtensions.value = Array.isArray(entries?.extensions) ? entries.extensions : []
   } catch {
     dynamicExtensions.value = []
   }
+}
+
+async function loadDashboard() {
+  overview.value = await apiRequest<Record<string, any>>('/api/v1/overview')
+  await refreshDynamicExtensions()
   try {
     const cfg = await apiRequest<{ system?: { timezone?: string } }>('/api/v1/config/base')
     if (cfg?.system?.timezone) setDeviceTimezone(cfg.system.timezone)
@@ -499,6 +503,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
 }
 
 onMounted(async () => {
+  window.addEventListener('nexvia:apps-changed', refreshDynamicExtensions)
   window.addEventListener('beforeunload', onBeforeUnload)
   setSessionExpiredHandler((reason) => {
     if (!session.value) return
@@ -536,6 +541,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
+  window.removeEventListener('nexvia:apps-changed', refreshDynamicExtensions)
   setSessionExpiredHandler(null)
 })
 </script>
