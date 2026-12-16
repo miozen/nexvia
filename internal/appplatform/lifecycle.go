@@ -330,6 +330,73 @@ func (pm *PlatformManager) ListTasks() []AppTask {
 	return pm.loadTasksLocked()
 }
 
+// SaveAppConfig atomically persists declarative app parameters (0600), preserving
+// existing secret values when the client submits the masked placeholder.
+func (pm *PlatformManager) SaveAppConfig(appID string, values map[string]string) (map[string]string, error) {
+	if !reAppID.MatchString(appID) {
+		return nil, verr("ERR_MANIFEST_INVALID", "app_id", "invalid app_id")
+	}
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	cfgPath := filepath.Join(pm.stateDir, "app-configs", appID+".json")
+	prev := map[string]string{}
+	if raw, err := os.ReadFile(cfgPath); err == nil {
+		_ = json.Unmarshal(raw, &prev)
+	}
+	merged := map[string]string{}
+	for k, v := range prev {
+		merged[k] = v
+	}
+	for k, v := range values {
+		if v == "***CONFIGURED***" {
+			continue
+		}
+		merged[k] = v
+	}
+	raw, err := json.MarshalIndent(merged, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := store.AtomicWriteFile(cfgPath, raw, 0o600); err != nil {
+		return nil, err
+	}
+	return pm.maskConfigLocked(appID, merged), nil
+}
+
+// LoadAppConfig reads persisted app parameters with secret fields masked.
+func (pm *PlatformManager) LoadAppConfig(appID string) (map[string]string, error) {
+	if !reAppID.MatchString(appID) {
+		return nil, verr("ERR_MANIFEST_INVALID", "app_id", "invalid app_id")
+	}
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	cfgPath := filepath.Join(pm.stateDir, "app-configs", appID+".json")
+	vals := map[string]string{}
+	if raw, err := os.ReadFile(cfgPath); err == nil {
+		_ = json.Unmarshal(raw, &vals)
+	}
+	return pm.maskConfigLocked(appID, vals), nil
+}
+
+func (pm *PlatformManager) maskConfigLocked(appID string, vals map[string]string) map[string]string {
+	recs := pm.loadRegistryLocked()
+	secrets := map[string]bool{}
+	if rec, ok := recs[appID]; ok && rec.Manifest.Config != nil {
+		for _, sf := range rec.Manifest.Config.SecretFields {
+			secrets[sf] = true
+		}
+	}
+	out := make(map[string]string, len(vals))
+	for k, v := range vals {
+		if secrets[k] && v != "" {
+			out[k] = "***CONFIGURED***"
+		} else {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 // BuiltinCatalogManifests provides standard manifest definitions for the 6 initial NexVia catalog apps.
 func BuiltinCatalogManifests() []AppManifest {
 	placeholderDigest := "0000000000000000000000000000000000000000000000000000000000000000"

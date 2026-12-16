@@ -72,7 +72,7 @@
           <el-form-item v-for="field in entry.config_schema" :key="String(field.key)" :label="String(field.label || field.key)">
             <el-input v-model="draft[String(field.key)]" :placeholder="String(field.default ?? '')" :disabled="readonly" />
           </el-form-item>
-          <el-button type="primary" size="small" :disabled="readonly" @click="saveSchemaDraft">保存配置</el-button>
+          <el-button type="primary" size="small" :loading="saving" :disabled="readonly" @click="saveSchemaDraft">保存配置</el-button>
         </el-form>
       </el-card>
 
@@ -89,9 +89,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
+import { apiRequest, formatErrorMessage } from './api'
 import JumpLink from './JumpLink.vue'
-import { notifySuccess } from './notify'
+import { notifyError, notifySuccess } from './notify'
 import StatusBadge from './StatusBadge.vue'
 
 export interface DynamicServiceEntry {
@@ -118,15 +119,28 @@ const props = defineProps<{
 
 const emit = defineEmits<{ (e: 'navigate', id: string): void }>()
 const draft = reactive<Record<string, string>>({})
+const saving = ref(false)
 
 watch(
   () => props.entry,
-  (e) => {
+  async (e) => {
     Object.keys(draft).forEach((k) => delete draft[k])
-    if (e?.config_schema) {
-      for (const f of e.config_schema) {
-        draft[String(f.key)] = f.default !== undefined ? String(f.default) : ''
+    if (!e?.config_schema) return
+    for (const f of e.config_schema) {
+      draft[String(f.key)] = f.default !== undefined ? String(f.default) : ''
+    }
+    try {
+      const res = await apiRequest<{ values?: Record<string, string> }>('/api/v1/apps/config/get', {
+        method: 'POST',
+        body: JSON.stringify({ app_id: e.app_id }),
+      })
+      if (res?.values) {
+        for (const [k, v] of Object.entries(res.values)) {
+          if (k in draft) draft[k] = v
+        }
       }
+    } catch {
+      // keep schema defaults if not yet saved
     }
   },
   { immediate: true },
@@ -175,8 +189,25 @@ function healthTone(s: string): 'ok' | 'warn' | 'err' | 'neutral' {
   return 'neutral'
 }
 
-function saveSchemaDraft() {
-  notifySuccess(`已校验 ${props.entry?.display_name || '应用'} 参数草稿`)
+async function saveSchemaDraft() {
+  if (!props.entry) return
+  saving.value = true
+  try {
+    const res = await apiRequest<{ values?: Record<string, string> }>('/api/v1/apps/config/save', {
+      method: 'POST',
+      body: JSON.stringify({ app_id: props.entry.app_id, values: { ...draft } }),
+    })
+    if (res?.values) {
+      for (const [k, v] of Object.entries(res.values)) {
+        if (k in draft) draft[k] = v
+      }
+    }
+    notifySuccess(`已保存 ${props.entry.display_name} 配置`)
+  } catch (e: any) {
+    notifyError(`保存配置失败：${formatErrorMessage(e)}`)
+  } finally {
+    saving.value = false
+  }
 }
 </script>
 

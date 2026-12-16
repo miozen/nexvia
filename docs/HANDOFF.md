@@ -1,18 +1,14 @@
 # NexVia — HANDOFF
 
 日期：2026-12-16
-阶段：**已完成全部四条研发轨道核心集成并通过 `INST-05` `L4-Full` 隔离 KVM 断网全流程安装、冷启动与整盘容量基线实测，正式提交 N3710 物理机验收候选版本**（报告归档于 [INST_05_DELIVERY_VERIFICATION_REPORT.md](reviews/INST_05_DELIVERY_VERIFICATION_REPORT.md)；已停止等待用户单独授权 N3710 物理机安装测试；未擦除 N3710、未操作 J4125、未合入 `main`）。
+阶段：**已停在独立全系统交叉审查关口**（完成候选制品保存至 `D:\00_Inbox\`、`INST-05`/`APP`/`NexProxy` 诚实成熟度复审、`DEF-APP-01` 修复与全量软件回归；详见 [PRE_INDEPENDENT_AUDIT_STATUS_2026_12_16.md](reviews/PRE_INDEPENDENT_AUDIT_STATUS_2026_12_16.md)；未启动 N3710 `L5`、未操作 J4125、未重建下一版 ISO、未合入 `main`）。
 
-## N3710 物理机验收候选版本摘要
+## 候选制品与复审结论摘要
 
-- **候选离线 ISO**：`nexvia-0.20.0-rc1-debian13-amd64.iso`（本地暂存于 `/tmp/nexvia-l4full/nexvia-0.20.0-rc1-debian13-amd64.iso`）
-- **SHA256**：`2a2eeafaa87f4fb7584b364e9bf735dd067f025a21242c25db4d187e2035b047`
-- **内置离线仓**：`nexvia-base`（11M）、`nexproxy`（3.6M，默认不装）、`nexvia-omnia`（3.5M，默认不装）+ 166 个 Debian 13 离线依赖包（67.5 MB）。
-- **`L4-Full` 实测结论**：
-  - Part A 完全断网 KVM 安装（`restrict=on`）：交互选盘、防误擦盘取消返回、显式确认擦盘与离线安装全部 **PASS**（3m54s）；
-  - Part B 安装盘冷启动：GRUB `*NexVia GNU/Linux`、7/7 核心 systemd 服务 `active`、本地控制台绑定 `ens3` 继承至 HTTPS 443 初始化、SSH 默认关闭、零可选组件预装、`/api/v1/apps/entries` 正常、洁净整盘占用 **0.83 G / 20.0 G（4.5%）** 全部 **PASS**。
+- **Windows 归档位置（`D:\00_Inbox\`）**：`nexvia-0.20.0-rc1-debian13-amd64.iso`（SHA256 复核一致 `2a2eeafaa87f4fb7584b364e9bf735dd067f025a21242c25db4d187e2035b047`）、`.sha256`、`INST_05_DELIVERY_VERIFICATION_REPORT.md` 与 `nexvia-0.20.0-rc1-BUILD_MANIFEST.txt`。
+- **本轮直接修复**：`DEF-APP-01`（`DynamicAppPanel.vue` 参数保存接入真实 `/api/v1/apps/config/get` & `/save` 原子持久化与敏感字段遮蔽）。
+- **诚实披露的剩余 P1 实现缺口**：`GAP-APP-01`（任意动态 `app_id` 宿主机真实 `dpkg`/`compose up` 执行驱动）、`GAP-APP-02`（`SYS-03` 新软件中心前端界面）、`GAP-NP-01`（`NexProxy` `O01`～`O03` 尤其 `PRO-01`～`10` 完整业务界面与真实 `sing-box` Plan A 双栈实测），以及 `EVID-INST-01/02`、`EVID-APP-01` 证据补齐项与 `L5-N3710-01/02` 待物理机项。
 
-## 停止点与待用户单独授权事项
+## 停止点
 
-1. **N3710 `L5` 物理机验收（需用户明确授权）**：将候选 ISO 写入安装 U 盘并在 N3710 执行实机交互式安装、物理显示器 `fbterm` 中文控制台与冷启动验收。
-2. **严禁未经授权的操作**：擦盘/安装 N3710、操作 J4125 生产设备、合并 `main` 或对外正式发布。
+- **已具备独立全系统交叉审查条件**，当前停止等待另一独立 AI 基于 `dev` 与 [PRE_INDEPENDENT_AUDIT_STATUS_2026_12_16.md](reviews/PRE_INDEPENDENT_AUDIT_STATUS_2026_12_16.md) 开展全面审查。
