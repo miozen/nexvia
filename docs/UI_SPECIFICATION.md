@@ -1101,3 +1101,13 @@ CPU占用、内存使用/可用、系统盘空间及适用各存储摘要、温�
 - 十二类全局规范（`UI-G01`～`UI-G12`）、统一按钮/表格/表单、顶部居中悬浮消息体系及系统资源更新公共契约：见 [UI_GLOBAL_STANDARDS.md](UI_GLOBAL_STANDARDS.md)；
 - 标准化产品术语、操作动词、组件默认简称（`Omnia`、`PaoPaoDNS`、`Sub-Store`、`cloudflared`、`DDNS`、`Docker`）、接口展示与状态徽章：见 [UI_TERMINOLOGY.md](UI_TERMINOLOGY.md)；
 - 28 类公共能力实现覆盖矩阵、逐页面视觉/交互差异矩阵、产品功能缺口矩阵（含 `OBJ-08` 专项）及 `UI-ALIGN-02`～`04` 整改计划：分别见 [UI_COMPONENT_MATRIX.md](UI_COMPONENT_MATRIX.md)、[UI_ALIGNMENT_MATRIX.md](UI_ALIGNMENT_MATRIX.md)、[FEATURE_GAP_MATRIX.md](FEATURE_GAP_MATRIX.md) 与 [UI_ALIGNMENT_PLAN.md](UI_ALIGNMENT_PLAN.md)。
+
+---
+
+## 113. 应用服务菜单组织与 UI 接入契约补充（`D87` / `D90` / `D93` / `D95` / `APP-01-R`）
+
+- 品牌名称统一采用 **NexVia** 与 **NexProxy**（实际页面品牌标识更新纳入后续对应专项）；侧栏分组「可选业务」后续按 `APP-05` 调整为 **「应用服务」**：
+  - **代理服务**：`NexProxy` 固定入口（未安装展示统一引导与 `<JumpLink>` 跳转组件中心）；
+  - **扩展服务**：动态展示已安装且声明管理入口的应用，安装自动注册、卸载立即撤销，未安装普通应用不长期占位；
+  - **组件管理中心**保留在「系统管理」作为统一软件中心。
+- 三类应用 UI 接入：NexVia 标准配置页（`standard_schema`）、独立 Web 应用（`independent_webui`，采用**独立浏览器来源优先**，默认不挂载于核心后台同源路径，明示独立端口≠统一鉴权）、以及无独立界面后台服务（`background_service`）。禁止第三方脚本直接进入核心后台，同时按纵深防御落实来源隔离、CSRF、认证与默认 WAN 隔离。详见 [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) §F。

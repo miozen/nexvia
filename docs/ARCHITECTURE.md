@@ -1308,3 +1308,13 @@ ARCH-REV文档级退出条件：六阶段设计、12模块/91编号与AT/TV追�
 1. **Omnia Debian 独立实现方式**：针对 `A01-4` 及原 §15 迁移边界，用户确认 `miozen/Omnia` 为自有项目，Debian 版本采用 **Go 全量重写后端 + Vue 3 重构前端**，严格以锁定 `Omnia dev`（`78ad0860bf6959a59dc4211dd4a5f732a0156388`）为业务功能与行为基准，彻底去除 OpenWrt（`procd`/UCI/`rpcd`/`ucode`/LuCI）运行依赖；重写技术实现而不重新定义原有业务功能。
 2. **Omnia 独立组件边界与公共集成契约**：Omnia 以独立进程（`nexvia-omnia`）、独立 DEB（`nexvia-omnia.deb`，随 ISO 本地组件仓提供但默认不装）、独立配置/数据目录（`/etc/nexvia-omnia/`、`/var/lib/nexvia-omnia/`）与独立备份（`D75`）交付；与 Nexvia 基础系统通过 `internal/contract/` 公共集成契约（方案 A `ns_proxy`/`px_in`/`px_out` + `tun0`、一级标流防回环、零 NAT66、多 WAN 严格绑定、基础 DNS 只读目录引用、D56/D79 故障语义、`/run/nexvia/omnia.sock` `0660` UDS `SO_PEERCRED` 统一 UI/API 代理）协作。
 3. **三方独立生命周期与双渠道核心**：Nexvia、Omnia、`sing-box` 三者独立版本管理、独立升级回退与兼容预检；安装 Omnia 时允许选择 `sing-box` 最新稳定版（推荐）或最新测试版，支持官方在线来源与 ISO 随附离线版本快照；Debian Stable 官方软件源优先（Node.js 沿用已验证的 Debian 13 官方 `20.19.2+dfsg-1+deb13u3`）。
+
+---
+
+## 附录：应用扩展架构与统一接入契约引用（`APP-00` / `APP-01-R`，`D87`～`D96`）
+
+为保持架构文档职责单一且无冲突，**NexVia** 应用扩展平台总体架构、`NexProxy` 统一内部标识与迁移规划、离线六级信任分类与自主安装策略、现有组件能力对照矩阵、统一应用开发与接入契约（DEB / Compose 最终配置检查、五类出站与 Docker 拉取并发隔离、独立来源 UI 隔离、受控系统能力接口与核心验收案例）以及后续四条并行研发轨道与 `R01`～`R07` 整改追踪均由以下权威文档承载，与本架构文档保持一致：
+
+- 应用扩展总体架构与 `APP-00` 能力对照矩阵：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md)
+- 统一应用开发、部署及接入契约（`APP-01`）：[APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md)
+- `APP` / `NexProxy` / `INST` / `UI-REFINE` 四轨道实施计划：[APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)
