@@ -1,208 +1,370 @@
-# Nexvia — 统一应用开发、部署及接入契约（APP-01）
+# NexVia — 统一应用开发、部署及接入契约（APP-01-R）
 
-版本：`app-contract v1.0-draft`｜日期：2026-12-16｜分支：`feature/app-platform-design`
+版本：`app-contract v1.1`（`APP-01-R` 复审收口基线）｜日期：2026-12-16｜分支：`feature/app-platform-design`
 配套架构：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md)｜实施计划：[APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)｜既有底层契约：[internal/contract/contract.go](../internal/contract/contract.go)
 
-本契约定义第三方及未来自研应用接入 Nexvia 软件中心与「应用服务」运行时的唯一权威规范。凡遵循本契约的应用，均可实现**零修改 Nexvia 核心代码、零重新编译基础系统、零重制基础 ISO** 的完整安装、运行、接入、更新、备份恢复与卸载。
+本契约定义第三方及未来自研应用接入 **NexVia** 软件中心与「应用服务」运行时的唯一权威规范。凡遵循本契约的应用，均可实现**零修改 NexVia 核心代码、零重新编译基础系统、零重制基础 ISO** 的完整安装、运行、接入、更新、备份恢复与卸载。
 
 ---
 
-## A. 应用描述规范（`app-manifest.json`）
+## A. 应用描述规范、信任模型与签名校验（`R02` / `R06` / `D1`）
 
-每个应用（无论来自在线仓、ISO 本地仓还是用户上传的离线包）必须携带机器可校验的描述文件 `app-manifest.json`（在线索引中可内联或按 SHA256 引用）。
+### A.1 机器可校验描述文件规范（`app-manifest.json`）
 
-### A.1 核心字段定义
+每个应用（来自官方在线仓、ISO 本地仓、自定义仓库或手动离线包）必须提供符合本规范的 `app-manifest.json`。未知高危字段或类型不合法时校验器直接返回结构化错误码并拒绝准入。
 
-| 字段 | 类型 | 必填 | 约束与说明 |
-| --- | --- | --- | --- |
-| `schema_version` | string | 是 | 固定 `"1.0"`，描述文件格式版本 |
-| `contract_version` | string | 是 | 遵循的 Nexvia 应用接入契约版本（语义化版本，当前 `"1.0.0"`）；主版本不兼容时直接拒绝安装 |
-| `app_id` | string | 是 | 全局唯一稳定 ID，正则 `^[a-z][a-z0-9-]{1,31}$`，安装后不可变更（如 `omnia`、`paopaodns`、`sample-netprobe`） |
-| `display_name` | string | 是 | 默认简洁产品显示名（≤ 48 字符，遵循 `UI_TERMINOLOGY.md`，用户可在组件中心覆盖自定义显示名而不改变 `app_id`） |
-| `icon` | string | 否 | 内置 `NxIcon` 名称或应用包内相对路径 SVG（禁止外部 URL / 禁止含 `<script>` 的 SVG） |
-| `summary` | string | 是 | 一句话中文简介（≤ 120 字符） |
-| `version` | string | 是 | 应用版本号（Debian 兼容版本或 SemVer） |
-| `developer` | object | 是 | `{ "name": "...", "homepage": "...", "license": "..." }` |
-| `nexvia_compat` | object | 是 | `{ "min_version": "0.12.0", "max_version": "<1.0.0", "arch": ["amd64"] }`，不满足时预检拒绝 |
-| `deploy_type` | enum | 是 | `"deb"` 或 `"docker_compose"` |
-| `dependencies` | object | 否 | `{ "apps": ["docker"], "system_packages": [], "min_disk_mib": 128 }` |
-| `artifacts` | object | 是 | 安装与更新制品清单：`source_type`（`online_repo` / `offline_bundle` / `iso_local_repo`）、文件列表、大小、`sha256`（64 位十六进制）、可选 `signature`（`minisign` / `GPG` 签名及公钥 ID） |
-| `capabilities` | array | 否 | 声明申请的系统能力及风险级别（见 §D、§E），未声明的能力默认拒绝 |
-| `ui_entry` | object | 否 | 声明「应用服务」菜单入口类型与访问方式（见 §F）；省略则仅在组件中心管理，不占用扩展服务菜单 |
-| `backup` | object | 否 | 声明应用独立数据/配置备份路径白名单及备份前/后钩子（见 §G） |
+| 字段路径 | 类型 | 必填条件 | 枚举 / 约束 / 默认值 | 错误处理 |
+| --- | --- | --- | --- | --- |
+| `schema_version` | string | 必填 | 固定 `"1.0"` | 不匹配返回 `ERR_MANIFEST_SCHEMA` |
+| `contract_version` | string | 必填 | SemVer（如 `"1.0.0"`），主版本须与底座支持范围兼容 | 不兼容返回 `ERR_CONTRACT_INCOMPATIBLE` |
+| `app_id` | string | 必填 | `^[a-z][a-z0-9-]{1,31}$`，安装后不可变；与包名及发布者身份绑定 | 非法或冒用既有可信 ID 返回 `ERR_APP_ID_CONFLICT` |
+| `display_name` | string | 必填 | 默认简洁显示名（1～48 字符，遵循 `UI_TERMINOLOGY.md`） | 超长/为空返回 `ERR_MANIFEST_INVALID` |
+| `icon` | string | 可选 | 默认 `"cube"`；内置 `NxIcon` 名称或包内相对 SVG（禁止外部 URL、禁止 `<script>`） | 含脚本或外部引用返回 `ERR_ICON_UNSAFE` |
+| `summary` | string | 必填 | 一句话中文简介（1～120 字符） | 超长/为空返回 `ERR_MANIFEST_INVALID` |
+| `version` | string | 必填 | 应用版本号，按 `version_scheme` 解析 | 语法错误返回 `ERR_VERSION_INVALID` |
+| `version_scheme` | enum | 必填 | `"deb"`（Debian 版本比较规则，如 `dpkg --compare-versions`，含 epoch/tilde/修订号）或 `"semver"`（严格 SemVer 2.0.0） | 严禁混用两种比较规则；缺省或非法返回 `ERR_VERSION_SCHEME` |
+| `publisher` | object | 必填 | `{ "id": "nexvia-official", "name": "...", "homepage": "...", "license": "...", "public_key_id": "..." }` | `id`/`name`/`license` 必填；`public_key_id` 可选（无签名包可空） |
+| `nexvia_compat` | object | 必填 | `{ "min_version": "0.12.0", "max_version": "<1.0.0", "arch": ["amd64"] }` | 版本或架构不满足返回 `ERR_PLATFORM_INCOMPATIBLE` |
+| `deploy_type` | enum | 必填 | `"deb"` 或 `"docker_compose"` | 非法值返回 `ERR_DEPLOY_TYPE` |
+| `deb` | object | `deploy_type=="deb"` 必填 | `{ "package_name": "...", "systemd_unit": "...", "run_as_user": "...", "replaces_packages": [], "legacy_app_ids": [] }` | 缺省或与实际 `.deb` Control `Package:` 不一致返回 `ERR_DEB_BINDING_MISMATCH` |
+| `compose` | object | `deploy_type=="docker_compose"` 必填 | `{ "project_name": "...", "template_file": "docker-compose.yml", "env_template_file": ".env.example", "images": [{ "ref": "...", "digest": "sha256:..." }], "allow_custom_yaml": true }` | `project_name` 须绑定 `nexvia-app-<app_id>`；离线包缺镜像返回 `ERR_OFFLINE_IMAGE_MISSING` |
+| `artifacts` | object | 必填 | `{ "source_type": "official_online\|iso_local\|custom_repo\|manual_offline", "files": [{ "path": "...", "size_bytes": 0, "sha256": "<64hex>" }], "signature": { "scheme": "minisign\|apt_release\|none", "file": "...", "key_id": "..." } }` | 摘要非 64 位 hex 或校验失败返回 `ERR_DIGEST_MISMATCH`（不可绕过） |
+| `dependencies` | object | 可选 | `{ "apps": [{ "app_id": "docker", "min_version": "..." }], "system_packages": [], "recommended_free_mib": 256 }`（默认空） | 缺依赖返回 `ERR_DEPENDENCY_MISSING` |
+| `config` | object | 可选 | `{ "schema": [...], "env_mapping": {...}, "secret_fields": [...] }`（声明敏感字段以遮蔽展示与脱敏日志） | 非法 Schema 返回 `ERR_CONFIG_SCHEMA` |
+| `runtime` | object | 必填 | `{ "auto_start_default": false, "health_check": { "type": "systemd\|compose\|http\|tcp\|uds", "target": "...", "interval_sec": 30, "timeout_sec": 5 }, "outbound_defaults": { "runtime": "direct_wan", "updater": "direct_wan" } }` | 健康检查配置不完整返回 `ERR_RUNTIME_SPEC` |
+| `network` | object | 必填 | `{ "listeners": [{ "bind": "127.0.0.1", "port": 5353, "protocol": "tcp\|udp\|both", "scope": "loopback\|lan" }], "default_wan_expose": false }` | `default_wan_expose` 固定必须为 `false`，否则返回 `ERR_WAN_EXPOSE_FORBIDDEN` |
+| `ui_entry` | object | 必填 | `{ "mode": "standard_schema\|independent_webui\|background_service", "menu_slot": "proxy\|extensions\|none", "management_url": {...}, "service_endpoints": [...] }` | 缺省按 `background_service` + `none`；严禁 `management_url` 与 `service_endpoints` 混用 |
+| `capabilities` | array | 可选 | 声明所需系统能力及风险级别（默认空）；未声明的能力一律拒绝 | 越权申请返回 `ERR_CAPABILITY_DENIED` |
+| `data` | object | 必填 | `{ "config_dir": "/etc/nexvia/apps/<app_id>", "data_dir": "/var/lib/nexvia/apps/<app_id>", "backup_include": [...], "backup_exclude": [...], "uninstall_keep_data_default": true }` | `uninstall_keep_data_default` 必须为 `true`；目录越界返回 `ERR_PATH_OUT_OF_SCOPE` |
+| `upgrade` | object | 可选 | `{ "rollback_supported": true, "irreversible_data_migration": false, "min_upgrade_from": "..." }` | 不可逆迁移未声明备份前置策略返回 `ERR_MIGRATION_POLICY` |
 
-### A.2 可信校验机制
-1. **完整性校验（强制）**：所有 `.deb`、Compose 模板、离线容器镜像 `.tar` 均须校验 64 位 SHA256，与 `app-manifest.json` 或仓库索引不符时直接中止安装。
-2. **来源与签名校验（分级）**：
-   - 官方在线仓与 ISO 本地仓：要求 `Release` / 索引清单摘要闭环，逐步启用强制签名校验；
-   - 手动导入的离线包：校验包内清单自洽与 SHA256，若无受信任发布者签名，界面必须以明确警告要求管理员二次确认后方可执行安装。
+### A.2 软件来源信任模型与六级安装分类（`D1` / `R02`）
 
----
+**身份与权限四维解耦**：系统严格区分（1）`app_id`（稳定标识）、（2）`publisher`（发布者身份与公钥）、（3）`trust_state`（制品可信状态）与（4）`capabilities`（系统权限）。**SHA256 仅证明完整性，不单独作为发布者身份证明**。
 
-## B. 生命周期契约
-
-所有 `deb` 与 `docker_compose` 应用共享同一状态机与生命周期操作集，任何操作不得以“配置保存成功”冒充“运行正常”。
-
-### B.1 统一状态枚举
-- `NOT_INSTALLED`：未安装
-- `INSTALLING` / `UPGRADING` / `UNINSTALLING`：过渡态（异步后台任务，写入持久化任务记录，刷新可续查）
-- `PENDING_CONFIG`：已安装但缺少必填配置或显式代理依赖未就绪
-- `STOPPED`：已安装且已停止（人工停用须持久化标记，重启后**不得自动拉起**）
-- `STARTING` / `STOPPING`：启停过渡态
-- `RUNNING`：进程/容器已启动且最近一次健康检查通过
-- `DEGRADED`：进程/容器存活但健康检查告警或部分能力受限
-- `FAILED`：安装、启动、健康检查或严格出站失败（附最后错误码、中文原因与时间）
-
-### B.2 生命周期操作与失败处置
-1. **安装前预检（Preflight）**：依次校验 `contract_version`、`nexvia_compat`（版本与 `amd64` 架构）、依赖组件（如 `docker` 是否已安装并就绪）、端口与绑定地址冲突、风险权限声明、`/` 与 `/var` 双挂载空间峰值余量（`free - peak >= 1024 MiB`），以及出站策略可用性（在线安装时）。
-2. **安装 / 启用 / 停用 / 启动 / 停止 / 重启**：由 `nexvia-ctl` 调用对应 Driver 执行，完成后强制执行一次真实健康探测并落盘状态；**严禁仅凭命令退出码认定应用可用**。
-3. **健康检查与真实运行态**：
-   - `deb` 应用：systemd unit `is-active` + 可选回环 HTTP/TCP/UDS 探针；
-   - `docker_compose` 应用：`docker compose ps` 容器态 + 容器健康检查或回环端口探针。
-4. **配置更新与版本升级**：
-   - 变更前自动备份当前有效配置快照（与上一个有效制品/实际镜像摘要标识）；**不盲目自动更新全部应用**；
-   - 校验新配置/新版本预检失败时保持原运行态不动；
-   - 启动或健康检查超时失败时自动尝试回滚至上一有效配置/版本，回滚仍失败则标记 `FAILED` 并记录明确人工恢复指引，**绝不伪报成功**。
-5. **卸载与数据保留（强制默认保护）**：
-   - 卸载流程：检查被依赖关系（如仍有 Compose 应用时禁止卸载 `docker`）→ 停止并禁用服务 → 卸载 DEB 或执行 `docker compose down` → **立即撤销「应用服务」动态菜单入口与已登记的 DNS/能力端点** → 清理临时下载缓存。
-   - **默认保留** `/var/lib/nexvia/apps/<app_id>` 数据目录与 `/etc/nexvia/apps/<app_id>` 配置目录；仅当管理员在独立危险确认弹窗中**显式勾选「同时永久清除应用数据」并二次确认**时，才执行数据目录清理。
-
----
-
-## C. DEB 与 Compose 部署契约
-
-### C.1 统一驱动抽象
-`nexvia-ctl` 定义统一 `AppRuntimeDriver` 接口（`Preflight` / `Install` / `Configure` / `Start` / `Stop` / `Restart` / `Upgrade` / `Uninstall` / `Health` / `Logs`），由两类驱动分别实现：
-
-### C.2 DEB 驱动（`deploy_type: "deb"`）
-- 复用现有 Debian `dpkg` / 本地 APT 仓与 `systemd` 托管能力，独立 systemd unit 须受限运行（优先非 root 专用系统用户、`NoNewPrivileges`、`ProtectSystem=strict`、显式 `ReadWritePaths`）。
-- 配置文件统一写入 `/etc/nexvia/apps/<app_id>/`（既有内置组件如 `omnia` 在专项迁移前保留兼容映射）。
-- **高风险 DEB 安装约束**：安装前静默扫描 `.deb` 控制信息（`preinst`/`postinst`/`prerm`/`postrm`、文件释放路径清单），禁止覆盖 `/etc/nexvia/` 基础系统核心文件、`/etc/systemd/network/`、`/etc/nftables.conf` 等受保护系统路径；若非官方签名包包含 maintainer 脚本，须按风险分级阻断或要求超管显式确认。
-
-### C.3 Docker Compose 驱动（`deploy_type: "docker_compose"`）
-- **目录规范**：每个 Compose 应用独占 `/etc/nexvia/apps/<app_id>/compose/`（存放 `docker-compose.yml`、`.env` 与 `params.json`），持久化卷挂载限定在 `/var/lib/nexvia/apps/<app_id>/data/` 下；不开发通用“YAML 转任意业务表单”引擎，也不复制第三方应用自带设置页。
-- **应用编排视图建议（推荐设计，待最终菜单确认）**：可在组件管理中心复用 Docker 管理入口增加“应用编排”视图，列表仅展示名称、状态、版本/镜像摘要（可获得时）、访问入口与操作，不在概览列表堆砌原始 YAML、许可证或内部端点。
-- **配置单一来源（Single Source of Truth，严禁双套覆盖）**：
-  - **模式一：模板参数模式（默认，适用于预置模板如 `PaoPaoDNS`、`Sub-Store`）**：`docker-compose.yml` 保持模板只读并通过 `${VAR}` 引用变量；界面表单仅编辑 `params.json` 并由 `nexvia-ctl` 原子渲染为 `.env`，两者一一映射，不直接改写 YAML 结构。
-  - **模式二：自定义完整 YAML 模式（高级）**：用户显式切换为“自定义 YAML”后，完整 `docker-compose.yml`（及可选独立 `.env`）成为唯一配置源，界面表单转为只读提示，避免表单回写覆盖用户的手工编排；支持一键“重置回官方模板”并做变更预览。
-- **部署前静态安全校验（必经门禁）**：解析 YAML AST 校验服务名、端口映射、卷挂载、网络模式、特权标志与 `docker.sock` 挂载（见 §D.4），并执行 `docker compose config --quiet` 校验语法。
-- **离线交付红线**：Compose 离线安装包必须包含全部引用镜像的离线导出文件（`docker load -i` 可直接导入且匹配清单 `image@digest`）与完整 Compose 文件；仅含 YAML 不含镜像的包在离线模式下预检直接拒绝。
-
----
-
-## D. 组件网络及权限契约
-
-### D.1 双出站独立策略与严格防降级
-1. **运行出站（`runtime_outbound`）** 与 **安装/更新出站（`updater_outbound`）** 独立配置，均支持 `direct_wan`（可选指定 WAN）或 `strict_proxy`（经 `NexProxy`）。
-2. **Docker 流量分离**：明确区分 **Docker daemon 镜像拉取流量**（归属安装/更新出站，经受控代理环境变量/守护配置执行）与 **容器应用运行流量**（归属该应用自身的运行出站策略），互不混用。
-3. **严格代理不降级**：任意配置为 `strict_proxy` 的流量，当 `NexProxy` 未安装、已停止或健康检查失败时，必须**显式失败并阻断（fail-closed）**，严禁静默降级为直连 WAN。
-4. **防回环**：应用出站与 `NexProxy` 自身出站隔离（复用 Plan A `netns` / `fwmark` 边界），禁止应用将自身回环端口或上游 DNS 指向形成死循环。
-
-### D.2 默认不向 WAN 暴露与端口保护
-- 所有应用监听地址默认绑定 `127.0.0.1` 或 LAN 侧受控地址；**默认拒绝向 WAN 侧暴露端口**。
-- 端口冲突预检：禁止任何应用抢占 Nexvia 核心保留端口（管理 HTTPS/HTTP、基础 DNS `53`/`5335`/`5354`、DHCP `67`/`68`/`547`、SSH 管理端口及已安装应用的已分配端口）。
-- 若应用确需开放 LAN 访问，须在 `app-manifest.json` 声明 `listen_scope: "loopback" | "lan"` 与端口/协议；开放 WAN 访问必须由管理员在安全模块（`SEC-02`/`SEC-03`）显式配置防火墙规则，应用本身无权自动放行 WAN。
-
-### D.3 Docker 网络与 Nexvia 基础路由共存
-- 沿用经 `PoC-01V/H` 实证的治理要求：启用 Docker 时强制维护 `net.bridge.bridge-nf-call-iptables = 0` 与 `net.bridge.bridge-nf-call-ip6tables = 0`，避免破坏桥接 Hairpin NAT 与 Nexvia `nftables` 策略链。
-- Compose 默认使用受控的 Nexvia 专用隔离网桥段（避开默认 LAN 网段 `10.10.10.0/24` 及用户已配置 LAN/WAN 网段），兼容双栈与 NAT 规则，不得篡改宿主默认路由表或覆盖 Nexvia `nftables` 表。
-
-### D.4 高风险权限受控管理规则
-普通 DEB 与 Docker Compose **不得默认视为安全沙箱**。以下行为归类为高风险能力，必须在 `app-manifest.json` 的 `capabilities` 中显式声明，并由 `nexvia-ctl` 按策略分级管控（严禁任意执行来历不明的 YAML，凭据不得写入日志或公开导出）：
-
-| 风险项 | 默认策略 | 受控放行条件 |
+| 分类 | 触发条件 | 准入处置 |
 | --- | --- | --- |
-| `privileged: true` 特权容器 | **默认拒绝** | 仅允许在超管二次危险确认 + 审计记录后放行，且界面持续展示「高权限运行」风险徽章 |
-| `network_mode: host` | **默认拒绝** | 须声明所需精确端口并经核心端口冲突预检 + 超管确认（如特殊局域网发现类应用） |
-| 宿主机设备挂载（`devices:`） | **默认拒绝** | 仅允许显式设备白名单（如 `/dev/dri`、指定串口/USB）+ 超管确认，禁止挂载磁盘块设备 |
-| 挂载 `/var/run/docker.sock` | **默认禁止** | 普通应用严禁挂载；确需管理类工具仅限超管显式解锁并提示等效 root 风险 |
-| 宿主机敏感目录挂载 | **硬性禁止** | 禁止挂载 `/`、`/etc/nexvia`、`/var/lib/nexvia`（自身应用目录除外）、`/run/nexvia`、`/boot` |
-| DEB 非托管系统路径写入 | **硬性禁止** | 预检拒绝覆盖基础网络、防火墙、核心二进制与控制台配置 |
+| **1. 可信签名通过** | 签名有效（`minisign` 或 Debian APT `Release`/签名）且发布者公钥已受信任，且 SHA256 完整性通过 | **正常安装** |
+| **2. 未签名离线包** | `source_type == "manual_offline"` 且无签名，但包内清单与 SHA256 自洽完整 | **展示风险确认后允许安装**（仅限授权管理员） |
+| **3. 公钥尚未受信任** | 携带有效签名但发布者公钥不在本地信任库中 | **支持导入可信公钥核验，或由管理员按未受信来源风险确认后安装** |
+| **4. 签名无效 / 摘要不匹配 / 包损坏** | 验签失败、任一文件 SHA256 不匹配、清单损坏或 tar/deb 畸形 | **硬拒绝安装**（严禁经风险确认绕过） |
+| **5. 平台/契约/依赖不兼容** | 架构非 `amd64`、`contract_version` 或 `nexvia_compat` 不匹配、缺少必需依赖 | **硬拒绝安装**（缺依赖时给出明确依赖解决提示） |
+| **6. 申请未授权敏感系统能力** | 申请高危权限或 `cap.proxy.level2_handoff` 等专属能力 | **由独立权限策略处理，绝不因来源风险确认自动授予** |
+
+**离线未签名/未受信风险确认强制要求**：
+- 界面准确区分「未签名」「发布者未受信」「签名无效/损坏」（未签名 ≠ 恶意，未知来源 ≠ 签名无效）。
+- 确认弹窗必须完整展示：应用名称、版本、来源、部署类型、制品 SHA256 摘要、所申请权限及潜在影响；仅授权管理员可确认，全量写入不可篡改审计日志。
+- 本地风险确认**绝不标记为官方可信签名**，**默认不自动信任该应用未来其他版本或其他发布者制品**，且**不得绕过核心系统安全边界与完整性校验**。
+- **正式在线应用仓库**持续执行强制可信签名校验；离线自主安装能力不得削弱官方仓库的签名门禁。
+
+### A.3 签名机制、公钥治理与防冒用/防降级（`D1` / `R02`）
+- **签名选型（`D1`）**：NexVia 应用仓库索引、应用描述与制品清单推荐采用 **`minisign`**（Ed25519 轻量单文件，具体 Go 验签库与工具版本在 `APP-04` 实施验证后锁定）；Debian APT 仓库继续沿用 Debian 既有签名与可信仓库机制。
+- **公钥管理**：支持可信发布者公钥查看、导入、多钥并存轮换（Key Rotation）、显式撤销（Revocation）及离线本地验签（无需云端审批或联网认证）。
+- **防冒用与防降级**：
+  - 已安装的受信任应用将 `app_id` 与发布者公钥指纹绑定；**禁止任何未签名或其他发布者的包冒用已有 `app_id`（尤其是 `nexproxy`）覆盖既有受信任应用或窃取专属能力**。
+  - 默认启用版本防降级（按 `version_scheme` 对应规则比较，禁止用更低版本静默覆盖）；**保留经授权管理员显式确认的正常版本回滚能力**（如升级失败回退或故障回滚至已知有效版本）。
 
 ---
 
-## E. 系统能力接入契约（受控版本化接口）
+## B. 生命周期与异常恢复契约（`R07`）
 
-普通应用禁止直接读写 Nexvia 核心配置数据库或篡改系统网络规则，只能通过 `app-manifest.json` 声明并由 `nexvia-ctl` 统一调度以下受控能力（接口版本 `cap/v1`）：
+### B.1 状态维度分离与统一枚举
+严格区分四个独立状态维度，**严禁仅凭命令退出码或配置保存成功认定应用健康可用**：
+1. **安装态**：`NOT_INSTALLED` / `INSTALLING` / `INSTALLED` / `UPGRADING` / `UNINSTALLING`
+2. **启用态（自启策略）**：`ENABLED`（随开机启动）vs `DISABLED`（人工停用持久化标记，**重启后绝不自动拉起**）
+3. **运行态**：`STOPPED` / `STARTING` / `RUNNING` / `STOPPING` / `FAILED`
+4. **健康态**：`HEALTHY` / `DEGRADED` / `UNHEALTHY` / `UNKNOWN`（附最后探测时间与真实原因）
 
-| 能力 ID | 作用与边界 |
+### B.2 任务持久化、并发互斥与断电/崩溃恢复
+- **持久化异步任务**：安装、升级、回滚、卸载与批量拉取均生成持久化任务记录（`task_id`、目标 `app_id`、阶段、进度、错误码），支持跨页刷新续查。
+- **并发与重复提交互斥**：同一 `app_id` 仅允许一个写生命周期任务执行，重复提交直接返回 `ERR_TASK_CONFLICT`；全局包管理（`dpkg`）与共享依赖（如 `docker` 启停/卸载）加互斥锁。
+- **断电/守护进程崩溃/升级中断恢复（Reconciliation）**：`nexvia-ctl` 启动时自动扫描处于 `INSTALLING` / `UPGRADING` / `UNINSTALLING` 的孤儿任务，核对真实 `dpkg`/Docker/文件落盘态，将任务收敛为 `INTERRUPTED` 并进入可观测的恢复路径（允许重试、回滚至升级前快照或清理半成品），绝不静默丢弃或假称成功。
+
+### B.3 回退边界、不可逆迁移与卸载清理
+- **三类回退适用边界**：
+  - **配置回退**：每次配置变更前保留上一份有效配置快照，新配置校验或健康探测失败时自动回退配置并重启验证。
+  - **版本回退**：升级前保留上一有效制品元数据/本地缓存引用，新版本启动失败且未触发不可逆数据迁移时自动尝试回退上一版本。
+  - **数据回退**：若新版本声明 `irreversible_data_migration: true`，升级前**必须先完成应用级 `age` 备份并经管理员显式确认回退边界**，禁止宣称自动无损回退数据。
+- **卸载与能力撤销**：卸载前校验被依赖关系 → 停止并禁用服务 → 卸载 DEB / `docker compose down` → **立即撤销「应用服务」动态菜单入口、注销 DNS 端点及系统能力授权**（若为当前引用的 DNS 应用，基础 DNS 立即按既定故障策略回退至底座 DNS）→ 清理临时缓存；**默认保留数据目录**，仅在独立危险确认弹窗中显式勾选清除并二次确认后删除。
+- **空间余量治理（`R07`）**：移除原先硬编码的 `1024 MiB` 固定门槛，改为**按应用声明的 `recommended_free_mib` + 制品解包/回滚峰值预估 + 可配置系统安全余量策略**（推荐默认值待 `INST-05` 实机基线验证后确定，不新增未经确认的硬性容量限制）。
+- **基础路由自治不变量**：组件未安装、停机、卸载或故障时，基础路由与管理访问保持独立可用；**但基础路由自治绝不得被理解为允许 `strict_proxy` 流量静默降级为直连**。
+
+---
+
+## C. DEB 与 Compose 部署契约（`R03` / `R04`）
+
+### C.1 DEB 驱动信任与权限边界（`R03`）
+- **明确认知**：**DEB 包及其 `preinst`/`postinst`/`prerm`/`postrm` maintainer scripts 绝不应被默认视为安全沙箱**；安装前的包文件清单与脚本静态扫描属于**风险识别与准入拦截**，不能作为完整运行隔离的证明。
+- **准入与运行治理**：
+  1. 校验 `.deb` Control `Package:`、`Version:`、`Architecture:` 与 `app-manifest.json` 严格绑定；
+  2. 静态扫描文件释放路径与 maintainer scripts，**硬性拒绝**覆盖 NexVia 核心目录（`/etc/nexvia/core*`、`/etc/systemd/network/`、`/etc/nftables.conf`、`/usr/sbin/nexvia-*`、`/boot`）；
+  3. 区分受信任发布者 DEB 与未签名离线 DEB：未签名 DEB 须经 §A.2 风险确认并明确提示“DEB 安装脚本以高权限执行，安装源风险需管理员自担”；
+  4. 应用运行态默认要求最小权限专用系统用户（`run_as_user`）与 systemd 加固指令（`NoNewPrivileges`、`ProtectSystem=strict`、显式 `ReadWritePaths`）；
+  5. **来源风险确认与能力授权彻底隔离**：管理员确认未签名 DEB 来源风险后，仅允许执行基础安装，**绝不自动授予** `cap.proxy.level2_handoff` 等专属能力；`NexProxy` 专属分流能力须额外校验受信任发布者身份或超管独立高阶能力授权记录。
+
+### C.2 Docker Compose 最终配置检查与唯一配置源（`R04`）
+- **配置单一来源**：
+  - **模板参数模式（默认）**：`docker-compose.yml` 为受控模板，界面仅编辑 `params.json` 并原子渲染 `.env`；不开发通用“YAML 转任意业务表单”引擎，不复制第三方自带设置页。
+  - **自定义完整 YAML 模式（高级）**：完整 `docker-compose.yml`（及 `.env`）为唯一配置源，表单转为只读，避免双套配置相互覆盖。
+  - 组件管理中心可在 Docker 入口下提供“应用编排”视图（最终菜单落位待确认），列表仅展示名称、状态、版本/镜像摘要、访问入口与操作，不堆砌原始 YAML/许可/内部端点。
+- **最终展开配置安全校验（严禁仅扫描原始 YAML）**：
+  - 必须先执行完整变量替换、解析 `include`、`extends`、多文件覆写与合并，生成**最终规范化配置对象**（例如通过 `docker compose config --format json` 或等价解析器）后再执行全量安全策略检查：
+    1. **外部引用与构建行为**：默认禁止在线 `build:` 指令与未声明的外部 `env_file`/外部 `secrets` 越权路径；检查最终 `image` 引用格式与离线包摘要闭环；
+    2. **网络与端口**：校验最终生效的 `network_mode`、`networks`、绑定地址、端口与协议（禁止抢占核心端口、默认拒绝 WAN 暴露）；
+    3. **宿主挂载与设备**：解析规范化绝对路径后**硬性禁止**挂载 `/`、`/etc/nexvia`、`/var/lib/nexvia`（自身应用目录除外）、`/run/nexvia`、`/boot`、磁盘块设备及其他应用数据目录；
+    4. **特权、Linux Capabilities 与 `docker.sock`**：`privileged: true`、`cap_add` 高危能力（如 `SYS_ADMIN`/`NET_ADMIN`/`NET_RAW`）、`pid: host`、`ipc: host`、`devices:` 及 `/var/run/docker.sock` 均默认拒绝，须按明确高风险策略独立审批或硬拒绝，**不得以通用来源风险确认代替强制保护边界**；
+  - **校验与执行一致性（防 TOCTOU）**：将校验通过的最终展开配置以只读哈希锁定快照写入 `/etc/nexvia/apps/<app_id>/compose/.resolved.yml`，后续 `docker compose -f .resolved.yml up -d` 严格执行该锁定快照，杜绝校验时与执行时配置漂移。
+
+---
+
+## D. 应用出站与 Docker 拉取流量契约（`R05`）
+
+### D.1 五类流量明确解耦
+系统必须明确区分并独立管控以下五类出站路径：
+1. **应用服务运行出站**（DEB 进程业务流量）
+2. **DEB 安装与更新出站**（`apt`/离线包同步或在线 DEB 获取）
+3. **软件仓库与制品下载出站**（`nexvia-ctl` 拉取在线仓库索引、清单与离线包）
+4. **Docker daemon 镜像拉取出站**（容器镜像下载流量）
+5. **Compose 容器运行出站**（容器内应用业务流量）
+
+**统一红线**：凡配置为 `strict_proxy` 的流量，在 `NexProxy` 未安装、停止或健康异常时必须**显式失败（fail-closed）**，严禁静默降级直连；同时确保与 `NexProxy` 自身外层出站防回环（复用 Plan A `netns` / `fwmark` 边界）。
+
+### D.2 单 Docker daemon 下混合直连/代理镜像拉取并发隔离（`APP-03` 前置技术门禁）
+由于宿主机仅运行单一 `dockerd`，**严禁通过频繁改写 `/etc/systemd/system/docker.service.d/proxy.conf` 并重启/重载 `dockerd` 来切换应用拉取出站**（否则会中断其他运行中容器或导致并发任务互相污染）。
+
+**候选技术机制（本轮列为设计候选，严禁宣称已实现）**：
+- **候选方案 A（推荐优先验证）：旁路 OCI 镜像拉取 + 本地导入（`skopeo` / Go `go-containerregistry` → `docker load`）**
+  - `nexvia-ctl` 按每个任务的独立 `updater_outbound`（直连指定 WAN 或经 `NexProxy` 本地代理端口，fail-closed）直接从镜像源拉取 OCI 镜像至受控临时缓存，校验摘要后通过 `docker load` 导入本地 `dockerd`。
+  - **优点**：完全不触碰 `dockerd` 全局代理配置，天然支持应用 A 直连拉取与应用 B 代理拉取安全并发、零互相干扰、与离线镜像包导入共享同一代码路径。
+- **候选方案 B（备选）：`dockerd` 绑定本地受控策略代理网关**
+  - `dockerd` 指向 `nexvia-ctl` 管理的回环 HTTP CONNECT 路由代理，配合串行拉取队列或按镜像引用路由直连/代理。
+- **强制前置门禁**：**将 Docker 独立出站与并发混合策略可行性验证列为 `APP-03` 的前置准入门禁**；在 `debian:trixie` + 真实 `dockerd` 环境下完成直连/代理并发实测、`strict_proxy` 断网阻断零直连泄露与防回环验证后，方可冻结 `APP-03` 最终实现方案。
+
+### D.3 Docker 网络与基础路由共存
+沿用经 `PoC-01V/H` 实证的治理要求：启用 Docker 时强制维护 `net.bridge.bridge-nf-call-iptables = 0` 与 `net.bridge.bridge-nf-call-ip6tables = 0`；Compose 默认使用避开用户 LAN/WAN 的独立受控网桥段，与双栈路由、NAT 及 `nftables` 共存。
+
+---
+
+## E. 系统能力接入契约（`cap/v1`）
+
+普通应用禁止直接读写 NexVia 核心配置数据库或篡改系统网络规则，只能通过 `app-manifest.json` 声明并经 `nexvia-ctl` 授权调度以下能力：
+
+| 能力 ID | 作用、授权与撤销边界 |
 | --- | --- |
-| `cap.dns.provider` | 应用声明可提供本地 DNS 端点（如 `127.0.0.1:5353`），安装运行后登记至系统只读「DNS 服务目录」；系统 DNS 页面（`DNS-01`～`07`）可引用该端点，卸载或停用时自动解除引用并提示回退基础 DNS，杜绝双份配置 |
-| `cap.outbound.policy` | 接入 Nexvia 统一运行/更新双出站策略（`direct_wan` / `strict_proxy`）与状态查询，复用基础路由出站能力 |
-| `cap.health.report` | 向监控中心与软件中心上报标准化健康态（`RUNNING`/`DEGRADED`/`FAILED` + 摘要） |
-| `cap.metrics.resource` | 由系统侧按 cgroup / systemd / Docker 统一采集 CPU、内存与磁盘占用，应用无需特权读取宿主机 |
-| `cap.logs.alerts` | 应用标准输出/journald 日志统一接入日志中心只读查询，关键故障事件按有界速率上报至 `LOG-05` 告警中心 |
-| `cap.scheduler.cron` | 复用 Nexvia 受控计划任务框架注册应用级周期维护任务（如规则更新、缓存清理），统一遵循设备配置时区（`D86`） |
-| `cap.proxy.level2_handoff` | **特权专属能力（仅限 `NexProxy`）**：复用 `internal/contract/contract.go` 冻结的一级/二级分流协作契约（Plan A `netns_proxy`、`PreserveSrcIP`、`ZeroNAT66`、`D56/D79` 故障隔离）；普通第三方/自研应用不得申请该能力 |
+| `cap.dns.provider` | 登记健康本地 DNS 服务端点（如 `127.0.0.1:5353`）至系统只读「DNS 服务目录」；系统 DNS 可引用该端点，应用停用/异常/卸载时自动解除引用并按既定策略回退基础 DNS，避免双份配置 |
+| `cap.outbound.policy` | 接入 NexVia 运行/更新双出站策略与状态查询 |
+| `cap.health.report` | 向监控中心与软件中心上报标准化健康态与原因 |
+| `cap.metrics.resource` | 由系统侧按 cgroup/systemd/Docker 统一采集资源占用，应用无需特权读宿主 |
+| `cap.logs.alerts` | 应用日志接入只读查询，关键故障按有界速率上报至 `LOG-05` |
+| `cap.scheduler.cron` | 复用受控计划任务框架注册周期维护任务（统一遵循设备配置时区 `D86`） |
+| `cap.proxy.level2_handoff` | **特权专属能力（仅限受信任 `NexProxy`）**：复用 `internal/contract/contract.go` 冻结的一级/二级分流契约（Plan A `netns_proxy`、`PreserveSrcIP`、`ZeroNAT66`、`D56/D79`）；授权前必须核验 `app_id == "nexproxy"` 及受信任发布者身份（或超管独立显式能力授权），禁止任何其他应用冒用申请 |
 
 ---
 
-## F. 服务入口及 UI 接入契约
+## F. 服务入口、三类 UI 接入与独立来源隔离契约（`D2` / `R01`）
 
-1. **菜单分层规则**：
-   - `代理服务`：`NexProxy` 固定入口（未安装时显示统一引导页与 `<JumpLink>` 跳转组件中心）。
-   - `扩展服务`：由后端 `/api/v1/apps/entries` 动态返回**已安装且声明 `ui_entry`** 的应用列表；应用安装后自动出现，卸载后立即消失；运行异常或停用时保留入口并展示明确 `<StatusBadge>`（不伪造数据，提供跳转组件中心操作入口）。
-2. **三种受控 UI 接入模式（`ui_entry.mode`，明确区分管理 URL 与服务端点）**：
-   - 入口元数据须明确分离 `management_url`（面向管理员的 Web 管理入口）与 `service_endpoints`（如 DNS `127.0.0.1:5353`、API 端口等业务服务端点），避免混用。
-   - `standard_schema`（推荐用于轻量自研/封装应用）：应用通过声明式配置表单 Schema（字段类型、校验规则、默认值、敏感字段遮蔽标记）由 Nexvia 前端统一渲染，天然符合 `UI_GLOBAL_STANDARDS.md` 全部规范（悬浮消息、未保存保护、状态徽章、按钮与单位规范）。
-   - `proxy_webui`（适用于自带成熟 Web 管理界面的应用，如 `Sub-Store`、`DDNS` 或独立自研 Web 应用）：由 Nexvia 受控反向代理（`https://<router>/app/<app_id>/`）或受控局域网独立端口新标签打开，受 Nexvia 会话认证与管理员角色校验保护。
-   - `none`（纯后台服务，如 `PaoPaoDNS`、纯 CLI/代理引擎）：不占用「扩展服务」菜单，仅在组件中心及关联系统能力页（如 DNS 服务引用）管理。
-3. **前端隔离红线**：本契约**不引入**动态远程 JS/ESM 前端插件运行时；严禁第三方应用脚本直接注入 Nexvia 核心 Vue 运行时，以彻底消除 XSS、CSRF 与核心后台污染风险。
+### F.1 三类应用的菜单注册、入口与隔离规则
+
+| 应用类别（`ui_entry.mode`） | 菜单归属 | 访问入口与来源隔离 | 认证与安全边界 |
+| --- | --- | --- | --- |
+| **1. NexVia 标准配置页**（`standard_schema`） | `应用服务 / 扩展服务`（动态注册/卸载撤销） | 在核心管理后台内部由 NexVia 统一组件渲染（遵循 `UI_GLOBAL_STANDARDS.md`） | 直接复用 NexVia 管理员会话、RBAC 与 CSRF 防护；仅消费声明式 JSON Schema，无第三方执行脚本 |
+| **2. 独立 Web 应用**（`independent_webui`，如 `Sub-Store`、`DDNS` 或独立自研 Web 应用） | `应用服务 / 代理服务`（`NexProxy` 固定）或 `扩展服务`（动态） | **独立浏览器来源（Origin）优先**：通过独立局域网端口、独立主机名/子域或**具备独立来源隔离的受控反向代理**访问；**默认不将不可信第三方页面挂载在核心管理后台同源路径下** | 明确区分应用自身认证与受控网关认证：**独立端口跳转不等于 NexVia 自动具备统一鉴权**，界面必须明示应用自身认证要求或受控网关访问策略；核心后台 Cookie 严格限定核心 Origin，防止跨站读取或越权调用核心管理 API；默认禁止 WAN 暴露 |
+| **3. 无独立界面后台服务**（`background_service`，如 `PaoPaoDNS`、纯守护服务） | 不占用 `扩展服务`（或按需在组件中心管理）；仅注册业务 `service_endpoints` | 无管理 URL，仅暴露受控回环/LAN 业务端点（如 DNS `127.0.0.1:5353`） | 仅由组件中心管理生命周期，关联业务页（如系统 DNS）按需引用其健康端点 |
+
+### F.2 前端与跨站纵深安全声明（`R01`）
+- **禁止**第三方应用脚本直接进入 NexVia 核心管理后台执行环境，且不引入复杂的动态第三方前端插件运行时或 SSO 平台。
+- **诚实安全边界**：禁止第三方脚本注入与实行独立来源优先隔离是关键防线，但**不宣称仅靠禁止脚本注入即可彻底消除全部 XSS 或 CSRF 风险**；核心后台与受控网关仍须协同落实输出编码、CSP、SameSite/HttpOnly Cookie、CSRF Token、RBAC 与默认 WAN 隔离。
 
 ---
 
-## G. 数据及维护契约
+## G. 数据、备份与维护契约
 
-1. **标准目录与所有权**：
-   - 应用配置：`/etc/nexvia/apps/<app_id>/`（权限 `0750`，敏感文件 `0600`）
-   - 应用持久化数据：`/var/lib/nexvia/apps/<app_id>/`（权限 `0750`，仅允许属主服务与 `nexvia-ctl` 访问）
-   - 临时缓存：`/var/cache/nexvia/apps/<app_id>/`（安装/升级完成后自动清理）
-2. **应用级独立备份与恢复（泛化 `D75`）**：
-   - Nexvia 基础系统备份（`SYS-06`）强制排除全部 `/var/lib/nexvia/apps/*` 与 `/etc/nexvia/apps/*` 业务数据，仅在 `manifest.json` 记录已安装应用清单与版本作为恢复指引。
-   - 每个应用支持独立备份与恢复，复用 `internal/backup` 的 `age` 认证加密、64 位 SHA256 校验与防路径穿越/符号链接恶意 tar 防御。
-3. **版本升级、数据迁移与回退边界**：
-   - 升级前记录 `from_version`、`to_version` 与配置快照；若应用声明不可逆数据 schema 升级，必须先完成应用级自动备份并在升级前向管理员显式提示回退边界。
-4. **通用存储空间治理（`D81`）**：
-   - **不得将 J4125 16GB 硬盘视为产品容量硬限制**；统一基于真实 `/` 与 `/var` 可用空间与本次安装/升级峰值预估做动态准入拦截，并在界面以 `G` / `GB` 规范展示每个应用的实际磁盘占用。
+1. **标准目录**：配置 `/etc/nexvia/apps/<app_id>/`（`0750`，敏感文件 `0600`）、持久化数据 `/var/lib/nexvia/apps/<app_id>/`（`0750`）、临时缓存 `/var/cache/nexvia/apps/<app_id>/`（任务后自动清理）。
+2. **独立应用备份恢复（泛化 `D75`）**：基础系统备份强制排除全部 `/var/lib/nexvia/apps/*` 与 `/etc/nexvia/apps/*`（仅记录已安装清单与版本）；应用级独立备份复用 `internal/backup` 的 `age` 认证加密、SHA256 校验与恶意 tar 防御。
+3. **容量治理**：不以 J4125 16GB 为硬限制；普通界面统一称「硬盘」（`G` 单位），整盘真实容量统计纳入 `UI-REFINE` 专项。
 
 ---
 
 ## H. 核心验收案例（零核心修改自研示例应用，`APP-06` 验证方案）
 
-> **声明**：本节仅定义 `APP-06` 阶段必须执行的验证方案与关闭条件，**当前未编写代码、未执行验证，严禁宣称通过**。
+> **声明**：本节仅定义 `APP-06` 验证方案与关闭条件，**当前未编写代码、未执行验证，严禁宣称通过**。
 
-### H.1 示例应用定义
-- **应用 ID**：`sample-netprobe`（**严格不在** Nexvia 内置组件名单中，Nexvia 核心仓库业务代码与前端菜单代码中不得出现 `sample-netprobe` 硬编码）。
-- **形态**：提供两个变体以双轨验证——（1）独立 DEB 包 `nexvia-sample-netprobe_1.0.0_amd64.deb`（及升级包 `1.1.0`）；（2）独立 Docker Compose 离线包 `sample-netprobe-compose-1.0.0.nexvia-app.tar.gz`（含离线镜像 `.tar` + `docker-compose.yml` + `app-manifest.json`）。
-- **功能**：监听回环端口的轻量化局域网连通性探测服务，声明 `standard_schema` 界面配置（探测目标与周期）、`cap.outbound.policy`、`cap.health.report`、`cap.logs.alerts` 与独立备份目录。
-
-### H.2 10 项强制验收标准与关闭条件
-
-| 编号 | 验收项 | 客观关闭条件（`APP-06` 实测证据要求） |
-| --- | --- | --- |
-| `APP-AT-01` | 零核心代码修改 | `git diff` 证明 Nexvia 核心 Go/Vue 源码中无任何 `sample-netprobe` 专属逻辑或硬编码 |
-| `APP-AT-02` | 零基础系统重编译 | 直接使用既已编译的 `nexvia-ctl` / `nexvia-api` / `web/dist` 二进制与静态产物完成全部接入 |
-| `APP-AT-03` | 零基础 ISO 重建 | 在已安装完成的 Nexvia 基础系统（无需重新制盘）中直接完成导入与安装 |
-| `APP-AT-04` | 在线与离线双通道安装 | 分别通过本地模拟在线仓库与离线安装包（DEB + 含镜像 Compose 包）校验 SHA256 并安装成功 |
-| `APP-AT-05` | 自动注册服务菜单与入口 | 安装前「扩展服务」无此项；安装后刷新菜单自动出现入口并可正常访问配置与状态页 |
-| `APP-AT-06` | 完整生命周期与日志 | 执行启动、健康检查 `RUNNING`、停止（重启系统不自启）、更新至 `1.1.0`、查看真实服务日志均通过 |
-| `APP-AT-07` | 独立运行与更新出站 | 运行出站与更新出站分别切为 `direct_wan` / `strict_proxy`；代理不可用时 `strict_proxy` 明确阻断、零直连泄露 |
-| `APP-AT-08` | 独立备份、恢复、卸载与入口撤销 | 执行应用级 `age` 加密备份、篡改数据后恢复还原；默认卸载保留数据且「扩展服务」入口立即撤销；勾选清除数据二次确认后数据目录清空 |
-| `APP-AT-09` | 故障隔离不伤基础路由 | 注入应用崩溃/错误配置/强制停止，`nexvia-api` 管理访问、LAN/WAN 基础转发与基础 DNS 持续正常 |
-| `APP-AT-10` | 负向安全拦截 | 分别提交（a）不兼容 `contract_version`/`nexvia_compat`、（b）被篡改 SHA256、（c）未授权 `privileged: true` / 挂载 `/etc/nexvia` / 抢占 53 端口的恶意清单，均被预检硬拒绝并留存审计日志 |
+- **示例应用**：`sample-netprobe`（严格不在内置名单中），提供 DEB（`1.0.0` + 升级包 `1.1.0`）与含离线镜像的 Compose 离线包双变体。
+- **10 项关闭条件（`APP-AT-01`～`APP-AT-10`）**：
+  1. `APP-AT-01`：核心 Go/Vue 源码零 `sample-netprobe` 硬编码；
+  2. `APP-AT-02`：零重新编译 `nexvia-ctl`/`nexvia-api`/`web/dist`；
+  3. `APP-AT-03`：零重新构建基础 ISO；
+  4. `APP-AT-04`：在线仓签名安装 + 离线未签名包风险确认安装（DEB + 含镜像 Compose）双通道通过；
+  5. `APP-AT-05`：安装后「扩展服务」自动注册入口，独立来源访问与标准页均正常；
+  6. `APP-AT-06`：启停、真实健康态、人工停用重启不自启、升级 `1.1.0`、查看日志通过；
+  7. `APP-AT-07`：运行出站与更新出站独立切换，`strict_proxy` 不可用时 fail-closed 零直连泄露；
+  8. `APP-AT-08`：应用级 `age` 备份恢复、默认卸载保留数据并立即撤销菜单入口、显式二次确认清除数据；
+  9. `APP-AT-09`：应用崩溃/错误配置/停止不损害基础路由与管理访问；
+  10. `APP-AT-10`：负向拦截——不兼容版本、篡改 SHA256、冒用 `nexproxy` ID、未授权 `privileged`/`docker.sock`/越权挂载/抢占核心端口均硬拒绝并记审计日志。
 
 ---
 
-## 实质性待决策事项与推荐方案
+## 附录：四类应用 `app-manifest.json` 规范示例（`R06`）
 
-在进入 `APP-02` 编码前，以下 3 项具体实现策略存在实质性工程选择，列为待用户确认事项：
+### 示例 1：DEB 应用（`ddns`）
+```json
+{
+  "schema_version": "1.0",
+  "contract_version": "1.0.0",
+  "app_id": "ddns",
+  "display_name": "DDNS",
+  "icon": "globe",
+  "summary": "动态域名解析客户端（支持 IPv4/IPv6 与 CGNAT 提示）",
+  "version": "6.7.2-1",
+  "version_scheme": "deb",
+  "publisher": { "id": "nexvia-official", "name": "NexVia Official", "license": "MIT", "public_key_id": "nexvia-rel-2026" },
+  "nexvia_compat": { "min_version": "0.12.0", "max_version": "<1.0.0", "arch": ["amd64"] },
+  "deploy_type": "deb",
+  "deb": { "package_name": "ddns-go", "systemd_unit": "ddns-go.service", "run_as_user": "ddns-go" },
+  "artifacts": {
+    "source_type": "official_online",
+    "files": [{ "path": "pool/ddns-go_6.7.2-1_amd64.deb", "size_bytes": 5242880, "sha256": "<64-char-sha256>" }],
+    "signature": { "scheme": "minisign", "file": "app-manifest.json.minisig", "key_id": "nexvia-rel-2026" }
+  },
+  "runtime": {
+    "auto_start_default": false,
+    "health_check": { "type": "http", "target": "http://127.0.0.1:9876/", "interval_sec": 30, "timeout_sec": 3 },
+    "outbound_defaults": { "runtime": "direct_wan", "updater": "direct_wan" }
+  },
+  "network": { "listeners": [{ "bind": "127.0.0.1", "port": 9876, "protocol": "tcp", "scope": "loopback" }], "default_wan_expose": false },
+  "ui_entry": {
+    "mode": "independent_webui",
+    "menu_slot": "extensions",
+    "management_url": { "origin_mode": "isolated_port_or_origin", "port": 9876, "auth_note": "由应用自身登录认证保护，仅限局域网访问" },
+    "service_endpoints": []
+  },
+  "capabilities": ["cap.outbound.policy", "cap.health.report", "cap.logs.alerts"],
+  "data": { "config_dir": "/etc/nexvia/apps/ddns", "data_dir": "/var/lib/nexvia/apps/ddns", "uninstall_keep_data_default": true }
+}
+```
 
-1. **离线包与在线仓签名工具选型**
-   - **待决问题**：离线包/在线仓索引签名采用 `minisign`（Ed25519 轻量单文件，零 GPG 密钥环复杂度）还是传统 `GPG`（兼容 Debian APT `InRelease` 生态）？
-   - **推荐方案**：**推荐 `minisign` 用于 `app-manifest.json` / 应用仓索引签名，DEB 本地仓保留现有 SHA256 `Release` 结构（按需兼容 GPG）**。原因：`minisign` 公钥仅 1 行、Go 原生可纯代码验签（无需在基础 ISO 引入 `gnupg` 重量级依赖），更契合 Nexvia 轻量化自治底座定位。
-2. **自带独立 Web UI 应用的统一访问方式（`proxy_webui`）**
-   - **待决问题**：如 `Sub-Store`、`DDNS` 等独立 Web 界面，是由 `nexvia-api` 提供受控同源反代（`/app/<app_id>/`）还是仅提供局域网独立端口跳转链接？
-   - **推荐方案**：**推荐以“受控同源反代 `/app/<app_id>/`（携带 Nexvia 登录态鉴权与 RBAC）”为主，对无法适配子路径的第三方 Web UI 允许显式声明“仅管理员局域网独立端口跳转”作为受控降级模式**。原因：既能保护默认仅监听 `127.0.0.1` 的组件不额外暴露端口，又能兼容极少数硬编码根路径 `/` 的第三方 Web 应用。
-3. **`NexProxy` 底层包名/服务名/数据目录切换时机**
-   - **待决问题**：是在 `PRF-04` 业务迁移完成前继续保持内部稳定 ID `omnia` / `nexvia-omnia`（仅界面品牌展示 `NexProxy`），还是在 `PRF-04` 验收前同步更名 DEB 包与目录并提供兼容符号链接？
-   - **推荐方案**：**推荐现阶段保持内部稳定标识（`app_id: "omnia"`、包名 `nexvia-omnia`、Socket `/run/nexvia/omnia.sock`）不变，产品展示名称统一为 `NexProxy`；待 `PRF-04` 业务闭环后再单列兼容迁移方案决定是否做底层标识符切换**。原因：避免在 `PRF-04` 与 `APP-02` 并行期引入双重破坏性重构，确保零回归。
+### 示例 2：Docker Compose 应用（`paopaodns`）
+```json
+{
+  "schema_version": "1.0",
+  "contract_version": "1.0.0",
+  "app_id": "paopaodns",
+  "display_name": "PaoPaoDNS",
+  "icon": "dns",
+  "summary": "可选本地分流与缓存 DNS 容器服务（作为系统 DNS 可选上游）",
+  "version": "1.4.2",
+  "version_scheme": "semver",
+  "publisher": { "id": "nexvia-official", "name": "NexVia Official", "license": "GPL-3.0", "public_key_id": "nexvia-rel-2026" },
+  "nexvia_compat": { "min_version": "0.12.0", "max_version": "<1.0.0", "arch": ["amd64"] },
+  "deploy_type": "docker_compose",
+  "compose": {
+    "project_name": "nexvia-app-paopaodns",
+    "template_file": "docker-compose.yml",
+    "env_template_file": ".env.example",
+    "images": [{ "ref": "public.ecr.aws/sliamb/paopaodns:latest", "digest": "sha256:<64-char-digest>" }],
+    "allow_custom_yaml": true
+  },
+  "dependencies": { "apps": [{ "app_id": "docker", "min_version": "24.0.0" }], "recommended_free_mib": 512 },
+  "artifacts": {
+    "source_type": "official_online",
+    "files": [{ "path": "paopaodns-1.4.2.nexvia-app.tar.gz", "size_bytes": 62914560, "sha256": "<64-char-sha256>" }],
+    "signature": { "scheme": "minisign", "file": "paopaodns-1.4.2.minisig", "key_id": "nexvia-rel-2026" }
+  },
+  "runtime": {
+    "auto_start_default": false,
+    "health_check": { "type": "tcp", "target": "127.0.0.1:5353", "interval_sec": 30, "timeout_sec": 3 },
+    "outbound_defaults": { "runtime": "direct_wan", "updater": "direct_wan" }
+  },
+  "network": { "listeners": [{ "bind": "127.0.0.1", "port": 5353, "protocol": "both", "scope": "loopback" }], "default_wan_expose": false },
+  "ui_entry": {
+    "mode": "background_service",
+    "menu_slot": "none",
+    "service_endpoints": [{ "type": "dns", "address": "127.0.0.1:5353", "protocol": "both" }]
+  },
+  "capabilities": ["cap.dns.provider", "cap.outbound.policy", "cap.health.report", "cap.logs.alerts"],
+  "data": { "config_dir": "/etc/nexvia/apps/paopaodns", "data_dir": "/var/lib/nexvia/apps/paopaodns", "uninstall_keep_data_default": true }
+}
+```
+
+### 示例 3：`NexProxy` 正式标识与旧 `omnia` 兼容迁移示例（`D3`）
+```json
+{
+  "schema_version": "1.0",
+  "contract_version": "1.0.0",
+  "app_id": "nexproxy",
+  "display_name": "NexProxy",
+  "icon": "proxy",
+  "summary": "独立代理应用（基于 sing-box 的二级分流与策略管理）",
+  "version": "1.0.0-1",
+  "version_scheme": "deb",
+  "publisher": { "id": "nexvia-official", "name": "NexVia Official", "license": "NexVia-Own + GPL-3.0-or-later", "public_key_id": "nexvia-rel-2026" },
+  "nexvia_compat": { "min_version": "0.12.0", "max_version": "<1.0.0", "arch": ["amd64"] },
+  "deploy_type": "deb",
+  "deb": {
+    "package_name": "nexproxy",
+    "systemd_unit": "nexproxy.service",
+    "run_as_user": "nexproxy",
+    "replaces_packages": ["nexvia-omnia"],
+    "legacy_app_ids": ["omnia"]
+  },
+  "artifacts": {
+    "source_type": "iso_local",
+    "files": [{ "path": "pool/nexproxy_1.0.0-1_amd64.deb", "size_bytes": 18874368, "sha256": "<64-char-sha256>" }],
+    "signature": { "scheme": "apt_release", "file": "Release", "key_id": "nexvia-rel-2026" }
+  },
+  "runtime": {
+    "auto_start_default": false,
+    "health_check": { "type": "uds", "target": "/run/nexvia/nexproxy.sock", "interval_sec": 15, "timeout_sec": 2 },
+    "outbound_defaults": { "runtime": "direct_wan", "updater": "strict_proxy" }
+  },
+  "network": { "listeners": [], "default_wan_expose": false },
+  "ui_entry": {
+    "mode": "independent_webui",
+    "menu_slot": "proxy",
+    "management_url": { "origin_mode": "trusted_official_module", "note": "仅官方签名 NexProxy 固定接入代理服务入口" },
+    "service_endpoints": [{ "type": "uds", "address": "/run/nexvia/nexproxy.sock" }]
+  },
+  "capabilities": ["cap.proxy.level2_handoff", "cap.outbound.policy", "cap.health.report", "cap.logs.alerts"],
+  "data": { "config_dir": "/etc/nexvia/apps/nexproxy", "data_dir": "/var/lib/nexvia/apps/nexproxy", "uninstall_keep_data_default": true },
+  "upgrade": { "rollback_supported": true, "irreversible_data_migration": false }
+}
+```
+
+### 示例 4：未来自研未签名离线应用（`sample-netprobe`，`APP-06`）
+```json
+{
+  "schema_version": "1.0",
+  "contract_version": "1.0.0",
+  "app_id": "sample-netprobe",
+  "display_name": "局域网连通探针",
+  "icon": "activity",
+  "summary": "不在内置名单中的自研示例应用，用于验证零核心修改接入契约",
+  "version": "1.0.0",
+  "version_scheme": "semver",
+  "publisher": { "id": "self-dev-local", "name": "Local Developer", "license": "MIT" },
+  "nexvia_compat": { "min_version": "0.12.0", "max_version": "<1.0.0", "arch": ["amd64"] },
+  "deploy_type": "deb",
+  "deb": { "package_name": "nexvia-sample-netprobe", "systemd_unit": "nexvia-sample-netprobe.service", "run_as_user": "netprobe" },
+  "artifacts": {
+    "source_type": "manual_offline",
+    "files": [{ "path": "nexvia-sample-netprobe_1.0.0_amd64.deb", "size_bytes": 4194304, "sha256": "<64-char-sha256>" }],
+    "signature": { "scheme": "none" }
+  },
+  "config": {
+    "schema": [
+      { "key": "target_host", "label": "探测目标", "type": "string", "default": "1.1.1.1", "required": true },
+      { "key": "interval_sec", "label": "探测周期（秒）", "type": "number", "default": 60, "min": 10, "max": 3600 }
+    ]
+  },
+  "runtime": {
+    "auto_start_default": false,
+    "health_check": { "type": "http", "target": "http://127.0.0.1:19090/healthz", "interval_sec": 30, "timeout_sec": 3 },
+    "outbound_defaults": { "runtime": "direct_wan", "updater": "direct_wan" }
+  },
+  "network": { "listeners": [{ "bind": "127.0.0.1", "port": 19090, "protocol": "tcp", "scope": "loopback" }], "default_wan_expose": false },
+  "ui_entry": { "mode": "standard_schema", "menu_slot": "extensions", "service_endpoints": [] },
+  "capabilities": ["cap.outbound.policy", "cap.health.report", "cap.logs.alerts"],
+  "data": { "config_dir": "/etc/nexvia/apps/sample-netprobe", "data_dir": "/var/lib/nexvia/apps/sample-netprobe", "uninstall_keep_data_default": true },
+  "upgrade": { "rollback_supported": true, "irreversible_data_migration": false }
+}
+```

@@ -1,91 +1,101 @@
-# Nexvia — 应用扩展总体架构与现有能力审查（APP-00 / APP-01）
+# NexVia — 应用扩展总体架构与现有能力审查（APP-00 / APP-01-R）
 
-版本：v1.0（设计基线）｜日期：2026-12-16｜分支：`feature/app-platform-design`（基于 `dev` `391c01b`）
-依据：[PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[DECISIONS.md](DECISIONS.md)（含 `D81`、`D85`、`D86` 及 `D87`～`D91`）、[APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md)、[APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)。
+版本：v1.1（`APP-01-R` 复审收口基线）｜日期：2026-12-16｜分支：`feature/app-platform-design`（基于 `dev` `391c01b`）
+依据：[PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[DECISIONS.md](DECISIONS.md)（含 `D81`、`D85`～`D96`）、[APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md)、[APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)。
 
-> **文档核对说明**：已完整阅读并逐项核对 `Nexvia-DISCUSSION-ADDENDUM-2026-12-16.md`（日期 2026-12-16，涵盖安装品牌、系统盘容量、产品术语精修、通用 Compose 编排、面向自研软件扩展契约及 `NexProxy` 命名），已与仓库既有权威文档去重合并，并严格区分**已确认方向**与**推荐待确认细化方案**。
+> **文档核对说明**：已完整阅读并逐项核对 `Nexvia-DISCUSSION-ADDENDUM-2026-12-16.md`，并于 `APP-01-R` 复审阶段完成 `NexVia` / `NexProxy` 品牌统一、离线未签名自主安装策略、`D1`～`D3` 技术决策收敛与 `R01`～`R07` 七项审查整改。本文档区分**已确认决策**与**待技术验证事项**，不将设计方案宣称为已实测通过。
 
 ---
 
-## 1. 产品定位与核心原则
+## 1. 产品定位、品牌统一与兼容迁移（`D87` / `D93` / `D3`）
 
-### 1.1 产品命名与兼容边界（`D87`）
-- **Nexvia**：基础 Debian Stable（amd64）自治软路由操作系统。
-- **NexProxy**：原 `Omnia` 迁移后的独立代理应用品牌名称。
-- **历史与兼容红线**：
-  - 原 `miozen/Omnia` 仓库（只读基线 `78ad0860bf6959a59dc4211dd4a5f732a0156388`）继续作为业务迁移参考，不修改原仓库，保留历史名称、提交与决策记录。
-  - 更名不改变既有业务功能、`sing-box` 二级分流策略及 `PRF-04` 迁移范围。
-  - **本轮不全局替换**现有软件包名（`nexvia-omnia`）、进程名、systemd 单元名（`nexvia-omnia.service`）、数据目录（`/var/lib/nexvia-omnia`）、Socket（`/run/nexvia/omnia.sock`）及稳定应用 ID（`omnia`）；品牌迁移、别名兼容、数据继承与升级回退方案留待 `NexProxy` 专项设计。
+### 1.1 正式品牌名称
+- **NexVia**：基础 Debian Stable（amd64）自治软路由操作系统（产品显示名称严格使用 `NexVia` 大小写）。
+- **NexProxy**：原 `Omnia` 迁移后的独立代理应用（产品显示名称严格使用 `NexProxy` 大小写）。
+- **历史与边界保护**：
+  - 原 `miozen/nexvia`、`miozen/Omnia` 仓库（只读基线 `78ad0860bf6959a59dc4211dd4a5f732a0156388`）、历史文档及历史提交保持原样，不做全仓机械替换。
+  - 产品更名不改变既有业务功能、`sing-box` 二级分流策略及已确认的网络架构；不因更名擅自修改 `sing-box` 自身名称或第三方软件标识。
+  - 后续 Web 品牌标识、ISO 引导、安装向导、本地控制台及现行产品文档统一采用 `NexVia` 与 `NexProxy`（实际界面品牌调整在对应后续专项实施）。
 
-### 1.2 组件中心定位（Nexvia 软件中心，`D88`）
-组件中心保留在**系统管理**下，定位为 Nexvia 统一软件中心，借鉴 OpenWrt / iStoreOS 的“软件安装与服务使用分离”理念以及 1Panel 的通用 Docker Compose 编排能力，统一提供：
-1. 在线组件仓库索引同步与版本发现；
-2. 离线组件安装包（DEB / Compose 离线包）导入与本地仓安装；
-3. 安装、配置、启用/停用、启动/停止/重启、升级、回滚与卸载；
-4. 应用版本、依赖关系、部署配置、实时运行状态及日志查看；
-5. 应用级独立数据备份与恢复。
+### 1.2 `NexProxy` 内部标识统一与兼容迁移规划（`D3`）
+鉴于项目尚未正式生产发布且软件中心与应用注册契约仍处于设计冻结前夕，正式规划在 `NexProxy` 专项中**前置统一内部标识**，避免长期维持产品名与内部标识分裂或在正式注册后再做身份重构（本轮仅完成目标契约与迁移设计，**不实际修改当前运行中的包名、服务、目录、Socket 与 API**）：
 
-**明确非目标**：不复刻第三方界面；不建设完整通用服务器运维面板、商业应用市场、评分评论系统或不必要的云端账号平台。
+| 标识类型 | 现有名称（预览/过渡基线） | 目标正式名称（`D3` 推荐设计） | 工程冲突核查 |
+| --- | --- | --- | --- |
+| 产品名称 | `Omnia` | `NexProxy` | 无冲突 |
+| 稳定应用 ID | `omnia` | `nexproxy` | 无冲突，符合 `^[a-z][a-z0-9-]{1,31}$` |
+| DEB 软件包 | `nexvia-omnia` | `nexproxy` | 无冲突（与 Debian 官方主仓核查无重名冲突，实施前在 `debian:trixie` 复验） |
+| systemd 服务 | `nexvia-omnia.service` | `nexproxy.service` | 无冲突 |
+| 应用数据目录 | `/var/lib/nexvia-omnia` | `/var/lib/nexvia/apps/nexproxy` | 对齐统一应用数据目录规范 |
+| 应用配置目录 | `/etc/nexvia-omnia` | `/etc/nexvia/apps/nexproxy` | 对齐统一应用配置目录规范 |
+| 控制 Socket | `/run/nexvia/omnia.sock` | `/run/nexvia/nexproxy.sock` | 无冲突，保持 `0660` + `SO_PEERCRED` |
 
-### 1.3 长期应用扩展原则（零核心修改接入，`D89`）
-- 任何遵循 [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) 的未来自研应用，均可在**不修改 Nexvia 核心代码、不重新编译基础系统、不重新制作基础 ISO** 的前提下，完成安装、运行、菜单接入、配置使用、更新、备份恢复与卸载。
-- 若新增应用确需尚未提供的底层能力，必须通过受控、可版本化的系统能力接口扩展解决，严禁绕过权限边界或直接篡改核心网络配置。
+**兼容迁移与旧标识退出原则**：
+1. **`APP-01` 契约以 `nexproxy` 作为未来正式应用 ID**，历史 `omnia` 作为已安装预览包迁移兼容情形处理。
+2. **包替换与数据继承**：`nexproxy` DEB 通过 `Replaces: nexvia-omnia` / `Conflicts: nexvia-omnia` 声明唯一替换关系；迁移前强制创建原 `/var/lib/nexvia-omnia` 与 `/etc/nexvia-omnia` 原子备份快照，再执行迁移与服务切换，**迁移失败必须自动保留/回退原数据，严禁损坏既有配置**。
+3. **单一身份防重复**：不允许 `omnia` 与 `nexproxy` 同时作为两套独立应用并存、重复安装或重复启动；仅在确有必要过渡的内部 RPC/配置读取路径保留受限只读兼容别名。
+4. **旧标识退出条件**：在 `NexProxy` 专项实测通过（a）洁净安装 `nexproxy`、（b）从旧版 `nexvia-omnia` 预览包升级迁移数据无损、（c）迁移失败回退不损数据三类用例且 `L4-Full`/`L5` 验收后，正式移除兼容别名并归档退出记录。
+
+---
+
+## 2. 组件中心定位与应用扩展原则（`D88` / `D89`）
+
+### 2.1 组件中心定位（NexVia 统一软件中心）
+组件中心保留在**系统管理**下，借鉴 OpenWrt / iStoreOS “软件安装与服务使用分离”理念及 1Panel 通用 Compose 编排方式，统一提供在线仓库、离线包安装、安装/更新/卸载、版本与依赖管理、部署配置、运行状态与日志、生命周期及独立备份恢复。明确**不复刻第三方界面、不建设通用服务器面板、商业应用市场、评分系统或云端账号平台**。
+
+### 2.2 零核心修改扩展原则与部署技术分工
+- 遵循 [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) 的未来自研应用，须做到**不修改 NexVia 核心代码、不重新编译基础系统、不重制基础 ISO** 即可完成安装、运行、注册、使用、更新、备份恢复与卸载；若确需底层新能力，必须通过受控、可版本化的能力契约扩展，严禁绕过权限或直接接管核心网络。
 - **统一管理规范，不强求单一部署技术**：
   - 自研独立应用优先采用 **DEB**，也支持适用场景的 **Docker Compose**；
-  - 第三方应用沿用其原有成熟部署方式；
-  - `PaoPaoDNS`、`Sub-Store` 优先采用官方可验证 Docker Compose 编排管理，不重复开发完整业务界面（同时保留先前允许原生部署的决策，不强制所有组件 Docker 化）；`cloudflared`、`DDNS` 保留既定必要专属业务配置；
+  - 第三方应用沿用成熟既有部署方式；
+  - `PaoPaoDNS`、`Sub-Store` 优先采用官方可验证 Docker Compose 编排（同时保留原生部署选项，不强制全部组件 Docker 化），不重复开发完整业务界面；`cloudflared`、`DDNS` 保留必要专属业务配置；
   - `Docker` 为按需启用的公共容器运行环境，默认不安装、不常驻；
-  - `NexProxy`（原 `Omnia`）为独立 DEB 组件，不改为 Compose，拥有受控的二级分流协作契约，同时纳入统一软件中心生命周期管理；
-  - 初期不建设商业应用商店、不要求专用 SDK 或动态第三方前端插件运行时，优先采用清晰的契约文档、示例与校验工具，在线仓库初期推荐基于 GitHub 托管目录与发行制品。
+  - `NexProxy` 为独立 DEB 组件（不改为 Compose），独占受控二级分流协作契约并纳入统一软件中心管理；
+  - 初期不要求专用 SDK 或动态第三方前端插件运行时，在线仓初期推荐基于 GitHub 托管目录与发行制品。
 
 ---
 
-## 2. APP-00：现有组件能力与目标架构对照矩阵
+## 3. APP-00：现有组件能力与目标架构对照矩阵
 
 以下对照结论基于对 `dev`（`391c01b`）相关模块（`internal/components/`、`internal/contract/`、`internal/backup/`、`packaging/repo/`、`api/openapi.yaml`、`web/src/core/nav.ts`、`web/src/core/ComponentsExtPanel.vue`）的定向源码审查：
 
 | 能力域 | 现有实现位置与事实状态 | 与目标架构对照分类 | 后续处理方向 |
 | --- | --- | --- | --- |
-| 1. 组件目录与元数据注册 | `internal/components/manager.go` 硬编码 6 个组件（`omnia`/`paopaodns`/`substore`/`cloudflared`/`ddns`/`docker`），`exec.go` 硬编码 `componentSystemMeta()` 与 `renderComponentNativeEnv()` | **需要统一抽象** | `APP-02` 改为动态注册表 + 统一 `AppManifest` 描述文件加载，内置组件仅作为标准清单条目 |
-| 2. 运行态探测与 systemd 生命周期 | `internal/components/exec.go` 已有 `probeDpkgVersion`、`probeSystemdActive`、`ControlService(start/stop/restart)` 与 UDS 探测 | **已具备但需要改进** | 复用 dpkg/systemd 能力，抽象 `RuntimeDriver`（DEB Driver + Compose Driver），补齐 `enable/disable`、统一健康检查与异常恢复 |
-| 3. DEB 打包与本地离线仓 | `packaging/deb/build_debs.sh`、`packaging/repo/build_local_repo.sh` 已产出 `Packages`/`Release`/`repo-manifest.json`（v2）+ SHA256；`exec.go` 有 `ResolveVerifiedLocalDeb` | **已具备但需要改进** | 复用本地 APT/manifest 验签底座；`APP-04` 扩展支持在线仓库索引、上传离线包（DEB & Compose Bundle）与可选签名校验 |
-| 4. Docker 公共环境与网络共存 | `exec.go` 已在配置 Docker 时写入 `99-nexvia-docker.conf`（`bridge-nf-call-iptables=0`/`ip6tables=0`）并在卸载 Docker 前阻止存在容器组件时卸载 | **已具备但需要改进** | 保留并强化 sysctl 治理与依赖保护；`APP-03` 增加 Docker daemon 镜像拉取出站与容器运行出站分离、Compose 网络/防火墙共存校验 |
-| 5. 通用 Docker Compose 编排 | 仓库当前无 Compose 编排驱动，仅以占位 DEB 名称（`nexvia-paopaodns`/`nexvia-substore`）与静态 `.env` 渲染 | **缺失待实现** | `APP-03` 实现通用 Compose Driver：预置模板、完整自定义 YAML、参数/环境变量单一配置源、校验、离线镜像包导入与 `compose` 生命周期 |
-| 6. 运行出站与安装更新出站隔离 | `manager.go`/`exec.go` 已有 `RuntimeOutbound`、`UpdaterOutbound` 与 `ResolveTaskOutbound`（`strict_proxy` 故障 fail-closed 严禁静默降级直连） | **已具备且可复用** | 直接复用作为所有 APP 的标准出站契约；`APP-05` 将策略扩展到在线仓拉取、Docker daemon 镜像拉取与容器/DEB 运行态执行 |
-| 7. 双挂载存储空间保护与缓存清理 | `exec.go` 已有 `CheckStorageHeadroom(rootFreeMiB, varFreeMiB, requiredPeakMiB)` 与 `CleanInstallCache`（代码注释仍残留 J4125 16GB 字样） | **已具备但需要改进** | 保留通用双挂载峰值门禁并清理 16GB 硬限制语义；扩展至 Compose 镜像解包峰值预估 |
-| 8. API/CTL 权限与接口 | `api/openapi.yaml` 已有 7 个 `/api/v1/components/*` 接口，经非特权 `nexvia-api` → UDS `SO_PEERCRED` → 特权 `nexvia-ctl` 分离执行 | **已具备但需要改进** | 复用 UDS 权限隔离模型；`APP-02`～`05` 按统一契约扩展仓库、上传安装、Compose 编排、能力注册、应用日志与备份接口 |
-| 9. 应用菜单与服务入口注册 | `web/src/core/nav.ts` 静态定义 `可选业务`（`PRO` + `EXT-01..03`），未安装应用长期占位 | **需要统一抽象** | `APP-05` 调整为「应用服务」分组：固定 `代理服务`（NexProxy）+ 动态 `扩展服务`（仅已安装且声明管理入口的应用） |
-| 10. DNS/TUN 等系统能力协作 | `internal/contract/contract.go` 已冻结 `ContractVersion=1.0.0`、`TrafficHandoffSpec`、`DualStackSpec`、`DNSServiceDirectory`、`HealthReport`（D56/D79） | **已具备且可复用** | 完整保留并作为 `NexProxy` 专属高阶能力契约；`APP-05` 在其旁建立通用受控能力目录（DNS 端点登记、监控/日志/告警/计划任务接入） |
-| 11. 应用独立数据与备份恢复 | `internal/backup/backup.go` 已实现 `age` 认证加密、防恶意 tar 遍历、D75 基础备份排除 `omnia` 路径 | **已具备但需要改进** | 复用 `age` 加密与安全解压引擎；`APP-02`/`APP-05` 泛化 D75 规则以排除全部 `/var/lib/nexvia/apps/*`，并提供独立应用级备份恢复 |
-| 12. 商业应用市场 / 评分 / 云端平台 | 无 | **不属于当前设计范围** | 永久排除，避免架构膨胀 |
+| 1. 组件目录与元数据注册 | `internal/components/manager.go` 硬编码 6 个组件，`exec.go` 硬编码 `componentSystemMeta()` 与 `renderComponentNativeEnv()` | **需要统一抽象** | `APP-02` 改为动态注册表 + `app-manifest.json` 校验加载，内置组件改为标准清单条目 |
+| 2. 运行态探测与 systemd 生命周期 | `internal/components/exec.go` 已有 `probeDpkgVersion`、`probeSystemdActive`、`ControlService(start/stop/restart)` 与 UDS 探测 | **已具备但需要改进** | 抽象 `AppRuntimeDriver`（DEB + Compose），补齐 `enable/disable`、人工停用持久化、断电恢复与真实健康探测 |
+| 3. DEB 打包与本地离线仓 | `packaging/deb/build_debs.sh`、`packaging/repo/build_local_repo.sh` 已产出 `Packages`/`Release`/`repo-manifest.json`（v2）+ SHA256；`exec.go` 有 `ResolveVerifiedLocalDeb` | **已具备但需要改进** | 保留 Debian APT 既有验签底座；`APP-04` 补齐 `minisign` 清单签名、在线仓索引、离线包上传与未签名风险确认安装 |
+| 4. Docker 公共环境与网络共存 | `exec.go` 已写入 `99-nexvia-docker.conf`（`bridge-nf-call-iptables=0`/`ip6tables=0`）并阻止卸载仍有容器依赖的 `docker` | **已具备但需要改进** | 保留并强化 sysctl 治理；`APP-03` 前置验证 Docker 镜像拉取与容器运行独立出站并发隔离 |
+| 5. 通用 Docker Compose 编排 | 当前无 Compose 编排驱动，仅占位 DEB 名称与静态 `.env` 渲染 | **缺失待实现** | `APP-03` 实现 Compose Driver：预置模板/完整自定义 YAML 单一源、**最终展开配置安全校验**与离线含镜像包导入 |
+| 6. 运行出站与安装更新出站隔离 | `manager.go`/`exec.go` 已有 `RuntimeOutbound`、`UpdaterOutbound` 与 `ResolveTaskOutbound`（`strict_proxy` fail-closed 零降级） | **已具备且可复用** | 复用于五类流量（应用运行、DEB 更新、仓/制品下载、Docker 镜像拉取、容器运行），严禁 `strict_proxy` 静默降级 |
+| 7. 存储空间保护与缓存清理 | `exec.go` 已有双挂载 `CheckStorageHeadroom` 与 `CleanInstallCache`（硬编码 `1024 MiB` 且注释残留 16GB） | **已具备但需要改进** | `APP-02` 改为**可配置/待验证推荐余量策略**，移除 J4125 16GB 硬限制；整盘真实容量统计归 `UI-REFINE` |
+| 8. API/CTL 权限与接口 | `api/openapi.yaml` 已有 7 个 `/api/v1/components/*` 接口，经非特权 `nexvia-api` → UDS `SO_PEERCRED` → 特权 `nexvia-ctl` 分离执行 | **已具备但需要改进** | 复用 UDS 权限隔离；`APP-02`～`05` 按契约扩展仓库、上传、Compose、能力授权与备份接口 |
+| 9. 应用菜单与服务入口注册 | `web/src/core/nav.ts` 静态定义 `可选业务`（`PRO` + `EXT-01..03`），未安装应用长期占位 | **需要统一抽象** | `APP-05` 调整为「应用服务」（固定 `代理服务` + 动态 `扩展服务`），独立 Web 应用采用**独立来源优先**隔离 |
+| 10. DNS/TUN 等系统能力协作 | `internal/contract/contract.go` 已冻结 `ContractVersion=1.0.0`、`TrafficHandoffSpec`、`DualStackSpec`、`DNSServiceDirectory`、`HealthReport` | **已具备且可复用** | 保留作为 `NexProxy` 专属能力 `cap.proxy.level2_handoff`；`APP-05` 旁建通用受控能力目录（DNS 端点、日志/告警/计划任务） |
+| 11. 应用独立数据与备份恢复 | `internal/backup/backup.go` 已实现 `age` 加密、恶意 tar 防御、D75 排除 `omnia` | **已具备但需要改进** | `APP-02` 泛化 D75 规则排除全部 `/var/lib/nexvia/apps/*`，提供独立应用级备份恢复 |
+| 12. 商业应用市场 / 评分 / SSO 平台 | 无 | **不属于当前设计范围** | 永久排除 |
 
 ---
 
-## 3. 菜单组织与界面分层架构（`D90`）
+## 4. 菜单组织、独立 Web 访问与安全边界（`D90` / `D2` / `R01`）
 
-1. **导航分组调整**：将现有「可选业务」视觉分组升级为 **「应用服务」**：
-   - **代理服务**：`NexProxy` 固定业务入口；未安装时展示统一安装引导与状态徽章，不伪造运行数据。
-   - **扩展服务**：动态渲染**已安装且声明管理入口**的应用列表；应用安装成功后自动注册入口，卸载后立即撤销；**未安装的普通应用不再长期占用扩展服务菜单**。
-   - **组件管理中心**（保留在「系统管理」）：统一负责软件仓库浏览、离线包导入、部署配置、生命周期操作、版本升级与卸载。
-2. **业务与系统边界**：
-   - **PaoPaoDNS 边界**：组件中心（以及按需在扩展服务中提供的部署管理入口）负责 PaoPaoDNS 的部署、参数、运行态与独立出站；系统 DNS（`DNS-01`～`07`）仅通过受控的「DNS 服务端点登记表」引用其健康回环端点（如 `127.0.0.1:5353`），避免两套重复 DNS 配置相互覆盖；应用访问入口明确区分**管理 URL** 与**服务端点**。
-   - **安全认知红线**：普通 DEB 安装脚本与 Docker Compose 均**不得默认视为安全沙箱**，必须按来源信任与权限策略审查；允许应用采用（a）Nexvia 标准表单/状态页模板，或（b）独立 Web 管理界面（经受控反代或独立受控链接访问）；**严禁任何不可信第三方脚本直接注入 Nexvia 核心管理后台 DOM/运行时**。
-
----
-
-## 4. 在线与离线交付架构（`D91`）
-
-系统支持三类标准化交付形态：
-1. **基础系统 ISO**：仅包含 Nexvia 自治基础系统与离线 Debian 依赖，零可选组件预装，离线可完成完整安装与普通联网。
-2. **独立组件离线安装包**：
-   - **DEB 应用包**：`.deb` + 依赖闭环（如需要）+ `app-manifest.json` + SHA256/可选签名；
-   - **Docker Compose 应用离线包**（`.nexvia-app.tar.gz`）：**必须同时包含** `app-manifest.json`、完整 `docker-compose.yml`（含默认环境变量模板）、所需容器镜像离线包（OCI/Docker `images/*.tar`）与清单摘要；**严禁将单独一个 `docker-compose.yml` 视为完整离线安装包**。
-3. **包含指定可选组件的离线 ISO**：可在 ISO 内置本地组件仓库（`/opt/nexvia-repo`）中按需预置 `NexProxy` 独立 DEB 制品（及用户指定的其他离线组件包），**默认均不安装**，不成为基础系统依赖；`NexProxy` 内部 `sing-box` 稳定版（推荐）/测试版及在线/离线快照选择能力完全保留。
+1. **导航分组**：将「可选业务」升级为 **「应用服务」**：
+   - **代理服务**：`NexProxy` 固定入口（未安装时展示统一安装引导与状态徽章，不伪造运行数据）。
+   - **扩展服务**：动态渲染已安装且声明管理入口的应用；安装后自动注册，卸载后立即撤销；未安装普通应用不长期占位。
+   - **组件管理中心**（保留在「系统管理」）：统一负责软件获取、编排与生命周期管理。
+2. **独立 Web 应用访问策略（`D2` 独立浏览器来源优先）**：
+   - NexVia 标准配置页（`standard_schema`）在核心管理后台内渲染。
+   - `Sub-Store` 等第三方/独立 Web 应用优先通过**独立端口、独立域名或具备来源隔离的受控反向代理**接入，**默认不将不可信第三方页面挂载在核心管理后台同源路径下**，避免共享核心后台 Cookie/Origin。
+   - 应用入口明确区分**管理 URL**（`management_url`）与**业务服务端点**（`service_endpoints`）；`PaoPaoDNS` 部署管理与系统 DNS 端点引用严格解耦。
+3. **安全认知红线**：
+   - 普通 DEB 安装脚本与 Docker Compose 均**不得默认视为安全沙箱**；
+   - 禁止第三方应用脚本直接进入 NexVia 核心管理后台执行环境，但同时明确：**禁止脚本注入仅是前端隔离底线，并不等同于彻底消除全部 XSS 或 CSRF 风险**，仍须配合来源隔离、CSRF 防护、认证与权限边界纵深防御。
 
 ---
 
-## 5. 架构不变量与安全红线
+## 5. 软件来源信任、在线/离线交付与自主安装（`D91` / `D94` / `D1` / `R02`）
 
-- **基础路由自治**：任何应用（含 `NexProxy`、`Docker`、`PaoPaoDNS`）未安装、停机、崩溃、升级失败或卸载时，Nexvia 基础网络、双栈路由、DHCP、防火墙与基础 DNS 必须持续独立可用。
-- **权限分层**：所有应用安装、Compose 编排、sysctl、iptables/nftables 协同及文件写入均由特权 `nexvia-ctl` 执行并做白名单与安全策略校验；非特权 `nexvia-api` 仅负责鉴权、参数校验、只读投影与 UDS 转发。
-- **零隐式降级**：配置为 `strict_proxy` 的应用运行流量、更新流量或 Docker 镜像拉取流量，在代理未安装或不可用时必须显式失败，严禁静默回退直连 WAN。
+1. **三类交付形态**：基础系统 ISO（零可选组件预装）、独立组件离线安装包（DEB 或**必须包含离线镜像 + Compose + 摘要**的 Compose 离线包）、以及包含指定可选组件（如 `NexProxy` 独立 DEB，默认不安装）的离线 ISO；`NexProxy` 内部 `sing-box` 稳定版/测试版与在线/离线快照选择保持不变。
+2. **离线软件安装自主权与六级信任分类**：
+   - 正式在线应用仓库继续采用可信签名机制（推荐 `minisign` 签发应用仓索引与清单，Debian APT 沿用其既有签名机制；SHA256 仅作完整性校验，不单独证明发布者身份）。
+   - 自研或第三方**未签名离线包**及**发布者公钥尚未受信任的离线包**，必须保留授权管理员确认风险后自主安装的能力（同时支持导入可信公钥核验），不增加注册、云端认证或联网审批；但**签名无效、摘要不匹配、包损坏或架构/契约不兼容必须硬拒绝**，且来源风险确认**绝不自动授予**敏感系统能力或绕过核心安全边界（详见 [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) §A.2–A.3）。
+3. **基础路由自治不变量**：任何应用未安装、停机、崩溃、升级失败或卸载时，NexVia 基础网络、双栈路由、DHCP、防火墙与基础 DNS 必须持续独立可用；但**基础路由自治绝不等同于允许 `strict_proxy` 流量静默降级为直连**。

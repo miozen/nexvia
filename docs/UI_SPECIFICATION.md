@@ -1104,10 +1104,10 @@ CPU占用、内存使用/可用、系统盘空间及适用各存储摘要、温�
 
 ---
 
-## 113. 应用服务菜单组织与 UI 接入契约补充（`D87` / `D90` / `APP-01`）
+## 113. 应用服务菜单组织与 UI 接入契约补充（`D87` / `D90` / `D93` / `D95` / `APP-01-R`）
 
-- 侧栏分组「可选业务」后续按 `APP-05` 调整为 **「应用服务」**：
+- 品牌名称统一采用 **NexVia** 与 **NexProxy**（实际页面品牌标识更新纳入后续对应专项）；侧栏分组「可选业务」后续按 `APP-05` 调整为 **「应用服务」**：
   - **代理服务**：`NexProxy` 固定入口（未安装展示统一引导与 `<JumpLink>` 跳转组件中心）；
   - **扩展服务**：动态展示已安装且声明管理入口的应用，安装自动注册、卸载立即撤销，未安装普通应用不长期占位；
   - **组件管理中心**保留在「系统管理」作为统一软件中心。
-- 应用 UI 接入仅允许（a）声明式标准配置页（`standard_schema`，天然复用 `UI_GLOBAL_STANDARDS.md`）或（b）受控反代/受控局域网独立 Web 管理页（`proxy_webui`）；严禁不可信第三方脚本直接注入 Nexvia 核心管理后台。详见 [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) §F。
+- 三类应用 UI 接入：NexVia 标准配置页（`standard_schema`）、独立 Web 应用（`independent_webui`，采用**独立浏览器来源优先**，默认不挂载于核心后台同源路径，明示独立端口≠统一鉴权）、以及无独立界面后台服务（`background_service`）。禁止第三方脚本直接进入核心后台，同时按纵深防御落实来源隔离、CSRF、认证与默认 WAN 隔离。详见 [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) §F。

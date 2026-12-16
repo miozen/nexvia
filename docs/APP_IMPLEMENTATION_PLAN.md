@@ -1,92 +1,93 @@
-# Nexvia — 后续专项实施计划（APP / NexProxy / INST / UI-REFINE）
+# NexVia — 后续专项实施计划与审查整改追踪（APP / NexProxy / INST / UI-REFINE）
 
-版本：v1.0｜日期：2026-12-16｜分支：`feature/app-platform-design`（基于 `dev` `391c01b`）
+版本：v1.1（`APP-01-R` 复审收口基线）｜日期：2026-12-16｜分支：`feature/app-platform-design`（基于 `dev` `391c01b`）
 配套架构：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md)｜接入契约：[APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md)｜缺陷与缺口追踪：[FEATURE_GAP_MATRIX.md](FEATURE_GAP_MATRIX.md)
 
-本计划建立四条清晰解耦、职责边界明确的独立研发轨道，确保软件中心扩展架构、代理业务迁移、离线安装体验与界面产品化精修可以有序推进且互不污染。
+本计划建立四条职责清晰、可并行推进的独立研发轨道，并明确每个阶段的分层安全验证门禁（严禁将关键安全问题全部堆积至 `APP-06` 才首次验证）。
 
 ---
 
-## 1. 四条独立研发轨道与并行依赖关系
+## 1. 四条独立研发轨道与并行协调边界
 
 ```mermaid
 flowchart LR
   DEV["dev 基线 (391c01b / UI-ALIGN 完成)"]
-  APP01["APP-01 契约冻结 (本轮设计)"]
+  APP01R["APP-01-R 契约收口 (本轮设计)"]
   APP02["APP-02 软件中心与通用生命周期"]
-  APP03["APP-03 通用 Compose 编排"]
-  APP04["APP-04 在线/离线安装与更新"]
-  APP05["APP-05 服务入口/权限/出站/能力联动"]
-  APP06["APP-06 示例自研应用零核心修改验收"]
+  APP03["APP-03 通用 Compose 编排 (含 Docker 出站前置门禁)"]
+  APP04["APP-04 在线/离线安装、签名与回退"]
+  APP05["APP-05 服务入口/来源隔离/权限/能力联动"]
+  APP06["APP-06 示例自研应用零核心修改集成验收"]
 
-  NP["NexProxy 专项 (原 PRF-04 O01~O04)"]
-  INST["INST-01~05 引导品牌/中文安装/实机验收"]
+  NP["NexProxy 专项 (前置 D3 标识统一 + PRF-04 O01~O04)"]
+  INST["INST-01~05 NexVia 引导品牌/中文安装/实机验收"]
   UIR["UI-REFINE 逐页面产品化精修与真实整盘统计"]
 
-  DEV --> APP01
-  APP01 --> APP02 --> APP03 --> APP04 --> APP05 --> APP06
+  DEV --> APP01R
+  APP01R --> APP02 --> APP03 --> APP04 --> APP05 --> APP06
   DEV --> NP
-  APP01 -. "外围集成遵循 APP-01 契约" .-> NP
+  APP01R -. "契约冻结后遵循 APP-01 接入" .-> NP
   DEV --> INST
   DEV --> UIR
 ```
 
-- **可并行关系**：
-  - `NexProxy` 内部业务迁移（`PRF-04`：`O01`–`O04`）可与 `APP-02`～`APP-04` 独立并行开发；涉及软件中心安装、菜单注册与能力授权的外围集成遵循冻结后的 `APP-01` 契约。
-  - `INST-01`～`INST-04`（ISO 引导品牌、中文安装向导、首次启动控制台与 Web 初始化配置继承）可独立于 `APP` 推进；若希望在 `INST-05` 实机验收时一并携带新版软件中心，可在 `APP-06` 合入 `dev` 后制作正式 `L5` ISO。
-  - `UI-REFINE` 可按独立小批 PR 与上述轨道并行，但严禁把 `UI-ALIGN` 通过等同于 `UI-REFINE` 已完成。
+- **并行协调规则**：公共契约（`APP-01-R`）审阅冻结后，四条轨道可在各自独立分支并行推进；凡涉及共享接口（`internal/contract/`、`api/openapi.yaml`）、核心网络规则与打包脚本（`packaging/`）的变更，须在合入 `dev` 前执行跨轨道协调与回归。
 
 ---
 
-## 2. 轨道一：APP 应用扩展专项（`APP-00`～`APP-06`）
+## 2. 轨道一：`APP` 应用扩展专项与分阶段安全门禁（`APP-00`～`APP-06`）
 
-| 阶段代号与中文名称 | 核心目标与交付内容 | 前置依赖 | 阶段退出门禁 |
-| --- | --- | --- | --- |
-| **`APP-00`：现有能力与应用架构审查** | 完成组件/Docker/DEB/本地仓/API/CTL/UI/出站/DNS/备份定向审查与对照矩阵 | `dev` (`391c01b`) | 已于本轮完成（见 [APP_ARCHITECTURE.md](APP_ARCHITECTURE.md)） |
-| **`APP-01`：应用开发、部署及接入契约** | 完成 A～H 八大契约规范与示例应用验收方案 | `APP-00` | 已于本轮完成（见 [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md)），待用户审阅冻结 |
-| **`APP-02`：软件中心与通用组件生命周期** | 重构 `internal/components` 为动态注册表 + `AppManifest` 校验器 + `DEB Driver`；补齐统一状态机、`enable/disable`、应用独立数据目录与 `age` 应用级备份恢复；清理 J4125 16GB 硬限制残留 | `APP-01` 冻结 | Go `-race` 全绿 + OpenAPI 零差集 + 现有内置组件零回归 |
-| **`APP-03`：通用 Compose 编排管理** | 实现 `Compose Driver`：预置模板参数模式与自定义完整 YAML 单一配置源、AST 安全策略校验（特权/host/设备/docker.sock/核心端口）、Docker daemon 拉取出站与容器运行出站分离；`PaoPaoDNS`/`Sub-Store` 迁移至通用 Compose 模板 | `APP-02` | 真实 Docker/Compose `L4-Stage` 集成验证（模板/自定义/安全拦截/Hairpin 共存） |
-| **`APP-04`：在线、离线安装及更新** | 实现在线组件仓库索引拉取、离线 DEB 与含镜像 Compose 离线包（`.nexvia-app.tar.gz`）导入验签、双挂载峰值预检、原子升级与失败自动回滚 | `APP-03` | 在线仓模拟 + 断网离线导入 + 篡改包拒绝 + 升级失败回滚实测 |
-| **`APP-05`：服务入口、权限、出站及系统能力联动** | 导航「可选业务」升级为「应用服务」（固定 `代理服务` + 动态 `扩展服务`）；实现 `cap.dns.provider`（消除 PaoPaoDNS 双份配置）、`cap.outbound.policy`、`cap.logs.alerts`、`cap.scheduler.cron`、`standard_schema` 表单渲染与 `proxy_webui` 受控访问 | `APP-04` | 三视口（1440/1280/390px）浏览器回归 + 权限/WAN 隔离负向验证 |
-| **`APP-06`：示例自研应用零核心修改接入及集成验收** | 构建不在内置名单中的 `sample-netprobe`（DEB + 含镜像 Compose 双变体），逐项实测关闭 `APP-AT-01`～`APP-AT-10` 全部 10 项核心验收标准 | `APP-05` | 10/10 `APP-AT` 实测证据归档，证明零核心修改/零重编译/零重制 ISO |
+| 阶段代号与中文名称 | 核心交付与必要安全验证门禁 | 测试环境 | 实际证据与失败处置 | 阶段退出条件 |
+| --- | --- | --- | --- | --- |
+| **`APP-00`：现有能力与应用架构审查** | 完成 12 项现有组件能力与目标架构对照矩阵 | 代码只读审查 | [APP_ARCHITECTURE.md](APP_ARCHITECTURE.md) | 已完成 |
+| **`APP-01` / `APP-01-R`：应用接入契约设计与复审收口** | 完成 `NexVia`/`NexProxy` 品牌统一、离线未签名自主安装、`D1`～`D3` 技术收敛与 `R01`～`R07` 整改 | 文档与契约审查 | [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) + `check_docs.py` | 本轮完成，待用户审阅冻结 |
+| **`APP-02`：软件中心与通用组件生命周期** | **安全门禁**：`app-manifest.json` 机器校验（含 Debian/SemVer 区分）、六级身份与信任策略、`app_id` 防冒用绑定、DEB 静态路径/脚本准入检查、状态四维分离与断电恢复、既有组件零回归、独立 `age` 应用备份恢复、移除硬编码 `1024 MiB` 门槛 | `W`（Go `-race`）+ `L4-Stage`（`debian:trixie` 容器） | 单测 + 负向安全用例（伪造包名/越界路径/重复任务并发锁/中断任务收敛）日志；失败即阻断合入 | Go 19+ 包 `-race` 全绿、OpenAPI 零差集、既有 6 组件零回归 |
+| **`APP-03`：通用 Compose 编排管理** | **前置门禁**：先完成 **Docker 独立出站与并发混合直连/代理拉取可行性实测**（不频繁切全局 `dockerd` 代理、严格代理断网零直连泄露、防回环）；<br>**阶段安全门禁**：Compose 最终展开配置安全校验（变量替换/`include`/`extends`/覆写后检查 + `.resolved.yml` 防 TOCTOU）、高危能力拦截、双栈与 Hairpin NAT 共存 | `L4-Stage`（真实 `dockerd` + `debian:trixie`） | 混合拉取并发抓包/日志证据、恶意展开 YAML（隐藏特权/`docker.sock`/越权挂载）硬拒绝记录；前置门禁未过不得进入主体编码 | 前置出站门禁 PASS + 模板/自定义单一配置源 + `PaoPaoDNS`/`Sub-Store` 模板验证 PASS |
+| **`APP-04`：在线、离线安装及更新** | **安全门禁**：在线仓 `minisign` + Debian APT 验签、SHA256 完整性硬拒、**未签名离线包风险确认自主安装**、未受信公钥导入/轮换/撤销、防降级与授权回滚、Compose 离线包镜像闭环校验、升级中断/失败自动回退与不可逆迁移备份强制门禁 | `W` + `L4-Stage`（本地模拟在线仓 + 断网环境） | 正反用例：篡改摘要硬拒、未签名风险确认审计日志、无镜像 Compose 离线包硬拒、升级失败回滚前后对比 | 6 类信任分类全覆盖实测 PASS + 断网离线安装闭环 |
+| **`APP-05`：服务入口、权限、出站及系统能力联动** | **安全门禁**：「应用服务」动态菜单注册与卸载立即撤销、**独立 Web 应用独立浏览器来源（Origin）隔离**、认证/CSRF/WAN 默认零暴露负向验证、`cap.dns.provider` 异常自动回退基础 DNS、`cap.proxy.level2_handoff` 仅限受信任 `NexProxy` 校验 | `W` + `L4-Stage` + 真实三视口浏览器（1440/1280/390px） | 浏览器三视口截图与跨源隔离核验、WAN 侧探测端口不可达证据、冒用 `nexproxy` 申请能力硬拒日志 | 三视口浏览器回归 PASS + 跨源/权限/WAN 负向测试全过 |
+| **`APP-06`：示例自研应用零核心修改接入及集成验收** | **安全门禁**：构建不在内置名单的 `sample-netprobe`（DEB + 含镜像 Compose 双变体），端到端实测关闭 `APP-AT-01`～`APP-AT-10` 全部 10 项标准 | `L4-Stage` / `L4-Full` 洁净系统 + 浏览器 | 10/10 `APP-AT` 证据报告（含 `git diff` 证明零核心代码修改/零重编译/零重制 ISO） | 10/10 验收标准全部 PASS 并归档报告 |
 
 ---
 
-## 3. 轨道二：`NexProxy` 专项（延续原 `PRF-04` 独立轨道）
+## 3. 轨道二：`NexProxy` 专项（前置 `D3` 标识统一 + 延续 `PRF-04`）
 
-- **定位与范围**：延续既有 `PRF-04：Omnia 完整业务迁移`（`O01`–`O04`），不因新增 APP 架构而舍弃任何已确认的原 Omnia 业务功能（`sing-box` 二级分流、订阅/节点/规则/分流测试、稳定版推荐/测试版与在线/离线快照生命周期）。
-- **品牌与兼容迁移**：产品展示名称统一采用 `NexProxy`；底层包名（`nexvia-omnia`）、服务名、Socket 与数据目录的兼容迁移及升级回退方案在 `NexProxy` 专项内单独设计与验证，不破坏现有已冻结的 `internal/contract/contract.go`（`ContractVersion = 1.0.0`）。
-- **与 `APP` 轨道接口**：`NexProxy` 作为独立 DEB 应用通过 `app-manifest.json` 接入软件中心，并独占受控特权能力 `cap.proxy.level2_handoff`。
+- **前置标识统一与兼容迁移（`D3`）**：在 `NexProxy` 专项前期即按目标标识（`app_id: nexproxy`、DEB `nexproxy`、`nexproxy.service`、`/var/lib/nexvia/apps/nexproxy`、`/etc/nexvia/apps/nexproxy`、`/run/nexvia/nexproxy.sock`）实施，通过 `Replaces`/`Conflicts` 与迁移前原子备份完成旧 `nexvia-omnia` 预览包的数据继承、服务切换与无损回退，避免业务迁移完成后再二次改名重构；绝不允许 `omnia` 与 `nexproxy` 双重安装或双重启动。
+- **业务完整迁移（`O01`–`O04`）**：保留原 `miozen/Omnia`（`78ad0860bf6959a59dc4211dd4a5f732a0156388`）全部已确认业务功能、`sing-box` 稳定版（推荐）/测试版与在线/离线快照选择、一级/二级分流边界及 `D56/D79` 故障语义；不修改原 `miozen/Omnia` 仓库与 `sing-box` 自身名称。
 
 ---
 
 ## 4. 轨道三：`INST` 安装与实机交付专项（`INST-01`～`INST-05`）
 
-遵循 `Nexvia-DISCUSSION-ADDENDUM-2026-12-16.md` §1 已确认原则：以 **Nexvia 为主品牌、Debian 为技术底座**（保留必要来源、许可证与维护信息）；继续复用离线 Debian 安装能力（不重写安装器），对普通用户隐藏底层 Debian 账号、镜像源与软件包选择；默认 LAN `10.10.10.1`（允许调整）、WAN 默认 DHCP，本地绑定的 WAN/LAN **必须继承至 Web 初始化**且清晰提示 HTTPS 访问；物理口绑定仅展示物理网卡（`lo`/`br_lan1` 移至高级诊断）；**严禁自动确认擦盘**（必须识别目标硬盘并由用户显式确认数据清除）；保留高级救援、英文回退与串口控制台。
+遵循 `Nexvia-DISCUSSION-ADDENDUM-2026-12-16.md` §1 与 `NexVia` 品牌规范：以 **NexVia 为主品牌、Debian 为技术底座**；复用离线 Debian 安装器并隐藏底层账号/镜像源/包选择；默认 LAN `10.10.10.1`（允许调整）、WAN 默认 DHCP，本地绑定 WAN/LAN **必须继承至 Web 初始化**并清晰提示 HTTPS；物理口绑定仅显物理网卡（`lo`/`br_lan1` 移至高级诊断）；**严禁自动确认擦盘**；保留高级救援、英文回退与串口。
 
 | 阶段代号与中文名称 | 核心范围 | 验收目标 |
 | --- | --- | --- |
-| **`INST-01`：Nexvia ISO 引导品牌** | GRUB / ISOLINUX 启动菜单品牌化、明确 Nexvia 离线安装与高级救援入口（UEFI + Legacy 双启动） | KVM 双固件实测截图 |
-| **`INST-02`：中文安装向导** | Debian 离线安装流程中文交互、目标硬盘识别与显式清除确认（严禁自动擦盘） | KVM 断网实测 |
-| **`INST-03`：首次启动及控制台** | 实机验证 `fbterm` 中文控制台渲染（无 `/dev/fb0`、低分辨率与串口自动英文降级）、零网线快速启动无失败单元 | N3710 物理显示器 + 串口实测（不以 SSH/编译代替中文验收） |
-| **`INST-04`：Web 初始化与配置继承** | 本地控制台与 `InitWizard` 协同、WAN/LAN 绑定配置零重复继承、HTTPS 清晰提示与防失联保护 | KVM + 浏览器 E2E |
-| **`INST-05`：完整离线安装及实机验收** | 基于最新洁净 `dev` 制品完成 `L4-Full` 断网 KVM 与 `L5` N3710 物理机全链路验收，并**实测记录洁净安装、初始化、安装 NexProxy/Docker/选定组件、升级峰值与升级后真实硬盘占用基线** | `L4-Full` + `L5` 证据与真实磁盘基线归档 |
+| **`INST-01`：NexVia ISO 引导品牌** | GRUB / ISOLINUX 启动菜单 `NexVia` 品牌化、离线安装与高级救援入口（UEFI + Legacy 双启动） | KVM 双固件实测截图 |
+| **`INST-02`：中文安装向导** | Debian 离线安装中文交互、目标硬盘识别与显式清除确认（严禁自动擦盘） | KVM 断网实测 |
+| **`INST-03`：首次启动及控制台** | 实机验证 `fbterm` 中文控制台（无 `/dev/fb0`、低分辨率与串口自动英文降级）、零网线无失败单元 | N3710 物理显示器 + 串口实测 |
+| **`INST-04`：Web 初始化与配置继承** | 本地控制台与 `InitWizard` 协同、WAN/LAN 配置零重复继承、HTTPS 提示与防失联 | KVM + 浏览器 E2E |
+| **`INST-05`：完整离线安装及实机验收** | 基于最新洁净 `dev` 制品完成 `L4-Full` 断网 KVM 与 `L5` N3710 物理机验收，**实测记录洁净安装、初始化、安装 NexProxy/Docker/选定组件、升级峰值与升级后真实硬盘占用基线** | `L4-Full` + `L5` 证据与磁盘基线归档 |
 
 ---
 
 ## 5. 轨道四：`UI-REFINE` 逐页面产品化精修专项
 
-> **边界重申**：`UI-ALIGN-01`～`04` 已完成全站公共组件、悬浮消息、单位口径、三视口响应式与基础对齐，但**不等同于**全部页面已完成产品化精修或全部后端能力已补齐。
+> **边界重申**：`UI-ALIGN-01`～`04` 合入 `dev`（`391c01b`）仅代表全局公共组件与三视口基础对齐完成，**不等同于**全部页面已完成产品化精修或真实整盘容量统计已实现。
 
-`UI-REFINE` 保留追踪以下明确待办项（已核对 `Nexvia-DISCUSSION-ADDENDUM-2026-12-16.md` §2、§3）：
-1. **专业术语与界面文案精修**：不把开发约束、内部实现、接口状态与功能编号作为产品文案；标题去除长括号说明，保留必要单位/协议/风险提示；按以下已确认方向逐页精修（**不放松底层约束**，如完整可编辑 URL、零改写、独立出站与零静默降级均保持不变）：
-   - `地址族约束` → `地址类型`
-   - `主下载来源（严格原样请求，不拆分不改写 URL）` → `主下载源`；`主来源完整 URL` → `下载地址`；`主来源独立出站` → `下载方式`
-   - `直连 WAN（不依赖代理）` → `直连`；`代理出站（不降级）` → `代理`
-   - `备用来源（按顺序兜底，每条独立出站）` → `备用下载源`；`备用来源 #1` → `备用源 1`
-   - `测试来源` / `测试` → 统一短标签（建议 `测试下载`，仅测连通性时用 `测试连接`，严禁以连通冒充数据校验）
-2. **页面信息布局与操作体验打磨**：按需显示帮助说明，普通界面仅呈现决策所需内容，技术细节下沉至高级设置/诊断/详细日志。
-3. **系统盘整体真实容量与占用统计（普通界面统一称「硬盘」）**：
-   - 概览展示真实已用/总容量、剩余空间与进度条（实际用量而非估算）；系统管理硬件详情展示物理容量、已用、可用、必要时未分配/预留及挂载范围（沿用 `G` 单位，不以 J4125 16GB 作为硬限制）。
-   - 后端建立物理系统盘与文件系统的真实映射，计入系统文件、组件、Docker 数据、日志、数据库与备份等实际占用；**跨盘数据单独列出不误计入系统盘**；正确处理 EFI、独立分区、保留空间、未分配、swap 与文件系统元数据（不强行要求物理容量等于文件系统可用空间）；**严禁重复计数 Docker Overlay、bind mount 与 tmpfs**；不做周期性逐文件扫描，无法准确测量的值如实显示未知。
-4. **其他已登记功能缺口关闭**：按 [FEATURE_GAP_MATRIX.md](FEATURE_GAP_MATRIX.md) 持续推进剩余 `L2`/`L3` 项闭环。
+1. **专业术语与界面文案精修**：移除开发约束、内部实现、接口状态、功能编号与标题长括号说明（保留必要单位/协议/风险提示），落地已确认简明术语（如 `地址族约束→地址类型`、`主下载来源(...)→主下载源`、`直连 WAN(...)→直连`、`代理出站(不降级)→代理`、`测试下载`/`测试连接`），同时**绝不放松**完整可编辑 URL、独立出站与零降级底层约束。
+2. **系统盘整体真实容量与占用统计（普通界面统一称「硬盘」）**：概览展示真实已用/总容量、剩余空间与进度条；硬件详情展示物理容量、已用、可用、未分配/预留与挂载范围；跨盘数据单独列出，正确处理 EFI/独立分区/保留空间/swap/元数据，**严禁重复计数 Docker Overlay、bind mount 与 tmpfs**，不做逐文件周期扫描，未知值如实显示。
+3. **品牌标识落地与剩余缺口闭环**：在对应页面统一更新 `NexVia` / `NexProxy` 品牌标识，按 [FEATURE_GAP_MATRIX.md](FEATURE_GAP_MATRIX.md) 持续推进剩余功能缺口关闭。
+
+---
+
+## 6. `APP-01-R` 七项审查整改追踪表（`R01`～`R07`）
+
+| 编号 | 审查问题 | 修订位置 | 修订结论 | 已确认决策 | 待技术验证事项 | 对应阶段与验收关闭条件 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **`R01`** | 独立 Web 应用同源暴露风险及“零 XSS/CSRF”绝对表述 | `APP_ARCHITECTURE.md` §4、`APP_DEVELOPMENT_CONTRACT.md` §F | 确立三类 UI 接入模式；独立 Web 应用采用**独立浏览器来源优先**，明确独立端口≠统一鉴权，修正 XSS/CSRF 为纵深防御表述 | `D2`、`D90`、`D95` | 独立来源反代与局域网证书/端口策略细化 | `APP-05`：三视口与跨源隔离、Cookie 作用域及 WAN 拦截实测 PASS |
+| **`R02`** | 来源信任模型不完整、缺未签名离线自主安装与防冒用/防降级规则 | `APP_ARCHITECTURE.md` §5、`APP_DEVELOPMENT_CONTRACT.md` §A.2–A.3 | 建立 6 级信任分类、未签名离线风险确认审计闭环、四维身份/权限解耦、发布者公钥轮换/撤销、`app_id` 防冒用与防降级/授权回滚 | `D1`、`D94`、`D95` | `minisign` Go 验签库选型与离线公钥管理测试 | `APP-02` / `APP-04`：6 类信任用例、冒用 `nexproxy` 拒绝与防降级实测 PASS |
+| **`R03`** | DEB 与 maintainer scripts 信任边界及专属能力授权混淆 | `APP_DEVELOPMENT_CONTRACT.md` §C.1、§E | 明确 DEB 非安全沙箱、静态扫描仅作准入；强绑定包名与 `app_id`、最小权限运行、来源确认与能力授权彻底隔离 | `D94`、`D96` | DEB 路径/脚本扫描规则与非 root systemd 模板验证 | `APP-02`：越界路径/包名不匹配/越权申请 `cap.proxy.level2_handoff` 硬拒 PASS |
+| **`R04`** | 仅扫描原始 YAML 无法防变量展开/`include`/`extends` 绕过及 TOCTOU | `APP_DEVELOPMENT_CONTRACT.md` §C.2 | 强制在变量替换与合并展开后的**最终规范化配置**上做安全检查（含 `build:`/网络/挂载/capabilities/`docker.sock`），写入只读 `.resolved.yml` 锁定执行 | `D89`、`D96` | `docker compose config --format json` 展开与锁定执行实测 | `APP-03`：隐藏在变量/`include` 中的特权与越权挂载硬拒 + `.resolved.yml` 一致性 PASS |
+| **`R05`** | 单 `dockerd` 下混合直连/代理镜像拉取并发冲突与五类出站边界 | `APP_DEVELOPMENT_CONTRACT.md` §D.1–D.2 | 拆清五类出站路径；禁止频繁切 `dockerd` 全局代理；提出旁路 OCI 拉取 + `docker load`（优先）与受控策略代理网关双候选 | `D96` | **Docker 独立出站与并发混合拉取可行性实测**（列为 `APP-03` 前置门禁） | `APP-03` 前置门禁：真实 `dockerd` 并发直连+代理拉取、`strict_proxy` 零直连泄露实测 PASS |
+| **`R06`** | 应用描述文件字段约束、版本规则混用及缺少典型示例 | `APP_DEVELOPMENT_CONTRACT.md` §A.1、附录 | 补全全部字段类型/必填/枚举/默认值/错误码；区分 `deb` 与 `semver` 比较规则；提供 DEB/Compose/`NexProxy`/自研 4 套完整 JSON 示例 | `D3`、`D96` | 机器 Schema 校验器单元测试与 `dpkg --compare-versions` 边界用例 | `APP-02`：4 类示例与非法清单校验器全量单测 PASS |
+| **`R07`** | 状态耦合、断电/并发异常恢复、回退边界及硬编码 `1024 MiB` 门槛 | `APP_DEVELOPMENT_CONTRACT.md` §B.1–B.3 | 拆清安装/启用/运行/健康四态；补齐持久化任务、并发互斥、断电恢复、三类回退边界与不可逆迁移备份门禁；改固定 `1024 MiB` 为可配置推荐策略；重申自治≠代理静默降级 | `D81`、`D92`、`D96` | 推荐空间安全余量阈值待 `INST-05` 实机基线校准 | `APP-02` / `APP-04`：断电/中断恢复、并发冲突锁、卸载撤销与 DNS 回退实测 PASS |

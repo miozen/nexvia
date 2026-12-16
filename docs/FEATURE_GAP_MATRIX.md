@@ -176,11 +176,11 @@
 
 | 轨道 | 缺口项 | 当前状态 | 计划关闭阶段 |
 | --- | --- | --- | --- |
-| `APP` | 动态应用描述文件（`app-manifest.json`）注册表与统一生命周期驱动（替换 6 组件硬编码） | `缺失待实现` | `APP-02` |
-| `APP` | 通用 Docker Compose 编排驱动（预置模板/自定义完整 YAML 单一源、安全校验、离线含镜像包导入） | `缺失待实现` | `APP-03` / `APP-04` |
-| `APP` | 在线组件仓库索引、离线上传安装与原子升级回滚 | `缺失待实现` | `APP-04` |
-| `APP` | 「应用服务」动态菜单注册/撤销、受控 DNS 端点目录（消除 PaoPaoDNS 双份配置）与 `proxy_webui` 访问隔离 | `缺失待实现` | `APP-05` |
-| `APP` | 独立应用级 `age` 备份恢复与零核心修改示例应用（`sample-netprobe`）10 项验收 | `缺失待实现` | `APP-02` / `APP-06` |
-| `UI-REFINE` | 系统盘整体真实容量/已用空间统计（替换当前仅改名“根分区”展示） | `待后端与前端联调` | `UI-REFINE` |
-| `UI-REFINE` | 逐页面专业术语、冗余括号及技术实现文案清理与信息布局打磨 | `待逐页精修` | `UI-REFINE` |
-| `INST` | Nexvia ISO 引导品牌、中文安装向导、N3710 物理机 `fbterm` 中文控制台与冷启动验收 | `待实机验收` | `INST-01`～`INST-05` |
+| `APP` | 动态应用描述文件（`app-manifest.json`、Debian/SemVer 区分）注册表、六级信任/未签名离线自主安装与统一生命周期驱动 | `缺失待实现` | `APP-02` / `APP-04` |
+| `APP` | 通用 Docker Compose 编排驱动（最终展开配置安全检查 + `.resolved.yml` 防 TOCTOU + Docker 独立出站并发可行性前置门禁） | `缺失待实现` | `APP-03` |
+| `APP` | 在线组件仓库 `minisign` 验签、离线上传安装、公钥轮换撤销与原子升级回滚 | `缺失待实现` | `APP-04` |
+| `APP` | 「应用服务」动态菜单注册/撤销、独立 Web 应用独立来源隔离、受控 DNS 端点目录与 `cap.proxy.level2_handoff` 身份校验 | `缺失待实现` | `APP-05` |
+| `APP` | 独立应用级 `age` 备份恢复、移除硬编码 `1024 MiB` 门槛与零核心修改示例应用（`sample-netprobe`）10 项验收 | `缺失待实现` | `APP-02` / `APP-06` |
+| `NexProxy` | 前置统一正式标识（`nexproxy`）及从旧 `omnia`/`nexvia-omnia` 无损兼容迁移与回退，以及 `PRF-04`（`O01`–`O04`）业务迁移 | `缺失待实现` | `NexProxy` 专项 |
+| `UI-REFINE` | 系统盘整体真实容量/已用空间统计（不重复计数 Overlay/bind mount/tmpfs）、`NexVia`/`NexProxy` 品牌落地与逐页文案精修 | `待后端与前端联调` | `UI-REFINE` |
+| `INST` | `NexVia` ISO 引导品牌、中文安装向导（严禁自动擦盘）、WAN/LAN 配置继承、N3710 物理机 `fbterm` 中文控制台与磁盘基线验收 | `待实机验收` | `INST-01`～`INST-05` |

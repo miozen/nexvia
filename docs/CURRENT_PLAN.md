@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-16（**已完成 `UI-ALIGN-FINAL` 并将 `feature/ui-global-alignment`（`530bbcf`）合入 `dev`（`391c01b`，GitHub Actions CI 3/3 全绿，保留原分支与历史）；已基于 `dev`（`391c01b`）建立独立设计分支 `feature/app-platform-design` 完成 `APP-00：应用扩展架构与现有组件能力专项审查` 与 `APP-01：统一应用开发、部署及接入契约设计`（新增 [APP_ARCHITECTURE.md](APP_ARCHITECTURE.md)、[APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) 与 [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)，同步 `D87`～`D91` 及现行权威文档）；本轮未编写 APP 正式业务代码、未自动合入设计分支、未提前进入 `APP-02`、未重建 ISO、未擦除物理机；停止等待用户审阅契约与待决事项**）
+版本：2026-12-16（**已完成 `UI-ALIGN-FINAL` 合入 `dev`（`391c01b`，CI 3/3 全绿）；已在独立设计分支 `feature/app-platform-design` 完成 `APP-00`、`APP-01` 与 `APP-01-R：应用接入契约复审与设计收口`（已核对 `Nexvia-DISCUSSION-ADDENDUM-2026-12-16.md`，确立 `NexVia`/`NexProxy` 品牌统一、离线未签名自主安装与六级信任分类、`D1`～`D3` 技术决策收敛、`R01`～`R07` 审查整改与分阶段安全门禁，同步 `D87`～`D96` 及全部现行权威文档）；当前设计基线已具备契约冻结与 `APP-02` 启动评审条件，停止等待用户审阅并授权合入设计分支；未编写 `APP-02` 业务代码、未实际改运行标识、未重建 ISO、未擦除物理机**）
 
 > **权威入口**：
 > - 应用扩展架构、契约与四轨道规划：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md) | [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) | [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)
