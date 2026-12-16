@@ -18,14 +18,24 @@ const (
 	// ContractVersion is the semantic version of the Nexvia <-> Omnia contract.
 	ContractVersion = "1.0.0"
 
-	// OmniaSocketPath is the Unix Domain Socket (0660, SO_PEERCRED) exposed by nexvia-omnia.
+	// OmniaSocketPath is the legacy Unix Domain Socket (0660, SO_PEERCRED) exposed by nexvia-omnia.
 	OmniaSocketPath = "/run/nexvia/omnia.sock"
 
-	// OmniaDataDir is Omnia's independent data/backup directory (D75).
+	// OmniaDataDir is the legacy independent data/backup directory (D75).
 	OmniaDataDir = "/var/lib/nexvia-omnia"
 
-	// OmniaConfigDir is Omnia's independent config directory.
+	// OmniaConfigDir is the legacy independent config directory.
 	OmniaConfigDir = "/etc/nexvia-omnia"
+
+	// D3 unified NexProxy formal identifiers (used by APP-01-R & Track B NexProxy).
+	NexProxyAppID          = "nexproxy"
+	NexProxyPackageName    = "nexproxy"
+	NexProxySystemdUnit    = "nexproxy.service"
+	NexProxySocketPath     = "/run/nexvia/nexproxy.sock"
+	NexProxyDataDir        = "/var/lib/nexvia/apps/nexproxy"
+	NexProxyConfigDir      = "/etc/nexvia/apps/nexproxy"
+	LegacyOmniaAppID       = "omnia"
+	LegacyOmniaPackageName = "nexvia-omnia"
 
 	// DefaultProxyNetns is the Plan A isolated network namespace for sing-box.
 	DefaultProxyNetns = "nexvia_proxy"
