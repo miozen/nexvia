@@ -129,6 +129,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/apps", s.requireAuth(false, nil, s.proxyCtlGet("apps_list")))
 	mux.HandleFunc("/api/v1/apps/validate-manifest", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("app_validate_manifest")))
 	mux.HandleFunc("/api/v1/apps/compose/generate-manifest", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_compose_generate")))
+	mux.HandleFunc("/api/v1/apps/compose/templates", s.requireAuth(false, nil, s.proxyCtlGet("app_compose_templates")))
+	mux.HandleFunc("/api/v1/apps/compose/validate", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("app_compose_validate")))
 	mux.HandleFunc("/api/v1/apps/publishers", s.requireAuth(false, nil, s.proxyCtlGet("app_publishers_list")))
 	mux.HandleFunc("/api/v1/apps/publishers/manage", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_publishers_manage")))
 	mux.HandleFunc("/api/v1/apps/tasks", s.requireAuth(false, nil, s.proxyCtlGet("app_tasks_list")))

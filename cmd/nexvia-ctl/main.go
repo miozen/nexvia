@@ -1089,6 +1089,57 @@ func main() {
 				}
 				return map[string]any{"manifest": m, "auto_generated": true}, nil
 			},
+			// APP-03: Generic Compose Templates, Resolved Final Config Validation & Anti-Drift Lock
+			"app_compose_templates": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return map[string]any{"templates": appplatform.BuiltinComposeTemplates()}, nil
+			},
+			"app_compose_validate": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					AppID               string            `json:"app_id"`
+					ComposeYAML         string            `json:"compose_yaml,omitempty"`
+					Env                 map[string]string `json:"env,omitempty"`
+					ResolvedJSON        json.RawMessage   `json:"resolved_json,omitempty"`
+					RequirePinnedDigest bool              `json:"require_pinned_digest"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				var resJSON []byte
+				if len(p.ResolvedJSON) > 0 {
+					resJSON = p.ResolvedJSON
+				} else if strings.TrimSpace(p.ComposeYAML) != "" {
+					tmpDir, err := os.MkdirTemp("", "nexvia-compose-val-*")
+					if err != nil {
+						return nil, err
+					}
+					defer os.RemoveAll(tmpDir)
+					ymlPath := filepath.Join(tmpDir, "docker-compose.yml")
+					envPath := filepath.Join(tmpDir, ".env")
+					_ = os.WriteFile(ymlPath, []byte(p.ComposeYAML), 0o600)
+					if len(p.Env) > 0 {
+						_ = os.WriteFile(envPath, appplatform.RenderDotEnv(p.Env), 0o600)
+					}
+					rj, _, err := appplatform.ResolveComposeWithCLI(ctx, ymlPath, envPath)
+					if err != nil {
+						return nil, err
+					}
+					resJSON = rj
+				} else {
+					return nil, fmt.Errorf("compose_yaml or resolved_json is required")
+				}
+				rep, valErr := appplatform.InspectResolvedComposeJSON(resJSON, appplatform.ComposePolicyOptions{
+					AppID:               p.AppID,
+					RequirePinnedDigest: p.RequirePinnedDigest,
+				})
+				errMsg := ""
+				if valErr != nil {
+					errMsg = valErr.Error()
+				}
+				return map[string]any{
+					"report": rep,
+					"error":  errMsg,
+				}, nil
+			},
 			"app_publishers_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return map[string]any{"publishers": appPlatform.Trust.ListKeys()}, nil
 			},

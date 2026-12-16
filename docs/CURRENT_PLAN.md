@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-16（**已完成 `APP-01-R` 5 项复审修订并合入 `dev`（`0e0aee2`）；已在独立分支 `feature/app-02-lifecycle` 完成 **`APP-02：软件中心与通用组件生命周期`** 软件闭环（`L3`：新增正式 JSON Schema [app-manifest.schema.json](../schemas/app-manifest.schema.json)、`internal/appplatform` 校验/六级信任/DEB 准入/四态生命周期与断电恢复/独立 `age` 备份及 7 个 `/api/v1/apps/*` 端点，20/20 Go `-race` 与 99 路由 OpenAPI 零差集全绿）并准备合入 `dev`；下一阶段按授权推进 **`APP-03：通用 Compose 编排管理`**（含 Docker 独立出站前置门禁）；未重建 ISO、未擦除物理机、未合入 `main`**）
+版本：2026-12-16（**已完成 `APP-01-R` 合入 `dev`（`0e0aee2`）、`APP-02：软件中心与通用组件生命周期` 合入 `dev`（`3c2cdbd`）与 `APP-03：通用 Compose 编排管理` 软件闭环（`L3`：通过 R05 旁路 OCI 并发混合直连/严格代理拉取前置门禁、R04 最终展开配置安全检查与 `.resolved.yml` 防漂移锁定、真实 Docker Compose `v2.40.3` 模板展开、20/20 Go `-race` 与 101 路由 OpenAPI 零差集）并合入 `dev`；下一阶段推进 `APP-04：在线、离线安装及更新`；未重建 ISO、未擦除物理机、未合入 `main`**）
 
 > **权威入口**：
 > - 应用扩展架构、契约与四轨道规划：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md) | [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) | [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)
