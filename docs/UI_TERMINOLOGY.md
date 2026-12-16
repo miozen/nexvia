@@ -1,6 +1,6 @@
 # Nexvia — 产品界面术语与全局图标规范（`UI_TERMINOLOGY.md`）
 
-版本：v1.1（2026-12-16，依据 `UI-ALIGN-01` / `D85 / UI-D43` 收敛更新）
+版本：v1.2（2026-12-16，依据 `UI-ALIGN-01-R` / `D86 / UI-D44` 修订）
 适用范围：Nexvia Web 管理平台全部页面、离线安装器及本地可信控制台（与 [UI_GLOBAL_STANDARDS.md](UI_GLOBAL_STANDARDS.md) 互为单一权威来源）。
 
 ---
@@ -28,7 +28,7 @@
 | `NOT_INSTALLED`、`RUNNING`、`STOPPED`、`PENDING_CONFIG`、`FAILED` | `未安装`、`运行中`、`已停止`、`待配置`、`运行异常` | — |
 | `direct_wan`、`strict_proxy`、`manual_import` | `直连 WAN`、`代理出站`、`手动导入` | 高级诊断/日志原文保留 |
 | `last_good`、`nexvia-ctl`、`fwmark 0x10`、`px_in` | `最近有效恢复点`、`系统控制服务`、`交付代理` | 高级诊断/系统日志原文保留必要技术字段 |
-| `UTC 时间` / 原始 Unix 时间戳 | 统一格式化为浏览器**本地时间**（`YYYY-MM-DD HH:mm:ss`） | 证书/审计原始导出可附 ISO8601 |
+| `UTC 时间` / 原始 Unix 时间戳 | 统一按**设备配置时区**（默认 `Asia/Shanghai` UTC+8，可在系统设置修改）格式化为 `YYYY-MM-DD HH:mm:ss` | 审计/证书原始导出可附 ISO8601 |
 | `J4125 16GB 限制` | 通用可用空间安全余量校验（`D81` 已废止 16GB 硬限制） | 历史基线文档保持原样 |
 | `br_lan1`、`br_lan2`、`lo`（普通页面与网卡绑定下拉） | 逻辑口用 `WAN1`/`LAN1`；物理口保留 `enp1s0` 等真实名；LAN 展示绑定/桥接物理口及总数 | 仅高级诊断（抓包、路由表底层排障）按需展示 |
 
