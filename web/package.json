@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "vue-tsc --noEmit",
-    "build": "vite build"
+    "build": "vite build",
+    "build:nexproxy": "vite build --config vite.nexproxy.config.ts"
   },
   "dependencies": {
     "element-plus": "^2.9.0",

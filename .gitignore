@@ -50,6 +50,7 @@ tmp/
 
 # Build outputs, caches, and dependencies (for future stages)
 dist/
+dist-nexproxy/
 build/
 out/
 artifacts/
