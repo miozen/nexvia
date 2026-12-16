@@ -111,9 +111,27 @@
           <div class="nx-pagehead-sub">一键检查转发、防火墙、DNS 与控制面健康状态，绝不自动修改系统配置。</div>
         </div>
         <div class="nx-pagehead-actions">
+          <el-button size="small" :loading="busy" @click="runLineCheck">六层线路检测</el-button>
           <el-button size="small" type="primary" :loading="busy" @click="runHealth">运行体检</el-button>
+          <el-button v-if="props.role === 'superadmin'" size="small" type="success" plain :loading="busy" @click="exportDiagBundle">一键导出脱敏诊断包</el-button>
         </div>
       </div>
+      <el-card v-if="lineLayers.length > 0" shadow="never" style="margin-bottom: 14px">
+        <template #header><span>六层线路诊断结果（OPS-05）</span></template>
+        <el-table :data="lineLayers" size="small" border>
+          <el-table-column prop="label" label="检测层级" width="210" />
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <StatusBadge
+                :tone="row.status === 'ok' ? 'ok' : row.status === 'warn' ? 'warn' : 'err'"
+                :label="row.status === 'ok' ? '正常' : row.status === 'warn' ? '提示' : '异常'"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column prop="latency_ms" label="延迟 (ms)" width="100" />
+          <el-table-column prop="detail" label="详情" />
+        </el-table>
+      </el-card>
       <el-card shadow="never">
         <el-table :data="healthChecks" size="small" border empty-text="点击右上角「运行体检」开始只读检查">
           <el-table-column prop="check" label="检查项" width="190" />
@@ -270,6 +288,46 @@ async function cancelAsyncCapture() {
     const msg = formatErrorMessage(e)
     output.value = `取消失败：${msg}`
     notifyError('停止抓包失败', msg)
+  }
+}
+
+const lineLayers = ref<any[]>([])
+
+async function runLineCheck() {
+  busy.value = true
+  try {
+    const res = await apiRequest<{ layers: any[] }>('/api/v1/ops/diagnostics/line-check', { method: 'POST', body: '{}' })
+    lineLayers.value = res.layers || []
+    notifySuccess('六层线路检测已完成')
+  } catch (e: any) {
+    notifyError('六层线路检测失败', formatErrorMessage(e))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function exportDiagBundle() {
+  busy.value = true
+  try {
+    const res = await apiRequest<{ filename: string; sha256: string; redacted_count: number; archive_base64: string }>(
+      '/api/v1/ops/diagnostics/bundle',
+      { method: 'POST', body: '{}' },
+    )
+    const bin = atob(res.archive_base64)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    const blob = new Blob([bytes], { type: 'application/gzip' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = res.filename
+    a.click()
+    URL.revokeObjectURL(url)
+    notifySuccess(`脱敏诊断包已导出 (${res.filename}，已脱敏 ${res.redacted_count} 处敏感信息)`)
+  } catch (e: any) {
+    notifyError('导出诊断包失败', formatErrorMessage(e))
+  } finally {
+    busy.value = false
   }
 }
 

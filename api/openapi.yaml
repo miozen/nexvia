@@ -892,3 +892,15 @@ paths:
       responses:
         "200":
           description: Reconciled status
+  /api/v1/ops/diagnostics/line-check:
+    post:
+      summary: Run 6-layer structured line diagnostics (physical, addr, gateway, IPv4, DNS, IPv6) (OPS-05)
+      responses:
+        "200":
+          description: Six-layer line check report
+  /api/v1/ops/diagnostics/bundle:
+    post:
+      summary: Generate on-demand redacted .tar.gz support diagnostic bundle (OPS-07, superadmin)
+      responses:
+        "200":
+          description: Redacted diagnostic bundle archive
