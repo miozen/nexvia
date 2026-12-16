@@ -68,7 +68,7 @@ func NewManager() *Manager {
 	defs := []*ComponentRecord{
 		{
 			ID:              "omnia",
-			DisplayName:     "代理服务",
+			DisplayName:     "Omnia",
 			License:         "Nexvia-Own + GPL-3.0-or-later (sing-box isolated)",
 			Installed:       false,
 			State:           StateNotInstalled,
@@ -78,7 +78,7 @@ func NewManager() *Manager {
 		},
 		{
 			ID:              "paopaodns",
-			DisplayName:     "自建 DNS",
+			DisplayName:     "PaoPaoDNS",
 			License:         "GPL-3.0 (public.ecr.aws/sliamb/paopaodns container)",
 			Installed:       false,
 			State:           StateNotInstalled,

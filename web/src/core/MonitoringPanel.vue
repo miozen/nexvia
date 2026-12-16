@@ -1,11 +1,16 @@
 <template>
   <div class="mon-panel">
+    <div v-if="loadErr" class="nx-error-box">
+      <span>{{ loadErr }}</span>
+      <el-button size="small" type="danger" plain @click="reload">重试</el-button>
+    </div>
+
     <!-- MON-01 线路监控 -->
     <template v-if="activeId === 'MON-01'">
       <div class="nx-pagehead">
         <div>
           <h1>线路监控</h1>
-          <div class="nx-pagehead-sub">查看 WAN 线路实时状态、累计流量与历史资源趋势。</div>
+          <div class="nx-pagehead-sub">查看 WAN 线路实时状态、累计流量（GB）与历史资源趋势。</div>
         </div>
         <div class="nx-pagehead-actions">
           <el-radio-group v-model="historyWindow" size="small" @change="loadHistory">
@@ -14,7 +19,9 @@
             <el-radio-button value="7d">7 天</el-radio-button>
             <el-radio-button value="30d">30 天</el-radio-button>
           </el-radio-group>
-          <el-button size="small" @click="reload" :loading="loading">刷新</el-button>
+          <el-button size="small" @click="reload" :loading="loading">
+            <NxIcon name="refresh" :size="14" style="margin-right: 4px" />刷新
+          </el-button>
         </div>
       </div>
 
@@ -23,9 +30,9 @@
         <el-table :data="wanMetrics" size="small" border empty-text="当前未配置 WAN 线路">
           <el-table-column prop="name" label="线路" width="110" />
           <el-table-column label="物理口" width="110"><template #default="{ row }"><span class="nx-mono">{{ row.interface }}</span></template></el-table-column>
-          <el-table-column label="链路状态" width="100">
+          <el-table-column label="链路状态" width="110">
             <template #default="{ row }">
-              <span class="nx-badge" :class="row.up ? 'ok' : 'warn'">{{ row.up ? '已连接' : '未连接' }}</span>
+              <StatusBadge :tone="row.up ? 'ok' : 'warn'" :label="row.up ? '已连接' : '未连接'" />
             </template>
           </el-table-column>
           <el-table-column label="累计接收 (RX)"><template #default="{ row }"><span class="nx-mono">{{ row.rx }}</span></template></el-table-column>
@@ -38,10 +45,10 @@
         <div v-if="historyPoints.length > 0">
           <svg viewBox="0 0 600 140" class="mon-chart" preserveAspectRatio="none">
             <line v-for="y in [20, 55, 90, 125]" :key="y" x1="10" x2="590" :y1="y" :y2="y" stroke="#e3eaf2" stroke-dasharray="3 4" />
-            <path v-if="histRxPath" :d="histRxPath" fill="none" stroke="#2563eb" stroke-width="2" />
-            <path v-if="histTxPath" :d="histTxPath" fill="none" stroke="#0d9488" stroke-width="2" />
+            <path v-if="histRxPath" :d="histRxPath" fill="none" :stroke="CHART_COLORS.rx" stroke-width="2" />
+            <path v-if="histTxPath" :d="histTxPath" fill="none" :stroke="CHART_COLORS.tx" stroke-width="2" />
           </svg>
-          <div class="muted" style="margin-top: 6px">蓝线：累计接收变化趋势 · 青线：累计发送变化趋势</div>
+          <div class="muted" style="margin-top: 6px">绿线：累计接收（下行）趋势 · 蓝线：累计发送（上行）趋势</div>
         </div>
         <div v-else class="muted">当前时间窗口暂无历史持久化采样点（系统运行时自动按周期落盘）。</div>
       </el-card>
@@ -52,24 +59,48 @@
       <div class="nx-pagehead">
         <div>
           <h1>终端监控</h1>
-          <div class="nx-pagehead-sub">基于实时 DHCP 租约展示在线局域网终端列表。</div>
+          <div class="nx-pagehead-sub">基于实时 DHCP 租约展示在线局域网终端列表（按设备配置时区展示到期时间）。</div>
         </div>
         <div class="nx-pagehead-actions">
-          <el-button size="small" @click="reload" :loading="loading">刷新终端</el-button>
+          <el-button size="small" @click="reload" :loading="loading">刷新</el-button>
         </div>
       </div>
 
       <el-card shadow="never">
-        <div class="nx-toolbar">
-          <el-input v-model="clientSearch" size="small" placeholder="搜索 IP、MAC 或主机名" clearable style="max-width: 260px" />
-          <span class="muted">在线租约 {{ filteredClients.length }} 台</span>
+        <div class="nx-table-toolbar">
+          <div class="nx-table-toolbar-left">
+            <span class="muted">在线租约 {{ filteredClients.length }} 台</span>
+          </div>
+          <div class="nx-table-toolbar-right">
+            <el-input v-model="clientSearch" size="small" placeholder="搜索 IP、MAC 或主机名" clearable style="width: 240px" />
+          </div>
         </div>
-        <el-table :data="filteredClients" size="small" border empty-text="当前无活跃 DHCP 租约">
-          <el-table-column label="IP 地址" width="150"><template #default="{ row }"><span class="nx-mono">{{ row.ip }}</span></template></el-table-column>
-          <el-table-column label="MAC 地址" width="170"><template #default="{ row }"><span class="nx-mono">{{ row.mac }}</span></template></el-table-column>
+        <el-table :data="clientPager.pagedItems.value" size="small" border empty-text="当前无活跃 DHCP 租约">
+          <el-table-column label="IP 地址" width="165">
+            <template #default="{ row }">
+              <span class="nx-mono">{{ row.ip }}</span>
+              <el-button link size="small" @click="copyText(row.ip, '终端 IP')"><NxIcon name="copy" :size="12" /></el-button>
+            </template>
+          </el-table-column>
+          <el-table-column label="MAC 地址" width="185">
+            <template #default="{ row }">
+              <span class="nx-mono">{{ row.mac }}</span>
+              <el-button link size="small" @click="copyText(row.mac, 'MAC 地址')"><NxIcon name="copy" :size="12" /></el-button>
+            </template>
+          </el-table-column>
           <el-table-column prop="hostname" label="主机名" />
           <el-table-column label="租期到期" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.expires_at) }}</span></template></el-table-column>
         </el-table>
+        <div class="nx-table-footer">
+          <el-pagination
+            v-model:current-page="clientPager.page.value"
+            v-model:page-size="clientPager.pageSize.value"
+            :page-sizes="clientPager.pageSizes"
+            :total="clientPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            size="small"
+          />
+        </div>
       </el-card>
     </template>
 
@@ -78,27 +109,38 @@
       <div class="nx-pagehead">
         <div>
           <h1>连接监控</h1>
-          <div class="nx-pagehead-sub">实时查看内核连接跟踪表（conntrack）活跃连接，支持关键词筛选与分页。</div>
+          <div class="nx-pagehead-sub">实时查看内核连接跟踪表（conntrack）有界活跃连接，支持关键词筛选与分页。</div>
         </div>
         <div class="nx-pagehead-actions">
-          <el-button size="small" @click="reload" :loading="loading">刷新连接</el-button>
+          <el-button size="small" @click="reload" :loading="loading">刷新</el-button>
         </div>
       </div>
 
       <el-card shadow="never">
-        <el-alert v-if="conntrack.note" :title="conntrack.note" type="info" :closable="false" style="margin-bottom: 10px" />
-        <div class="nx-toolbar">
-          <el-input v-model="ctSearch" size="small" placeholder="按 IP、端口或协议筛选连接" clearable style="max-width: 280px" />
-          <span class="muted">匹配 {{ filteredConntrack.length }} / 总计 {{ conntrack.entries.length }} 条</span>
+        <div v-if="conntrack.note" class="nx-notice-bar" style="margin-bottom: 10px">
+          <span>ⓘ</span>
+          <div>{{ conntrack.note }}</div>
+        </div>
+        <div class="nx-table-toolbar">
+          <div class="nx-table-toolbar-left">
+            <span class="muted">匹配 {{ filteredConntrack.length }} / 总计 {{ conntrack.entries.length }} 条</span>
+          </div>
+          <div class="nx-table-toolbar-right">
+            <el-input v-model="ctSearch" size="small" placeholder="按 IP、端口或协议筛选连接" clearable style="width: 260px" />
+            <el-button v-if="pagedConntrack.length > 0" size="small" @click="copyText(pagedConntrack.join('\n'), '当前页连接记录')">
+              <NxIcon name="copy" :size="13" style="margin-right: 4px" />复制当前页
+            </el-button>
+          </div>
         </div>
         <pre class="mono-box">{{ pagedConntrack.join('\n') || '当前无匹配活跃连接记录' }}</pre>
-        <div style="display: flex; justify-content: flex-end; margin-top: 10px" v-if="filteredConntrack.length > ctPageSize">
+        <div class="nx-table-footer" v-if="filteredConntrack.length > 0">
           <el-pagination
-            v-model:current-page="ctPage"
-            :page-size="ctPageSize"
-            :total="filteredConntrack.length"
-            layout="prev, pager, next"
-            small
+            v-model:current-page="ctPager.page.value"
+            v-model:page-size="ctPager.pageSize.value"
+            :page-sizes="ctPager.pageSizes"
+            :total="ctPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            size="small"
           />
         </div>
       </el-card>
@@ -119,26 +161,29 @@
       <div class="nx-kpi-grid" v-if="full">
         <div class="nx-kpi-card">
           <div class="nx-kpi-label">IPv4 一级分流</div>
-          <div style="margin-top: 4px">
-            <span class="nx-badge" :class="full.base_config?.config?.policy?.enable_level1_cn_v4 ? 'ok' : ''">
-              {{ full.base_config?.config?.policy?.enable_level1_cn_v4 ? '已启用' : '已关闭（普通路由）' }}
-            </span>
+          <div style="margin-top: 6px">
+            <StatusBadge
+              :tone="full.base_config?.config?.policy?.enable_level1_cn_v4 ? 'ok' : 'neutral'"
+              :label="full.base_config?.config?.policy?.enable_level1_cn_v4 ? '已启用' : '普通路由 · 已关闭'"
+            />
           </div>
         </div>
         <div class="nx-kpi-card">
           <div class="nx-kpi-label">IPv6 一级分流</div>
-          <div style="margin-top: 4px">
-            <span class="nx-badge" :class="full.base_config?.config?.policy?.enable_level1_cn_v6 ? 'ok' : ''">
-              {{ full.base_config?.config?.policy?.enable_level1_cn_v6 ? '已启用' : '已关闭（普通路由）' }}
-            </span>
+          <div style="margin-top: 6px">
+            <StatusBadge
+              :tone="full.base_config?.config?.policy?.enable_level1_cn_v6 ? 'ok' : 'neutral'"
+              :label="full.base_config?.config?.policy?.enable_level1_cn_v6 ? '已启用' : '普通路由 · 已关闭'"
+            />
           </div>
         </div>
         <div class="nx-kpi-card">
-          <div class="nx-kpi-label">代理组件状态</div>
-          <div style="margin-top: 4px">
-            <span class="nx-badge" :class="full.omnia_installed ? 'info' : ''">
-              {{ full.omnia_installed ? '已安装（独立运行）' : '未安装（原生直连）' }}
-            </span>
+          <div class="nx-kpi-label">Omnia 代理状态</div>
+          <div style="margin-top: 6px">
+            <StatusBadge
+              :tone="full.omnia_installed ? 'info' : 'neutral'"
+              :label="full.omnia_installed ? '已安装（独立运行）' : '未安装（原生直连）'"
+            />
           </div>
         </div>
       </div>
@@ -146,7 +191,12 @@
       <el-card shadow="never" v-if="full">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="国内 IP 地址库版本"><span class="nx-mono">{{ full.iplist?.active_id || '未导入' }}</span></el-descriptions-item>
-          <el-descriptions-item label="应急直连模式">{{ full.base_config?.config?.policy?.emergency_direct ? '已启用' : '未启用' }}</el-descriptions-item>
+          <el-descriptions-item label="应急直连模式">
+            <StatusBadge
+              :tone="full.base_config?.config?.policy?.emergency_direct ? 'warn' : 'ok'"
+              :label="full.base_config?.config?.policy?.emergency_direct ? '已启用' : '未启用'"
+            />
+          </el-descriptions-item>
         </el-descriptions>
       </el-card>
     </template>
@@ -156,7 +206,7 @@
       <div class="nx-pagehead">
         <div>
           <h1>资源及服务</h1>
-          <div class="nx-pagehead-sub">监控主机 CPU、内存、磁盘余量与核心系统服务运行状态。</div>
+          <div class="nx-pagehead-sub">监控主机 CPU、内存、硬盘容量（G）与核心系统服务运行状态。</div>
         </div>
         <div class="nx-pagehead-actions">
           <el-button size="small" @click="reload" :loading="loading">刷新</el-button>
@@ -165,20 +215,28 @@
 
       <el-card shadow="never" v-if="full?.resources" style="margin-bottom: 14px">
         <el-descriptions :column="2" border size="small">
-          <el-descriptions-item label="CPU 与负载">{{ full.resources.cpu_cores }} 核 · <span class="nx-mono">{{ full.resources.load_avg }}</span></el-descriptions-item>
-          <el-descriptions-item label="内存（可用 / 总计）"><span class="nx-mono">{{ full.resources.mem_avail_mib }} / {{ full.resources.mem_total_mib }} MiB</span></el-descriptions-item>
-          <el-descriptions-item label="根分区（可用 / 总计）"><span class="nx-mono">{{ full.resources.root_free_mib }} / {{ full.resources.root_total_mib }} MiB</span></el-descriptions-item>
-          <el-descriptions-item label="/var 分区可用空间"><span class="nx-mono">{{ full.resources.var_free_mib }} MiB</span></el-descriptions-item>
+          <el-descriptions-item label="CPU 与负载">{{ full.resources.cpu_cores ?? '未知' }} 核 · <span class="nx-mono">{{ full.resources.load_avg || '-' }}</span></el-descriptions-item>
+          <el-descriptions-item label="内存（可用 / 总计）">
+            <span class="nx-mono">{{ formatCapacityGFromMiB(full.resources.mem_avail_mib) }} / {{ formatCapacityGFromMiB(full.resources.mem_total_mib) }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="硬盘 / 分区（可用 / 总计）">
+            <span class="nx-mono">{{ formatCapacityGFromMiB(full.resources.root_free_mib) }} / {{ formatCapacityGFromMiB(full.resources.root_total_mib) }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="/var 分区可用空间">
+            <span class="nx-mono">{{ formatCapacityGFromMiB(full.resources.var_free_mib) }}</span>
+          </el-descriptions-item>
         </el-descriptions>
       </el-card>
 
       <el-card shadow="never">
         <template #header>核心系统服务状态</template>
-        <el-table :data="serviceRows" size="small" border>
+        <el-table :data="serviceRows" size="small" border empty-text="暂无服务状态数据">
           <el-table-column label="服务单元"><template #default="{ row }"><span class="nx-mono">{{ row.unit }}</span></template></el-table-column>
-          <el-table-column label="运行状态" width="150">
+          <el-table-column label="运行状态" width="180">
             <template #default="{ row }">
-              <span class="nx-badge" :class="row.state === 'active' ? 'ok' : row.state === 'inactive' ? '' : 'warn'">{{ row.state }}</span>
+              <span :title="String(row.state || '')">
+                <StatusBadge :tone="serviceTone(row.state)" :label="serviceLabel(row.state)" />
+              </span>
             </template>
           </el-table-column>
         </el-table>
@@ -189,30 +247,55 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { apiRequest } from './api'
+import { apiRequest, formatErrorMessage } from './api'
+import { copyText, usePagination } from './composables'
+import NxIcon from './NxIcon.vue'
+import StatusBadge from './StatusBadge.vue'
 import { formatLocalDateTime } from './time'
+import { CHART_COLORS, formatCapacityGFromMiB, formatTrafficGB } from './units'
 
 const props = defineProps<{ activeId: string }>()
 const loading = ref(false)
+const loadErr = ref('')
 const full = ref<Record<string, any> | null>(null)
 const conntrack = reactive<{ entries: string[]; note: string }>({ entries: [], note: '' })
 const historyWindow = ref('1h')
 const historyPoints = ref<any[]>([])
 const clientSearch = ref('')
 const ctSearch = ref('')
-const ctPage = ref(1)
-const ctPageSize = 40
 
-function formatBytes(n: number): string {
-  if (!n) return '0 B'
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
-  let v = n
-  let i = 0
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024
-    i++
+function serviceLabel(st: unknown): string {
+  const s = String(st || '').trim().toLowerCase()
+  if (!s) return '未知'
+  if (s === 'active' || s === 'running') return '运行中'
+  if (s === 'inactive' || s === 'stopped' || s === 'dead') return '已停止'
+  if (s === 'activating') return '启动中'
+  if (s === 'deactivating') return '停止中'
+  if (s === 'reloading') return '重载中'
+  if (s === 'failed') return '运行异常'
+  if (s === 'not-found' || s.includes('could not be found')) return '未安装'
+  if (s.includes('systemd') || s.includes('failed to connect to bus') || s.includes('not been booted')) {
+    return '非 systemd 环境'
   }
-  return `${v.toFixed(1)} ${units[i]}`
+  return s.length <= 12 ? s : '检测异常'
+}
+
+function serviceTone(st: unknown): 'ok' | 'warn' | 'err' | 'neutral' {
+  const s = String(st || '').trim().toLowerCase()
+  if (s === 'active' || s === 'running') return 'ok'
+  if (s === 'failed') return 'err'
+  if (
+    s === 'inactive' ||
+    s === 'stopped' ||
+    s === 'dead' ||
+    s === 'not-found' ||
+    s.includes('systemd') ||
+    s.includes('failed to connect to bus') ||
+    s.includes('not been booted')
+  ) {
+    return 'neutral'
+  }
+  return 'warn'
 }
 
 const wanMetrics = computed(() => {
@@ -226,8 +309,8 @@ const wanMetrics = computed(() => {
       name: w.name,
       interface: w.interface,
       up: Boolean(live?.up),
-      rx: tr ? formatBytes(Number(tr.rx_bytes || 0)) : '-',
-      tx: tr ? formatBytes(Number(tr.tx_bytes || 0)) : '-',
+      rx: tr ? formatTrafficGB(Number(tr.rx_bytes || 0)) : '未知',
+      tx: tr ? formatTrafficGB(Number(tr.tx_bytes || 0)) : '未知',
     }
   })
 })
@@ -238,17 +321,15 @@ const filteredClients = computed(() => {
   if (!q) return list
   return list.filter((c: any) => JSON.stringify(c).toLowerCase().includes(q))
 })
+const clientPager = usePagination(filteredClients, 20)
 
 const filteredConntrack = computed(() => {
   const q = ctSearch.value.trim().toLowerCase()
   if (!q) return conntrack.entries
   return conntrack.entries.filter((line) => line.toLowerCase().includes(q))
 })
-
-const pagedConntrack = computed(() => {
-  const start = (ctPage.value - 1) * ctPageSize
-  return filteredConntrack.value.slice(start, start + ctPageSize)
-})
+const ctPager = usePagination(filteredConntrack, 20)
+const pagedConntrack = computed(() => ctPager.pagedItems.value)
 
 const serviceRows = computed(() => {
   const svcs = full.value?.runtime_state?.runtime?.services || {}
@@ -287,6 +368,7 @@ async function loadHistory() {
 
 async function reload() {
   loading.value = true
+  loadErr.value = ''
   try {
     full.value = await apiRequest<Record<string, any>>('/api/v1/overview/full')
     if (props.activeId === 'MON-01') {
@@ -295,8 +377,10 @@ async function reload() {
       const ct = await apiRequest<any>('/api/v1/monitoring/conntrack')
       conntrack.entries = ct.entries || []
       conntrack.note = ct.note || ''
-      ctPage.value = 1
+      ctPager.resetPage()
     }
+  } catch (e: any) {
+    loadErr.value = formatErrorMessage(e)
   } finally {
     loading.value = false
   }

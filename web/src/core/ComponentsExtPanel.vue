@@ -6,12 +6,16 @@
         <div class="nx-pagehead-sub">{{ subtitles[activeId] || '按需安装与管理独立可选组件，基础路由运行不依赖可选组件。' }}</div>
       </div>
       <div class="nx-pagehead-actions">
-        <el-button size="small" @click="load">刷新探测状态</el-button>
+        <el-button size="small" @click="load">
+          <NxIcon name="refresh" :size="14" style="margin-right: 4px" />刷新
+        </el-button>
       </div>
     </div>
 
-    <el-alert v-if="err" :title="err" type="error" :closable="false" style="margin-bottom: 12px" />
-    <el-alert v-if="ok" :title="ok" type="success" :closable="true" @close="ok = ''" style="margin-bottom: 12px" />
+    <div v-if="loadErr" class="nx-error-box">
+      <span>{{ loadErr }}</span>
+      <el-button size="small" type="danger" plain @click="load">重试</el-button>
+    </div>
 
     <!-- SYS-03: 组件管理中心（三列卡片网格） -->
     <template v-if="activeId === 'SYS-03'">
@@ -27,9 +31,10 @@
               <div class="comp-name">{{ c.display_name }}</div>
               <div class="comp-id nx-mono">{{ c.id }} · {{ c.license || '开源组件' }}</div>
             </div>
-            <span class="nx-badge" :class="c.state === 'RUNNING' ? 'ok' : c.installed ? 'warn' : ''">
-              {{ stateLabel(c.state, c.installed) }}
-            </span>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end">
+              <StatusBadge :tone="c.installed ? 'info' : 'neutral'" :label="c.installed ? '已安装' : '未安装'" />
+              <StatusBadge :tone="runTone(c.state, c.installed)" :label="runLabel(c.state, c.installed)" />
+            </div>
           </div>
           <div class="comp-kv">
             <span>已装版本</span><span class="nx-mono">{{ c.version || '—' }}</span>
@@ -45,13 +50,9 @@
               <el-button size="small" type="primary" :disabled="!isSuperAdmin" @click="installComp(c.id)">本地仓安装</el-button>
             </template>
             <template v-else>
-              <el-button v-if="c.state !== 'RUNNING'" size="small" type="success" plain :disabled="!isSuperAdmin" @click="controlComp(c.id, 'start')">启动</el-button>
-              <el-button v-else size="small" type="warning" plain :disabled="!isSuperAdmin" @click="controlComp(c.id, 'stop')">停止</el-button>
-              <el-popconfirm title="确认卸载该可选组件？" @confirm="uninstallComp(c.id)">
-                <template #reference>
-                  <el-button size="small" type="danger" plain :disabled="!isSuperAdmin">卸载</el-button>
-                </template>
-              </el-popconfirm>
+              <el-button v-if="c.state !== 'RUNNING'" size="small" type="success" plain :disabled="!isSuperAdmin || saving" @click="controlComp(c.id, 'start', c.display_name)">启动</el-button>
+              <el-button v-else size="small" type="warning" plain :disabled="!isSuperAdmin || saving" @click="controlComp(c.id, 'stop', c.display_name)">停止</el-button>
+              <el-button size="small" type="danger" plain :disabled="!isSuperAdmin || saving" @click="uninstallComp(c.id, c.display_name)">卸载</el-button>
             </template>
           </div>
         </section>
@@ -63,10 +64,11 @@
       <el-card shadow="never" style="margin-bottom: 14px">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="组件名称">{{ currentComp.display_name }}</el-descriptions-item>
-          <el-descriptions-item label="当前状态">
-            <span class="nx-badge" :class="currentComp.state === 'RUNNING' ? 'ok' : currentComp.installed ? 'warn' : ''">
-              {{ stateLabel(currentComp.state, currentComp.installed) }}
-            </span>
+          <el-descriptions-item label="安装状态">
+            <StatusBadge :tone="currentComp.installed ? 'info' : 'neutral'" :label="currentComp.installed ? '已安装' : '未安装'" />
+          </el-descriptions-item>
+          <el-descriptions-item label="运行状态">
+            <StatusBadge :tone="runTone(currentComp.state, currentComp.installed)" :label="runLabel(currentComp.state, currentComp.installed)" />
           </el-descriptions-item>
           <el-descriptions-item label="开源许可">{{ currentComp.license }}</el-descriptions-item>
           <el-descriptions-item label="本地回环端点"><span class="nx-mono">{{ currentComp.loopback_bind || '无监听端口' }}</span></el-descriptions-item>
@@ -152,7 +154,7 @@
       </el-card>
     </template>
     <!-- 自定义组件显示名称抽屉 -->
-    <el-drawer v-model="renameDrawerOpen" title="自定义组件显示名称" size="380px">
+    <el-drawer v-model="renameDrawerOpen" title="自定义组件显示名称" size="min(460px, 100vw)">
       <el-form label-position="top" size="small">
         <el-form-item label="内部组件标识（不可修改）">
           <el-input :model-value="renameDraft.id" disabled />
@@ -166,7 +168,7 @@
       </el-form>
       <template #footer>
         <el-button @click="renameDrawerOpen = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="saveCustomDisplayName">保存名称</el-button>
+        <el-button type="primary" :loading="saving" @click="saveCustomDisplayName">保存</el-button>
       </template>
     </el-drawer>
   </div>
@@ -174,10 +176,17 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { apiRequest as apiFetch } from './api'
+import { apiRequest as apiFetch, createSubmitLock, formatErrorMessage } from './api'
+import { useFormDirty } from './composables'
+import { confirmDanger } from './confirm'
+import { notifyError, notifySuccess } from './notify'
+import NxIcon from './NxIcon.vue'
+import StatusBadge from './StatusBadge.vue'
 
 const props = defineProps<{ activeId: string; role: string }>()
 const isSuperAdmin = computed(() => props.role === 'superadmin')
+const submitLock = createSubmitLock()
+const compDirty = useFormDirty('components-ext')
 
 const titles: Record<string, string> = {
   'SYS-03': '组件管理中心',
@@ -208,8 +217,7 @@ const idMap: Record<string, string> = {
 const compID = computed(() => idMap[props.activeId] || '')
 const loading = ref(false)
 const saving = ref(false)
-const err = ref('')
-const ok = ref('')
+const loadErr = ref('')
 const components = ref<any[]>([])
 const renameDrawerOpen = ref(false)
 const renameDraft = reactive({ id: '', defaultName: '', customName: '' })
@@ -223,27 +231,29 @@ function openRenameDrawer(c: any) {
 
 async function saveCustomDisplayName() {
   if (!renameDraft.id) return
-  saving.value = true
-  err.value = ''
-  ok.value = ''
-  try {
-    await apiFetch<any>('/api/v1/components/configure', {
-      method: 'POST',
-      body: JSON.stringify({
-        id: renameDraft.id,
-        config: {
-          display_name: renameDraft.customName.trim(),
-        },
-      }),
-    })
-    renameDrawerOpen.value = false
-    ok.value = renameDraft.customName.trim() ? `已更新显示名称为「${renameDraft.customName.trim()}」` : '已恢复默认组件显示名称'
-    await load()
-  } catch (e: any) {
-    err.value = e.message || String(e)
-  } finally {
-    saving.value = false
-  }
+  await submitLock.run('comp-rename', async () => {
+    saving.value = true
+    try {
+      await apiFetch<any>('/api/v1/components/configure', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: renameDraft.id,
+          config: {
+            display_name: renameDraft.customName.trim(),
+          },
+        }),
+      })
+      renameDrawerOpen.value = false
+      notifySuccess(
+        renameDraft.customName.trim() ? `已更新显示名称为「${renameDraft.customName.trim()}」` : '已恢复默认组件显示名称',
+      )
+      await load()
+    } catch (e: any) {
+      notifyError('保存组件名称失败', formatErrorMessage(e))
+    } finally {
+      saving.value = false
+    }
+  })
 }
 
 const form = reactive({
@@ -254,14 +264,26 @@ const form = reactive({
 
 const currentComp = computed(() => components.value.find((c) => c.id === compID.value) || null)
 
-function stateLabel(state: string, installed: boolean): string {
-  if (state === 'RUNNING') return '运行中'
-  if (installed) return '已安装 · 未启动'
-  return '未安装'
+function runLabel(state: string, installed: boolean): string {
+  const s = String(state || '').toUpperCase()
+  if (s === 'RUNNING' || s === 'ACTIVE') return '运行中'
+  if (s === 'STOPPED') return '已停止'
+  if (s === 'PENDING_CONFIG') return '待配置'
+  if (s === 'FAILED' || s === 'ERROR') return '运行异常'
+  if (!installed) return '未运行'
+  return '已停止'
+}
+
+function runTone(state: string, installed: boolean): 'ok' | 'warn' | 'err' | 'info' | 'neutral' {
+  const s = String(state || '').toUpperCase()
+  if (s === 'RUNNING' || s === 'ACTIVE') return 'ok'
+  if (s === 'FAILED' || s === 'ERROR') return 'err'
+  if (installed) return 'warn'
+  return 'neutral'
 }
 
 function outboundLabel(mode?: string): string {
-  return mode === 'strict_proxy' ? '严格代理' : '直连 WAN'
+  return mode === 'strict_proxy' ? '代理出站' : '直连 WAN'
 }
 
 function syncForm() {
@@ -270,17 +292,18 @@ function syncForm() {
   form.runtimeMode = c.runtime_outbound?.mode || 'direct_wan'
   form.updaterMode = c.updater_outbound?.mode || 'direct_wan'
   form.settings = { ...(c.settings || {}) }
+  compDirty.clearDirty()
 }
 
 async function load() {
   loading.value = true
-  err.value = ''
+  loadErr.value = ''
   try {
     const res = await apiFetch<any>('/api/v1/components')
     components.value = res.components || []
     syncForm()
   } catch (e: any) {
-    err.value = e.message || String(e)
+    loadErr.value = formatErrorMessage(e)
   } finally {
     loading.value = false
   }
@@ -288,92 +311,121 @@ async function load() {
 
 async function saveCompConfig() {
   if (!compID.value) return
-  saving.value = true
-  err.value = ''
-  ok.value = ''
-  try {
-    const res = await apiFetch<any>('/api/v1/components/configure', {
-      method: 'POST',
-      body: JSON.stringify({
-        id: compID.value,
-        config: {
-          enabled: true,
-          runtime_outbound: { mode: form.runtimeMode, strict: form.runtimeMode === 'strict_proxy' },
-          updater_outbound: { mode: form.updaterMode, strict: form.updaterMode === 'strict_proxy' },
-          settings: form.settings,
-        },
-      }),
-    })
-    ok.value = '组件配置已持久化' + (res.written_files?.length ? '，已写入：' + res.written_files.join(', ') : '')
-    await load()
-  } catch (e: any) {
-    err.value = e.message || String(e)
-  } finally {
-    saving.value = false
-  }
+  await submitLock.run('comp-save', async () => {
+    saving.value = true
+    try {
+      const res = await apiFetch<any>('/api/v1/components/configure', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: compID.value,
+          config: {
+            enabled: true,
+            runtime_outbound: { mode: form.runtimeMode, strict: form.runtimeMode === 'strict_proxy' },
+            updater_outbound: { mode: form.updaterMode, strict: form.updaterMode === 'strict_proxy' },
+            settings: form.settings,
+          },
+        }),
+      })
+      compDirty.endEdit()
+      notifySuccess(
+        '组件配置已保存',
+        res.written_files?.length ? `已写入：${res.written_files.join(', ')}` : '配置已持久化',
+      )
+      await load()
+    } catch (e: any) {
+      notifyError('保存组件配置失败', `${formatErrorMessage(e)}（当前输入草稿已保留）`)
+    } finally {
+      saving.value = false
+    }
+  })
 }
 
 async function checkOutbound() {
   if (!compID.value) return
-  saving.value = true
-  err.value = ''
-  ok.value = ''
-  try {
-    const res = await apiFetch<any>('/api/v1/components/outbound-check', {
-      method: 'POST',
-      body: JSON.stringify({ id: compID.value, phase: 'runtime' }),
-    })
-    ok.value = `出站检查完成：${res.detail || res.status || '可用'}`
-  } catch (e: any) {
-    err.value = e.message || String(e)
-  } finally {
-    saving.value = false
-  }
+  await submitLock.run('comp-outbound', async () => {
+    saving.value = true
+    try {
+      const res = await apiFetch<any>('/api/v1/components/outbound-check', {
+        method: 'POST',
+        body: JSON.stringify({ id: compID.value, phase: 'runtime' }),
+      })
+      notifySuccess('出站检查通过', res.detail || res.status || '可用')
+    } catch (e: any) {
+      notifyError('出站检查失败', formatErrorMessage(e))
+    } finally {
+      saving.value = false
+    }
+  })
 }
 
-async function controlComp(id: string, action: 'start' | 'stop') {
-  err.value = ''
-  ok.value = ''
-  try {
-    await apiFetch<any>('/api/v1/components/control', {
-      method: 'POST',
-      body: JSON.stringify({ id, action }),
+async function controlComp(id: string, action: 'start' | 'stop', displayName?: string) {
+  const label = displayName || id
+  if (action === 'stop') {
+    const ok = await confirmDanger({
+      title: `停止组件「${label}」`,
+      message: `确认停止「${label}」服务吗？基础路由与管理界面不受影响。`,
+      confirmText: '确认停止',
     })
-    ok.value = `已执行 ${action === 'start' ? '启动' : '停止'}：${id}`
-    await load()
-  } catch (e: any) {
-    err.value = e.message || String(e)
+    if (!ok) return
   }
+  await submitLock.run(`comp-ctrl-${id}`, async () => {
+    saving.value = true
+    try {
+      await apiFetch<any>('/api/v1/components/control', {
+        method: 'POST',
+        body: JSON.stringify({ id, action }),
+      })
+      notifySuccess(`已${action === 'start' ? '启动' : '停止'}组件`, label)
+      await load()
+    } catch (e: any) {
+      notifyError(`${action === 'start' ? '启动' : '停止'}组件失败`, formatErrorMessage(e))
+    } finally {
+      saving.value = false
+    }
+  })
 }
 
 async function installComp(id: string) {
-  err.value = ''
-  ok.value = ''
-  try {
-    const res = await apiFetch<any>('/api/v1/components/install', {
-      method: 'POST',
-      body: JSON.stringify({ id }),
-    })
-    ok.value = '安装完成：' + (res.deb || id)
-    await load()
-  } catch (e: any) {
-    err.value = e.message || String(e)
-  }
+  await submitLock.run(`comp-inst-${id}`, async () => {
+    saving.value = true
+    try {
+      const res = await apiFetch<any>('/api/v1/components/install', {
+        method: 'POST',
+        body: JSON.stringify({ id }),
+      })
+      notifySuccess('组件安装完成', res.deb || id)
+      await load()
+    } catch (e: any) {
+      notifyError('安装组件失败', formatErrorMessage(e))
+    } finally {
+      saving.value = false
+    }
+  })
 }
 
-async function uninstallComp(id: string) {
-  err.value = ''
-  ok.value = ''
-  try {
-    await apiFetch<any>('/api/v1/components/uninstall', {
-      method: 'POST',
-      body: JSON.stringify({ id }),
-    })
-    ok.value = '已卸载组件：' + id
-    await load()
-  } catch (e: any) {
-    err.value = e.message || String(e)
-  }
+async function uninstallComp(id: string, displayName?: string) {
+  const label = displayName || id
+  const ok = await confirmDanger({
+    title: `卸载组件「${label}」`,
+    message: `确认卸载可选组件「${label}」吗？卸载过程将安全清理组件包且不影响基础路由与网络转发。`,
+    confirmText: '确认卸载',
+  })
+  if (!ok) return
+  await submitLock.run(`comp-uninst-${id}`, async () => {
+    saving.value = true
+    try {
+      await apiFetch<any>('/api/v1/components/uninstall', {
+        method: 'POST',
+        body: JSON.stringify({ id }),
+      })
+      notifySuccess('已卸载组件', label)
+      await load()
+    } catch (e: any) {
+      notifyError('卸载组件失败', formatErrorMessage(e))
+    } finally {
+      saving.value = false
+    }
+  })
 }
 
 watch(() => props.activeId, syncForm)

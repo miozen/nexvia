@@ -1,23 +1,17 @@
 # Nexvia — HANDOFF
 
 日期：2026-12-16
-阶段：**已完成 `CON-BOOT-FIX：本地控制台中文渲染、全局接口产品化展示与启动网络等待稳定性专项整改`**（分支 `fix/console-fbterm-nic-boot`，基于已合入 `UI-D41` 的 `dev` `5dc74d9`；未擦除 N3710，未操作 J4125，未重建正式发布 ISO）。
+阶段：**已完成 `UI-ALIGN-04：全量交叉审查、桌面/1280/390px 浏览器验收与集成回归`**（分支 `feature/ui-global-alignment`，`UI-ALIGN-01`～`UI-ALIGN-04` 全序列软件与三视口浏览器验收已全部收口，报告归档于 [UI_ALIGN_04_CROSS_REGRESSION_REPORT.md](reviews/UI_ALIGN_04_CROSS_REGRESSION_REPORT.md)；尚未合入 `dev`、未重建 ISO、未擦除 N3710 或操作 J4125）。
 
-## 本轮 `CON-BOOT-FIX` 完成摘要
+## 本轮 `UI-ALIGN-04` 完成摘要
 
-1. **轻量化中文控制台（FbTerm + 文泉驿微米黑，零桌面环境）**：
-   - [build_debs.sh](../packaging/deb/build_debs.sh) 新增 `/usr/local/sbin/nexvia-console-launch`，依赖仅增加 `fbterm`、`fonts-wqy-microhei`、`fontconfig`（12 个离线 `.deb` 共 5.2 MB），本地帧缓冲终端默认清晰渲染简体中文，串口/无 `/dev/fb0`/缺字库时自动无错回退纯 ASCII 英文（`NEXVIA_CONSOLE_LANG=en`），保留 `[L]` 实时切换；严格保持 `SHELL=/usr/sbin/nologin`、无默认密码、默认关闭 SSH。
-   - [preseed-nexvia.cfg](../packaging/iso/preseed-nexvia.cfg) 自动写入 `GRUB_GFXPAYLOAD_LINUX="1024x768x16,800x600x16,keep"` 以兼顾 UEFI 与 Legacy BIOS 帧缓冲。
-2. **全局接口名称与物理网卡产品化展示（`D84 / UI-D42`）**：
-   - [exec.go](../internal/adapter/exec.go)、[main.go](../cmd/nexvia-rescue/main.go)、[main.go](../cmd/nexvia-api/main.go)、[nic.ts](../web/src/core/nic.ts)、[OverviewPanel.vue](../web/src/core/OverviewPanel.vue)、[BaseRoutingPanel.vue](../web/src/core/BaseRoutingPanel.vue)、[FullBaseNetworkPanel.vue](../web/src/core/FullBaseNetworkPanel.vue)：统一使用 `WAN1`/`LAN1` 逻辑名与 `enp1s0`/`ens3` 真实物理网卡名，普通界面与绑口菜单彻底隐藏 `br_lan1`/`br_lan2`/`lo`；控制台支持逗号分隔多口桥接（如 `ens3,ens5`）并按产品规范展示绑定/桥接口数、管理 IP 与速率。
-3. **启动网络等待架构修复（消除 `Failed to start systemd-networkd-wait-online.service`）**：
-   - 移除 `--any --timeout=5` 临时 override，在 [build_debs.sh](../packaging/deb/build_debs.sh)、[render.go](../internal/adapter/render.go)、[main.go](../cmd/nexvia-rescue/main.go) 中确立路由器正确网络语义：`20-nexvia-br_lan*.network` 使用 `ActivationPolicy=always-up` + `RequiredForOnline=no-carrier` + `ConfigureWithoutCarrier=yes`；LAN 成员口/VLAN/WAN 使用 `RequiredForOnline=no`；未绑定物理口由 `99-nexvia-unused.network`（`Unmanaged=yes` + `RequiredForOnline=no`）兜底。
-4. **隔离 Debian 13 KVM 验证与真实 VGA 截图（[verify_conboot_kvm.py](../packaging/iso/verify_conboot_kvm.py) → `CON_BOOT_KVM_VERIFICATION: PASS`）**：
-   - 零网线启动 `0` 失败单元、`systemd-networkd-wait-online.service` 为 `active`、`systemd-analyze` `6.410s`、`fbterm` 正常运行于 `tty1`；
-   - 真实 VGA 帧缓冲截图留存于宿主机 `~/nexvia-iso-artifacts/conboot-vga-fbterm-{zh,en,bound-zh}.png`；
-   - WAN 离线时 LAN DHCP（`10.10.10.109`）、HTTPS 443、本地 DNS 与 `ens3+ens5` 桥接均正常；WAN 热插拔 `0.55s` 自动联网；连续 3 次冷启动网关/HTTPS `14.1s`、DNS `14.1s–15.62s`。
-   - **待实机验收**：N3710 实体显示器 UEFI/Legacy 中文渲染与真实宽带环境下 `N3710-D06` 仍标记待物理机验收。
+1. **全量软件与契约回归**：在 `golang:1.26-bookworm` 容器内完成 19/19 Go 包无缓存 `-race` 测试及 OpenAPI 92 路由零差集校验（`TestV05OpenAPIRouteZeroDiff`）；前端 `vue-tsc --noEmit`、`vite build`（1672 模块）、零外部 CDN 检查、零 `MiB/GiB/KiB/根分区` 静态扫描与 `python3 scripts/check_docs.py` 全部通过。
+2. **三视口真实浏览器交叉回归**：在本地隔离运行的 `nexvia-ctl` + `nexvia-api` + `nexvia-rescue` 上从全新 `InitWizard` 完成初始化，并在 `1440×900`、`1280×720`、`390×844` 三视口下逐模块复验 `OVW`、`MON-01`/`05`、`SEC-02`、`POL-01`/`06`、`NET-08`、`OBJ-08`、`LOG-01`/`04`/`05`、`SYS-02`/`03`/`05`/`06`/`08` 与 `PRO-01` Omnia 外部壳层。
+3. **回归缺陷闭环修复**：修复并复验了浏览器实测发现的 3 项真实缺陷——`MON-05` 非 systemd 环境下 `<StatusBadge>` 泄露长英文 `systemctl` 报错并裁切、桌面收起侧栏后移动端抽屉被锁在 `64px` 宽度、以及 Element Plus 分页控件未配置 `zhCn` 语言包导致英文 `Total N / 20/page`。
 
-## 下一步停止点
+## 下一步停止点（等待用户授权）
 
-- 等待用户审阅本轮代码、真实 VGA 帧缓冲中文截图与 KVM 验收报告；确认后可合入 `dev`，并按需授权构建包含 `fbterm + fonts-wqy-microhei` 离线依赖闭包的新版测试 ISO 交付 N3710 物理机实测，或继续开展下一阶段业务页面精修。
+- **推荐下一步**：用户审阅 [UI_ALIGN_04_CROSS_REGRESSION_REPORT.md](reviews/UI_ALIGN_04_CROSS_REGRESSION_REPORT.md) 后，授权将 **`feature/ui-global-alignment` 合入 `dev`**。
+- **后续可选推进方向（均需单独授权）**：
+  - 重新执行 **`L4-Full` 断网 KVM 离线 ISO 构建与验收**（将 `UI-ALIGN` 与 `OBJ-08` 多地址库纳入离线镜像）并准备 **`L5` N3710 物理机实测**（含中文控制台与启动稳定性验证）；
+  - 或在独立轨道启动 **`PRF-04：Omnia 完整业务迁移`**（`O01`–`O04`）。

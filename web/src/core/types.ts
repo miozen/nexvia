@@ -181,6 +181,11 @@ export interface BaseConfig {
     default_wan: string
     backup_wans?: string[]
     line_rules?: LineRule[]
+    custom_paths?: Array<{ name: string; src_cidr?: string; dst_cidr: string; action: string; enabled: boolean }>
+    emergency_direct?: boolean
+    emergency_direct_until?: string
+    host_outbound?: string
+    update_outbound?: string
     preserve_nat66_zero: boolean
     disable_bridge_nf: boolean
   }

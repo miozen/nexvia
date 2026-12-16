@@ -1,7 +1,9 @@
 <template>
   <div class="r2-base-panel">
-    <el-alert v-if="loadErr" :title="loadErr" type="error" :closable="false" style="margin-bottom: 12px" />
-    <el-alert v-if="statusMsg" :title="statusMsg" :type="statusType" :closable="true" @close="statusMsg = ''" style="margin-bottom: 12px" />
+    <div v-if="loadErr" class="nx-error-box">
+      <span>{{ loadErr }}</span>
+      <el-button size="small" type="danger" plain @click="reloadAll">重试</el-button>
+    </div>
 
     <!-- NET-01 接口管理 -->
     <template v-if="activeId === 'NET-01'">
@@ -137,11 +139,9 @@
           <el-table-column label="接入方式" width="110">
             <template #default="{ row }">{{ wanModeText(row.mode) }}</template>
           </el-table-column>
-          <el-table-column label="物理链路" width="100">
+          <el-table-column label="物理链路" width="110">
             <template #default="{ row }">
-              <span class="nx-badge" :class="isIfaceUp(row.interface) ? 'ok' : 'warn'">
-                {{ isIfaceUp(row.interface) ? '已连接' : '未连接' }}
-              </span>
+              <StatusBadge :tone="isIfaceUp(row.interface) ? 'ok' : 'warn'" :label="isIfaceUp(row.interface) ? '已连接' : '未连接'" />
             </template>
           </el-table-column>
           <el-table-column label="实时地址" min-width="150">
@@ -202,7 +202,7 @@
           <el-table-column label="操作" width="130">
             <template #default="{ $index, row }">
               <el-button size="small" link type="primary" :disabled="readonly" @click="openLanDrawer($index)">编辑</el-button>
-              <el-button size="small" link type="danger" :disabled="readonly || row.is_management" @click="cfg.lans.splice($index, 1)">删除</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly || row.is_management" @click="removeLan($index, row.name)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -266,9 +266,9 @@
             </el-table-column>
             <el-table-column prop="hostname" label="主机名" />
             <el-table-column label="操作" width="130">
-              <template #default="{ $index }">
+              <template #default="{ $index, row }">
                 <el-button size="small" link type="primary" :disabled="readonly" @click="openStaticLeaseDrawer($index)">编辑</el-button>
-                <el-button size="small" link type="danger" :disabled="readonly" @click="currentDhcpLan?.static_leases?.splice($index, 1)">删除</el-button>
+                <el-button size="small" link type="danger" :disabled="readonly" @click="removeStaticLease($index, row.ip || row.mac)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -280,12 +280,22 @@
             <span class="muted">实时读取系统 DHCP 租约文件 · 共 {{ filteredLeases.length }} 条</span>
           </div>
           <el-alert v-if="leaseErr" :title="leaseErr" type="error" :closable="false" style="margin-bottom: 10px" />
-          <el-table :data="filteredLeases" size="small" border empty-text="当前无活跃 DHCP 租约">
+          <el-table :data="leasePager.pagedItems.value" size="small" border empty-text="当前无活跃 DHCP 租约">
             <el-table-column label="IP 地址" width="150"><template #default="{ row }"><span class="nx-mono">{{ row.ip }}</span></template></el-table-column>
             <el-table-column label="MAC 地址" width="170"><template #default="{ row }"><span class="nx-mono">{{ row.mac }}</span></template></el-table-column>
             <el-table-column prop="hostname" label="主机名" />
             <el-table-column label="到期时间" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.expires_at) }}</span></template></el-table-column>
           </el-table>
+          <div class="nx-table-footer">
+            <el-pagination
+              v-model:current-page="leasePager.page.value"
+              v-model:page-size="leasePager.pageSize.value"
+              :page-sizes="leasePager.pageSizes"
+              :total="leasePager.total.value"
+              layout="total, sizes, prev, pager, next"
+              size="small"
+            />
+          </div>
         </el-tab-pane>
 
         <el-tab-pane label="高级选项说明" name="advanced">
@@ -385,9 +395,9 @@
             </el-table-column>
             <el-table-column label="SNAT 目标 IP"><template #default="{ row }"><span class="nx-mono">{{ row.snat_ip || '-' }}</span></template></el-table-column>
             <el-table-column label="操作" width="130">
-              <template #default="{ $index }">
+              <template #default="{ $index, row }">
                 <el-button size="small" link type="primary" :disabled="readonly" @click="openNatDrawer($index)">编辑</el-button>
-                <el-button size="small" link type="danger" :disabled="readonly" @click="cfg.security.nat_rules?.splice($index, 1)">删除</el-button>
+                <el-button size="small" link type="danger" :disabled="readonly" @click="removeNatRule($index, row.name)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -467,9 +477,9 @@
             <template #default="{ row }"><span class="nx-badge" :class="row.is_primary ? 'info' : ''">{{ row.is_primary ? '主用' : '备用' }}</span></template>
           </el-table-column>
           <el-table-column label="操作" width="130">
-            <template #default="{ $index }">
+            <template #default="{ $index, row }">
               <el-button size="small" link type="primary" :disabled="readonly" @click="openUpstreamDrawer($index)">编辑</el-button>
-              <el-button size="small" link type="danger" :disabled="readonly || cfg.dns.upstreams.length <= 1" @click="cfg.dns.upstreams.splice($index, 1)">删除</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly || cfg.dns.upstreams.length <= 1" @click="removeUpstream($index, row.name)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -501,7 +511,7 @@
           <el-table-column label="操作" width="130">
             <template #default="{ row }">
               <el-button size="small" link type="primary" :disabled="readonly" @click="openLocalDnsDrawer((cfg.dns.local_records || []).indexOf(row))">编辑</el-button>
-              <el-button size="small" link type="danger" :disabled="readonly" @click="cfg.dns.local_records?.splice((cfg.dns.local_records || []).indexOf(row), 1)">删除</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly" @click="removeLocalDns((cfg.dns.local_records || []).indexOf(row), row.name)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -509,7 +519,7 @@
     </template>
 
     <!-- WAN 滑出编辑抽屉 -->
-    <el-drawer v-model="wanDrawerOpen" :title="wanEditIdx < 0 ? '新增 WAN 线路' : `编辑 ${wanDraft.name}`" size="460px">
+    <el-drawer v-model="wanDrawerOpen" :title="wanEditIdx < 0 ? '新增 WAN 线路' : `编辑 ${wanDraft.name}`" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="线路名称"><el-input v-model="wanDraft.name" placeholder="wan1" /></el-form-item>
         <el-form-item label="绑定物理网口">
@@ -547,7 +557,7 @@
     </el-drawer>
 
     <!-- LAN 滑出编辑抽屉 -->
-    <el-drawer v-model="lanDrawerOpen" :title="lanEditIdx < 0 ? '新增 LAN 内网' : `编辑 ${formatLogicalName(lanDraft.name)}`" size="460px">
+    <el-drawer v-model="lanDrawerOpen" :title="lanEditIdx < 0 ? '新增 LAN 内网' : `编辑 ${formatLogicalName(lanDraft.name)}`" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="逻辑接口名称"><el-input v-model="lanDraft.name" placeholder="lan1" /></el-form-item>
         <el-form-item label="管理 IP / 网段（CIDR）"><el-input v-model="lanDraft.cidr" placeholder="10.10.10.1/24" /></el-form-item>
@@ -565,7 +575,7 @@
     </el-drawer>
 
     <!-- DHCP 地址池抽屉 -->
-    <el-drawer v-model="dhcpPoolDrawerOpen" :title="`编辑 ${dhcpPoolDraft.name} DHCP 地址池`" size="420px">
+    <el-drawer v-model="dhcpPoolDrawerOpen" :title="`编辑 ${dhcpPoolDraft.name} DHCP 地址池`" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="启用 DHCP 服务"><el-switch v-model="dhcpPoolDraft.dhcp_enabled" /></el-form-item>
         <el-form-item label="起始地址"><el-input v-model="dhcpPoolDraft.dhcp_start" placeholder="10.10.10.100" /></el-form-item>
@@ -579,7 +589,7 @@
     </el-drawer>
 
     <!-- DHCP 静态保留抽屉 -->
-    <el-drawer v-model="staticLeaseDrawerOpen" :title="staticLeaseEditIdx < 0 ? '新增静态 IP 保留' : '编辑静态 IP 保留'" size="400px">
+    <el-drawer v-model="staticLeaseDrawerOpen" :title="staticLeaseEditIdx < 0 ? '新增静态 IP 保留' : '编辑静态 IP 保留'" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="设备 MAC 地址"><el-input v-model="staticLeaseDraft.mac" placeholder="aa:bb:cc:dd:ee:ff" /></el-form-item>
         <el-form-item label="分配固定 IP"><el-input v-model="staticLeaseDraft.ip" placeholder="10.10.10.50" /></el-form-item>
@@ -592,7 +602,7 @@
     </el-drawer>
 
     <!-- NAT 规则抽屉 -->
-    <el-drawer v-model="natDrawerOpen" :title="natEditIdx < 0 ? '新增自定义 NAT 规则' : '编辑自定义 NAT 规则'" size="420px">
+    <el-drawer v-model="natDrawerOpen" :title="natEditIdx < 0 ? '新增自定义 NAT 规则' : '编辑自定义 NAT 规则'" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="规则名称"><el-input v-model="natDraft.name" /></el-form-item>
         <el-form-item label="源网段 CIDR"><el-input v-model="natDraft.src_cidr" placeholder="10.10.10.0/24" /></el-form-item>
@@ -613,7 +623,7 @@
     </el-drawer>
 
     <!-- 上游 DNS 抽屉 -->
-    <el-drawer v-model="upstreamDrawerOpen" :title="upstreamEditIdx < 0 ? '新增上游 DNS' : '编辑上游 DNS'" size="420px">
+    <el-drawer v-model="upstreamDrawerOpen" :title="upstreamEditIdx < 0 ? '新增上游 DNS' : '编辑上游 DNS'" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="名称"><el-input v-model="upstreamDraft.name" /></el-form-item>
         <el-form-item label="服务器 IP"><el-input v-model="upstreamDraft.address" placeholder="1.1.1.1" /></el-form-item>
@@ -629,7 +639,7 @@
     </el-drawer>
 
     <!-- 本地 DNS 记录抽屉 -->
-    <el-drawer v-model="localDnsDrawerOpen" :title="localDnsEditIdx < 0 ? '新增本地 DNS 记录' : '编辑本地 DNS 记录'" size="400px">
+    <el-drawer v-model="localDnsDrawerOpen" :title="localDnsEditIdx < 0 ? '新增本地 DNS 记录' : '编辑本地 DNS 记录'" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="域名"><el-input v-model="localDnsDraft.name" placeholder="router.home.arpa" /></el-form-item>
         <el-form-item label="记录类型">
@@ -647,27 +657,33 @@
       </template>
     </el-drawer>
 
-    <!-- 120s 试生效倒计时确认弹窗 -->
-    <el-dialog v-model="trialDialog" title="120 秒高风险配置试生效保护" width="480px" :close-on-click-modal="false">
-      <p>新配置已应用到系统，尚未写入最近有效恢复点。</p>
-      <p><strong>剩余确认时间：{{ trialCountdown }} 秒</strong>（超时未确认将由独立救援进程自动回滚至最近有效配置）。</p>
-      <el-alert type="warning" :closable="false" :title="`会话标识：${trialID} · 管理入口：${trialEntry}`" style="margin: 12px 0" />
-      <el-form label-width="110px" size="small" style="margin-top: 12px" @submit.prevent="confirmTrial">
-        <el-form-item label="当前密码复核">
-          <el-input v-model="trialReauthPassword" type="password" show-password placeholder="请输入当前登录密码以完成二次认证" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="trialDialog = false">暂不确认（等待自动回滚）</el-button>
-        <el-button type="primary" :loading="saving" :disabled="!trialReauthPassword" @click="confirmTrial">验证密码并确认生效</el-button>
-      </template>
-    </el-dialog>
+    <!-- 120s 试生效倒计时确认弹窗（公共组件 C28） -->
+    <el-card v-if="!cfg && !loadErr && activeId !== 'NET-01'" shadow="never">
+      <div style="padding: 24px 12px; text-align: center; color: var(--nx-muted); font-size: 13px">
+        系统基础网络配置尚未初始化，请先完成首次初始化向导或刷新重试。
+        <div style="margin-top: 12px"><el-button size="small" @click="reloadAll">刷新</el-button></div>
+      </div>
+    </el-card>
+
+    <TrialConfirmDialog
+      v-model="trialDialog"
+      :trial-id="trialID"
+      :entry="trialEntry"
+      :countdown="trialCountdown"
+      :busy="saving"
+      @confirm="confirmTrial"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { apiRequest } from './api'
+import { apiRequest, createSubmitLock, formatErrorMessage } from './api'
+import { useFormDirty, usePagination } from './composables'
+import { confirmDanger } from './confirm'
+import { notifyError, notifySuccess, notifyWarning } from './notify'
+import StatusBadge from './StatusBadge.vue'
+import TrialConfirmDialog from './TrialConfirmDialog.vue'
 import { formatLocalDateTime } from './time'
 import { formatLanPortSummary, formatLogicalName, formatNicSpeed, isPhysicalInterface } from './nic'
 import type {
@@ -690,8 +706,8 @@ const props = defineProps<{
 const loading = ref(false)
 const saving = ref(false)
 const loadErr = ref('')
-const statusMsg = ref('')
-const statusType = ref<'success' | 'warning' | 'error' | 'info'>('info')
+const submitLock = createSubmitLock()
+const pageDirty = useFormDirty('base-routing-page')
 
 const cfg = ref<BaseConfig | null>(null)
 const interfaces = ref<InterfaceSnapshot[]>([])
@@ -765,7 +781,6 @@ const trialDialog = ref(false)
 const trialID = ref('')
 const trialEntry = ref('')
 const trialCandidateSHA = ref('')
-const trialReauthPassword = ref('')
 const trialCountdown = ref(120)
 let timer: ReturnType<typeof setInterval> | null = null
 
@@ -791,6 +806,7 @@ const filteredLeases = computed(() => {
     (l) => l.ip.toLowerCase().includes(q) || l.mac.toLowerCase().includes(q) || (l.hostname || '').toLowerCase().includes(q),
   )
 })
+const leasePager = usePagination(filteredLeases, 20)
 
 const filteredLocalRecords = computed(() => {
   const list = cfg.value?.dns.local_records || []
@@ -885,17 +901,18 @@ async function loadLeases() {
 }
 
 async function locateIface(iface: string) {
-  try {
-    const res = await apiRequest<{ supported: boolean; detail: string }>('/api/v1/network/interfaces/locate', {
-      method: 'POST',
-      body: JSON.stringify({ interface: iface, seconds: 3 }),
-    })
-    statusType.value = res.supported ? 'success' : 'warning'
-    statusMsg.value = `${iface}: ${res.detail}`
-  } catch (e: any) {
-    statusType.value = 'error'
-    statusMsg.value = e?.message || '定位失败'
-  }
+  await submitLock.run(`locate-${iface}`, async () => {
+    try {
+      const res = await apiRequest<{ supported: boolean; detail: string }>('/api/v1/network/interfaces/locate', {
+        method: 'POST',
+        body: JSON.stringify({ interface: iface, seconds: 3 }),
+      })
+      if (res.supported) notifySuccess(`网口 ${iface} 闪灯定位已触发`, res.detail)
+      else notifyWarning(`网口 ${iface} 不支持闪灯定位`, res.detail)
+    } catch (e: any) {
+      notifyError('网口闪灯定位失败', formatErrorMessage(e))
+    }
+  })
 }
 
 // Drawer helpers
@@ -937,11 +954,83 @@ function saveWanDraft() {
   const copy: WANConfig = { ...wanDraft }
   if (wanEditIdx.value >= 0) cfg.value.wans[wanEditIdx.value] = copy
   else cfg.value.wans.push(copy)
+  pageDirty.markDirty()
   wanDrawerOpen.value = false
+  notifySuccess('WAN 配置已写入草稿', '请点击右上角「保存并应用」使配置生效')
 }
 
-function removeWan(idx: number) {
-  if (cfg.value && idx >= 0) cfg.value.wans.splice(idx, 1)
+async function removeWan(idx: number) {
+  if (!cfg.value || idx < 0) return
+  const name = cfg.value.wans[idx]?.name || `wan${idx + 1}`
+  const ok = await confirmDanger({
+    title: '删除外网线路',
+    message: `确认删除外网配置「${name}」吗？删除后需点击右上角「保存并应用」生效。`,
+    confirmText: '确认删除',
+  })
+  if (!ok) return
+  cfg.value.wans.splice(idx, 1)
+  pageDirty.markDirty()
+}
+
+async function removeLan(idx: number, name: string) {
+  if (!cfg.value || idx < 0) return
+  const ok = await confirmDanger({
+    title: '删除内网接口',
+    message: `确认删除内网配置「${formatLogicalName(name)}」吗？删除后需通过试生效或提交应用方可生效。`,
+    confirmText: '确认删除',
+  })
+  if (!ok) return
+  cfg.value.lans.splice(idx, 1)
+  pageDirty.markDirty()
+}
+
+async function removeStaticLease(idx: number, target: string) {
+  const lan = currentDhcpLan.value
+  if (!lan?.static_leases || idx < 0) return
+  const ok = await confirmDanger({
+    title: '删除静态 IP 保留',
+    message: `确认删除静态保留「${target}」吗？`,
+    confirmText: '确认删除',
+  })
+  if (!ok) return
+  lan.static_leases.splice(idx, 1)
+  pageDirty.markDirty()
+}
+
+async function removeNatRule(idx: number, name: string) {
+  if (!cfg.value?.security.nat_rules || idx < 0) return
+  const ok = await confirmDanger({
+    title: '删除自定义 NAT 规则',
+    message: `确认删除 NAT 规则「${name}」吗？删除后需点击右上角「保存并应用」生效。`,
+    confirmText: '确认删除',
+  })
+  if (!ok) return
+  cfg.value.security.nat_rules.splice(idx, 1)
+  pageDirty.markDirty()
+}
+
+async function removeUpstream(idx: number, name: string) {
+  if (!cfg.value?.dns.upstreams || idx < 0 || cfg.value.dns.upstreams.length <= 1) return
+  const ok = await confirmDanger({
+    title: '删除上游 DNS',
+    message: `确认删除上游 DNS「${name}」吗？系统将至少保留 1 条可用上游。`,
+    confirmText: '确认删除',
+  })
+  if (!ok) return
+  cfg.value.dns.upstreams.splice(idx, 1)
+  pageDirty.markDirty()
+}
+
+async function removeLocalDns(idx: number, name: string) {
+  if (!cfg.value?.dns.local_records || idx < 0) return
+  const ok = await confirmDanger({
+    title: '删除本地 DNS 记录',
+    message: `确认删除本地 DNS 记录「${name}」吗？`,
+    confirmText: '确认删除',
+  })
+  if (!ok) return
+  cfg.value.dns.local_records.splice(idx, 1)
+  pageDirty.markDirty()
 }
 
 function openLanDrawer(idx: number) {
@@ -979,7 +1068,9 @@ function saveLanDraft() {
   } else {
     cfg.value.lans.push({ ...lanDraft, members: [...lanDraft.members], static_leases: [] })
   }
+  pageDirty.markDirty()
   lanDrawerOpen.value = false
+  notifySuccess('LAN 配置已写入草稿', '涉及管理网口变更建议使用「120 秒试生效（推荐）」')
 }
 
 function openDhcpPoolDrawer(idx: number) {
@@ -1069,94 +1160,94 @@ function saveLocalDnsDraft() {
 
 async function commitConfig() {
   if (!cfg.value) return
-  saving.value = true
-  statusMsg.value = ''
-  try {
-    const res = await apiRequest<{ version: number }>('/api/v1/config/base', {
-      method: 'POST',
-      headers: { 'Idempotency-Key': `ui-commit-${Date.now()}` },
-      body: JSON.stringify({
-        expected_version: cfg.value.version,
-        config: cfg.value,
-      }),
-    })
-    cfg.value.version = res.version
-    statusType.value = 'success'
-    statusMsg.value = `配置已提交并真实应用到系统（当前版本 v${res.version}，最近有效恢复点已更新）`
-  } catch (e: any) {
-    statusType.value = 'error'
-    statusMsg.value = `提交失败（原有恢复点保持不变）：${e?.message || '未知错误'}`
-  } finally {
-    saving.value = false
-  }
+  await submitLock.run('base-commit', async () => {
+    saving.value = true
+    try {
+      const res = await apiRequest<{ version: number }>('/api/v1/config/base', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': `ui-commit-${Date.now()}` },
+        body: JSON.stringify({
+          expected_version: cfg.value!.version,
+          config: cfg.value,
+        }),
+      })
+      cfg.value!.version = res.version
+      pageDirty.endEdit()
+      notifySuccess(`配置已应用并生效（v${res.version}）`, '最近有效恢复点已同步更新')
+    } catch (e: any) {
+      notifyError('提交配置失败', `${formatErrorMessage(e)}（原有恢复点与当前编辑草稿均已保留）`)
+    } finally {
+      saving.value = false
+    }
+  })
 }
 
 async function startTrialApply() {
   if (!cfg.value) return
-  saving.value = true
-  statusMsg.value = ''
-  const id = `ui-trial-${Date.now()}`
-  const entry = window.location.host || '10.10.10.1:443'
-  try {
-    const res = await apiRequest<{ candidate_sha256?: string }>('/api/v1/config/trial-apply', {
-      method: 'POST',
-      body: JSON.stringify({
-        trial_id: id,
-        expected_entry: entry,
-        expected_version: cfg.value.version,
-        timeout_seconds: 120,
-        config: cfg.value,
-      }),
-    })
-    trialID.value = id
-    trialEntry.value = entry
-    trialCandidateSHA.value = res?.candidate_sha256 || ''
-    trialReauthPassword.value = ''
-    trialCountdown.value = 120
-    trialDialog.value = true
-    if (timer) clearInterval(timer)
-    timer = setInterval(() => {
-      if (trialCountdown.value > 0) {
-        trialCountdown.value--
-      } else if (timer) {
-        clearInterval(timer)
-        timer = null
-      }
-    }, 1000)
-  } catch (e: any) {
-    statusType.value = 'error'
-    statusMsg.value = `试生效失败：${e?.message || '未知错误'}`
-  } finally {
-    saving.value = false
-  }
+  await submitLock.run('base-trial-apply', async () => {
+    saving.value = true
+    const id = `ui-trial-${Date.now()}`
+    const entry = window.location.host || '10.10.10.1:443'
+    try {
+      const res = await apiRequest<{ candidate_sha256?: string }>('/api/v1/config/trial-apply', {
+        method: 'POST',
+        body: JSON.stringify({
+          trial_id: id,
+          expected_entry: entry,
+          expected_version: cfg.value!.version,
+          timeout_seconds: 120,
+          config: cfg.value,
+        }),
+      })
+      trialID.value = id
+      trialEntry.value = entry
+      trialCandidateSHA.value = res?.candidate_sha256 || ''
+      trialCountdown.value = 120
+      trialDialog.value = true
+      if (timer) clearInterval(timer)
+      timer = setInterval(() => {
+        if (trialCountdown.value > 0) {
+          trialCountdown.value--
+        } else if (timer) {
+          clearInterval(timer)
+          timer = null
+        }
+      }, 1000)
+      notifyWarning('已进入 120 秒试生效保护', '请在新配置生效后完成管理员密码复核，超时将自动回滚')
+    } catch (e: any) {
+      notifyError('启动试生效失败', `${formatErrorMessage(e)}（原配置未受影响）`)
+    } finally {
+      saving.value = false
+    }
+  })
 }
 
-async function confirmTrial() {
+async function confirmTrial(reauthPassword: string) {
   if (!cfg.value) return
-  saving.value = true
-  try {
-    await apiRequest('/api/v1/config/confirm', {
-      method: 'POST',
-      body: JSON.stringify({
-        trial_id: trialID.value,
-        auth_entry: trialEntry.value,
-        expected_version: cfg.value.version,
-        reauth_password: trialReauthPassword.value,
-        candidate_sha256: trialCandidateSHA.value,
-      }),
-    })
-    if (timer) clearInterval(timer)
-    trialReauthPassword.value = ''
-    trialDialog.value = false
-    await reloadAll()
-    statusType.value = 'success'
-    statusMsg.value = '120 秒试生效已通过密码复核并确认，新配置已固化为最近有效恢复点'
-  } catch (e: any) {
-    statusType.value = 'error'
-    statusMsg.value = `确认失败：${e?.message || '未知错误'}`
-  } finally {
-    saving.value = false
-  }
+  await submitLock.run('base-trial-confirm', async () => {
+    saving.value = true
+    try {
+      await apiRequest('/api/v1/config/confirm', {
+        method: 'POST',
+        body: JSON.stringify({
+          trial_id: trialID.value,
+          auth_entry: trialEntry.value,
+          expected_version: cfg.value!.version,
+          reauth_password: reauthPassword,
+          candidate_sha256: trialCandidateSHA.value,
+        }),
+      })
+      if (timer) clearInterval(timer)
+      trialDialog.value = false
+      pageDirty.endEdit()
+      await reloadAll()
+      notifySuccess('试生效已确认并固化', '新配置已写入最近有效恢复点')
+    } catch (e: any) {
+      notifyError('试生效确认失败', formatErrorMessage(e))
+    } finally {
+      saving.value = false
+    }
+  })
 }
 
 watch(

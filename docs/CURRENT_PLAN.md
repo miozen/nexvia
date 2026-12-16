@@ -1,8 +1,9 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-16（**已合入 `UI-D41` 至 `dev`（`5dc74d9`），并在分支 `fix/console-fbterm-nic-boot` 完成 `CON-BOOT-FIX：本地控制台中文渲染、全局接口产品化展示与启动网络等待稳定性专项整改`（FbTerm + 文泉驿微米黑轻量化中文控制台及英文回退、`D84 / UI-D42` 全局物理/逻辑接口产品化展示规范、`br_lan* RequiredForOnline=no-carrier` + `99-nexvia-unused.network` 路由器启动网络等待架构）；已通过全量 Go `-race`、前端零 CDN 构建、文档一致性及隔离 Debian 13 KVM 零网线/WAN 离线/热插拔/3×冷启动与真实 VGA 帧缓冲截图验证；物理 N3710 UEFI/Legacy 实体显示器及真实宽带验收标记待实测，未擦除物理机、未重建正式 ISO**）
+版本：2026-12-16（**已在分支 `feature/ui-global-alignment` 完整收口 `UI-ALIGN-01`/`01-R`、`UI-ALIGN-02`（`dc3fae1`）、`UI-ALIGN-03A`（`691691c`）、`UI-ALIGN-03B`（`9459e17`）、`UI-ALIGN-03C`（`37af555`）、`UI-ALIGN-03D`（`e3f9967`）与 `UI-ALIGN-04：全量交叉审查、桌面/1280/390px 浏览器验收与集成回归`（归档于 [UI_ALIGN_04_CROSS_REGRESSION_REPORT.md](reviews/UI_ALIGN_04_CROSS_REGRESSION_REPORT.md)，通过 19/19 Go `-race`、OpenAPI 92 路由零差集、前端构建零 CDN、零旧单位静态扫描及三视口真实浏览器回归并闭环修复 3 项回归缺陷）；当前已具备合入 `dev` 的软件与浏览器门禁条件，停止等待用户审阅并授权合入 `dev`；保留中文控制台与启动稳定性物理机验收事项待 `L5` 实测；未合入 `dev`、未重建 ISO、未擦除物理机**）
 
 > **权威入口**：
+> - 全局 UI 规范与对齐计划：[UI_GLOBAL_STANDARDS.md](UI_GLOBAL_STANDARDS.md) | [UI_TERMINOLOGY.md](UI_TERMINOLOGY.md) | [UI_COMPONENT_MATRIX.md](UI_COMPONENT_MATRIX.md) | [UI_ALIGNMENT_MATRIX.md](UI_ALIGNMENT_MATRIX.md) | [FEATURE_GAP_MATRIX.md](FEATURE_GAP_MATRIX.md) | [UI_ALIGNMENT_PLAN.md](UI_ALIGNMENT_PLAN.md)
 > - 产品界面一致性审查与 N3710 实机缺陷清单：[UI_IMPL_REV_AUDIT.md](reviews/UI_IMPL_REV_AUDIT.md)
 > - `L4-Full` 离线 ISO 验收报告与 N3710 安装指南：[L4_FULL_OFFLINE_ISO_REPORT.md](reviews/L4_FULL_OFFLINE_ISO_REPORT.md)
 > - 归档独立审查报告：[PRE_RELEASE_REVIEW.md](reviews/pre_release_a25edb0/PRE_RELEASE_REVIEW.md)（含 4 份子报告）

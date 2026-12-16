@@ -1091,3 +1091,13 @@ CPU占用、内存使用/可用、系统盘空间及适用各存储摘要、温�
 3. **路由器启动网络等待语义（消除 `Failed to start systemd-networkd-wait-online.service`）**：
    - 禁止通过禁用服务、隐藏报错或缩短超时伪造通过；
    - 通过路由器真实 `systemd-networkd` 语义配置：`20-nexvia-br_lan*.network` 设置 `ActivationPolicy=always-up` + `RequiredForOnline=no-carrier` + `ConfigureWithoutCarrier=yes`（管理桥在零网线就绪时即满足 `network-online.target`，使 `dnsdist`/`nexvia-dnsmasq` 零阻塞启动）；LAN 成员口、VLAN、WAN 口均设置 `RequiredForOnline=no`；新增兜底规则 `99-nexvia-unused.network`（`Unmanaged=yes` + `RequiredForOnline=no`），确保零网线启动、首次未绑口启动、WAN 离线启动均不阻塞本地管理/DHCP/DNS/HTTPS 服务且零失败单元，WAN 恢复插线后自动获取地址与路由。
+
+---
+
+## 112. 全局产品界面规范收敛与公共能力契约（`D85 / UI-D43`、`D86 / UI-D44`）
+
+为避免多文档重复维护，自 `UI-ALIGN-01` 起以下全局 UI 规范以对应独立文件为**单一权威来源（SSOT）**，本规范与后续全部页面实现均直接引用并遵守：
+
+- 十二类全局规范（`UI-G01`～`UI-G12`）、统一按钮/表格/表单、顶部居中悬浮消息体系及系统资源更新公共契约：见 [UI_GLOBAL_STANDARDS.md](UI_GLOBAL_STANDARDS.md)；
+- 标准化产品术语、操作动词、组件默认简称（`Omnia`、`PaoPaoDNS`、`Sub-Store`、`cloudflared`、`DDNS`、`Docker`）、接口展示与状态徽章：见 [UI_TERMINOLOGY.md](UI_TERMINOLOGY.md)；
+- 28 类公共能力实现覆盖矩阵、逐页面视觉/交互差异矩阵、产品功能缺口矩阵（含 `OBJ-08` 专项）及 `UI-ALIGN-02`～`04` 整改计划：分别见 [UI_COMPONENT_MATRIX.md](UI_COMPONENT_MATRIX.md)、[UI_ALIGNMENT_MATRIX.md](UI_ALIGNMENT_MATRIX.md)、[FEATURE_GAP_MATRIX.md](FEATURE_GAP_MATRIX.md) 与 [UI_ALIGNMENT_PLAN.md](UI_ALIGNMENT_PLAN.md)。

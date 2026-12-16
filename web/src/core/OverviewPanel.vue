@@ -10,7 +10,10 @@
       </div>
     </div>
 
-    <el-alert v-if="err" :title="err" type="error" :closable="false" style="margin-bottom: 14px" />
+    <div v-if="err" class="nx-error-box">
+      <span>{{ err }}</span>
+      <el-button size="small" type="danger" plain @click="loadFull(false)">重试</el-button>
+    </div>
 
     <div v-if="data && !data.omnia_installed" class="ovw-notice">
       <span>ⓘ</span>
@@ -34,7 +37,7 @@
             <h2>实时速率</h2>
             <StatusBadge tone="info" label="物理网卡" />
           </div>
-          <div class="ovw-num">{{ formatSpeed(latestRate.rxBps).value }} <span class="ovw-unit">{{ formatSpeed(latestRate.rxBps).unit }}</span></div>
+          <div class="ovw-num">{{ latestSpeedDisplay.value }} <span class="ovw-unit">{{ latestSpeedDisplay.unit }}</span></div>
           <div class="ovw-muted-sm">↑ {{ formatSpeedText(latestRate.txBps) }} · 累计 ↓ {{ formatTrafficGB(totalTraffic.rx) }}</div>
         </section>
 
@@ -215,8 +218,8 @@
           </div>
           <div class="ovw-line" />
           <div class="ovw-muted-sm">
-            内存可用 <span class="nx-mono">{{ formatGiBFromMiB(data.resources?.mem_avail_mib) }} / {{ formatGiBFromMiB(data.resources?.mem_total_mib) }}</span>
-            · 硬盘可用 <span class="nx-mono">{{ formatGiBFromMiB(data.resources?.root_free_mib) }} / {{ formatGiBFromMiB(data.resources?.root_total_mib) }}</span>
+            内存可用 <span class="nx-mono">{{ formatCapacityGFromMiB(data.resources?.mem_avail_mib) }} / {{ formatCapacityGFromMiB(data.resources?.mem_total_mib) }}</span>
+            · 硬盘可用 <span class="nx-mono">{{ formatCapacityGFromMiB(data.resources?.root_free_mib) }} / {{ formatCapacityGFromMiB(data.resources?.root_total_mib) }}</span>
           </div>
         </section>
 
@@ -285,7 +288,10 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { apiRequest } from './api'
+import { apiRequest, createLatestRequester, formatErrorMessage } from './api'
+import { isAnyEditorActive } from './composables'
+import { notifyError } from './notify'
+import { formatCapacityGFromMiB, formatSpeedParts, formatSpeedText, formatTrafficGB } from './units'
 import JumpLink from './JumpLink.vue'
 import StatusBadge from './StatusBadge.vue'
 import { formatLanPortSummary, formatLogicalName, formatNicSpeed, isPhysicalInterface } from './nic'
@@ -349,6 +355,11 @@ const totalTraffic = computed(() => {
 const latestRate = computed(() => {
   if (rateHistory.value.length === 0) return { rxBps: 0, txBps: 0 }
   return rateHistory.value[rateHistory.value.length - 1]
+})
+
+const latestSpeedDisplay = computed(() => {
+  const parts = formatSpeedParts(latestRate.value.rxBps)
+  return parts || { value: '未知', unit: '' }
 })
 
 const wanSummary = computed(() => {
@@ -525,31 +536,8 @@ function componentRunTone(row: any): 'ok' | 'warn' | 'err' | 'info' | 'neutral' 
   return 'neutral'
 }
 
-function formatGiBFromMiB(mib?: number | null): string {
-  if (mib === null || mib === undefined || Number.isNaN(Number(mib))) return '-'
-  return `${(Number(mib) / 1024).toFixed(1)} G`
-}
-
-function formatTrafficGB(bytes: number): string {
-  const n = Number(bytes || 0)
-  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`
-}
-
-function formatSpeed(bytesPerSec: number): { value: string; unit: 'KB/s' | 'MB/s' } {
-  const bps = Math.max(0, Number(bytesPerSec || 0))
-  if (bps >= 1024 * 1024) {
-    return { value: (bps / (1024 * 1024)).toFixed(2), unit: 'MB/s' }
-  }
-  return { value: (bps / 1024).toFixed(1), unit: 'KB/s' }
-}
-
-function formatSpeedText(bytesPerSec: number): string {
-  const { value, unit } = formatSpeed(bytesPerSec)
-  return `${value} ${unit}`
-}
-
 function formatUptime(sec?: number): string {
-  if (sec == null || Number.isNaN(Number(sec))) return '-'
+  if (sec == null || Number.isNaN(Number(sec))) return '未知'
   const s = Math.max(0, Math.floor(Number(sec)))
   const d = Math.floor(s / 86400)
   const h = Math.floor((s % 86400) / 3600)
@@ -559,13 +547,20 @@ function formatUptime(sec?: number): string {
   return `${m} 分钟`
 }
 
+const latestOverview = createLatestRequester()
+
 async function loadFull(silent = false) {
-  if (loading.value) return
+  if (silent && isAnyEditorActive()) return
+  if (loading.value && silent) return
   loading.value = true
   if (!silent) manualLoading.value = true
   err.value = ''
   try {
-    const resp = await apiRequest<Record<string, any>>('/api/v1/overview/full')
+    const res = await latestOverview.run((signal) =>
+      apiRequest<Record<string, any>>('/api/v1/overview/full', { signal }),
+    )
+    if (res.stale || !res.data) return
+    const resp = res.data
     data.value = resp
     const now = Date.now()
     let rx = 0
@@ -587,7 +582,10 @@ async function loadFull(silent = false) {
     }
     prevSample = { ts: now, rx, tx }
   } catch (e: any) {
-    err.value = e?.message || '加载系统概览失败'
+    if (e?.name === 'AbortError') return
+    const msgText = formatErrorMessage(e)
+    err.value = msgText
+    if (!silent) notifyError('刷新系统概览失败', msgText)
   } finally {
     loading.value = false
     manualLoading.value = false
@@ -602,6 +600,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  latestOverview.cancel()
   if (refreshTimer) clearInterval(refreshTimer)
 })
 </script>
