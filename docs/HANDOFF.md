@@ -1,16 +1,18 @@
 # NexVia — HANDOFF
 
 日期：2026-12-16
-阶段：**四条独立研发轨道软件底座 + 三套 DEB（`nexvia-base`/`nexvia-omnia`/`nexproxy`）+ 离线本地仓 + UEFI/Legacy 双固件 `NexVia` ISO 配方构建与回读验证全部完成并合入 `dev`**（验收报告归档于 [INST_05_DELIVERY_VERIFICATION_REPORT.md](reviews/INST_05_DELIVERY_VERIFICATION_REPORT.md)；未擦除 N3710、未操作 J4125、未合入 `main`）。
+阶段：**已完成全部四条研发轨道核心集成并通过 `INST-05` `L4-Full` 隔离 KVM 断网全流程安装、冷启动与整盘容量基线实测，正式提交 N3710 物理机验收候选版本**（报告归档于 [INST_05_DELIVERY_VERIFICATION_REPORT.md](reviews/INST_05_DELIVERY_VERIFICATION_REPORT.md)；已停止等待用户单独授权 N3710 物理机安装测试；未擦除 N3710、未操作 J4125、未合入 `main`）。
 
-## 当前 `dev` 集成全景
+## N3710 物理机验收候选版本摘要
 
-- **Track A（`APP-00`～`APP-06`）**：软件中心与应用扩展平台全序列 `L3` + 双视口真实浏览器闭环（`d475f3f`）；
-- **Track D（`UI-REFINE` 核心）**：物理系统盘整体真实容量统计、`NexVia`/`NexProxy` 品牌统一与 OBJ-08 9 组术语精修（`0c8019f`）；
-- **Track C（`INST-01`～`INST-05` 交付构建）**：`NexVia` UEFI/Legacy 引导品牌与防误擦盘（`264777f`）+ 实测产出 3 套 DEB、SHA256 离线仓与双固件回读通过的 `NexVia` 离线 ISO（本轮归档）；
-- **Track B（`NexProxy` `D3` + `O01`/`O02`/`O04` 底座）**：`D3` 统一标识与无损迁移引擎（`1a7d226`）、`D56/D79` 故障探测、`sing-box` 通道选择与独立 `nexproxy_<ver>_amd64.deb`（`144f012`）。
+- **候选离线 ISO**：`nexvia-0.20.0-rc1-debian13-amd64.iso`（本地暂存于 `/tmp/nexvia-l4full/nexvia-0.20.0-rc1-debian13-amd64.iso`）
+- **SHA256**：`2a2eeafaa87f4fb7584b364e9bf735dd067f025a21242c25db4d187e2035b047`
+- **内置离线仓**：`nexvia-base`（11M）、`nexproxy`（3.6M，默认不装）、`nexvia-omnia`（3.5M，默认不装）+ 166 个 Debian 13 离线依赖包（67.5 MB）。
+- **`L4-Full` 实测结论**：
+  - Part A 完全断网 KVM 安装（`restrict=on`）：交互选盘、防误擦盘取消返回、显式确认擦盘与离线安装全部 **PASS**（3m54s）；
+  - Part B 安装盘冷启动：GRUB `*NexVia GNU/Linux`、7/7 核心 systemd 服务 `active`、本地控制台绑定 `ens3` 继承至 HTTPS 443 初始化、SSH 默认关闭、零可选组件预装、`/api/v1/apps/entries` 正常、洁净整盘占用 **0.83 G / 20.0 G（4.5%）** 全部 **PASS**。
 
-## 下一步停止/推进点
+## 停止点与待用户单独授权事项
 
-1. **隔离 KVM `L4-Full` 完整断网安装与磁盘基线实测**：携带完整 Debian 13 离线 `pool/deps/*.deb` 闭包构建最终候选 ISO 并在 `nexvia-iso-qemu:trixie` 启动 QEMU 实测断网安装、整盘空间基线与运行健康；
-2. **N3710 `L5` 物理机验收（需用户另行明确授权）**：审阅 `L4-Full` 报告后授权制作正式物理机安装 U 盘并在 N3710 实测中文控制台与冷启动。
+1. **N3710 `L5` 物理机验收（需用户明确授权）**：将候选 ISO 写入安装 U 盘并在 N3710 执行实机交互式安装、物理显示器 `fbterm` 中文控制台与冷启动验收。
+2. **严禁未经授权的操作**：擦盘/安装 N3710、操作 J4125 生产设备、合并 `main` 或对外正式发布。
