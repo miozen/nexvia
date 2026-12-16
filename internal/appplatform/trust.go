@@ -155,14 +155,14 @@ func (ts *TrustStore) RecordBinding(b AppIdentityBinding) error {
 
 // TrustEvalInput encapsulates runtime cryptographic & policy verification inputs.
 type TrustEvalInput struct {
-	IntegrityValid           bool   // True when all SHA256 artifact digests match
-	SignatureCryptValid      bool   // True when cryptographic signature verified against KeyID
-	CurrentNexViaVersion     string // e.g. "0.12.0-prf5"
-	CurrentArch              string // "amd64"
-	MissingDeps              []string
-	AdminRiskConfirmed       bool // Explicit authorized admin risk confirmation for unsigned/untrusted offline
-	AllowAuthorizedRollback  bool // Explicit authorized admin rollback approval
-	AllowDevTestNexProxyAuth bool // Separate controlled dev/test switch for unsigned NexProxy test packages
+	IntegrityValid           bool     `json:"integrity_valid"`             // True when all SHA256 artifact digests match
+	SignatureCryptValid      bool     `json:"signature_crypt_valid"`       // True when cryptographic signature verified against KeyID
+	CurrentNexViaVersion     string   `json:"current_nexvia_version"`      // e.g. "0.12.0-prf5"
+	CurrentArch              string   `json:"current_arch"`                // "amd64"
+	MissingDeps              []string `json:"missing_deps,omitempty"`
+	AdminRiskConfirmed       bool     `json:"admin_risk_confirmed"`        // Explicit authorized admin risk confirmation for unsigned/untrusted offline
+	AllowAuthorizedRollback  bool     `json:"allow_authorized_rollback"`   // Explicit authorized admin rollback approval
+	AllowDevTestNexProxyAuth bool     `json:"allow_dev_test_nexproxy_auth"` // Separate controlled dev/test switch for unsigned NexProxy test packages
 }
 
 // TrustDecision is the structured admission verdict for an app install/upgrade.

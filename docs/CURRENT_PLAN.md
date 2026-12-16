@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-16（**已完成 Track A `APP-01-R`（`0e0aee2`）、`APP-02`（`3c2cdbd`）、`APP-03`（`420333d`）、`APP-04`（`e6d8456`）与 `APP-05：服务入口、权限、出站及系统能力联动`（`L3`：侧栏「应用服务」固定 `代理服务` + 动态 `扩展服务`、`/api/v1/apps/entries` & `register`/`unregister` 动态注册撤销、`DynamicAppPanel.vue` 标准 Schema 与独立来源提示、受控 `cap.dns.provider` 端点目录、20/20 Go `-race`、106 路由 OpenAPI 零差集与前端 1675 模块零 CDN）并合入 `dev`；下一阶段推进 `APP-06：示例自研应用零核心修改接入及集成验收`；未重建 ISO、未擦除物理机、未合入 `main`**）
+版本：2026-12-16（**Track A（`APP-00`～`APP-06`）已全部完成 `L3` 软件与端到端浏览器闭环并合入 `dev`！详见 [APP_06_ACCEPTANCE_REPORT.md](reviews/APP_06_ACCEPTANCE_REPORT.md)（10/10 `APP-AT-01`～`APP-AT-10` 实测关闭，证明零核心修改/零重编译/零重制 ISO 动态接入自研应用 `sample-netprobe`）；下一阶段按授权并行推进 Track B（`NexProxy` 前置 `D3` 标识统一与 `PRF-04`）、Track C（`INST-01`～`05`）与 Track D（`UI-REFINE` 整盘真实容量统计与逐页精修）；未重建 ISO、未擦除物理机、未合入 `main`**）
 
 > **权威入口**：
 > - 应用扩展架构、契约与四轨道规划：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md) | [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) | [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)

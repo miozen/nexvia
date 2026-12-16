@@ -180,7 +180,7 @@
 | `APP` | 通用 Docker Compose 编排驱动（最终展开配置安全检查 + `.resolved.yml` 防漂移锁定 + `--pull=never --no-build` + 旁路 OCI 并发混合出站拉取前置门禁 + `PaoPaoDNS`/`Sub-Store` 模板） | `L3 已实现（APP-03）` | `APP-03`（软件闭环）/ `L4-Stage`（容器运行态与双栈 Hairpin 实测） |
 | `APP` | 在线组件仓库 `minisign`（Ed25519）验签、离线上传与含镜像 Compose 包校验、未签名离线自主安装、公钥轮换撤销与原子升级回滚 | `L3 已实现（APP-04）` | `APP-04`（软件闭环） |
 | `APP` | 「应用服务」动态菜单注册/撤销、独立 Web 应用独立来源隔离提示、受控 DNS 端点目录与 `cap.proxy.level2_handoff` 身份校验 | `L3 已实现（APP-05）` | `APP-05`（软件闭环）/ `APP-06`（真实浏览器端到端） |
-| `APP` | 独立应用级 `age` 备份恢复（泛化 D75）、移除硬编码 `1024 MiB` 门槛与零核心修改示例应用（`sample-netprobe`）10 项验收 | `部分实现（独立备份与可配置余量已在 APP-02 落地）` | `APP-06` |
+| `APP` | 独立应用级 `age` 备份恢复（泛化 D75）、移除硬编码 `1024 MiB` 门槛与零核心修改示例应用（`sample-netprobe`）10 项验收 | `L3 已完成（APP-06 10/10 PASS）` | `APP-06`（已闭环，见 `APP_06_ACCEPTANCE_REPORT.md`） |
 | `NexProxy` | 前置统一正式标识（`nexproxy`）及从旧 `omnia`/`nexvia-omnia` 无损兼容迁移与回退，以及 `PRF-04`（`O01`–`O04`）业务迁移 | `缺失待实现` | `NexProxy` 专项 |
 | `UI-REFINE` | 系统盘整体真实容量/已用空间统计（不重复计数 Overlay/bind mount/tmpfs）、`NexVia`/`NexProxy` 品牌落地与逐页文案精修 | `待后端与前端联调` | `UI-REFINE` |
 | `INST` | `NexVia` ISO 引导品牌、中文安装向导（严禁自动擦盘）、WAN/LAN 配置继承、N3710 物理机 `fbterm` 中文控制台与磁盘基线验收 | `待实机验收` | `INST-01`～`INST-05` |
