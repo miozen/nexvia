@@ -395,9 +395,9 @@
             </el-table-column>
             <el-table-column label="SNAT 目标 IP"><template #default="{ row }"><span class="nx-mono">{{ row.snat_ip || '-' }}</span></template></el-table-column>
             <el-table-column label="操作" width="130">
-              <template #default="{ $index }">
+              <template #default="{ $index, row }">
                 <el-button size="small" link type="primary" :disabled="readonly" @click="openNatDrawer($index)">编辑</el-button>
-                <el-button size="small" link type="danger" :disabled="readonly" @click="cfg.security.nat_rules?.splice($index, 1)">删除</el-button>
+                <el-button size="small" link type="danger" :disabled="readonly" @click="removeNatRule($index, row.name)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -477,9 +477,9 @@
             <template #default="{ row }"><span class="nx-badge" :class="row.is_primary ? 'info' : ''">{{ row.is_primary ? '主用' : '备用' }}</span></template>
           </el-table-column>
           <el-table-column label="操作" width="130">
-            <template #default="{ $index }">
+            <template #default="{ $index, row }">
               <el-button size="small" link type="primary" :disabled="readonly" @click="openUpstreamDrawer($index)">编辑</el-button>
-              <el-button size="small" link type="danger" :disabled="readonly || cfg.dns.upstreams.length <= 1" @click="cfg.dns.upstreams.splice($index, 1)">删除</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly || cfg.dns.upstreams.length <= 1" @click="removeUpstream($index, row.name)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -511,7 +511,7 @@
           <el-table-column label="操作" width="130">
             <template #default="{ row }">
               <el-button size="small" link type="primary" :disabled="readonly" @click="openLocalDnsDrawer((cfg.dns.local_records || []).indexOf(row))">编辑</el-button>
-              <el-button size="small" link type="danger" :disabled="readonly" @click="cfg.dns.local_records?.splice((cfg.dns.local_records || []).indexOf(row), 1)">删除</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly" @click="removeLocalDns((cfg.dns.local_records || []).indexOf(row), row.name)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -519,7 +519,7 @@
     </template>
 
     <!-- WAN 滑出编辑抽屉 -->
-    <el-drawer v-model="wanDrawerOpen" :title="wanEditIdx < 0 ? '新增 WAN 线路' : `编辑 ${wanDraft.name}`" size="460px">
+    <el-drawer v-model="wanDrawerOpen" :title="wanEditIdx < 0 ? '新增 WAN 线路' : `编辑 ${wanDraft.name}`" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="线路名称"><el-input v-model="wanDraft.name" placeholder="wan1" /></el-form-item>
         <el-form-item label="绑定物理网口">
@@ -557,7 +557,7 @@
     </el-drawer>
 
     <!-- LAN 滑出编辑抽屉 -->
-    <el-drawer v-model="lanDrawerOpen" :title="lanEditIdx < 0 ? '新增 LAN 内网' : `编辑 ${formatLogicalName(lanDraft.name)}`" size="460px">
+    <el-drawer v-model="lanDrawerOpen" :title="lanEditIdx < 0 ? '新增 LAN 内网' : `编辑 ${formatLogicalName(lanDraft.name)}`" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="逻辑接口名称"><el-input v-model="lanDraft.name" placeholder="lan1" /></el-form-item>
         <el-form-item label="管理 IP / 网段（CIDR）"><el-input v-model="lanDraft.cidr" placeholder="10.10.10.1/24" /></el-form-item>
@@ -575,7 +575,7 @@
     </el-drawer>
 
     <!-- DHCP 地址池抽屉 -->
-    <el-drawer v-model="dhcpPoolDrawerOpen" :title="`编辑 ${dhcpPoolDraft.name} DHCP 地址池`" size="420px">
+    <el-drawer v-model="dhcpPoolDrawerOpen" :title="`编辑 ${dhcpPoolDraft.name} DHCP 地址池`" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="启用 DHCP 服务"><el-switch v-model="dhcpPoolDraft.dhcp_enabled" /></el-form-item>
         <el-form-item label="起始地址"><el-input v-model="dhcpPoolDraft.dhcp_start" placeholder="10.10.10.100" /></el-form-item>
@@ -589,7 +589,7 @@
     </el-drawer>
 
     <!-- DHCP 静态保留抽屉 -->
-    <el-drawer v-model="staticLeaseDrawerOpen" :title="staticLeaseEditIdx < 0 ? '新增静态 IP 保留' : '编辑静态 IP 保留'" size="400px">
+    <el-drawer v-model="staticLeaseDrawerOpen" :title="staticLeaseEditIdx < 0 ? '新增静态 IP 保留' : '编辑静态 IP 保留'" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="设备 MAC 地址"><el-input v-model="staticLeaseDraft.mac" placeholder="aa:bb:cc:dd:ee:ff" /></el-form-item>
         <el-form-item label="分配固定 IP"><el-input v-model="staticLeaseDraft.ip" placeholder="10.10.10.50" /></el-form-item>
@@ -602,7 +602,7 @@
     </el-drawer>
 
     <!-- NAT 规则抽屉 -->
-    <el-drawer v-model="natDrawerOpen" :title="natEditIdx < 0 ? '新增自定义 NAT 规则' : '编辑自定义 NAT 规则'" size="420px">
+    <el-drawer v-model="natDrawerOpen" :title="natEditIdx < 0 ? '新增自定义 NAT 规则' : '编辑自定义 NAT 规则'" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="规则名称"><el-input v-model="natDraft.name" /></el-form-item>
         <el-form-item label="源网段 CIDR"><el-input v-model="natDraft.src_cidr" placeholder="10.10.10.0/24" /></el-form-item>
@@ -623,7 +623,7 @@
     </el-drawer>
 
     <!-- 上游 DNS 抽屉 -->
-    <el-drawer v-model="upstreamDrawerOpen" :title="upstreamEditIdx < 0 ? '新增上游 DNS' : '编辑上游 DNS'" size="420px">
+    <el-drawer v-model="upstreamDrawerOpen" :title="upstreamEditIdx < 0 ? '新增上游 DNS' : '编辑上游 DNS'" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="名称"><el-input v-model="upstreamDraft.name" /></el-form-item>
         <el-form-item label="服务器 IP"><el-input v-model="upstreamDraft.address" placeholder="1.1.1.1" /></el-form-item>
@@ -639,7 +639,7 @@
     </el-drawer>
 
     <!-- 本地 DNS 记录抽屉 -->
-    <el-drawer v-model="localDnsDrawerOpen" :title="localDnsEditIdx < 0 ? '新增本地 DNS 记录' : '编辑本地 DNS 记录'" size="400px">
+    <el-drawer v-model="localDnsDrawerOpen" :title="localDnsEditIdx < 0 ? '新增本地 DNS 记录' : '编辑本地 DNS 记录'" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="域名"><el-input v-model="localDnsDraft.name" placeholder="router.home.arpa" /></el-form-item>
         <el-form-item label="记录类型">
@@ -994,6 +994,42 @@ async function removeStaticLease(idx: number, target: string) {
   })
   if (!ok) return
   lan.static_leases.splice(idx, 1)
+  pageDirty.markDirty()
+}
+
+async function removeNatRule(idx: number, name: string) {
+  if (!cfg.value?.security.nat_rules || idx < 0) return
+  const ok = await confirmDanger({
+    title: '删除自定义 NAT 规则',
+    message: `确认删除 NAT 规则「${name}」吗？删除后需点击右上角「保存并应用」生效。`,
+    confirmText: '确认删除',
+  })
+  if (!ok) return
+  cfg.value.security.nat_rules.splice(idx, 1)
+  pageDirty.markDirty()
+}
+
+async function removeUpstream(idx: number, name: string) {
+  if (!cfg.value?.dns.upstreams || idx < 0 || cfg.value.dns.upstreams.length <= 1) return
+  const ok = await confirmDanger({
+    title: '删除上游 DNS',
+    message: `确认删除上游 DNS「${name}」吗？系统将至少保留 1 条可用上游。`,
+    confirmText: '确认删除',
+  })
+  if (!ok) return
+  cfg.value.dns.upstreams.splice(idx, 1)
+  pageDirty.markDirty()
+}
+
+async function removeLocalDns(idx: number, name: string) {
+  if (!cfg.value?.dns.local_records || idx < 0) return
+  const ok = await confirmDanger({
+    title: '删除本地 DNS 记录',
+    message: `确认删除本地 DNS 记录「${name}」吗？`,
+    confirmText: '确认删除',
+  })
+  if (!ok) return
+  cfg.value.dns.local_records.splice(idx, 1)
   pageDirty.markDirty()
 }
 
