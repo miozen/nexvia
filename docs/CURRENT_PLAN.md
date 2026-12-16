@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-16（**已完成 `APP-01-R`（`0e0aee2`）、`APP-02`（`3c2cdbd`）、`APP-03`（`420333d`）与 `APP-04：在线、离线安装及更新`（`L3`：纯 Go Ed25519 `minisign` 验签、签名在线仓同步、离线 DEB/含镜像 Compose 包校验与未签名风险确认自主安装、不可逆迁移前 `age` 备份与原子升级失败自动回滚，20/20 Go `-race` 与 103 路由 OpenAPI 零差集）并合入 `dev`；下一阶段推进 `APP-05：服务入口、权限、出站及系统能力联动`；未重建 ISO、未擦除物理机、未合入 `main`**）
+版本：2026-12-16（**已完成 Track A `APP-01-R`（`0e0aee2`）、`APP-02`（`3c2cdbd`）、`APP-03`（`420333d`）、`APP-04`（`e6d8456`）与 `APP-05：服务入口、权限、出站及系统能力联动`（`L3`：侧栏「应用服务」固定 `代理服务` + 动态 `扩展服务`、`/api/v1/apps/entries` & `register`/`unregister` 动态注册撤销、`DynamicAppPanel.vue` 标准 Schema 与独立来源提示、受控 `cap.dns.provider` 端点目录、20/20 Go `-race`、106 路由 OpenAPI 零差集与前端 1675 模块零 CDN）并合入 `dev`；下一阶段推进 `APP-06：示例自研应用零核心修改接入及集成验收`；未重建 ISO、未擦除物理机、未合入 `main`**）
 
 > **权威入口**：
 > - 应用扩展架构、契约与四轨道规划：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md) | [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) | [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)

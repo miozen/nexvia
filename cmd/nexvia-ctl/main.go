@@ -1214,6 +1214,43 @@ func main() {
 				}
 				return appplatform.InspectOfflineBundle(raw, appPlatform.Trust, p.Eval)
 			},
+			// APP-05: Dynamic Service Entries, Registration/Revocation & Controlled DNS Capability Directory
+			"app_entries_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return appplatform.BuildServiceEntries(appPlatform.ListApps(), "127.0.0.1:5335"), nil
+			},
+			"app_register": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Manifest appplatform.AppManifest    `json:"manifest"`
+					Eval     appplatform.TrustEvalInput `json:"eval"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if p.Eval.CurrentNexViaVersion == "" {
+					p.Eval.CurrentNexViaVersion = "0.12.0-prf5"
+				}
+				if p.Eval.CurrentArch == "" {
+					p.Eval.CurrentArch = appplatform.CurrentPlatformArch
+				}
+				decision := appPlatform.Trust.EvaluateTrust(&p.Manifest, p.Eval)
+				if !decision.Allowed {
+					return nil, fmt.Errorf("%s", decision.Reason)
+				}
+				rec, err := appPlatform.InstallAppRecord(p.Manifest, decision)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"registered": true, "app": rec, "trust": decision}, nil
+			},
+			"app_unregister": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					AppID string `json:"app_id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return appPlatform.UninstallAppRecord(p.AppID)
+			},
 			"app_backup_create": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
 					AppID      string `json:"app_id"`

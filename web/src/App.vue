@@ -187,6 +187,12 @@
           :active-id="activeId"
           :readonly="session.role === 'readonly'"
         />
+        <DynamicAppPanel
+          v-else-if="activeId === 'EXT' || activeId.startsWith('APP:')"
+          :entry="activeDynamicEntry"
+          :readonly="session.role === 'readonly'"
+          @navigate="onSelect"
+        />
         <PolicyControlPanel
           v-else-if="R4_POL_MENU_IDS.includes(activeId)"
           :active-id="activeId"
@@ -278,6 +284,7 @@ import BaseRoutingPanel from './core/BaseRoutingPanel.vue'
 import FullBaseNetworkPanel from './core/FullBaseNetworkPanel.vue'
 import PolicyControlPanel from './core/PolicyControlPanel.vue'
 import ComponentsExtPanel from './core/ComponentsExtPanel.vue'
+import DynamicAppPanel, { type DynamicServiceEntry } from './core/DynamicAppPanel.vue'
 import OmniaMount from './modules/omnia/OmniaMount.vue'
 
 const R1B_MENU_IDS = ['NET-01', 'NET-02', 'NET-03', 'NET-05', 'SEC-01', 'SEC-03', 'DNS-01', 'DNS-03', 'DNS-05']
@@ -295,6 +302,7 @@ const initConsoleBound = ref<ConsoleBoundInfo | null>(null)
 
 const session = ref<SessionInfo | null>(null)
 const overview = ref<Record<string, any> | null>(null)
+const dynamicExtensions = ref<DynamicServiceEntry[]>([])
 const activeId = ref('OVW')
 const expandedGroup = ref('OVW')
 const sidebarCollapsed = ref(false)
@@ -303,12 +311,33 @@ const loading = ref(false)
 const loginErr = ref('')
 const loginForm = reactive({ username: '', password: '' })
 
+const effectiveNavGroups = computed<NavGroup[]>(() =>
+  NAV_GROUPS.map((g) => {
+    if (g.code !== 'EXT') return g
+    return {
+      ...g,
+      items: dynamicExtensions.value.map((e) => ({
+        id: `APP:${e.app_id}`,
+        label: e.display_name,
+        owner: 'ext' as const,
+      })),
+    }
+  }),
+)
+
+const activeDynamicEntry = computed<DynamicServiceEntry | null>(() => {
+  if (!activeId.value.startsWith('APP:')) return null
+  const appId = activeId.value.slice(4)
+  return dynamicExtensions.value.find((e) => e.app_id === appId) || null
+})
+
 function groupsBySection(sec: string): NavGroup[] {
-  return NAV_GROUPS.filter((g) => g.section === sec)
+  return effectiveNavGroups.value.filter((g) => g.section === sec)
 }
 
 function isGroupActive(g: NavGroup): boolean {
   if (g.code === 'OVW') return activeId.value === 'OVW' || activeId.value.startsWith('OVW-')
+  if (g.code === 'EXT') return activeId.value === 'EXT' || activeId.value.startsWith('APP:')
   return activeId.value.startsWith(`${g.code}-`)
 }
 
@@ -320,14 +349,15 @@ function roleLabel(role: string): string {
 
 const activeGroupTitle = computed(() => {
   if (activeId.value === 'OVW' || activeId.value.startsWith('OVW-')) return '系统概览'
+  if (activeId.value === 'EXT' || activeId.value.startsWith('APP:')) return '扩展服务'
   const prefix = activeId.value.split('-')[0]
-  const g = NAV_GROUPS.find((x) => x.code === prefix)
+  const g = effectiveNavGroups.value.find((x) => x.code === prefix)
   return g ? g.title : '系统概览'
 })
 
 const activeItemTitle = computed(() => {
-  if (activeId.value === 'OVW' || activeId.value.startsWith('OVW-')) return ''
-  for (const g of NAV_GROUPS) {
+  if (activeId.value === 'OVW' || activeId.value.startsWith('OVW-') || activeId.value === 'EXT') return ''
+  for (const g of effectiveNavGroups.value) {
     const found = g.items.find((i) => i.id === activeId.value)
     if (found) return found.label
   }
@@ -395,13 +425,24 @@ async function onSelect(id: string) {
   const normalized = id.startsWith('OVW-') ? 'OVW' : id
   if (normalized !== activeId.value && !(await guardUnsavedBeforeNavigate())) return
   activeId.value = normalized
-  expandedGroup.value = normalized === 'OVW' ? 'OVW' : normalized.split('-')[0]
+  expandedGroup.value =
+    normalized === 'OVW'
+      ? 'OVW'
+      : normalized === 'EXT' || normalized.startsWith('APP:')
+        ? 'EXT'
+        : normalized.split('-')[0]
   mobileNavOpen.value = false
   window.scrollTo({ top: 0 })
 }
 
 async function loadDashboard() {
   overview.value = await apiRequest<Record<string, any>>('/api/v1/overview')
+  try {
+    const entries = await apiRequest<{ extensions?: DynamicServiceEntry[] }>('/api/v1/apps/entries')
+    dynamicExtensions.value = Array.isArray(entries?.extensions) ? entries.extensions : []
+  } catch {
+    dynamicExtensions.value = []
+  }
   try {
     const cfg = await apiRequest<{ system?: { timezone?: string } }>('/api/v1/config/base')
     if (cfg?.system?.timezone) setDeviceTimezone(cfg.system.timezone)
