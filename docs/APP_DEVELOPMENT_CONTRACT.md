@@ -55,12 +55,12 @@
 
 ### B.2 生命周期操作与失败处置
 1. **安装前预检（Preflight）**：依次校验 `contract_version`、`nexvia_compat`（版本与 `amd64` 架构）、依赖组件（如 `docker` 是否已安装并就绪）、端口与绑定地址冲突、风险权限声明、`/` 与 `/var` 双挂载空间峰值余量（`free - peak >= 1024 MiB`），以及出站策略可用性（在线安装时）。
-2. **安装 / 启用 / 停用 / 启动 / 停止 / 重启**：由 `nexvia-ctl` 调用对应 Driver 执行，完成后强制执行一次真实健康探测并落盘状态。
+2. **安装 / 启用 / 停用 / 启动 / 停止 / 重启**：由 `nexvia-ctl` 调用对应 Driver 执行，完成后强制执行一次真实健康探测并落盘状态；**严禁仅凭命令退出码认定应用可用**。
 3. **健康检查与真实运行态**：
    - `deb` 应用：systemd unit `is-active` + 可选回环 HTTP/TCP/UDS 探针；
    - `docker_compose` 应用：`docker compose ps` 容器态 + 容器健康检查或回环端口探针。
 4. **配置更新与版本升级**：
-   - 变更前自动备份当前有效配置快照（与上一个有效制品元数据）；
+   - 变更前自动备份当前有效配置快照（与上一个有效制品/实际镜像摘要标识）；**不盲目自动更新全部应用**；
    - 校验新配置/新版本预检失败时保持原运行态不动；
    - 启动或健康检查超时失败时自动尝试回滚至上一有效配置/版本，回滚仍失败则标记 `FAILED` 并记录明确人工恢复指引，**绝不伪报成功**。
 5. **卸载与数据保留（强制默认保护）**：
@@ -80,7 +80,8 @@
 - **高风险 DEB 安装约束**：安装前静默扫描 `.deb` 控制信息（`preinst`/`postinst`/`prerm`/`postrm`、文件释放路径清单），禁止覆盖 `/etc/nexvia/` 基础系统核心文件、`/etc/systemd/network/`、`/etc/nftables.conf` 等受保护系统路径；若非官方签名包包含 maintainer 脚本，须按风险分级阻断或要求超管显式确认。
 
 ### C.3 Docker Compose 驱动（`deploy_type: "docker_compose"`）
-- **目录规范**：每个 Compose 应用独占 `/etc/nexvia/apps/<app_id>/compose/`（存放 `docker-compose.yml`、`.env` 与 `params.json`），持久化卷挂载限定在 `/var/lib/nexvia/apps/<app_id>/data/` 下。
+- **目录规范**：每个 Compose 应用独占 `/etc/nexvia/apps/<app_id>/compose/`（存放 `docker-compose.yml`、`.env` 与 `params.json`），持久化卷挂载限定在 `/var/lib/nexvia/apps/<app_id>/data/` 下；不开发通用“YAML 转任意业务表单”引擎，也不复制第三方应用自带设置页。
+- **应用编排视图建议（推荐设计，待最终菜单确认）**：可在组件管理中心复用 Docker 管理入口增加“应用编排”视图，列表仅展示名称、状态、版本/镜像摘要（可获得时）、访问入口与操作，不在概览列表堆砌原始 YAML、许可证或内部端点。
 - **配置单一来源（Single Source of Truth，严禁双套覆盖）**：
   - **模式一：模板参数模式（默认，适用于预置模板如 `PaoPaoDNS`、`Sub-Store`）**：`docker-compose.yml` 保持模板只读并通过 `${VAR}` 引用变量；界面表单仅编辑 `params.json` 并由 `nexvia-ctl` 原子渲染为 `.env`，两者一一映射，不直接改写 YAML 结构。
   - **模式二：自定义完整 YAML 模式（高级）**：用户显式切换为“自定义 YAML”后，完整 `docker-compose.yml`（及可选独立 `.env`）成为唯一配置源，界面表单转为只读提示，避免表单回写覆盖用户的手工编排；支持一键“重置回官方模板”并做变更预览。
@@ -107,7 +108,7 @@
 - Compose 默认使用受控的 Nexvia 专用隔离网桥段（避开默认 LAN 网段 `10.10.10.0/24` 及用户已配置 LAN/WAN 网段），兼容双栈与 NAT 规则，不得篡改宿主默认路由表或覆盖 Nexvia `nftables` 表。
 
 ### D.4 高风险权限受控管理规则
-以下行为归类为高风险能力，必须在 `app-manifest.json` 的 `capabilities` 中显式声明，并由 `nexvia-ctl` 按策略分级管控：
+普通 DEB 与 Docker Compose **不得默认视为安全沙箱**。以下行为归类为高风险能力，必须在 `app-manifest.json` 的 `capabilities` 中显式声明，并由 `nexvia-ctl` 按策略分级管控（严禁任意执行来历不明的 YAML，凭据不得写入日志或公开导出）：
 
 | 风险项 | 默认策略 | 受控放行条件 |
 | --- | --- | --- |
@@ -141,7 +142,8 @@
 1. **菜单分层规则**：
    - `代理服务`：`NexProxy` 固定入口（未安装时显示统一引导页与 `<JumpLink>` 跳转组件中心）。
    - `扩展服务`：由后端 `/api/v1/apps/entries` 动态返回**已安装且声明 `ui_entry`** 的应用列表；应用安装后自动出现，卸载后立即消失；运行异常或停用时保留入口并展示明确 `<StatusBadge>`（不伪造数据，提供跳转组件中心操作入口）。
-2. **三种受控 UI 接入模式（`ui_entry.mode`）**：
+2. **三种受控 UI 接入模式（`ui_entry.mode`，明确区分管理 URL 与服务端点）**：
+   - 入口元数据须明确分离 `management_url`（面向管理员的 Web 管理入口）与 `service_endpoints`（如 DNS `127.0.0.1:5353`、API 端口等业务服务端点），避免混用。
    - `standard_schema`（推荐用于轻量自研/封装应用）：应用通过声明式配置表单 Schema（字段类型、校验规则、默认值、敏感字段遮蔽标记）由 Nexvia 前端统一渲染，天然符合 `UI_GLOBAL_STANDARDS.md` 全部规范（悬浮消息、未保存保护、状态徽章、按钮与单位规范）。
    - `proxy_webui`（适用于自带成熟 Web 管理界面的应用，如 `Sub-Store`、`DDNS` 或独立自研 Web 应用）：由 Nexvia 受控反向代理（`https://<router>/app/<app_id>/`）或受控局域网独立端口新标签打开，受 Nexvia 会话认证与管理员角色校验保护。
    - `none`（纯后台服务，如 `PaoPaoDNS`、纯 CLI/代理引擎）：不占用「扩展服务」菜单，仅在组件中心及关联系统能力页（如 DNS 服务引用）管理。

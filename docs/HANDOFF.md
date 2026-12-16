@@ -11,7 +11,7 @@
 2. **`APP-00` 现有组件能力专项审查与产品决策同步**：
    - 基于 `dev`（`391c01b`）建立独立设计分支 `feature/app-platform-design`（遵循仓库 `feature/*` 命名规范）。
    - 定向审查 `internal/components/`、`internal/contract/`、`internal/backup/`、`packaging/repo/`、`api/openapi.yaml` 与 `web/src/core/nav.ts`，建立 12 项现有能力与目标架构对照矩阵（见 [APP_ARCHITECTURE.md](APP_ARCHITECTURE.md)）。
-   - 核实仓库内未提供 `Nexvia-DISCUSSION-ADDENDUM-2026-12-16.md`，如实记录未读取并依据本轮明确确认决策新增 `D87`～`D91`（Nexvia/NexProxy 命名、组件中心软件中心定位、统一应用扩展契约、「应用服务」菜单组织、在线/离线交付与 Docker 离线包红线）。
+   - 已完整阅读并逐项核对 `Nexvia-DISCUSSION-ADDENDUM-2026-12-16.md`，新增 `D87`～`D92`（Nexvia/NexProxy 命名、组件中心软件中心定位、统一应用扩展契约、「应用服务」菜单组织、在线/离线交付与 Docker 离线包红线、硬盘整体真实容量统计口径、安装配置继承与逐页术语精修）。
 3. **`APP-01` 统一应用开发及接入契约与四轨道规划**：
    - 编写 [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md)（完整覆盖 A～H 八大契约与零核心修改示例应用 `sample-netprobe` 10 项核心验收标准，列明 3 项实质性待决事项与推荐方案）。
    - 编写 [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)（规划 `APP-00`～`06`、`NexProxy`/`PRF-04`、`INST-01`～`05` 与 `UI-REFINE` 四条独立并行轨道）。
