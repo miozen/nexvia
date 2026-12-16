@@ -1,19 +1,20 @@
 # NexVia — HANDOFF
 
 日期：2026-12-16
-阶段：**已完成 Track A `APP-02`（`3c2cdbd`）与 `APP-03：通用 Compose 编排管理` 软件闭环（`L3`，分支 `feature/app-03-compose` 已合入 `dev`）**（未重建 ISO、未擦除 N3710 或操作 J4125、未合入 `main`）。
+阶段：**已完成 Track A `APP-02`（`3c2cdbd`）、`APP-03`（`420333d`）与 `APP-04：在线、离线安装及更新` 软件闭环（`L3`，分支 `feature/app-04-delivery` 已合入 `dev`）**（未重建 ISO、未擦除 N3710 或操作 J4125、未合入 `main`）。
 
-## 本轮 `APP-03` 完成摘要
+## 本轮 `APP-04` 完成摘要
 
-1. **`APP-03` 前置门禁（`R05` Docker 独立出站与并发混合拉取）**：
-   - 新增 [oci_pull.go](../internal/appplatform/oci_pull.go)：实现候选方案 A（旁路 OCI v2 镜像拉取 + SHA256 摘要逐层校验 + `docker load` 兼容 tar 生成），每个拉取任务使用独立 `http.Transport`，**全程不触碰 `dockerd` 全局代理配置**。
-   - 在 `TestAPP03PreGateConcurrentDirectAndStrictProxyOCIPull`（`-race`）中实测验证：App A（`direct_wan`）与 App B（`strict_proxy`）并发拉取互不干扰；`strict_proxy` 代理异常时立即 fail-closed（`ERR_STRICT_PROXY_UNAVAILABLE`）且**零直连泄露**；篡改层摘要硬拒绝（`ERR_DIGEST_MISMATCH`）。
-2. **`R04` 最终展开配置安全检查与防漂移锁定**：
-   - 新增 [compose.go](../internal/appplatform/compose.go)：支持调用真实 `docker compose config --format json` 展开变量/`include`/`extends`/覆写后再执行全量安全检查（拦截 `:latest` 可变标签、`build:`、`privileged`、`network_mode: host`、高危 `cap_add`、`docker.sock`、跨应用/系统目录挂载、`0.0.0.0` WAN 监听及核心保留端口冲突）；
-   - 实现 `.resolved.yml`（`0444`）与 `.resolved.lock.json` 防漂移锁定（追踪 `.env`/外部文件哈希，任意变更触发 `ERR_COMPOSE_LOCK_DRIFT` 强制重校验），并强制 `ComposeUpArgs` 携带 `--pull=never --no-build`；内置 `PaoPaoDNS` 与 `Sub-Store` 官方模板并经真实宿主 `Docker Compose v2.40.3` 展开验证通过。
-3. **CTL / API / OpenAPI 集成与测试**：
-   - 新增 `GET /api/v1/apps/compose/templates` 与 `POST /api/v1/apps/compose/validate`（总路由 101 条零差集），`golang:1.26-bookworm` 20/20 Go 包 `-race -count=1` 全绿。
+1. **真实 Ed25519 `minisign` 加密验签与在线仓同步**：
+   - 新增 [minisign.go](../internal/appplatform/minisign.go)：实现标准 4 行 `minisign`（`RW` 公钥 + `Ed` 载荷签名 + 全局可信注释签名）纯 Go 校验与密钥生成/签发工具。
+   - 新增 [delivery.go](../internal/appplatform/delivery.go)：`FetchOnlineRepoIndex` 复用独立出站客户端拉取签名在线仓索引，校验非撤销可信公钥及 `minisign` 签名，支持 `strict_proxy` 异常 fail-closed 零直连泄露。
+2. **离线包完整性、Compose 镜像闭环与未签名自主安装**：
+   - `InspectOfflineBundle` 安全解压 `.nexvia-app.tar.gz`（拒绝路径穿越与符号链接）、逐文件校验 64 位 SHA256、强制校验 Compose 离线包必须包含 `images/*.tar`（单 YAML 硬拒 `ERR_OFFLINE_IMAGE_MISSING`），并完整落盘六级信任决策（支持未签名离线包经管理员风险确认后自主安装，同时硬拒篡改摘要）。
+3. **原子升级、失败自动回滚与不可逆迁移前备份门禁**：
+   - `ExecuteAtomicUpgrade` 执行防降级检查（支持显式授权回滚）、不可逆迁移前强制 `age` 备份与确认门禁（`ERR_MIGRATION_BACKUP_REQUIRED`），健康检查失败时自动回退上一版本。
+4. **API/OpenAPI 与全量验证**：
+   - 新增 `POST /api/v1/apps/repo/sync` 与 `POST /api/v1/apps/offline/inspect`（总路由 103 条零差集），`golang:1.26-bookworm` 20/20 Go 包 `-race -count=1` 全绿。
 
 ## 下一步推进计划（已获连续研发授权）
 
-- 立即基于最新 `dev` 切出 `feature/app-04-delivery` 推进 **`APP-04：在线、离线安装及更新`**（在线仓库索引、`minisign` 真实验签、未签名离线包风险确认自主安装、Compose 离线包镜像闭环校验、原子升级与失败回滚），随后连续推进 `APP-05`、`APP-06` 及并行轨道。
+- 立即基于最新 `dev` 切出 `feature/app-05-entries` 推进 **`APP-05：服务入口、权限、出站及系统能力联动`**（将侧栏「可选业务」升级为「应用服务」：固定 `代理服务` + 动态 `扩展服务`、实现 `/api/v1/apps/entries` 动态入口注册/撤销与受控 DNS 端点目录 `cap.dns.provider`、独立来源访问提示与三视口浏览器验证），随后完成 `APP-06` 示例自研应用零核心修改端到端验收。

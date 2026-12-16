@@ -1174,6 +1174,46 @@ func main() {
 			"app_tasks_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return map[string]any{"tasks": appPlatform.ListTasks()}, nil
 			},
+			// APP-04: Signed Online Repo Sync & Offline Bundle Inspection
+			"app_repo_sync": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					IndexURL      string `json:"index_url"`
+					SigURL        string `json:"sig_url"`
+					OutboundMode  string `json:"outbound_mode"`
+					ProxyURL      string `json:"proxy_url,omitempty"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				pol := appplatform.OutboundPullPolicy{
+					Mode:     p.OutboundMode,
+					ProxyURL: p.ProxyURL,
+				}
+				if pol.Mode == "strict_proxy" {
+					pol.ProxyHealthCheck = func() error {
+						_, _, err := compExec.ResolveTaskOutbound(ctx, "omnia", true)
+						return err
+					}
+				}
+				return appplatform.FetchOnlineRepoIndex(ctx, p.IndexURL, p.SigURL, pol, appPlatform.Trust)
+			},
+			"app_offline_inspect": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					BundlePath string                     `json:"bundle_path"`
+					Eval       appplatform.TrustEvalInput `json:"eval"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if strings.TrimSpace(p.BundlePath) == "" || strings.Contains(p.BundlePath, "..") {
+					return nil, fmt.Errorf("invalid bundle_path")
+				}
+				raw, err := os.ReadFile(p.BundlePath)
+				if err != nil {
+					return nil, err
+				}
+				return appplatform.InspectOfflineBundle(raw, appPlatform.Trust, p.Eval)
+			},
 			"app_backup_create": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
 					AppID      string `json:"app_id"`
