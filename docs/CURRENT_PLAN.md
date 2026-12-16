@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-16（**Track A（`APP-00`～`APP-06`）已全部完成 `L3` 软件与端到端浏览器闭环并合入 `dev`！详见 [APP_06_ACCEPTANCE_REPORT.md](reviews/APP_06_ACCEPTANCE_REPORT.md)（10/10 `APP-AT-01`～`APP-AT-10` 实测关闭，证明零核心修改/零重编译/零重制 ISO 动态接入自研应用 `sample-netprobe`）；下一阶段按授权并行推进 Track B（`NexProxy` 前置 `D3` 标识统一与 `PRF-04`）、Track C（`INST-01`～`05`）与 Track D（`UI-REFINE` 整盘真实容量统计与逐页精修）；未重建 ISO、未擦除物理机、未合入 `main`**）
+版本：2026-12-16（**已完成 Track A（`APP-00`～`APP-06`，`d475f3f`）与 Track D `UI-REFINE` 核心产品化精修（系统盘整体真实容量统计去重 Overlay/bind mount/tmpfs 与跨盘分离、`NexVia`/`NexProxy` 品牌统一、OBJ-08 全部 9 组核心术语精修）并合入 `dev`；下一步推进 Track B（`NexProxy` 前置 `D3` 统一标识与 `PRF-04` 业务迁移）与 Track C（`INST-01`～`05`）；未重建 ISO、未擦除物理机、未合入 `main`**）
 
 > **权威入口**：
 > - 应用扩展架构、契约与四轨道规划：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md) | [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) | [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)

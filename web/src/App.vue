@@ -9,7 +9,7 @@
             <path d="M7 11V6m10 5V6M7 15h1m3 0h1m3 0h2" />
           </svg>
         </div>
-        <div style="font-weight: 600; margin-bottom: 6px">Nexvia 软路由管理平台</div>
+        <div style="font-weight: 600; margin-bottom: 6px">NexVia 软路由管理平台</div>
         <div style="color: var(--nx-muted); font-size: 13px">正在检测系统初始化与会话状态...</div>
       </div>
     </div>
@@ -32,7 +32,7 @@
             </svg>
           </div>
           <div>
-            <h1 class="nx-auth-title">Nexvia</h1>
+            <h1 class="nx-auth-title">NexVia</h1>
             <div class="nx-auth-sub">Debian 自治软路由管理平台</div>
           </div>
         </div>
@@ -59,7 +59,7 @@
               <path d="M7 11V6m10 5V6M7 15h1m3 0h1m3 0h2" />
             </svg>
           </div>
-          <span class="nx-brand-name">Nexvia</span>
+          <span class="nx-brand-name">NexVia</span>
         </div>
         <button class="nx-icon-btn" type="button" aria-label="折叠或展开导航" title="折叠导航" @click="toggleSidebar">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -377,10 +377,11 @@ const runningTaskCount = computed(() => taskStore.items.filter((t) => t.status =
 const omniaDisplayName = computed(() => {
   const comps = overview.value?.components
   if (Array.isArray(comps)) {
-    const found = comps.find((c: any) => c.id === 'omnia')
-    if (found?.display_name) return String(found.display_name)
+    const found = comps.find((c: any) => c.id === 'omnia' || c.id === 'nexproxy')
+    if (found?.custom_display_name) return String(found.custom_display_name)
+    if (found?.display_name && found.display_name !== 'Omnia') return String(found.display_name)
   }
-  return 'Omnia'
+  return 'NexProxy'
 })
 
 function clearFinishedTasks() {

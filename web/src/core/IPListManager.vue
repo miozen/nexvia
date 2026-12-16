@@ -272,7 +272,7 @@
           </el-form-item>
         </div>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
-          <el-form-item label="地址族约束" required>
+          <el-form-item label="地址类型" required>
             <el-select v-model="draft.family" :disabled="draft.built_in" style="width: 100%" @change="drawerDirty.markDirty()">
               <el-option value="ipv4" label="仅 IPv4" />
               <el-option value="ipv6" label="仅 IPv6" />
@@ -284,8 +284,8 @@
           </el-form-item>
         </div>
 
-        <el-divider content-position="left">主下载来源（严格原样请求，不拆分不改写 URL）</el-divider>
-        <el-form-item label="主来源完整 URL">
+        <el-divider content-position="left">主下载源</el-divider>
+        <el-form-item label="下载地址">
           <el-input
             v-model="draft.primary_source.url"
             placeholder="https://example.com/list.txt"
@@ -293,10 +293,10 @@
           />
         </el-form-item>
         <div style="display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; margin-bottom: 12px">
-          <el-form-item label="主来源独立出站" style="margin-bottom: 0">
+          <el-form-item label="下载方式" style="margin-bottom: 0">
             <el-select v-model="draft.primary_source.outbound" style="width: 100%" @change="drawerDirty.markDirty()">
-              <el-option value="direct_wan" label="直连 WAN（不依赖代理）" />
-              <el-option value="strict_proxy" label="代理出站（不可用不降级）" />
+              <el-option value="direct_wan" label="直连" />
+              <el-option value="strict_proxy" label="代理" />
             </el-select>
           </el-form-item>
           <el-form-item label="上游可信 SHA256（可选）" style="margin-bottom: 0">
@@ -307,25 +307,25 @@
             :loading="testingKey === 'primary'"
             :disabled="!draft.primary_source.url"
             @click="testSource('primary', draft.primary_source)"
-          >测试来源</el-button>
+          >测试下载</el-button>
         </div>
 
         <el-divider content-position="left">
-          <span>备用来源（按顺序兜底，每条独立出站）</span>
+          <span>备用下载源</span>
         </el-divider>
         <div v-for="(bs, idx) in draft.backup_sources" :key="idx" class="backup-box">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px">
-            <strong style="font-size: 12px">备用来源 #{{ idx + 1 }}</strong>
+            <strong style="font-size: 12px">备用源 {{ idx + 1 }}</strong>
             <el-button size="small" link type="danger" @click="removeBackup(idx)">移除</el-button>
           </div>
-          <el-form-item label="完整下载 URL" style="margin-bottom: 8px">
+          <el-form-item label="下载地址" style="margin-bottom: 8px">
             <el-input v-model="bs.url" placeholder="https://backup.example.com/list.txt" @input="drawerDirty.markDirty()" />
           </el-form-item>
           <div style="display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end">
-            <el-form-item label="独立出站" style="margin-bottom: 0">
+            <el-form-item label="下载方式" style="margin-bottom: 0">
               <el-select v-model="bs.outbound" style="width: 100%" @change="drawerDirty.markDirty()">
-                <el-option value="direct_wan" label="直连 WAN" />
-                <el-option value="strict_proxy" label="代理出站（不降级）" />
+                <el-option value="direct_wan" label="直连" />
+                <el-option value="strict_proxy" label="代理" />
               </el-select>
             </el-form-item>
             <el-form-item label="上游 SHA256（可选）" style="margin-bottom: 0">
@@ -336,11 +336,11 @@
               :loading="testingKey === `backup-${idx}`"
               :disabled="!bs.url"
               @click="testSource(`backup-${idx}`, bs)"
-            >测试</el-button>
+            >测试下载</el-button>
           </div>
         </div>
         <el-button size="small" plain @click="addBackup">
-          <NxIcon name="plus" :size="13" style="margin-right: 4px" />添加备用来源
+          <NxIcon name="plus" :size="13" style="margin-right: 4px" />添加备用源
         </el-button>
       </el-form>
 
