@@ -55,6 +55,18 @@ func TestComputeDiskStorageReportDeduplicatesOverlayBindTmpfsAndSplitsOtherDisks
 	if rep.SystemDisk.UnallocatedOrReservedBytes != 27*GiB {
 		t.Fatalf("expected 27 GiB unallocated/reserved (128-101), got %d", rep.SystemDisk.UnallocatedOrReservedBytes/GiB)
 	}
+	if rep.SystemDisk.UnallocatedBytes != 27*GiB {
+		t.Fatalf("expected 27 GiB unallocated, got %d", rep.SystemDisk.UnallocatedBytes/GiB)
+	}
+	// Reserved blocks: (40-10-28)=2 GiB on / + (1G-100M-900M)=24 MiB on /boot/efi + (60-20-37)=3 GiB on /var
+	expectedReserved := 2*GiB + (GiB - 1000*1024*1024) + 3*GiB
+	if rep.SystemDisk.FilesystemReservedBytes != uint64(expectedReserved) {
+		t.Fatalf("expected filesystem reserved %d, got %d", expectedReserved, rep.SystemDisk.FilesystemReservedBytes)
+	}
+	// FilesystemUsedPercent (~29.8%) MUST differ clearly from PhysicalUsedPercent (~23.5%)
+	if rep.SystemDisk.FilesystemUsedPercent <= rep.SystemDisk.PhysicalUsedPercent {
+		t.Fatalf("expected FilesystemUsedPercent (%.2f) > PhysicalUsedPercent (%.2f)", rep.SystemDisk.FilesystemUsedPercent, rep.SystemDisk.PhysicalUsedPercent)
+	}
 	if len(rep.SystemDisk.Mounts) != 3 {
 		t.Fatalf("expected 3 deduplicated mounts on sda, got %d: %+v", len(rep.SystemDisk.Mounts), rep.SystemDisk.Mounts)
 	}

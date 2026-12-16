@@ -12,24 +12,29 @@ import (
 
 // MountUsage represents a single deduplicated real persistent filesystem mount.
 type MountUsage struct {
-	MountPoint string `json:"mount_point"`
-	Device     string `json:"device"`
-	FSType     string `json:"fs_type"`
-	TotalBytes uint64 `json:"total_bytes"`
-	UsedBytes  uint64 `json:"used_bytes"`
-	AvailBytes uint64 `json:"avail_bytes"`
+	MountPoint    string `json:"mount_point"`
+	Device        string `json:"device"`
+	FSType        string `json:"fs_type"`
+	TotalBytes    uint64 `json:"total_bytes"`
+	UsedBytes     uint64 `json:"used_bytes"`
+	AvailBytes    uint64 `json:"avail_bytes"`
+	ReservedBytes uint64 `json:"reserved_bytes"` // Filesystem internal root-reserved blocks (Bfree - Bavail)
 }
 
 // DiskSummary aggregates real filesystem usage for a single physical disk without
-// double-counting Docker OverlayFS, bind mounts, or tmpfs (D92).
+// double-counting Docker OverlayFS, bind mounts, or tmpfs (D92 / INST-R).
 type DiskSummary struct {
 	DiskName                   string       `json:"disk_name"`
 	PhysicalBytes              uint64       `json:"physical_bytes"` // 0 when physical block size cannot be measured
 	FilesystemTotalBytes       uint64       `json:"filesystem_total_bytes"`
 	FilesystemUsedBytes        uint64       `json:"filesystem_used_bytes"`
 	FilesystemAvailBytes       uint64       `json:"filesystem_avail_bytes"`
+	FilesystemReservedBytes    uint64       `json:"filesystem_reserved_bytes"` // ext4/fs root-reserved blocks (total - used - avail)
+	UnallocatedBytes           uint64       `json:"unallocated_bytes"`         // PhysicalBytes - FilesystemTotalBytes (swap/EFI/unpartitioned)
 	UnallocatedOrReservedBytes uint64       `json:"unallocated_or_reserved_bytes"`
-	UsedPercent                float64      `json:"used_percent"`
+	UsedPercent                float64      `json:"used_percent"`            // Backward-compatible alias for FilesystemUsedPercent
+	FilesystemUsedPercent      float64      `json:"filesystem_used_percent"` // FilesystemUsedBytes / FilesystemTotalBytes * 100
+	PhysicalUsedPercent        float64      `json:"physical_used_percent"`   // FilesystemUsedBytes / PhysicalBytes * 100
 	Mounts                     []MountUsage `json:"mounts"`
 }
 
@@ -202,16 +207,22 @@ func ComputeDiskStorageReport(
 			}
 			byDisk[diskName] = ds
 		}
+		var fsReserved uint64
+		if total >= used+avail {
+			fsReserved = total - used - avail
+		}
 		ds.FilesystemTotalBytes += total
 		ds.FilesystemUsedBytes += used
 		ds.FilesystemAvailBytes += avail
+		ds.FilesystemReservedBytes += fsReserved
 		ds.Mounts = append(ds.Mounts, MountUsage{
-			MountPoint: m.MountPoint,
-			Device:     m.Source,
-			FSType:     m.FSType,
-			TotalBytes: total,
-			UsedBytes:  used,
-			AvailBytes: avail,
+			MountPoint:    m.MountPoint,
+			Device:        m.Source,
+			FSType:        m.FSType,
+			TotalBytes:    total,
+			UsedBytes:     used,
+			AvailBytes:    avail,
+			ReservedBytes: fsReserved,
 		})
 	}
 
@@ -226,10 +237,15 @@ func ComputeDiskStorageReport(
 			return ds.Mounts[i].MountPoint < ds.Mounts[j].MountPoint
 		})
 		if ds.PhysicalBytes > ds.FilesystemTotalBytes {
-			ds.UnallocatedOrReservedBytes = ds.PhysicalBytes - ds.FilesystemTotalBytes
+			ds.UnallocatedBytes = ds.PhysicalBytes - ds.FilesystemTotalBytes
+			ds.UnallocatedOrReservedBytes = ds.UnallocatedBytes
 		}
 		if ds.FilesystemTotalBytes > 0 {
-			ds.UsedPercent = float64(ds.FilesystemUsedBytes) * 100.0 / float64(ds.FilesystemTotalBytes)
+			ds.FilesystemUsedPercent = float64(ds.FilesystemUsedBytes) * 100.0 / float64(ds.FilesystemTotalBytes)
+			ds.UsedPercent = ds.FilesystemUsedPercent
+		}
+		if ds.PhysicalBytes > 0 {
+			ds.PhysicalUsedPercent = float64(ds.FilesystemUsedBytes) * 100.0 / float64(ds.PhysicalBytes)
 		}
 	}
 
