@@ -536,6 +536,12 @@ paths:
       responses:
         "200":
           description: Capture task cancelled
+  /api/v1/ops/diagnostics/capture/status:
+    post:
+      summary: Query real status of an asynchronous capture task (C26 / DIA-04)
+      responses:
+        "200":
+          description: Capture task status snapshot
   /api/v1/ops/diagnostics/subnet:
     get:
       summary: Calculate IPv4/IPv6 CIDR subnet information (DIA-07)

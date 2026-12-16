@@ -1,6 +1,6 @@
 # Nexvia — 逐页面视觉与交互差异矩阵（`UI_ALIGNMENT_MATRIX.md`）
 
-版本：v1.0（2026-12-16，`UI-ALIGN-01` 源码实查基线：`dev` `6806e7c`）
+版本：v1.1（2026-12-16，`UI-ALIGN-02` 完成 5 类代表性页面与全局稳定性底座实测后更新）
 权威对照：[UI_GLOBAL_STANDARDS.md](UI_GLOBAL_STANDARDS.md)（`UI-G01`～`UI-G12`）、[UI_TERMINOLOGY.md](UI_TERMINOLOGY.md)、[UI_SPECIFICATION.md](UI_SPECIFICATION.md) 与 `UI-P01`～`UI-P03` 全量原型。
 
 ---
@@ -9,8 +9,8 @@
 
 | 模块 | 页面 / 功能编号 | 实际源码文件 | 当前对齐状态 | 主要视觉与交互偏差（对照 `UI-G01`～`UI-G12`） | 计划整改阶段 |
 |---|---|---|---|---|---|
-| **登录与首启** | 登录页 / 首次初始化向导 | `App.vue`、`InitWizard.vue` | 基本对齐 | 使用局部 `<el-alert>`；缺少统一中文错误翻译与 401 过期提示横幅；网口列表已接入物理口过滤。 | `UI-ALIGN-02` |
-| **系统概览** | `OVW-01`～`09`（单首页九区域） | `OverviewPanel.vue` | **标杆已精修** | 已落地 `JumpLink`、`StatusBadge`、`G`/`GB`/`KB/s`/`MB/s`、静默自动刷新与物理口隐藏 `br_lan1`/`lo`；仅需接入全局悬浮消息并将 `omnia`/`paopaodns` 默认名同步为 `Omnia`/`PaoPaoDNS`。 | `UI-ALIGN-02` |
+| **登录与首启** | 登录页 / 首次初始化向导 | `App.vue`、`InitWizard.vue` | **已对齐（02 实测通过）** | 已接入 `GlobalToast`、统一中文错误映射（含 `invalid_credentials`）、区分登录 401 与会话过期 401；已在 1440/1280/390px 实测通过。 | 已完成（`UI-ALIGN-02`） |
+| **系统概览** | `OVW-01`～`09`（单首页九区域） | `OverviewPanel.vue` | **标杆已对齐（02 实测通过）** | 已接入公共 `units.ts`、`createLatestRequester`、`isAnyEditorActive()` 保护、全局消息与 `Omnia`/`PaoPaoDNS` 默认名；三视口实测零溢出。 | 已完成（`UI-ALIGN-02`） |
 | **监控中心** | `MON-01` 线路监控 | `MonitoringPanel.vue` | 存在偏差 | 流量仍用 `KiB`/`MiB`/`GiB`（未统一 `GB` 与 `KB/s`/`MB/s`）；图表未复用公共单位函数；未接入 `StatusBadge` 与全局消息。 | `UI-ALIGN-03` |
 | **监控中心** | `MON-02` 终端监控 | `MonitoringPanel.vue` | 存在偏差 | 缺少搜索/筛选工具栏、默认 20 条分页与长文本复制；未接入 `StatusBadge`。 | `UI-ALIGN-03` |
 | **监控中心** | `MON-03` 连接监控 | `MonitoringPanel.vue` | 部分对齐 | 唯一已接入 `el-pagination` 的页面；需补齐 `StatusBadge`、连接中断/空列表分离与错误重试按钮。 | `UI-ALIGN-03` |
@@ -42,16 +42,16 @@
 
 | 机制项 | 现状结论 | 源码证据 | 整改归属 |
 |---|---|---|---|
-| 重复提交与并发配置保护 | **部分实现** | 局部面板有 `saving` 布尔锁；后端 `config.db` 串行写，但前端无统一提交防重封装。 | `UI-ALIGN-02` |
-| 自动刷新不覆盖编辑态 | **尚未实现** | `OverviewPanel` 为纯只读；其余页面若引入轮询尚无统一 `isEditing` 暂停保护。 | `UI-ALIGN-02` |
-| 异步请求防旧数据覆盖新数据 | **尚未实现** | `web/src/core/api.ts` 未接入 `AbortController` 或单调请求序号。 | `UI-ALIGN-02` |
-| 离开未保存页面确认 | **尚未实现** | 全站抽屉/菜单切换均无脏表单拦截，存在误丢草稿风险。 | `UI-ALIGN-02` |
-| 会话过期统一重新登录 | **尚未实现** | `api.ts` 对 `HTTP 401` 仅抛普通 `Error`，未触发全局清理与重登引导。 | `UI-ALIGN-02` |
-| API 错误中文化与统一消息 | **尚未实现** | `api.ts` 直接透传后端英文错（如 `control_plane_unavailable`）至各页局部 `<el-alert>`。 | `UI-ALIGN-02` |
-| 保存状态与实际运行状态区分 | **部分实现** | 后端 `boundaries` 已区分候选/已应用/已验证，但前端多个面板按钮混用「保存并应用」且反馈未拆分。 | `UI-ALIGN-02`/`03` |
-| 后台任务切页持续执行与查看 | **尚未实现** | 仅 `DiagnosticsPanel` 局部组件内轮询抓包，切页即销毁状态。 | `UI-ALIGN-02`/`03` |
-| 权限控制、敏感脱敏与后端授权 | **基本实现** | 后端 RBAC 与敏感字段脱敏完整；前端只读态禁用仍有个别按钮需复核统一。 | `UI-ALIGN-03` |
-| 默认值恢复、试生效、防失联与回滚 | **部分统一** | 仅 `BaseRoutingPanel` 接入 120s 试生效弹窗；需抽离公共组件覆盖全部高风险网络页。 | `UI-ALIGN-02`/`03` |
-| 返回页面保留筛选与分页 | **尚未实现** | 列表状态随组件卸载重置，需增加轻量会话态记忆。 | `UI-ALIGN-02` |
-| 连接中断与空数据区分 / 未知不伪造为 0 | **部分实现** | 部分表格在请求失败后仅展示 `empty-text`；个别指标缺省时落回 `0`。 | `UI-ALIGN-02`/`03` |
-| 重要操作日志可追溯 | **基本实现** | 后端审计日志已落盘；前端失败悬浮消息需补齐「查看审计/系统日志」跳转入口。 | `UI-ALIGN-02` |
+| 重复提交与并发配置保护 | **已落地（代表性页面实测）** | `api.ts` `createSubmitLock` 已接入 5 代表性页面写操作；后端 `config.db` 串行写。 | `03B/03C` 全站推广 |
+| 自动刷新不覆盖编辑态 | **已落地（底座+概览）** | `composables.ts` `isAnyEditorActive()` 已接入 `OverviewPanel` 静默轮询。 | `03B/03C` 全站推广 |
+| 异步请求防旧数据覆盖新数据 | **已落地（底座+概览）** | `api.ts` `createLatestRequester`（`AbortController` + 序号）已接入 `OverviewPanel`。 | `03B/03C` 全站推广 |
+| 离开未保存页面确认 | **已落地（全局+代表页实测）** | `App.vue` 导航/登出/`beforeunload` + `ObjectsPanel`/`BaseRoutingPanel` 接入 `useFormDirty`，已浏览器实测 PASS。 | `03B/03C` 全站推广 |
+| 会话过期统一重新登录 | **已落地（全局实测 PASS）** | `api.ts` 严格区分登录/试生效复核 401 与受保护接口会话过期 401，`App.vue` 统一处理。 | 已完成（`UI-ALIGN-02`） |
+| API 错误中文化与统一消息 | **已落地（全局实测 PASS）** | `api.ts` `translateApiError` + `GlobalToast.vue` 顶部居中 6 级悬浮消息，已三视口实测 PASS。 | `03B/03C` 清理剩余 `<el-alert>` |
+| 保存状态与实际运行状态区分 | **已落地（代表性页面）** | `ObjectsPanel`、`BaseRoutingPanel` 已区分本地草稿保存与应用生效提示。 | `03B/03C` 全站推广 |
+| 后台任务切页持续执行与查看 | **已落地（真实抓包任务）** | `tasks.ts` + `App.vue` 后台任务中心 + `/api/v1/ops/diagnostics/capture/status` 真实查询（其他后端异步任务留待后续按需演进）。 | 已完成底座（`UI-ALIGN-02`） |
+| 权限控制、敏感脱敏与后端授权 | **基本实现** | 后端 RBAC 与敏感字段脱敏完整；`copyText` 禁止复制脱敏掩码。 | `03B/03C` 复核 |
+| 默认值恢复、试生效、防失联与回滚 | **已抽离公共组件并实测 PASS** | `TrialConfirmDialog.vue` 已接入 `BaseRoutingPanel` 并经真实 `nexvia-rescue` 看门狗浏览器实测 PASS。 | `03B` 推广至其他高风险页 |
+| 返回页面保留筛选与分页 | **部分实现** | `usePagination`（20/50/100）已落地，跨路由记忆参数于 `03B/03C` 按需补齐。 | `03B/03C` |
+| 连接中断与空数据区分 / 未知不伪造为 0 | **已落地（底座+代表页）** | `.nx-error-box`（含重试）与 `units.ts` 未知返回「未知」已接入代表性页面。 | `03B/03C` 全站推广 |
+| 重要操作日志可追溯 | **基本实现** | 后端审计日志已落盘；`GlobalToast` 支持操作跳转入口。 | `03C` 补全日志跳转 |

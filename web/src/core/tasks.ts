@@ -102,29 +102,37 @@ export async function refreshBackendTasks() {
   }
   for (const t of runningCaptures) {
     try {
-      const res = await apiRequest<{ status?: string; running?: boolean; packets?: number; output?: string; error?: string }>(
-        `/api/v1/diagnostics/capture/status?id=${encodeURIComponent(t.id)}`,
+      const res = await apiRequest<{ status?: string; pcap_path?: string; error?: string; packets?: number }>(
+        '/api/v1/ops/diagnostics/capture/status',
+        { method: 'POST', body: JSON.stringify({ id: t.id }) },
       )
       t.updatedAt = new Date().toISOString()
-      const isRunning = res.running === true || res.status === 'running'
-      if (!isRunning) {
-        if (res.error) {
-          t.status = 'failed'
-          t.summary = res.error
-          dismissTaskToast(t.id)
-          notifyError(`${t.title} 执行失败`, res.error)
-        } else {
-          t.status = 'completed'
-          t.summary = res.packets !== undefined ? `已完成，共捕获 ${res.packets} 条报文` : '抓包已完成'
-          dismissTaskToast(t.id)
-          notifySuccess(`${t.title} 已完成`, t.summary)
-        }
-      } else if (res.packets !== undefined) {
-        t.summary = `运行中（已捕获 ${res.packets} 条报文）`
+      const st = String(res.status || '').toUpperCase()
+      if (st === 'RUNNING') {
+        t.summary = res.packets !== undefined ? `运行中（目标上限 ${res.packets} 包）` : '运行中…'
+      } else if (st === 'CANCELLED') {
+        t.status = 'stopped'
+        t.summary = '已手动停止'
+        dismissTaskToast(t.id)
+      } else if (st === 'FAILED' || res.error) {
+        t.status = 'failed'
+        t.summary = res.error || '抓包执行失败'
+        dismissTaskToast(t.id)
+        notifyError(`${t.title} 执行失败`, t.summary)
+      } else {
+        t.status = 'completed'
+        t.summary = res.pcap_path ? `已完成（文件：${res.pcap_path}）` : '抓包已完成'
+        dismissTaskToast(t.id)
+        notifySuccess(`${t.title} 已完成`, t.summary)
       }
       persist()
-    } catch {
-      // keep state; avoid spurious errors during transient poll
+    } catch (e: any) {
+      if (String(e?.message || '').includes('not found')) {
+        t.status = 'stopped'
+        t.summary = '任务已结束或服务已重启'
+        dismissTaskToast(t.id)
+        persist()
+      }
     }
   }
   stopPollingIfIdle()

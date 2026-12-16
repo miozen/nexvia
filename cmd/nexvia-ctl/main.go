@@ -712,15 +712,33 @@ func main() {
 			},
 			"diag_capture_cancel": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
+					ID    string `json:"id"`
+					JobID string `json:"job_id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				id := p.ID
+				if id == "" {
+					id = p.JobID
+				}
+				if err := captureMgr.Cancel(id); err != nil {
+					return nil, err
+				}
+				return map[string]any{"cancelled": true, "id": id}, nil
+			},
+			"diag_capture_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
 					ID string `json:"id"`
 				}
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
-				if err := captureMgr.Cancel(p.ID); err != nil {
-					return nil, err
+				t, ok := captureMgr.Get(p.ID)
+				if !ok {
+					return nil, fmt.Errorf("capture task %q not found", p.ID)
 				}
-				return map[string]any{"cancelled": true, "id": p.ID}, nil
+				return t, nil
 			},
 			"ops_notify_test": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {

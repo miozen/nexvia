@@ -1,18 +1,17 @@
 # Nexvia — HANDOFF
 
 日期：2026-12-16
-阶段：**进行中：`UI-ALIGN-02：公共组件及全局交互机制统一实施`（断点恢复与 WIP 检查点）**（分支 `feature/ui-global-alignment`，基于 `dev` `6806e7c`；`UI-ALIGN-01` 与 `UI-ALIGN-01-R` 规范收敛已完成，本阶段尚未完成页面接入与浏览器验收，未合入 `dev`、未重建 ISO、未擦除 N3710 或操作 J4125）。
+阶段：**已完成 `UI-ALIGN-02：公共组件及全局交互机制统一实施`**（分支 `feature/ui-global-alignment`，基于 `dev` `6806e7c`；已通过 `golang:1.26-bookworm` 19/19 Go `-race` 测试、前端生产构建与零 CDN 检查及 `1440×900` / `1280×720` / `390×844` 三视口真实浏览器交互验收，尚未合入 `dev`、未重建 ISO、未擦除 N3710 或操作 J4125）。
 
-## 已完成检查点摘要
+## 本轮 `UI-ALIGN-02` 完成摘要
 
-1. **`UI-ALIGN-01` & `UI-ALIGN-01-R`（`D85 / UI-D43`、`D86 / UI-D44`）**：已完成全局规范、28 类公共组件覆盖矩阵、逐页面差异矩阵、91 项独立功能缺口矩阵与整改路线（确认 `UI-ALIGN-02` 后优先执行 `UI-ALIGN-03A：OBJ-08 IP 地址库远程更新及多库管理专项`），并在 `AGENTS.md` / `DEVELOPMENT.md` 补充阶段性接力检查点机制与 `golang:1.26-bookworm` Docker 开发环境说明。
-2. **`UI-ALIGN-02` 公共底座（WIP 检查点，已通过 `vue-tsc --noEmit` 与 `scripts/check_docs.py`）**：
-   - 后端组件默认显示名：`internal/components/manager.go`、`exec_test.go`（`Omnia`/`PaoPaoDNS`）；
-   - 前端底座模块：`web/src/core/{api.ts,time.ts,notify.ts,GlobalToast.vue,confirm.ts,NxIcon.vue,units.ts,composables.ts,tasks.ts,TrialConfirmDialog.vue,ResourceSourceCard.vue}` 及 `web/src/styles/theme.css`。
+1. **阶段性检查点与工程规范**：已在 [AGENTS.md](../AGENTS.md) 与 [DEVELOPMENT.md](DEVELOPMENT.md) 补充阶段性接力检查点机制与 `golang:1.26-bookworm` Docker 开发环境说明，并分别提交 `UI-ALIGN-01-R`（`95b9430`）与底座 WIP 检查点（`5c77c1a`）。
+2. **公共底座与全局接入（`App.vue` + 后端真实接口）**：
+   - `App.vue` 挂载 `GlobalToast`、统一 401 会话过期处理（严格区分登录/试生效复核 401）、未保存配置离开保护、真实后台任务中心抽屉与设备配置时区同步；
+   - 后端补齐 `POST /api/v1/ops/diagnostics/capture/status`（`cmd/nexvia-ctl`、`cmd/nexvia-api`、`api/openapi.yaml` 83 路由零差集）与组件默认显示名（`Omnia` / `PaoPaoDNS`）。
+3. **5 个代表性业务页面接入**：`OverviewPanel.vue`、`ObjectsPanel.vue`、`BaseRoutingPanel.vue`、`DiagnosticsPanel.vue`、`ComponentsExtPanel.vue` 全部完成公共组件接入与回归。
+4. **软件与三视口真实浏览器验收**：完整记录与修复明细见 [UI_ALIGN_02_VERIFICATION_REPORT.md](reviews/UI_ALIGN_02_VERIFICATION_REPORT.md)；已同步更新 [UI_COMPONENT_MATRIX.md](UI_COMPONENT_MATRIX.md)、[UI_ALIGNMENT_MATRIX.md](UI_ALIGNMENT_MATRIX.md) 与 [CURRENT_PLAN.md](CURRENT_PLAN.md)。
 
-## 剩余任务（本轮继续执行）
+## 下一步停止点
 
-1. **`App.vue` 全局接入**：挂载 `GlobalToast`、统一会话过期处理、未保存配置离开保护、真实后台任务入口与设备时区同步；
-2. **5 个代表性业务页面接入**：`OverviewPanel.vue`、`ObjectsPanel.vue`、`BaseRoutingPanel.vue`、`DiagnosticsPanel.vue`、`ComponentsExtPanel.vue`；
-3. **软件与浏览器验收**：通过 `golang:1.26-bookworm` Docker 执行 Go 无缓存 `-race` 测试、前端生产构建与零 CDN 检查，并在 `1440×900`、`1280×720`、`390×844` 三视口执行真实浏览器交互验收与截图留证；
-4. **收口文档与推送**：更新覆盖矩阵、缺口矩阵、`CURRENT_PLAN.md`、`HANDOFF.md` 并推送当前分支。
+- **等待用户审阅本轮验收结果并授权进入下一阶段**：**`UI-ALIGN-03A：OBJ-08 IP 地址库远程更新及多库管理专项`**（详见 [UI_ALIGN_02_VERIFICATION_REPORT.md](reviews/UI_ALIGN_02_VERIFICATION_REPORT.md) §五 与 [UI_ALIGNMENT_PLAN.md](UI_ALIGNMENT_PLAN.md) §二.2）。

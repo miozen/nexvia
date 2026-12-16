@@ -1,5 +1,6 @@
 <template>
   <div class="nx-root" :class="{ 'is-collapsed': sidebarCollapsed, 'mobile-open': mobileNavOpen }">
+    <GlobalToast />
     <div v-if="bootLoading" class="nx-auth-shell">
       <div class="nx-auth-card" style="text-align: center; padding: 36px 24px">
         <div class="nx-logo-mark" style="margin: 0 auto 14px">
@@ -73,9 +74,15 @@
           </template>
         </div>
         <div class="nx-spacer" />
-        <span class="nx-badge nx-hide-xs" :class="overview?.ctl_connected ? 'ok' : 'err'">
-          {{ overview?.ctl_connected ? '系统服务正常' : '控制服务未就绪' }}
-        </span>
+        <StatusBadge
+          class="nx-hide-xs"
+          :tone="overview?.ctl_connected ? 'ok' : 'err'"
+          :label="overview?.ctl_connected ? '系统服务正常' : '控制服务未就绪'"
+        />
+        <button class="nx-top-link nx-task-btn" type="button" @click="taskStore.drawerOpen = true">
+          <span>任务</span>
+          <span v-if="runningTaskCount > 0" class="nx-task-badge">{{ runningTaskCount }}</span>
+        </button>
         <button class="nx-top-link nx-hide-xs" type="button" @click="onSelect('LOG-05')">告警</button>
         <span class="nx-top-sep nx-hide-xs" />
         <span class="nx-user-pill">
@@ -192,13 +199,13 @@
           <template #header>安装与初始化状态</template>
           <el-descriptions :column="2" border size="small">
             <el-descriptions-item label="初始化状态">
-              <span class="nx-badge ok">已完成首次初始化</span>
+              <StatusBadge tone="ok" label="已完成首次初始化" />
             </el-descriptions-item>
             <el-descriptions-item label="管理 LAN 网段">
               <span class="nx-mono">{{ overview?.lan_prefix || initDefaultLan }}</span>
             </el-descriptions-item>
             <el-descriptions-item label="系统服务状态">
-              {{ overview?.ctl_connected ? '正常' : '未就绪' }}
+              <StatusBadge :tone="overview?.ctl_connected ? 'ok' : 'err'" :label="overview?.ctl_connected ? '正常' : '未就绪'" />
             </el-descriptions-item>
             <el-descriptions-item label="当前管理员">
               {{ session.username }}（{{ roleLabel(session.role) }}）
@@ -206,14 +213,57 @@
           </el-descriptions>
         </el-card>
       </main>
+
+      <el-drawer
+        v-model="taskStore.drawerOpen"
+        title="后台任务中心"
+        size="min(460px, 100vw)"
+        destroy-on-close
+      >
+        <div class="nx-table-toolbar">
+          <div class="nx-table-toolbar-left">
+            <span style="font-size: 12px; color: var(--nx-muted)">仅追踪真实后端异步任务，刷新页面后自动重查状态</span>
+          </div>
+          <div class="nx-table-toolbar-right">
+            <el-button size="small" @click="refreshBackendTasks()">刷新</el-button>
+            <el-button size="small" @click="clearFinishedTasks">清理已结束</el-button>
+          </div>
+        </div>
+        <div v-if="taskStore.items.length === 0" class="nx-empty-task">
+          当前暂无进行中或近期后台任务
+        </div>
+        <div v-else class="nx-task-list">
+          <div v-for="t in taskStore.items" :key="t.id" class="nx-task-item">
+            <div class="nx-task-head">
+              <strong>{{ t.title }}</strong>
+              <StatusBadge
+                :tone="t.status === 'running' ? 'info' : t.status === 'completed' ? 'ok' : t.status === 'failed' ? 'err' : 'neutral'"
+                :label="t.status === 'running' ? '执行中' : t.status === 'completed' ? '已完成' : t.status === 'failed' ? '失败' : '已停止'"
+              />
+            </div>
+            <div class="nx-task-summary">{{ t.summary }}</div>
+            <div class="nx-task-foot">
+              <span class="nx-mono">{{ formatLocalDateTime(t.updatedAt) }}</span>
+              <el-button link type="primary" size="small" @click="openTaskTarget(t.routeTarget)">前往查看</el-button>
+            </div>
+          </div>
+        </div>
+      </el-drawer>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { NAV_GROUPS, NAV_SECTIONS, type NavGroup } from './core/nav'
-import { apiRequest, setCSRFToken, type SessionInfo } from './core/api'
+import { apiRequest, setCSRFToken, setSessionExpiredHandler, type SessionInfo } from './core/api'
+import GlobalToast from './core/GlobalToast.vue'
+import StatusBadge from './core/StatusBadge.vue'
+import { notifyWarning } from './core/notify'
+import { confirmUnsavedLeave } from './core/confirm'
+import { isAnyEditorDirty } from './core/composables'
+import { hydrateTrackedTasks, refreshBackendTasks, taskStore } from './core/tasks'
+import { formatLocalDateTime, setDeviceTimezone } from './core/time'
 import InitWizard, { type ConsoleBoundInfo } from './core/InitWizard.vue'
 import OverviewPanel from './core/OverviewPanel.vue'
 import ObjectsPanel from './core/ObjectsPanel.vue'
@@ -290,8 +340,25 @@ function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value
 }
 
-function onGroupClick(g: NavGroup) {
+const runningTaskCount = computed(() => taskStore.items.filter((t) => t.status === 'running').length)
+
+function clearFinishedTasks() {
+  taskStore.items = taskStore.items.filter((t) => t.status === 'running')
+}
+
+function openTaskTarget(routeTarget: string) {
+  taskStore.drawerOpen = false
+  if (routeTarget) void onSelect(routeTarget)
+}
+
+async function guardUnsavedBeforeNavigate(): Promise<boolean> {
+  if (!isAnyEditorDirty()) return true
+  return await confirmUnsavedLeave()
+}
+
+async function onGroupClick(g: NavGroup) {
   if (g.items.length === 0) {
+    if (activeId.value !== g.code && !(await guardUnsavedBeforeNavigate())) return
     activeId.value = g.code
     expandedGroup.value = g.code
     mobileNavOpen.value = false
@@ -304,16 +371,18 @@ function onGroupClick(g: NavGroup) {
   if (expandedGroup.value === g.code) {
     expandedGroup.value = ''
   } else {
-    expandedGroup.value = g.code
     if (!isGroupActive(g)) {
+      if (!(await guardUnsavedBeforeNavigate())) return
       activeId.value = g.items[0].id
       window.scrollTo({ top: 0 })
     }
+    expandedGroup.value = g.code
   }
 }
 
-function onSelect(id: string) {
+async function onSelect(id: string) {
   const normalized = id.startsWith('OVW-') ? 'OVW' : id
+  if (normalized !== activeId.value && !(await guardUnsavedBeforeNavigate())) return
   activeId.value = normalized
   expandedGroup.value = normalized === 'OVW' ? 'OVW' : normalized.split('-')[0]
   mobileNavOpen.value = false
@@ -322,6 +391,12 @@ function onSelect(id: string) {
 
 async function loadDashboard() {
   overview.value = await apiRequest<Record<string, any>>('/api/v1/overview')
+  try {
+    const cfg = await apiRequest<{ system?: { timezone?: string } }>('/api/v1/config/base')
+    if (cfg?.system?.timezone) setDeviceTimezone(cfg.system.timezone)
+  } catch {
+    // keep default Asia/Shanghai
+  }
 }
 
 async function onInitialized(s: SessionInfo) {
@@ -329,6 +404,7 @@ async function onInitialized(s: SessionInfo) {
   session.value = s
   setCSRFToken(s.csrf_token)
   await loadDashboard()
+  hydrateTrackedTasks()
 }
 
 async function doLogin() {
@@ -344,6 +420,7 @@ async function doLogin() {
     activeId.value = 'OVW'
     expandedGroup.value = 'OVW'
     await loadDashboard()
+    hydrateTrackedTasks()
   } catch (e: any) {
     loginErr.value = e?.message || '登录失败'
   } finally {
@@ -352,6 +429,7 @@ async function doLogin() {
 }
 
 async function doLogout() {
+  if (!(await guardUnsavedBeforeNavigate())) return
   try {
     await apiRequest('/api/v1/auth/logout', { method: 'POST' })
   } finally {
@@ -360,7 +438,22 @@ async function doLogout() {
   }
 }
 
+function onBeforeUnload(e: BeforeUnloadEvent) {
+  if (isAnyEditorDirty()) {
+    e.preventDefault()
+    e.returnValue = ''
+  }
+}
+
 onMounted(async () => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+  setSessionExpiredHandler((reason) => {
+    if (!session.value) return
+    session.value = null
+    setCSRFToken('')
+    loginErr.value = reason || '登录状态已失效，请重新登录'
+    notifyWarning('登录会话已失效', '为保障安全，请重新登录管理平台')
+  })
   try {
     const st = await apiRequest<{
       initialized: boolean
@@ -378,6 +471,7 @@ onMounted(async () => {
         session.value = me
         setCSRFToken(me.csrf_token)
         await loadDashboard()
+        hydrateTrackedTasks()
       } catch {
         session.value = null
       }
@@ -385,6 +479,11 @@ onMounted(async () => {
   } finally {
     bootLoading.value = false
   }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  setSessionExpiredHandler(null)
 })
 </script>
 
@@ -531,6 +630,70 @@ onMounted(async () => {
 
 .nx-top-link:hover {
   background: var(--nx-blue-soft);
+}
+
+.nx-task-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.nx-task-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.nx-empty-task {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--nx-muted);
+  font-size: 13px;
+}
+
+.nx-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nx-task-item {
+  border: 1px solid var(--nx-border);
+  border-radius: 8px;
+  padding: 12px;
+  background: #fafcff;
+}
+
+.nx-task-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.nx-task-summary {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--nx-muted);
+  word-break: break-word;
+}
+
+.nx-task-foot {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--nx-muted);
 }
 
 .nx-top-sep {

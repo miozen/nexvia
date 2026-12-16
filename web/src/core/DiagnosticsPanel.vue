@@ -76,9 +76,15 @@
           <el-form-item>
             <el-button type="primary" native-type="submit" :disabled="role !== 'superadmin'" :loading="busy">单次有界抓包</el-button>
             <el-button type="warning" plain :disabled="role !== 'superadmin'" :loading="busy" @click="startAsyncCapture">启动异步抓包</el-button>
-            <el-button v-if="activeJobId" type="danger" plain :disabled="role !== 'superadmin'" @click="cancelAsyncCapture">停止抓包 ({{ activeJobId }})</el-button>
+            <el-button v-if="activeCaptureTask" type="danger" plain :disabled="role !== 'superadmin'" @click="cancelAsyncCapture">停止抓包 ({{ activeCaptureTask.id }})</el-button>
+            <el-button v-if="activeCaptureTask" size="small" @click="taskStore.drawerOpen = true">查看后台任务</el-button>
           </el-form-item>
         </el-form>
+        <div v-if="output" style="display: flex; justify-content: flex-end; margin-top: 8px">
+          <el-button size="small" link @click="copyText(output, '诊断输出')">
+            <NxIcon name="copy" :size="13" style="margin-right: 4px" />复制结果
+          </el-button>
+        </div>
         <pre class="mono-box" v-if="output">{{ output }}</pre>
       </el-card>
     </template>
@@ -111,9 +117,12 @@
       <el-card shadow="never">
         <el-table :data="healthChecks" size="small" border empty-text="点击右上角「运行体检」开始只读检查">
           <el-table-column prop="check" label="检查项" width="190" />
-          <el-table-column label="结果" width="100">
+          <el-table-column label="结果" width="110">
             <template #default="{ row }">
-              <span class="nx-badge" :class="row.status === 'PASS' ? 'ok' : row.status === 'WARN' ? 'warn' : 'err'">{{ row.status }}</span>
+              <StatusBadge
+                :tone="row.status === 'PASS' ? 'ok' : row.status === 'WARN' ? 'warn' : 'err'"
+                :label="row.status === 'PASS' ? '通过' : row.status === 'WARN' ? '警告' : '异常'"
+              />
             </template>
           </el-table-column>
           <el-table-column prop="detail" label="详情" />
@@ -176,15 +185,22 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
-import { apiRequest } from './api'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { apiRequest, createSubmitLock, formatErrorMessage } from './api'
+import { copyText } from './composables'
+import { notifyError, notifySuccess } from './notify'
+import NxIcon from './NxIcon.vue'
+import StatusBadge from './StatusBadge.vue'
+import { markCaptureStopped, refreshBackendTasks, registerCaptureTask, taskStore } from './tasks'
 
 const props = defineProps<{ activeId: string; role: string }>()
 const readonly = computed(() => props.role === 'readonly')
 const busy = ref(false)
 const output = ref('')
-const activeJobId = ref('')
 const healthChecks = ref<any[]>([])
+const submitLock = createSubmitLock()
+
+const activeCaptureTask = computed(() => taskStore.items.find((t) => t.kind === 'capture' && t.status === 'running') || null)
 
 const pingForm = reactive({ target: '127.0.0.1', iface: '', count: 3 })
 const traceForm = reactive({ target: '127.0.0.1', iface: '' })
@@ -195,16 +211,20 @@ const subnetCIDR = ref('10.10.10.1/24')
 const lookupIP = ref('1.0.1.1')
 
 async function run(fn: () => Promise<any>) {
-  busy.value = true
-  output.value = ''
-  try {
-    const res = await fn()
-    output.value = typeof res === 'string' ? res : JSON.stringify(res, null, 2)
-  } catch (e: any) {
-    output.value = `ERROR: ${e?.message || '请求失败'}`
-  } finally {
-    busy.value = false
-  }
+  await submitLock.run('diag-run', async () => {
+    busy.value = true
+    output.value = ''
+    try {
+      const res = await fn()
+      output.value = typeof res === 'string' ? res : JSON.stringify(res, null, 2)
+    } catch (e: any) {
+      const msg = formatErrorMessage(e)
+      output.value = `执行失败：${msg}`
+      notifyError('诊断执行失败', msg)
+    } finally {
+      busy.value = false
+    }
+  })
 }
 
 const runPing = () => run(() => apiRequest('/api/v1/ops/diagnostics/ping', { method: 'POST', body: JSON.stringify(pingForm) }))
@@ -216,26 +236,40 @@ const runSubnet = () => run(() => apiRequest(`/api/v1/ops/diagnostics/subnet?cid
 const runIPLookup = () => run(() => apiRequest(`/api/v1/ops/diagnostics/iplookup?ip=${encodeURIComponent(lookupIP.value)}`))
 
 async function startAsyncCapture() {
-  busy.value = true
-  try {
-    const res = await apiRequest<any>('/api/v1/ops/diagnostics/capture/start', { method: 'POST', body: JSON.stringify(capForm) })
-    activeJobId.value = res.job_id || ''
-    output.value = JSON.stringify(res, null, 2)
-  } catch (e: any) {
-    output.value = `ERROR: ${e?.message || '启动失败'}`
-  } finally {
-    busy.value = false
-  }
+  await submitLock.run('diag-capture-start', async () => {
+    busy.value = true
+    try {
+      const res = await apiRequest<any>('/api/v1/ops/diagnostics/capture/start', { method: 'POST', body: JSON.stringify(capForm) })
+      const taskId = String(res.id || res.job_id || '')
+      if (taskId) {
+        registerCaptureTask(taskId, capForm.iface)
+      }
+      output.value = JSON.stringify(res, null, 2)
+    } catch (e: any) {
+      const msg = formatErrorMessage(e)
+      output.value = `启动失败：${msg}`
+      notifyError('启动异步抓包失败', msg)
+    } finally {
+      busy.value = false
+    }
+  })
 }
 
 async function cancelAsyncCapture() {
-  if (!activeJobId.value) return
+  const cur = activeCaptureTask.value
+  if (!cur) return
   try {
-    const res = await apiRequest<any>('/api/v1/ops/diagnostics/capture/cancel', { method: 'POST', body: JSON.stringify({ job_id: activeJobId.value }) })
+    const res = await apiRequest<any>('/api/v1/ops/diagnostics/capture/cancel', {
+      method: 'POST',
+      body: JSON.stringify({ id: cur.id }),
+    })
     output.value = JSON.stringify(res, null, 2)
-    activeJobId.value = ''
+    markCaptureStopped(cur.id, '已手动停止抓包')
+    notifySuccess('已停止抓包任务', cur.id)
   } catch (e: any) {
-    output.value = `ERROR: ${e?.message || '取消失败'}`
+    const msg = formatErrorMessage(e)
+    output.value = `取消失败：${msg}`
+    notifyError('停止抓包失败', msg)
   }
 }
 
@@ -244,6 +278,8 @@ async function runHealth() {
   try {
     const res = await apiRequest<{ checks: any[] }>('/api/v1/ops/diagnostics/health')
     healthChecks.value = res.checks || []
+  } catch (e: any) {
+    notifyError('运行路由体检失败', formatErrorMessage(e))
   } finally {
     busy.value = false
   }
@@ -253,9 +289,15 @@ watch(
   () => props.activeId,
   () => {
     output.value = ''
-    if (props.activeId === 'DIA-06') runHealth()
+    if (props.activeId === 'DIA-06') void runHealth()
+    if (props.activeId === 'DIA-04') void refreshBackendTasks()
   },
 )
+
+onMounted(() => {
+  if (props.activeId === 'DIA-06') void runHealth()
+  if (props.activeId === 'DIA-04') void refreshBackendTasks()
+})
 </script>
 
 <style scoped>
