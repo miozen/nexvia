@@ -183,4 +183,4 @@
 | `APP` | 独立应用级 `age` 备份恢复（泛化 D75）、移除硬编码 `1024 MiB` 门槛与零核心修改示例应用（`sample-netprobe`）10 项验收 | `L3 已完成（APP-06 10/10 PASS）` | `APP-06`（已闭环，见 `APP_06_ACCEPTANCE_REPORT.md`） |
 | `NexProxy` | 前置统一正式标识（`nexproxy`）及从旧 `omnia`/`nexvia-omnia` 无损兼容迁移、`D56/D79` 故障分类、`sing-box` 稳定/测试选择与独立 `nexproxy` DEB 打包 | `L3 底座与 DEB 打包已闭环（待 L4-Stage 真实 sing-box 与 PRO 全量 UI 实测）` | `NexProxy` 专项 |
 | `UI-REFINE` | 系统盘整体真实容量/已用空间统计（不重复计数 Overlay/bind mount/tmpfs）、`NexVia`/`NexProxy` 品牌落地与 OBJ-08 核心术语文案精修 | `L3 核心已实现（UI-REFINE 首批合入 dev）` | `UI-REFINE`（后续持续逐页微调） |
-| `INST` | `NexVia` ISO 引导品牌（UEFI/Legacy 中文+英文回退+串口+救援）、中文安装向导（严禁自动擦盘）、WAN/LAN 配置继承、N3710 物理机 `fbterm` 中文控制台与磁盘基线验收 | `INST-01～04 脚本与前端已落地（待 INST-05 L4-Full KVM 与 L5 N3710 实测）` | `INST-05` |
+| `INST` | `NexVia` ISO 引导品牌（UEFI/Legacy 中文+英文回退+串口+救援）、中文安装向导（严禁自动擦盘）、WAN/LAN 配置继承、KVM `L4-Full` 断网安装与洁净磁盘基线实测 | `L4-Full KVM 实测通过（待 L5 N3710 物理机授权验收）` | `INST-05`（已达 N3710 候选） |

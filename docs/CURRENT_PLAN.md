@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-16（**已完成全部四条轨道软件集成及 `INST-05` 三套 DEB（`nexvia-base`/`nexvia-omnia`/`nexproxy`）+ 离线本地仓 + UEFI/Legacy 双固件 `NexVia` ISO 构建与回读验证（归档于 [INST_05_DELIVERY_VERIFICATION_REPORT.md](reviews/INST_05_DELIVERY_VERIFICATION_REPORT.md)）；全仓 20/20 Go `-race`、106 路由 OpenAPI 零差集、前端 1675 模块零 CDN 与文档一致性全绿；下一步待执行带完整 Debian 离线依赖闭包的隔离 KVM `L4-Full` 断网安装及磁盘基线实测后，提交 N3710 物理机验收候选版本；未擦除物理机、未合入 `main`**）
+版本：2026-12-16（**已完成四条并行轨道核心集成并通过 `INST-05` `L4-Full` 隔离 KVM 断网全流程安装与冷启动验收！候选离线 ISO `nexvia-0.20.0-rc1-debian13-amd64.iso`（SHA256 `2a2eeafaa87f4fb7584b364e9bf735dd067f025a21242c25db4d187e2035b047`，含 166 个 Debian 13 离线依赖 + 3 套 NexVia DEB）实测通过防误擦盘取消/确认、GRUB `*NexVia GNU/Linux`、7/7 核心 systemd 服务 `active`、HTTPS 443 初始化、SSH 默认关闭、`/api/v1/apps/entries` 动态入口及洁净整盘 0.83 G 真实占用基线，归档于 [INST_05_DELIVERY_VERIFICATION_REPORT.md](reviews/INST_05_DELIVERY_VERIFICATION_REPORT.md)；正式提交 N3710 物理机验收候选版本，停止等待用户单独授权物理机安装测试；未擦除 N3710、未操作 J4125、未合入 `main`**）
 
 > **权威入口**：
 > - 应用扩展架构、契约与四轨道规划：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md) | [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) | [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)
