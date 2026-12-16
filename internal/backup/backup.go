@@ -68,9 +68,12 @@ func CreateEncryptedArchive(manifest Manifest, files map[string][]byte, passphra
 		if err := validateRelPath(k); err != nil {
 			return nil, "", err
 		}
-		// D75 boundary: base backup must not bundle optional component runtime data.
-		if strings.HasPrefix(k, "components/omnia/") || strings.HasPrefix(k, "var/lib/nexvia-omnia/") {
-			return nil, "", fmt.Errorf("D75: base backup must not embed independent optional component path %q", k)
+		// D75 boundary (generalized in APP-02): base backup must not bundle optional component/app runtime data.
+		if manifest.Scope == "base" && (strings.HasPrefix(k, "components/omnia/") ||
+			strings.HasPrefix(k, "var/lib/nexvia-omnia/") ||
+			strings.HasPrefix(k, "var/lib/nexvia/apps/") ||
+			strings.HasPrefix(k, "etc/nexvia/apps/")) {
+			return nil, "", fmt.Errorf("D75: base backup must not embed independent optional app path %q", k)
 		}
 		all[k] = v
 	}

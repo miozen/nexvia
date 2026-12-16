@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/miozen/nexvia/internal/adapter"
+	"github.com/miozen/nexvia/internal/appplatform"
 	"github.com/miozen/nexvia/internal/backup"
 	"github.com/miozen/nexvia/internal/components"
 	"github.com/miozen/nexvia/internal/contract"
@@ -69,6 +70,10 @@ func main() {
 	backupRet := backup.RetentionStore{Dir: filepath.Join(*stateDir, "backups")}
 	upgMgr := upgrade.Manager{StateDir: filepath.Join(*stateDir, "upgrade")}
 	compExec := components.NewHostExecutor(*stateDir, *applySystem)
+	appPlatform := appplatform.NewPlatformManager(*stateDir)
+	if n := appPlatform.ReconcileInterruptedTasks(); n > 0 {
+		log.Printf("APP-02 boot reconcile transitioned %d interrupted app lifecycle task(s)", n)
+	}
 	diagPool := ops.NewBoundedPool(2)
 	trialCoord := tx.NewTrialCoordinator(artStore)
 	var writeMu sync.Mutex
@@ -1037,6 +1042,121 @@ func main() {
 			},
 			"components_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return map[string]any{"components": compExec.ListWithProbe(ctx)}, nil
+			},
+			// APP-02: Unified Software Center & App Lifecycle endpoints
+			"apps_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return map[string]any{
+					"contract_version": appplatform.CurrentContractVersion,
+					"apps":             appPlatform.ListApps(),
+				}, nil
+			},
+			"app_validate_manifest": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Manifest appplatform.AppManifest    `json:"manifest"`
+					Eval     appplatform.TrustEvalInput `json:"eval"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if p.Eval.CurrentNexViaVersion == "" {
+					p.Eval.CurrentNexViaVersion = "0.12.0-prf5"
+				}
+				if p.Eval.CurrentArch == "" {
+					p.Eval.CurrentArch = appplatform.CurrentPlatformArch
+				}
+				schemaErr := appplatform.ValidateManifest(&p.Manifest)
+				decision := appPlatform.Trust.EvaluateTrust(&p.Manifest, p.Eval)
+				errMsg := ""
+				if schemaErr != nil {
+					errMsg = schemaErr.Error()
+				}
+				return map[string]any{
+					"valid":       schemaErr == nil,
+					"schema_err":  errMsg,
+					"trust":       decision,
+					"app_id":      p.Manifest.AppID,
+					"deploy_type": p.Manifest.DeployType,
+				}, nil
+			},
+			"app_compose_generate": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var in appplatform.GenericComposeInput
+				if err := json.Unmarshal(req.Payload, &in); err != nil {
+					return nil, err
+				}
+				m, err := appplatform.GenerateGenericComposeManifest(in)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"manifest": m, "auto_generated": true}, nil
+			},
+			"app_publishers_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return map[string]any{"publishers": appPlatform.Trust.ListKeys()}, nil
+			},
+			"app_publishers_manage": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Action string                   `json:"action"` // import | revoke
+					Key    appplatform.PublisherKey `json:"key"`
+					KeyID  string                   `json:"key_id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				switch p.Action {
+				case "import":
+					if err := appPlatform.Trust.ImportKey(p.Key); err != nil {
+						return nil, err
+					}
+					return map[string]any{"imported": true, "key_id": p.Key.KeyID}, nil
+				case "revoke":
+					id := p.KeyID
+					if id == "" {
+						id = p.Key.KeyID
+					}
+					if err := appPlatform.Trust.RevokeKey(id); err != nil {
+						return nil, err
+					}
+					return map[string]any{"revoked": true, "key_id": id}, nil
+				default:
+					return nil, fmt.Errorf("invalid action %q (allowed: import, revoke)", p.Action)
+				}
+			},
+			"app_tasks_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return map[string]any{"tasks": appPlatform.ListTasks()}, nil
+			},
+			"app_backup_create": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					AppID      string `json:"app_id"`
+					Passphrase string `json:"passphrase"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				task, err := appPlatform.BeginTask(p.AppID, "backup")
+				if err != nil {
+					return nil, err
+				}
+				cfgDir := filepath.Join("/etc/nexvia/apps", p.AppID)
+				dataDir := filepath.Join("/var/lib/nexvia/apps", p.AppID)
+				enc, sha, bErr := appplatform.CreateAppBackup(p.AppID, "current", cfgDir, dataDir, p.Passphrase)
+				if bErr != nil {
+					appPlatform.FinishTask(task.TaskID, p.AppID, bErr)
+					return nil, bErr
+				}
+				outDir := filepath.Join(*stateDir, "app-backups", p.AppID)
+				fname := fmt.Sprintf("%s-%s.tar.gz.age", p.AppID, time.Now().UTC().Format("20060102T150405Z"))
+				outPath := filepath.Join(outDir, fname)
+				if wErr := store.AtomicWriteFile(outPath, enc, 0o600); wErr != nil {
+					appPlatform.FinishTask(task.TaskID, p.AppID, wErr)
+					return nil, wErr
+				}
+				appPlatform.FinishTask(task.TaskID, p.AppID, nil)
+				return map[string]any{
+					"task_id":    task.TaskID,
+					"app_id":     p.AppID,
+					"file":       fname,
+					"sha256":     sha,
+					"size_bytes": len(enc),
+				}, nil
 			},
 			"component_configure": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {

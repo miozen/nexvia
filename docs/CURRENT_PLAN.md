@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-16（**已完成 `UI-ALIGN-FINAL` 合入 `dev`（`391c01b`，CI 3/3 全绿）；已在独立设计分支 `feature/app-platform-design` 完成 `APP-00`、`APP-01` 与 `APP-01-R：应用接入契约复审与设计收口`（已核对 `Nexvia-DISCUSSION-ADDENDUM-2026-12-16.md`，确立 `NexVia`/`NexProxy` 品牌统一、离线未签名自主安装与六级信任分类、`D1`～`D3` 技术决策收敛、`R01`～`R07` 审查整改与分阶段安全门禁，同步 `D87`～`D96` 及全部现行权威文档）；当前设计基线已具备契约冻结与 `APP-02` 启动评审条件，停止等待用户审阅并授权合入设计分支；未编写 `APP-02` 业务代码、未实际改运行标识、未重建 ISO、未擦除物理机**）
+版本：2026-12-16（**已完成 `APP-01-R` 5 项复审修订并合入 `dev`（`0e0aee2`）；已在独立分支 `feature/app-02-lifecycle` 完成 **`APP-02：软件中心与通用组件生命周期`** 软件闭环（`L3`：新增正式 JSON Schema [app-manifest.schema.json](../schemas/app-manifest.schema.json)、`internal/appplatform` 校验/六级信任/DEB 准入/四态生命周期与断电恢复/独立 `age` 备份及 7 个 `/api/v1/apps/*` 端点，20/20 Go `-race` 与 99 路由 OpenAPI 零差集全绿）并准备合入 `dev`；下一阶段按授权推进 **`APP-03：通用 Compose 编排管理`**（含 Docker 独立出站前置门禁）；未重建 ISO、未擦除物理机、未合入 `main`**）
 
 > **权威入口**：
 > - 应用扩展架构、契约与四轨道规划：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md) | [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) | [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)

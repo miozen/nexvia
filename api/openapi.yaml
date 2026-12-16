@@ -572,6 +572,48 @@ paths:
           description: Outbound policy resolved
         "400":
           description: strict_proxy unavailable
+  /api/v1/apps:
+    get:
+      summary: List dynamically registered and built-in apps with 4-dim lifecycle state (APP-02)
+      responses:
+        "200":
+          description: App registry list
+  /api/v1/apps/validate-manifest:
+    post:
+      summary: Machine-validate app-manifest.json and evaluate six-category trust decision (APP-02)
+      responses:
+        "200":
+          description: Validation and trust decision
+  /api/v1/apps/compose/generate-manifest:
+    post:
+      summary: Auto-generate internal AppManifest for Generic Compose Onboarding (APP-02)
+      responses:
+        "200":
+          description: Generated AppManifest
+  /api/v1/apps/publishers:
+    get:
+      summary: List trusted publisher public keys (APP-02)
+      responses:
+        "200":
+          description: Publisher keys
+  /api/v1/apps/publishers/manage:
+    post:
+      summary: Import or revoke a trusted publisher public key (APP-02, superadmin)
+      responses:
+        "200":
+          description: Publisher key updated
+  /api/v1/apps/tasks:
+    get:
+      summary: List persisted async app lifecycle tasks including crash-reconciled tasks (APP-02)
+      responses:
+        "200":
+          description: Lifecycle task list
+  /api/v1/apps/backup:
+    post:
+      summary: Create an independent age-encrypted app backup isolated from base system backup (APP-02, superadmin)
+      responses:
+        "200":
+          description: App backup created
   /api/v1/monitoring/history:
     post:
       summary: Query bounded 1h/24h/7d/30d telemetry history window (M01)
