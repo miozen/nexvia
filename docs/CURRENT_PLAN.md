@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-16（**已完成 `INST-05` 候选 ISO 归档至 `D:\00_Inbox\`（SHA256 复核一致）、`INST-05`/`APP`/`NexProxy` 诚实成熟度复审与 `DEF-APP-01`（动态应用配置真实持久化）修复，归档于 [PRE_INDEPENDENT_AUDIT_STATUS_2026_12_16.md](reviews/PRE_INDEPENDENT_AUDIT_STATUS_2026_12_16.md) 与 `D97`；已具备独立全系统交叉审查条件，当前停在独立审查关口等待另一 AI 审查；未启动 N3710 `L5`、未操作 J4125、未重建下一版 ISO、未合入 `main`**）
+版本：2026-12-17（**已完成 `D98/D99` 决策固化、`APP-R01` 真实宿主机应用执行闭环（关闭 `GAP-APP-01`，`debian:trixie` 真实 `dpkg` E2E 通过）、`APP-R02` 软件中心完整前端交互（关闭 `GAP-APP-02`）、`NP-00`～`NP-05` `NexProxy` 全量业务迁移与双版本独立 DEB/前端升级闭环（关闭 `GAP-NP-01`，`debian:trixie` 双版本升级与旧包替换 E2E 通过）及 `INST-R` 整盘 ext4 保留块统计口径修正 + UEFI OVMF 启动验证，汇总于 [PRE_CODEX_CROSS_AUDIT_DOSSIER_2026_12_17.md](reviews/PRE_CODEX_CROSS_AUDIT_DOSSIER_2026_12_17.md)；当前停在独立全系统交叉审查关口等待 Codex 审查；未启动 N3710 `L5`、未操作 J4125、未重建下一版 ISO、未合入 `main`**）
 
 > **权威入口**：
 > - 应用扩展架构、契约与四轨道规划：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md) | [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) | [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)
