@@ -219,7 +219,7 @@
           <div class="ovw-line" />
           <div class="ovw-muted-sm">
             内存可用 <span class="nx-mono">{{ formatCapacityGFromMiB(data.resources?.mem_avail_mib) }} / {{ formatCapacityGFromMiB(data.resources?.mem_total_mib) }}</span>
-            · 硬盘可用 <span class="nx-mono">{{ formatCapacityGFromMiB(data.resources?.root_free_mib) }} / {{ formatCapacityGFromMiB(data.resources?.root_total_mib) }}</span>
+            · 硬盘已用 <span class="nx-mono">{{ diskUsedLabel }} / {{ diskTotalLabel }}</span>（剩余 <span class="nx-mono">{{ diskAvailLabel }}</span>）
           </div>
         </section>
 
@@ -458,10 +458,40 @@ const memPercent = computed(() => {
 })
 
 const diskPercent = computed(() => {
+  const sysDisk = data.value?.resources?.disk_storage?.system_disk
+  if (sysDisk && Number(sysDisk.filesystem_total_bytes || 0) > 0) {
+    return Math.min(100, Math.max(0, Math.round(Number(sysDisk.used_percent || 0))))
+  }
   const total = Number(data.value?.resources?.root_total_mib || 0)
   const free = Number(data.value?.resources?.root_free_mib || 0)
   if (!total) return 0
   return Math.min(100, Math.max(0, Math.round(((total - free) / total) * 100)))
+})
+
+const diskUsedLabel = computed(() => {
+  const sysDisk = data.value?.resources?.disk_storage?.system_disk
+  if (sysDisk && Number(sysDisk.filesystem_total_bytes || 0) > 0) {
+    return formatCapacityGFromMiB(Number(sysDisk.filesystem_used_bytes || 0) / (1024 * 1024))
+  }
+  const total = Number(data.value?.resources?.root_total_mib || 0)
+  const free = Number(data.value?.resources?.root_free_mib || 0)
+  return formatCapacityGFromMiB(Math.max(0, total - free))
+})
+
+const diskTotalLabel = computed(() => {
+  const sysDisk = data.value?.resources?.disk_storage?.system_disk
+  if (sysDisk && Number(sysDisk.filesystem_total_bytes || 0) > 0) {
+    return formatCapacityGFromMiB(Number(sysDisk.filesystem_total_bytes || 0) / (1024 * 1024))
+  }
+  return formatCapacityGFromMiB(data.value?.resources?.root_total_mib)
+})
+
+const diskAvailLabel = computed(() => {
+  const sysDisk = data.value?.resources?.disk_storage?.system_disk
+  if (sysDisk && Number(sysDisk.filesystem_total_bytes || 0) > 0) {
+    return formatCapacityGFromMiB(Number(sysDisk.filesystem_avail_bytes || 0) / (1024 * 1024))
+  }
+  return formatCapacityGFromMiB(data.value?.resources?.root_free_mib)
 })
 
 const chartMaxBps = computed(() => {

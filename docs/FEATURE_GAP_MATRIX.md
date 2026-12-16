@@ -182,5 +182,5 @@
 | `APP` | 「应用服务」动态菜单注册/撤销、独立 Web 应用独立来源隔离提示、受控 DNS 端点目录与 `cap.proxy.level2_handoff` 身份校验 | `L3 已实现（APP-05）` | `APP-05`（软件闭环）/ `APP-06`（真实浏览器端到端） |
 | `APP` | 独立应用级 `age` 备份恢复（泛化 D75）、移除硬编码 `1024 MiB` 门槛与零核心修改示例应用（`sample-netprobe`）10 项验收 | `L3 已完成（APP-06 10/10 PASS）` | `APP-06`（已闭环，见 `APP_06_ACCEPTANCE_REPORT.md`） |
 | `NexProxy` | 前置统一正式标识（`nexproxy`）及从旧 `omnia`/`nexvia-omnia` 无损兼容迁移与回退，以及 `PRF-04`（`O01`–`O04`）业务迁移 | `缺失待实现` | `NexProxy` 专项 |
-| `UI-REFINE` | 系统盘整体真实容量/已用空间统计（不重复计数 Overlay/bind mount/tmpfs）、`NexVia`/`NexProxy` 品牌落地与逐页文案精修 | `待后端与前端联调` | `UI-REFINE` |
+| `UI-REFINE` | 系统盘整体真实容量/已用空间统计（不重复计数 Overlay/bind mount/tmpfs）、`NexVia`/`NexProxy` 品牌落地与 OBJ-08 核心术语文案精修 | `L3 核心已实现（UI-REFINE 首批合入 dev）` | `UI-REFINE`（后续持续逐页微调） |
 | `INST` | `NexVia` ISO 引导品牌、中文安装向导（严禁自动擦盘）、WAN/LAN 配置继承、N3710 物理机 `fbterm` 中文控制台与磁盘基线验收 | `待实机验收` | `INST-01`～`INST-05` |

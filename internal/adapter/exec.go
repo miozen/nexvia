@@ -857,9 +857,10 @@ type HostResources struct {
 	MemTotalMiB    uint64          `json:"mem_total_mib"`
 	MemAvailMiB    uint64          `json:"mem_avail_mib"`
 	RootTotalMiB   uint64          `json:"root_total_mib"`
-	RootFreeMiB    uint64          `json:"root_free_mib"`
-	VarFreeMiB     uint64          `json:"var_free_mib"`
-	Traffic        []NetDevCounter `json:"traffic"`
+	RootFreeMiB    uint64             `json:"root_free_mib"`
+	VarFreeMiB     uint64             `json:"var_free_mib"`
+	DiskStorage    *DiskStorageReport `json:"disk_storage,omitempty"`
+	Traffic        []NetDevCounter    `json:"traffic"`
 	KernelRelease  string          `json:"kernel_release"`
 	OSPrettyName   string          `json:"os_pretty_name"`
 }
@@ -876,6 +877,8 @@ func ReadHostResources() HostResources {
 	res.MemTotalMiB, res.MemAvailMiB = readMemInfoMiB()
 	res.RootTotalMiB, res.RootFreeMiB = statfsMiB("/")
 	_, res.VarFreeMiB = statfsMiB("/var")
+	ds := ReadDiskStorageReport()
+	res.DiskStorage = &ds
 	return res
 }
 
@@ -918,8 +921,9 @@ type HardwareInfo struct {
 	CPUCores      int             `json:"cpu_cores"`
 	MemTotalMiB   uint64          `json:"mem_total_mib"`
 	RootTotalMiB  uint64          `json:"root_total_mib"`
-	RootFreeMiB   uint64          `json:"root_free_mib"`
-	BootMode      string          `json:"boot_mode"` // UEFI | BIOS/Legacy
+	RootFreeMiB   uint64             `json:"root_free_mib"`
+	DiskStorage   *DiskStorageReport `json:"disk_storage,omitempty"`
+	BootMode      string             `json:"boot_mode"` // UEFI | BIOS/Legacy
 	KernelRelease string          `json:"kernel_release"`
 	OSPrettyName  string          `json:"os_pretty_name"`
 	NICs          []NICDriverInfo `json:"nics"`
@@ -932,6 +936,7 @@ func ReadHardwareInfo() HardwareInfo {
 	if _, err := os.Stat("/sys/firmware/efi"); err == nil {
 		bootMode = "UEFI"
 	}
+	ds := ReadDiskStorageReport()
 	info := HardwareInfo{
 		Arch:          runtime.GOARCH,
 		CPUModel:      readCPUModel(),
@@ -939,6 +944,7 @@ func ReadHardwareInfo() HardwareInfo {
 		MemTotalMiB:   memTotal,
 		RootTotalMiB:  rootTotal,
 		RootFreeMiB:   rootFree,
+		DiskStorage:   &ds,
 		BootMode:      bootMode,
 		KernelRelease: readFirstLine("/proc/sys/kernel/osrelease", "UNKNOWN"),
 		OSPrettyName:  readOSPrettyName(),

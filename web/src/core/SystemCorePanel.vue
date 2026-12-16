@@ -59,8 +59,19 @@
           <el-descriptions-item label="架构 / 引导模式"><span class="nx-mono">{{ hw.arch }} / {{ hw.boot_mode }}</span></el-descriptions-item>
           <el-descriptions-item label="CPU 型号">{{ hw.cpu_model }} ({{ hw.cpu_cores }} 核)</el-descriptions-item>
           <el-descriptions-item label="内存总量"><span class="nx-mono">{{ formatCapacityGFromMiB(hw.mem_total_mib) }}</span></el-descriptions-item>
-          <el-descriptions-item label="硬盘 / 分区（可用 / 总计）">
-            <span class="nx-mono">{{ formatCapacityGFromMiB(hw.root_free_mib) }} / {{ formatCapacityGFromMiB(hw.root_total_mib) }}</span>
+          <el-descriptions-item label="系统硬盘（已用 / 总计 / 剩余）">
+            <span v-if="hw.disk_storage?.system_disk?.filesystem_total_bytes" class="nx-mono">
+              {{ formatCapacityGFromMiB(hw.disk_storage.system_disk.filesystem_used_bytes / 1048576) }}
+              / {{ formatCapacityGFromMiB(hw.disk_storage.system_disk.filesystem_total_bytes / 1048576) }}
+              （剩余 {{ formatCapacityGFromMiB(hw.disk_storage.system_disk.filesystem_avail_bytes / 1048576) }}）
+            </span>
+            <span v-else class="nx-mono">{{ formatCapacityGFromMiB(hw.root_free_mib) }} / {{ formatCapacityGFromMiB(hw.root_total_mib) }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="hw.disk_storage?.system_disk?.physical_bytes" label="系统盘物理容量">
+            <span class="nx-mono">{{ formatCapacityGFromMiB(hw.disk_storage.system_disk.physical_bytes / 1048576) }}</span>
+            <span v-if="hw.disk_storage.system_disk.unallocated_or_reserved_bytes" style="margin-left: 6px; color: var(--nx-muted); font-size: 12px">
+              （未分配/预留 {{ formatCapacityGFromMiB(hw.disk_storage.system_disk.unallocated_or_reserved_bytes / 1048576) }}）
+            </span>
           </el-descriptions-item>
           <el-descriptions-item label="操作系统">{{ hw.os_pretty_name }}</el-descriptions-item>
           <el-descriptions-item label="内核版本"><span class="nx-mono">{{ hw.kernel_release }}</span></el-descriptions-item>

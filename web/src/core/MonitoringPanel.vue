@@ -219,8 +219,13 @@
           <el-descriptions-item label="内存（可用 / 总计）">
             <span class="nx-mono">{{ formatCapacityGFromMiB(full.resources.mem_avail_mib) }} / {{ formatCapacityGFromMiB(full.resources.mem_total_mib) }}</span>
           </el-descriptions-item>
-          <el-descriptions-item label="硬盘 / 分区（可用 / 总计）">
-            <span class="nx-mono">{{ formatCapacityGFromMiB(full.resources.root_free_mib) }} / {{ formatCapacityGFromMiB(full.resources.root_total_mib) }}</span>
+          <el-descriptions-item label="系统硬盘（已用 / 总计 / 剩余）">
+            <span v-if="full.resources.disk_storage?.system_disk?.filesystem_total_bytes" class="nx-mono">
+              {{ formatCapacityGFromMiB(full.resources.disk_storage.system_disk.filesystem_used_bytes / 1048576) }}
+              / {{ formatCapacityGFromMiB(full.resources.disk_storage.system_disk.filesystem_total_bytes / 1048576) }}
+              （剩余 {{ formatCapacityGFromMiB(full.resources.disk_storage.system_disk.filesystem_avail_bytes / 1048576) }}）
+            </span>
+            <span v-else class="nx-mono">{{ formatCapacityGFromMiB(full.resources.root_free_mib) }} / {{ formatCapacityGFromMiB(full.resources.root_total_mib) }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="/var 分区可用空间">
             <span class="nx-mono">{{ formatCapacityGFromMiB(full.resources.var_free_mib) }}</span>
