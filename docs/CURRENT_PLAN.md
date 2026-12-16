@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-16（**已完成 Track A（`APP-00`～`06`，`d475f3f`）、Track D（`UI-REFINE` 核心，`0c8019f`）、Track C（`INST-01`～`04`，`264777f`）与 Track B `NexProxy`（`D3` 统一标识与无损迁移、`D56/D79` 双层故障分类、`sing-box` 稳定/测试与在线/离线选择、以及独立 `nexproxy_<ver>_amd64.deb` 打包与 `Replaces/Conflicts: nexvia-omnia` 集成）并合入 `dev`；全仓 20/20 Go `-race`、106 路由 OpenAPI 零差集、前端 1675 模块零 CDN 与文档一致性全绿；下一阶段可进入 `INST-05` 隔离 KVM `L4-Full` 离线 ISO 构建与实测，产出 N3710 正式物理机验收候选版本；未擦除物理机、未合入 `main`**）
+版本：2026-12-16（**已完成全部四条轨道软件集成及 `INST-05` 三套 DEB（`nexvia-base`/`nexvia-omnia`/`nexproxy`）+ 离线本地仓 + UEFI/Legacy 双固件 `NexVia` ISO 构建与回读验证（归档于 [INST_05_DELIVERY_VERIFICATION_REPORT.md](reviews/INST_05_DELIVERY_VERIFICATION_REPORT.md)）；全仓 20/20 Go `-race`、106 路由 OpenAPI 零差集、前端 1675 模块零 CDN 与文档一致性全绿；下一步待执行带完整 Debian 离线依赖闭包的隔离 KVM `L4-Full` 断网安装及磁盘基线实测后，提交 N3710 物理机验收候选版本；未擦除物理机、未合入 `main`**）
 
 > **权威入口**：
 > - 应用扩展架构、契约与四轨道规划：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md) | [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) | [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)
