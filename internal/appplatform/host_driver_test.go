@@ -245,3 +245,107 @@ func TestHostDriverGenericComposeSecurityAndStrictProxy(t *testing.T) {
 		t.Fatalf("expected strict_proxy with empty proxy_url to fail without silent downgrade")
 	}
 }
+
+// TestHostDriverRealDebianDEB executes real dpkg-deb, dpkg -i, upgrade, rollback, and dpkg -r
+// on a genuine Debian 13 (debian:trixie) container using OSCommandRunner (no mocks!).
+func TestHostDriverRealDebianDEB(t *testing.T) {
+	if os.Getenv("NEXVIA_REAL_DEBIAN_E2E") != "1" {
+		t.Skip("set NEXVIA_REAL_DEBIAN_E2E=1 inside Debian container to run real dpkg E2E")
+	}
+	tmp := t.TempDir()
+	buildDeb := func(ver, marker string) (string, string) {
+		root := filepath.Join(tmp, "pkg-"+ver)
+		if err := os.MkdirAll(filepath.Join(root, "DEBIAN"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(root, "usr", "share", "sample-netprobe"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ctrl := fmt.Sprintf("Package: sample-netprobe\nVersion: %s\nArchitecture: amd64\nMaintainer: NexVia Test <test@nexvia.local>\nDescription: Non-builtin dynamic sample app\n", ver)
+		if err := os.WriteFile(filepath.Join(root, "DEBIAN", "control"), []byte(ctrl), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "usr", "share", "sample-netprobe", "version.txt"), []byte(marker), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		outDeb := filepath.Join(tmp, fmt.Sprintf("sample-netprobe_%s_amd64.deb", ver))
+		if out, err := (OSCommandRunner{}).Run(context.Background(), "dpkg-deb", "--build", root, outDeb); err != nil {
+			t.Fatalf("dpkg-deb --build failed: %v (%s)", err, out)
+		}
+		raw, err := os.ReadFile(outDeb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(raw)
+		return outDeb, hex.EncodeToString(sum[:])
+	}
+
+	deb1, sha1 := buildDeb("1.0.0-1", "v1-payload")
+	deb2, sha2 := buildDeb("1.1.0-1", "v2-payload")
+
+	pm := NewPlatformManager(filepath.Join(tmp, "state"))
+	drv := NewHostDriver(pm)
+	drv.ConfigRoot = filepath.Join(tmp, "etc")
+	drv.DataRoot = filepath.Join(tmp, "var")
+	drv.RollbackRoot = filepath.Join(tmp, "rollback")
+	drv.BackupRoot = filepath.Join(tmp, "backups")
+
+	ctx := context.Background()
+	m1 := sampleDynamicDEBManifest("1.0.0-1", sha1)
+
+	// 1. Real dpkg -i install v1.0.0-1
+	if _, err := drv.InstallOrUpgrade(ctx, HostInstallRequest{
+		Manifest:    &m1,
+		DebFilePath: deb1,
+		Eval:        TrustEvalInput{IntegrityValid: true, AdminRiskConfirmed: true},
+	}); err != nil {
+		t.Fatalf("real dpkg install v1 failed: %v", err)
+	}
+	got1, err := os.ReadFile("/usr/share/sample-netprobe/version.txt")
+	if err != nil || string(got1) != "v1-payload" {
+		t.Fatalf("expected v1-payload installed on host fs, got %q err=%v", string(got1), err)
+	}
+
+	// 2. Persist config + data
+	if _, err := drv.SaveAndApplyConfig(ctx, "sample-netprobe", map[string]string{"TARGET": "8.8.8.8"}, false); err != nil {
+		t.Fatalf("SaveAndApplyConfig failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(drv.DataRoot, "sample-netprobe", "user.db"), []byte("important-data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Real dpkg -i upgrade to v1.1.0-1
+	m2 := sampleDynamicDEBManifest("1.1.0-1", sha2)
+	if _, err := drv.InstallOrUpgrade(ctx, HostInstallRequest{
+		Manifest:         &m2,
+		DebFilePath:      deb2,
+		BackupPassphrase: "real-e2e-pass",
+		Eval:             TrustEvalInput{IntegrityValid: true, AdminRiskConfirmed: true},
+	}); err != nil {
+		t.Fatalf("real dpkg upgrade v2 failed: %v", err)
+	}
+	got2, err := os.ReadFile("/usr/share/sample-netprobe/version.txt")
+	if err != nil || string(got2) != "v2-payload" {
+		t.Fatalf("expected v2-payload after upgrade, got %q err=%v", string(got2), err)
+	}
+
+	// 4. Real dpkg -i rollback to v1.0.0-1
+	if _, err := drv.RollbackApp(ctx, "sample-netprobe"); err != nil {
+		t.Fatalf("real dpkg rollback failed: %v", err)
+	}
+	gotRb, err := os.ReadFile("/usr/share/sample-netprobe/version.txt")
+	if err != nil || string(gotRb) != "v1-payload" {
+		t.Fatalf("expected v1-payload after rollback, got %q err=%v", string(gotRb), err)
+	}
+
+	// 5. Real dpkg -r uninstall preserving app data
+	if _, err := drv.UninstallApp(ctx, "sample-netprobe", false); err != nil {
+		t.Fatalf("real dpkg -r uninstall failed: %v", err)
+	}
+	if _, err := os.Stat("/usr/share/sample-netprobe/version.txt"); !os.IsNotExist(err) {
+		t.Fatalf("expected package file removed after dpkg -r")
+	}
+	if b, err := os.ReadFile(filepath.Join(drv.DataRoot, "sample-netprobe", "user.db")); err != nil || string(b) != "important-data" {
+		t.Fatalf("expected app data preserved after default uninstall, got %q err=%v", string(b), err)
+	}
+}
