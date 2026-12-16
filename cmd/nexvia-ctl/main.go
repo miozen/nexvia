@@ -563,6 +563,12 @@ func main() {
 			"diag_health": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return map[string]any{"checks": ops.RunRouterHealthCheck(ctx, artStore)}, nil
 			},
+			"diag_line_check": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return ops.RunLayeredLineDiagnostics(ctx), nil
+			},
+			"diag_bundle_export": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return ops.GenerateRedactedDiagBundle(ctx, productUpgrader.CurrentVersion, nil)
+			},
 			"diag_wol": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
 					MAC       string `json:"mac"`

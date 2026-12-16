@@ -103,6 +103,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/ops/diagnostics/capture/cancel", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("diag_capture_cancel")))
 	mux.HandleFunc("/api/v1/ops/diagnostics/capture/status", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator, auth.RoleReadOnly}, s.proxyCtl("diag_capture_status")))
 	mux.HandleFunc("/api/v1/ops/diagnostics/health", s.requireAuth(false, nil, s.proxyCtlGet("diag_health")))
+	mux.HandleFunc("/api/v1/ops/diagnostics/line-check", s.requireAuth(true, nil, s.proxyCtl("diag_line_check")))
+	mux.HandleFunc("/api/v1/ops/diagnostics/bundle", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("diag_bundle_export")))
 	mux.HandleFunc("/api/v1/ops/diagnostics/wol", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("diag_wol")))
 	mux.HandleFunc("/api/v1/ops/diagnostics/iplookup", s.requireAuth(false, nil, s.handleIPLookup))
 	mux.HandleFunc("/api/v1/logs", s.requireAuth(false, nil, s.handleLogs))
