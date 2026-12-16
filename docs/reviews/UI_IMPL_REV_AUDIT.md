@@ -162,3 +162,26 @@
    - UEFI GRUB / Legacy ISOLINUX / `preseed.cfg` `zh_CN.UTF-8` 校验 PASS；
    - `N3710-D02`（`10.10.20.1/24` → DHCP `10.10.20.155` + HTTPS 443）、`N3710-D01`（控制台 LAN/WAN 无重复继承）、`N3710-D03`（7 项核心服务 `active`，UDP `53/5354/5335` 正常，`nexvia.home.arpa -> 10.10.20.1`）、`N3710-D06`（`systemd-analyze` `10.760s`，连续 3 次冷启动网关/WAN `12.19s–12.20s`、HTTPS `12.19s–13.71s`、DNS `13.70s–13.71s`）全部 PASS。
    - **物理机实测界限**：上述 KVM 与浏览器验收结果不替代 N3710 物理机实测；现已具备交付用户在隔离 N3710 物理机开展 `L5` 实机验收的完整制品与指引。
+
+---
+
+## 12. `CON-BOOT-FIX：本地控制台中文渲染、全局接口产品化展示与启动网络等待稳定性专项整改` 记录（2026-12-16）
+
+针对 N3710 首次物理机安装反馈的三项实机问题（原生 TTY 中文方块乱码、`br_lan1`/`lo` 出现在普通界面及绑口选项、`Failed to start systemd-networkd-wait-online.service` 与 `N3710-D06` 冷启动缓慢），在分支 `fix/console-fbterm-nic-boot`（基于 `dev` `5dc74d9`）完成专项整改并通过隔离 Debian 13 KVM 验证：
+
+1. **中文控制台乱码修复（FbTerm + 文泉驿微米黑，零桌面环境）**：
+   - `nexvia-base` 纳入轻量化 `fbterm` + `fonts-wqy-microhei` + `fontconfig`（12 个离线 `.deb` 共 5.2 MB，不引入 X11/Wayland/桌面环境）；
+   - 新增 `/usr/local/sbin/nexvia-console-launch`：在本地帧缓冲终端（`/dev/fb0` + `tty1`）下通过 `fbterm --font-size=18` 清晰渲染简体中文，在串口终端或无帧缓冲/缺字库环境下自动回退至纯 ASCII 英文（`NEXVIA_CONSOLE_LANG=en`），保留 `[L]` 实时切换；严守 `SHELL=/usr/sbin/nologin`、无默认密码、默认关闭 SSH 边界；
+   - `preseed-nexvia.cfg` 自动写入 `GRUB_GFXPAYLOAD_LINUX="1024x768x16,800x600x16,keep"` 以同时适配 UEFI GOP 与 Legacy BIOS VESA 帧缓冲。
+2. **全局接口名称与物理网卡产品化展示（`D84 / UI-D42`）**：
+   - `internal/adapter/exec.go` 基于 `/sys/class/net/<name>/{device,carrier,speed}` 新增 `IsPhysical`、`Carrier`、`SpeedMbps` 真实硬件识别；
+   - `cmd/nexvia-rescue/main.go`、`cmd/nexvia-api/main.go`、`web/src/core/nic.ts`、`OverviewPanel.vue`、`BaseRoutingPanel.vue`、`FullBaseNetworkPanel.vue` 统一隐藏 `br_lan1`/`br_lan2`/`lo`，逻辑接口展示 `WAN1`/`LAN1`，物理网卡保留真实名称（如 `ens3`、`enp1s0`），LAN 展示绑定物理网卡、桥接物理网卡、物理网口总数、管理 IP 及速率状态；不改变 Linux Bridge 底层架构，不人为增加主从限制。
+3. **`Failed to start systemd-networkd-wait-online.service` 与 `N3710-D06` 联合根因修复**：
+   - **根因**：此前 `br_lan1` 缺少 `ActivationPolicy=always-up` 与 `RequiredForOnline=no-carrier`，且未绑定物理口缺少 `99-nexvia-unused.network`（`Unmanaged=yes`），导致零网线/WAN 离线启动时 `systemd-networkd-wait-online` 阻塞 `network-online.target`（进而阻塞 `dnsdist.service` 与 `nexvia-dnsmasq.service`）或超时退出失败。
+   - **修复**：移除原有 `--any --timeout=5` 临时 override，改为标准路由器语义——`20-nexvia-br_lan*.network` 配置 `ActivationPolicy=always-up` + `RequiredForOnline=no-carrier` + `ConfigureWithoutCarrier=yes`，成员口/VLAN/WAN 均配置 `RequiredForOnline=no`，未绑定物理口由 `99-nexvia-unused.network` 兜底（`Unmanaged=yes` + `RequiredForOnline=no`）；同步修复 `applyBindPorts` 与 `SystemApplier` 切口时对原 `Unmanaged=yes` 物理口的即时激活（`systemctl restart systemd-networkd.service`，不阻塞离线 WAN）。
+4. **隔离 Debian 13 KVM 实测证据（`packaging/iso/verify_conboot_kvm.py` → `CON_BOOT_KVM_VERIFICATION: PASS`）**：
+   - **真实 VGA 帧缓冲截图**：宿主机 `~/nexvia-iso-artifacts/conboot-vga-fbterm-zh.png`（零网线首启清晰简体中文）、`conboot-vga-fbterm-en.png`（`[L]` 实时切英文）、`conboot-vga-bound-zh.png`（现场交互绑定 `ens3,ens5` 桥接 + `ens4` WAN1 后即时显示 `LAN1：绑定 ens3，桥接 ens5，共 2 个物理网口，管理 IP 10.10.10.1/24`）；
+   - **零网线与 WAN 离线启动**：`systemctl --failed` 为空（0 失败单元），`systemd-networkd-wait-online.service` 为 `active`，`systemd-analyze time` 为 **`6.410s`**（kernel `2.961s` + userspace `3.449s`），`fbterm` 在 `tty1` 正常运行，串口英文回退（`NEXVIA_CONSOLE_LANG=en`）验证通过；
+   - **WAN 离线本地管理与桥接一致性**：LAN DHCP 正常下发 `10.10.10.109`，HTTPS 443 与本地 DNS `nexvia.home.arpa -> 10.10.10.1` 正常，`bridge link show` 确认 `ens3` 与 `ens5` 均处于 `master br_lan1 state forwarding`，`/api/v1/init/status` 与 `/api/v1/runtime/status` 严格隔离 `br_lan1`/`lo`；
+   - **WAN 热插拔与连续 3 次冷启动**：`set_link wan0 on` 后 WAN1 自动获取 DHCP 耗时 **`0.55s`**；3 次独立冷启动网关/HTTPS `14.1s`、DNS `14.1s–15.62s`、WAN DHCP `0.55s–12.59s`。
+   - **待实机验收边界（`ENG-D02`）**：本轮 KVM 仅覆盖 Legacy BIOS VGA 帧缓冲与虚拟网卡环境；**N3710 物理机 UEFI/Legacy 实体显示器中文渲染、实体多网口速率/桥接与真实宽带环境下的 `N3710-D06` 仍标记为待物理机实测验收**，不提前关闭实机缺陷。

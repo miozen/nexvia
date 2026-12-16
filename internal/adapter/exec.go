@@ -493,6 +493,13 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 				return rep, fmt.Errorf("networkctl reload failed: %w: %s", err, strings.TrimSpace(string(out)))
 			}
 			rep.CommandsRun = append(rep.CommandsRun, "networkctl reload")
+			// On live systemd hosts, restart systemd-networkd so ports transitioning from
+			// 99-nexvia-unused.network (Unmanaged=yes) activate immediately without blocking on offline WAN carrier.
+			if hasSystemd {
+				if _, err := runner.LookPath("systemctl"); err == nil {
+					_, _ = runner.Run(ctx, "systemctl", "restart", "systemd-networkd.service")
+				}
+			}
 		}
 	}
 
@@ -620,10 +627,53 @@ func safeJoin(dir, name string) (string, error) {
 
 // InterfaceSnapshot reports real Linux network interface state (never fabricated).
 type InterfaceSnapshot struct {
-	Name  string   `json:"name"`
-	MAC   string   `json:"mac,omitempty"`
-	Up    bool     `json:"up"`
-	Addrs []string `json:"addrs"`
+	Name       string   `json:"name"`
+	MAC        string   `json:"mac,omitempty"`
+	Up         bool     `json:"up"`
+	Carrier    bool     `json:"carrier"`
+	SpeedMbps  int      `json:"speed_mbps,omitempty"`
+	IsPhysical bool     `json:"is_physical"`
+	Addrs      []string `json:"addrs"`
+}
+
+// IsPhysicalNIC returns true only for real physical Ethernet NICs (backed by a
+// kernel device in /sys/class/net/<name>/device) and excludes bridges, loopback,
+// Docker, TUN/TAP, veth, PPP, WireGuard, and VLAN sub-interfaces.
+func IsPhysicalNIC(name string) bool {
+	if name == "" || name == "lo" {
+		return false
+	}
+	for _, pfx := range []string{"br_", "br-", "docker", "veth", "tun", "tap", "virbr", "ppp", "px_", "wg", "sit", "gre", "ip6tnl"} {
+		if strings.HasPrefix(name, pfx) {
+			return false
+		}
+	}
+	if strings.Contains(name, ".") {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join("/sys/class/net", name, "device")); err == nil {
+		return true
+	}
+	return false
+}
+
+// ReadNICCarrier reads real physical link carrier state (1 = cable plugged & linked).
+func ReadNICCarrier(name string) bool {
+	b, err := os.ReadFile(filepath.Join("/sys/class/net", name, "carrier"))
+	return err == nil && strings.TrimSpace(string(b)) == "1"
+}
+
+// ReadNICSpeedMbps reads real negotiated Ethernet link speed in Mbps (0 if unknown/down).
+func ReadNICSpeedMbps(name string) int {
+	b, err := os.ReadFile(filepath.Join("/sys/class/net", name, "speed"))
+	if err != nil {
+		return 0
+	}
+	v, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || v <= 0 {
+		return 0
+	}
+	return v
 }
 
 // IPv6PrefixStatus captures live kernel IPv6 address/prefix lifetimes & deprecated state (N03).
@@ -669,10 +719,13 @@ func ReadRuntimeState(ctx context.Context, runner CommandRunner) RuntimeState {
 		sort.Slice(ifaces, func(i, j int) bool { return ifaces[i].Name < ifaces[j].Name })
 		for _, iface := range ifaces {
 			snap := InterfaceSnapshot{
-				Name:  iface.Name,
-				MAC:   iface.HardwareAddr.String(),
-				Up:    iface.Flags&net.FlagUp != 0,
-				Addrs: []string{},
+				Name:       iface.Name,
+				MAC:        iface.HardwareAddr.String(),
+				Up:         iface.Flags&net.FlagUp != 0,
+				Carrier:    ReadNICCarrier(iface.Name),
+				SpeedMbps:  ReadNICSpeedMbps(iface.Name),
+				IsPhysical: IsPhysicalNIC(iface.Name),
+				Addrs:      []string{},
 			}
 			if addrs, err := iface.Addrs(); err == nil {
 				for _, a := range addrs {

@@ -1075,3 +1075,19 @@ CPU占用、内存使用/可用、系统盘空间及适用各存储摘要、温�
    - 全部安装、运行及异常状态中文化并统一由 `StatusBadge.vue` 呈现；
    - 站内页面跳转统一采用方案 B（`JumpLink.vue`：14px 线性 `chevron-right`、4px 间距、低饱和度蓝 `#3b6fb6` 及悬停反馈），外部链接使用独立外链图标；
    - 完整术语与图标对照见 [UI_TERMINOLOGY.md](UI_TERMINOLOGY.md)。
+
+---
+
+## 111. 本地中文控制台渲染、全局接口产品化展示与启动网络等待规范（`D84 / UI-D42`）
+
+1. **轻量化中文控制台（FbTerm + 文泉驿微米黑，零桌面环境）**：
+   - 本地可信控制台（`nexvia-console.service`）通过 `/usr/local/sbin/nexvia-console-launch` 托管启动：当本地控制台具备 `/dev/fb0` 帧缓冲、`/usr/bin/fbterm` 与中文字体（`fonts-wqy-microhei`）时，以 `fbterm --font-size=18 -- /usr/local/sbin/nexvia-rescue -mode console -apply-system` 渲染简体中文界面（依赖仅新增 `fbterm`、`fonts-wqy-microhei`、`fontconfig` 共约 5.2 MB，不引入任何 X11/Wayland/桌面环境）；
+   - 当串口终端（`ttyS0`）、无帧缓冲环境或字体缺失时，自动无报错回退至纯 ASCII 英文界面（`NEXVIA_CONSOLE_LANG=en`），并始终保留 `[L]` 实时中英文切换；
+   - 严格保持安全边界：`SHELL=/usr/sbin/nologin`，禁止逃逸至底层 Shell，不引入默认密码，不默认开启 SSH。
+   - 离线安装器 `preseed-nexvia.cfg` 自动为已安装系统配置 `GRUB_GFXPAYLOAD_LINUX="1024x768x16,800x600x16,keep"`，确保 UEFI（GOP）与 Legacy BIOS（VESA）均能提供 `/dev/fb0` 供 FbTerm 渲染。
+2. **全局接口名称与物理网卡展示规范**：
+   - 本地控制台、首次初始化向导、系统概览、接口管理、内外网设置统一遵守 [UI_TERMINOLOGY.md](UI_TERMINOLOGY.md) §2.4：逻辑接口使用 `WAN1`/`LAN1` 产品名，物理网卡保留 `enp1s0`/`ens3` 真实名称，`br_lan1`/`br_lan2`/`lo` 严禁在普通界面与物理网口绑定列表中出现；
+   - 控制台选项 1 支持单口或多口逗号分隔绑定 LAN1 桥接（如 `ens3,ens5`），仅接受经 `/sys/class/net/<iface>/device` 识别的真实物理网卡，拒绝将网桥或环回接口误绑为物理口。
+3. **路由器启动网络等待语义（消除 `Failed to start systemd-networkd-wait-online.service`）**：
+   - 禁止通过禁用服务、隐藏报错或缩短超时伪造通过；
+   - 通过路由器真实 `systemd-networkd` 语义配置：`20-nexvia-br_lan*.network` 设置 `ActivationPolicy=always-up` + `RequiredForOnline=no-carrier` + `ConfigureWithoutCarrier=yes`（管理桥在零网线就绪时即满足 `network-online.target`，使 `dnsdist`/`nexvia-dnsmasq` 零阻塞启动）；LAN 成员口、VLAN、WAN 口均设置 `RequiredForOnline=no`；新增兜底规则 `99-nexvia-unused.network`（`Unmanaged=yes` + `RequiredForOnline=no`），确保零网线启动、首次未绑口启动、WAN 离线启动均不阻塞本地管理/DHCP/DNS/HTTPS 服务且零失败单元，WAN 恢复插线后自动获取地址与路由。

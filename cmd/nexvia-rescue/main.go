@@ -299,9 +299,20 @@ func main() {
 }
 
 func applyBindPorts(paths adapter.SystemPaths, lanIface, wanIface, wanMode, lanCIDR, mgmtIP string, applySystem bool) error {
+	// Support single or comma-separated physical NICs for LAN1 (first + bridged members)
+	var lanIfaces []string
+	for _, part := range strings.Split(lanIface, ",") {
+		p := strings.TrimSpace(part)
+		if p != "" {
+			lanIfaces = append(lanIfaces, p)
+		}
+	}
+	if len(lanIfaces) == 0 {
+		return fmt.Errorf("at least one physical LAN interface is required")
+	}
+	primaryLAN := lanIfaces[0]
 	netdev := "[NetDev]\nName=br_lan1\nKind=bridge\n"
-	memberNet := fmt.Sprintf("[Match]\nName=%s\n\n[Network]\nBridge=br_lan1\n", lanIface)
-	bridgeNet := fmt.Sprintf("[Match]\nName=br_lan1\n\n[Network]\nAddress=%s\nConfigureWithoutCarrier=yes\n", lanCIDR)
+	bridgeNet := fmt.Sprintf("[Match]\nName=br_lan1\n\n[Link]\nActivationPolicy=always-up\nRequiredForOnline=no-carrier\n\n[Network]\nAddress=%s\nConfigureWithoutCarrier=yes\n", lanCIDR)
 
 	forwardBlock := ""
 	natBlock := ""
@@ -352,21 +363,25 @@ table inet nexvia_base {
 	)
 
 	files := map[string]string{
-		filepath.Join(paths.NetworkdDir, "10-nexvia-br_lan1.netdev"):                             netdev,
-		filepath.Join(paths.NetworkdDir, fmt.Sprintf("15-nexvia-br_lan1-%s.network", lanIface)): memberNet,
-		filepath.Join(paths.NetworkdDir, "20-nexvia-br_lan1.network"):                            bridgeNet,
-		filepath.Join(paths.NftablesDir, "nexvia_base.nft"):                                      bootstrapNft,
-		paths.APIDefaultFile:                                                                     apiDef,
+		filepath.Join(paths.NetworkdDir, "10-nexvia-br_lan1.netdev"):  netdev,
+		filepath.Join(paths.NetworkdDir, "20-nexvia-br_lan1.network"): bridgeNet,
+		filepath.Join(paths.NetworkdDir, "99-nexvia-unused.network"):  "[Match]\nType=ether\n\n[Link]\nUnmanaged=yes\nRequiredForOnline=no\n",
+		filepath.Join(paths.NftablesDir, "nexvia_base.nft"):           bootstrapNft,
+		paths.APIDefaultFile:                                          apiDef,
+	}
+	for _, li := range lanIfaces {
+		files[filepath.Join(paths.NetworkdDir, fmt.Sprintf("15-nexvia-br_lan1-%s.network", li))] = fmt.Sprintf("[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nBridge=br_lan1\n", li)
 	}
 	if paths.DnsmasqDir != "" {
 		files[filepath.Join(paths.DnsmasqDir, "nexvia.conf")] = bootstrapDnsmasq
 	}
 	if wanIface != "" && wanMode != "none" {
-		files[filepath.Join(paths.NetworkdDir, "25-nexvia-wan1.network")] = fmt.Sprintf("[Match]\nName=%s\n\n[Network]\nDHCP=yes\nIPv6AcceptRA=yes\n", wanIface)
+		files[filepath.Join(paths.NetworkdDir, "25-nexvia-wan1.network")] = fmt.Sprintf("[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nDHCP=yes\nIPv6AcceptRA=yes\n", wanIface)
 	}
 	// N3710-D01: Persist structured console port binding so Web InitWizard inherits LAN/WAN/CIDR seamlessly
 	bootMeta, _ := json.MarshalIndent(map[string]any{
-		"lan_iface":  lanIface,
+		"lan_iface":  primaryLAN,
+		"lan_ifaces": lanIfaces,
 		"wan_iface":  wanIface,
 		"wan_mode":   wanMode,
 		"lan_cidr":   lanCIDR,
@@ -397,20 +412,98 @@ table inet nexvia_base {
 			}
 		}
 		if _, err := os.Stat("/run/systemd/system"); err == nil {
-			if bin, err := exec.LookPath("networkctl"); err == nil {
-				_, _ = exec.Command(bin, "reload").CombinedOutput()
-			}
 			if bin, err := exec.LookPath("systemctl"); err == nil {
+				// Restart systemd-networkd so ports transitioning from 99-nexvia-unused.network (Unmanaged=yes)
+				// bind immediately without blocking on unplugged WAN carrier.
+				_, _ = exec.Command(bin, "restart", "systemd-networkd.service").CombinedOutput()
+				time.Sleep(1500 * time.Millisecond)
 				_, _ = exec.Command(bin, "restart", "nexvia-api.service", "nexvia-dnsmasq.service").CombinedOutput()
+			} else if bin, err := exec.LookPath("networkctl"); err == nil {
+				_, _ = exec.Command(bin, "reload").CombinedOutput()
 			}
 		}
 	}
 	return nil
 }
 
+func formatLANProductSummary(zh bool, members []string, cidr string) string {
+	if len(members) == 0 {
+		if zh {
+			return fmt.Sprintf("LAN1：未绑定物理网口，管理 IP %s", cidr)
+		}
+		return fmt.Sprintf("LAN1: unbound, Mgmt IP %s", cidr)
+	}
+	if len(members) == 1 {
+		if zh {
+			return fmt.Sprintf("LAN1：绑定 %s，共 1 个物理网口，管理 IP %s", members[0], cidr)
+		}
+		return fmt.Sprintf("LAN1: bound %s (1 physical port), Mgmt IP %s", members[0], cidr)
+	}
+	if zh {
+		return fmt.Sprintf("LAN1：绑定 %s，桥接 %s，共 %d 个物理网口，管理 IP %s", members[0], strings.Join(members[1:], "、"), len(members), cidr)
+	}
+	return fmt.Sprintf("LAN1: bound %s, bridged %s (%d physical ports), Mgmt IP %s", members[0], strings.Join(members[1:], ", "), len(members), cidr)
+}
+
+func formatSpeedLabel(zh bool, carrier bool, mbps int) string {
+	if !carrier {
+		if zh {
+			return "未插线"
+		}
+		return "NO-LINK"
+	}
+	if mbps >= 1000 && mbps%1000 == 0 {
+		return fmt.Sprintf("%dG", mbps/1000)
+	}
+	if mbps > 0 {
+		return fmt.Sprintf("%dM", mbps)
+	}
+	if zh {
+		return "已连接"
+	}
+	return "LINK-UP"
+}
+
+func printPhysicalNICs(zh bool, lanMembers []string, wanBound string) {
+	st := adapter.ReadRuntimeState(context.Background(), nil)
+	lanSet := map[string]bool{}
+	for _, m := range lanMembers {
+		lanSet[m] = true
+	}
+	if zh {
+		fmt.Println("物理网卡状态:")
+	} else {
+		fmt.Println("Physical NICs:")
+	}
+	count := 0
+	for _, nic := range st.Interfaces {
+		if !nic.IsPhysical {
+			continue
+		}
+		count++
+		role := "未绑定"
+		if !zh {
+			role = "Unbound"
+		}
+		if wanBound != "" && nic.Name == wanBound {
+			role = "WAN1"
+		} else if lanSet[nic.Name] {
+			role = "LAN1"
+		}
+		fmt.Printf("  %-10s %-8s %-8s %s\n", nic.Name, role, formatSpeedLabel(zh, nic.Carrier, nic.SpeedMbps), nic.MAC)
+	}
+	if count == 0 {
+		if zh {
+			fmt.Println("  （暂未检测到物理以太网口）")
+		} else {
+			fmt.Println("  (No physical Ethernet NICs detected)")
+		}
+	}
+}
+
 func runLocalConsole(paths adapter.SystemPaths, art store.ArtifactStore, artDir string, applySystem bool) {
 	reader := bufio.NewReader(os.Stdin)
-	zh := true
+	zh := strings.ToLower(os.Getenv("NEXVIA_CONSOLE_LANG")) != "en"
 	tr := func(cn, en string) string {
 		if zh {
 			return cn
@@ -434,34 +527,51 @@ func runLocalConsole(paths adapter.SystemPaths, art store.ArtifactStore, artDir 
 		fmt.Println("======================================================================")
 		host, _ := os.Hostname()
 		mgmtAddr := "10.10.10.1/24"
-		lanBound, wanBound := "-", "-"
+		var lanMembers []string
+		wanBound, wanMode := "", "dhcp"
 		if raw, err := os.ReadFile("/var/lib/nexvia/bootstrap_ports.json"); err == nil {
-			var bm map[string]string
+			var bm struct {
+				LANIface  string   `json:"lan_iface"`
+				LANIfaces []string `json:"lan_ifaces"`
+				WANIface  string   `json:"wan_iface"`
+				WANMode   string   `json:"wan_mode"`
+				LANCIDR   string   `json:"lan_cidr"`
+			}
 			if json.Unmarshal(raw, &bm) == nil {
-				if bm["lan_cidr"] != "" {
-					mgmtAddr = bm["lan_cidr"]
+				if bm.LANCIDR != "" {
+					mgmtAddr = bm.LANCIDR
 				}
-				if bm["lan_iface"] != "" {
-					lanBound = bm["lan_iface"]
+				if len(bm.LANIfaces) > 0 {
+					lanMembers = bm.LANIfaces
+				} else if bm.LANIface != "" {
+					lanMembers = []string{bm.LANIface}
 				}
-				if bm["wan_iface"] != "" {
-					wanBound = bm["wan_iface"]
+				wanBound = bm.WANIface
+				if bm.WANMode != "" {
+					wanMode = bm.WANMode
 				}
 			}
 		}
-		fmt.Printf(tr("主机: %s | 管理地址: https://%s | LAN: %s | WAN: %s\n", "Host: %s | Mgmt: https://%s | LAN: %s | WAN: %s\n"),
-			host, strings.Split(mgmtAddr, "/")[0], lanBound, wanBound)
-		if out, err := exec.Command("ip", "-br", "link").CombinedOutput(); err == nil {
-			fmt.Println(tr("当前网口状态:", "Detected interfaces:"))
-			fmt.Print(string(out))
+		lanBound := ""
+		if len(lanMembers) > 0 {
+			lanBound = lanMembers[0]
 		}
+		fmt.Printf(tr("主机: %s | 管理入口: https://%s\n", "Host: %s | Web Mgmt: https://%s\n"),
+			host, strings.Split(mgmtAddr, "/")[0])
+		fmt.Println("  " + formatLANProductSummary(zh, lanMembers, mgmtAddr))
+		if wanBound != "" && wanMode != "none" {
+			fmt.Printf(tr("  WAN1：绑定 %s，接入方式 %s\n", "  WAN1: bound %s, mode %s\n"), wanBound, strings.ToUpper(wanMode))
+		} else {
+			fmt.Println(tr("  WAN1：未绑定", "  WAN1: unbound"))
+		}
+		printPhysicalNICs(zh, lanMembers, wanBound)
 		fmt.Println("----------------------------------------------------------------------")
-		fmt.Println(tr("1) 绑定 LAN / WAN 网口与设置管理地址（默认 10.10.10.1/24，WAN 默认 DHCP）", "1) Bind LAN / WAN ports & Management CIDR (default 10.10.10.1/24, WAN DHCP)"))
+		fmt.Println(tr("1) 绑定 LAN1 / WAN1 物理网口与管理地址（支持逗号多口桥接，默认 10.10.10.1/24）", "1) Bind LAN1 / WAN1 physical NICs & Mgmt CIDR (comma-separated for bridge)"))
 		fmt.Println(tr("2) 查看物理网口详情与网卡闪灯识别 (ethtool -p)", "2) Physical NIC details & LED blink identify (ethtool -p)"))
 		fmt.Println(tr("3) 基础外网设置（WAN1 切换 DHCP / 静态 IP / PPPoE）", "3) Basic WAN1 setup (DHCP / Static IP / PPPoE)"))
 		fmt.Println(tr("4) 检查核心网络服务状态与本地 DNS 连通性", "4) Check core network services & local DNS health"))
-		fmt.Println(tr("5) 恢复管理访问（重置 LAN 管理地址为 10.10.10.1/24 并重启网关）", "5) Restore management access (reset LAN to 10.10.10.1/24)"))
-		fmt.Println(tr("6) 恢复上次正常配置 (last_good)", "6) Restore last verified configuration (last_good)"))
+		fmt.Println(tr("5) 恢复管理访问（重置 LAN1 管理地址为 10.10.10.1/24 并重启网关）", "5) Restore management access (reset LAN1 to 10.10.10.1/24)"))
+		fmt.Println(tr("6) 恢复上次正常配置 (最近有效恢复点)", "6) Restore last verified configuration"))
 		fmt.Println(tr("7) 恢复出厂配置（仅清除 Nexvia 业务配置，不擦除系统盘）", "7) Factory reset Nexvia config (preserves Debian OS)"))
 		fmt.Println(tr("8) 重启系统 / 关机", "8) Reboot / Poweroff"))
 		fmt.Println(tr("L) 切换显示语言 (中文 / English)    q) 退出菜单", "L) Switch Language (zh/en)    q) Exit menu"))
@@ -474,23 +584,44 @@ func runLocalConsole(paths adapter.SystemPaths, art store.ArtifactStore, artDir 
 		case "l":
 			zh = !zh
 		case "1":
-			lanIface, ok := readPrompt(tr("请输入 LAN 物理网口名（如 enp1s0 或 ens3）: ", "Enter LAN physical NIC (e.g. enp1s0 or ens3): "))
+			lanInput, ok := readPrompt(tr("请输入 LAN1 物理网口名（多口桥接用逗号分隔，如 enp1s0 或 enp1s0,enp2s0）: ", "Enter LAN1 physical NIC(s) (comma-separated, e.g. enp1s0,enp2s0): "))
 			if !ok {
 				return
 			}
-			if !safeIfaceRe.MatchString(lanIface) || lanIface == "lo" {
-				fmt.Printf(tr("无效的 LAN 网口名: %q\n", "Invalid LAN interface: %q\n"), lanIface)
+			var parsedLAN []string
+			validLAN := true
+			for _, part := range strings.Split(lanInput, ",") {
+				p := strings.TrimSpace(part)
+				if p == "" {
+					continue
+				}
+				if !safeIfaceRe.MatchString(p) || !adapter.IsPhysicalNIC(p) {
+					fmt.Printf(tr("无效或非物理网卡名称（禁止绑定网桥/虚拟口）: %q\n", "Invalid or non-physical NIC (bridges/virtual interfaces forbidden): %q\n"), p)
+					validLAN = false
+					break
+				}
+				parsedLAN = append(parsedLAN, p)
+			}
+			if !validLAN || len(parsedLAN) == 0 {
 				continue
 			}
-			wanIface, ok := readPrompt(tr("请输入 WAN 物理网口名（可选，直接回车跳过，默认 DHCP）: ", "Enter WAN physical NIC (optional, Enter to skip, default DHCP): "))
+			wanIface, ok := readPrompt(tr("请输入 WAN1 物理网口名（可选，直接回车跳过，默认 DHCP）: ", "Enter WAN1 physical NIC (optional, Enter to skip, default DHCP): "))
 			if !ok {
 				return
 			}
-			if wanIface != "" && (!safeIfaceRe.MatchString(wanIface) || wanIface == "lo" || wanIface == lanIface) {
-				fmt.Printf(tr("无效的 WAN 网口名: %q\n", "Invalid WAN interface: %q\n"), wanIface)
-				continue
+			if wanIface != "" {
+				inLAN := false
+				for _, m := range parsedLAN {
+					if m == wanIface {
+						inLAN = true
+					}
+				}
+				if !safeIfaceRe.MatchString(wanIface) || !adapter.IsPhysicalNIC(wanIface) || inLAN {
+					fmt.Printf(tr("无效的 WAN1 物理网卡名或与 LAN1 冲突: %q\n", "Invalid WAN1 physical NIC or conflicts with LAN1: %q\n"), wanIface)
+					continue
+				}
 			}
-			lanCIDR, ok := readPrompt(tr("请输入管理 LAN 网段 [默认 10.10.10.1/24]: ", "Enter Management LAN CIDR [10.10.10.1/24]: "))
+			lanCIDR, ok := readPrompt(tr("请输入 LAN1 管理网段 [默认 10.10.10.1/24]: ", "Enter LAN1 Management CIDR [10.10.10.1/24]: "))
 			if !ok {
 				return
 			}
@@ -503,21 +634,19 @@ func runLocalConsole(paths adapter.SystemPaths, art store.ArtifactStore, artDir 
 				continue
 			}
 			mgmtIP := pfx.Addr().String()
-			if err := applyBindPorts(paths, lanIface, wanIface, "dhcp", lanCIDR, mgmtIP, applySystem); err != nil {
+			if err := applyBindPorts(paths, strings.Join(parsedLAN, ","), wanIface, "dhcp", lanCIDR, mgmtIP, applySystem); err != nil {
 				fmt.Printf(tr("绑定失败: %v\n", "Bind failed: %v\n"), err)
 			} else {
-				fmt.Printf(tr("已绑定 LAN=%s (br_lan1 %s) WAN=%q (DHCP)。请从 LAN 访问 https://%s 完成初始化。\n",
-					"Bound LAN=%s (br_lan1 %s) WAN=%q (DHCP). Open https://%s from LAN.\n"), lanIface, lanCIDR, wanIface, mgmtIP)
+				fmt.Println(tr("绑定成功：", "Bound successfully: ") + formatLANProductSummary(zh, parsedLAN, lanCIDR))
+				fmt.Printf(tr("请从局域网访问 https://%s 完成初始化。\n", "Open https://%s from LAN to finish initialization.\n"), mgmtIP)
 			}
 		case "2":
-			if out, err := exec.Command("ip", "-br", "addr").CombinedOutput(); err == nil {
-				fmt.Print(string(out))
-			}
-			nic, ok := readPrompt(tr("输入要闪灯识别 10 秒的物理网口名（回车返回）: ", "Enter NIC name to blink LED for 10s (Enter to skip): "))
+			printPhysicalNICs(zh, lanMembers, wanBound)
+			nic, ok := readPrompt(tr("输入要闪灯识别 10 秒的物理网口名（回车返回）: ", "Enter physical NIC name to blink LED for 10s (Enter to skip): "))
 			if !ok {
 				return
 			}
-			if nic != "" && safeIfaceRe.MatchString(nic) && nic != "lo" {
+			if nic != "" && safeIfaceRe.MatchString(nic) && adapter.IsPhysicalNIC(nic) {
 				if out, err := exec.Command("ethtool", "-p", nic, "10").CombinedOutput(); err != nil {
 					fmt.Printf(tr("闪灯识别不支持或失败（部分网卡驱动如 r8169 不支持闪灯，可单口插拔网线识别）: %v %s\n",
 						"LED blink unsupported/failed: %v %s\n"), err, strings.TrimSpace(string(out)))
@@ -530,8 +659,8 @@ func runLocalConsole(paths adapter.SystemPaths, art store.ArtifactStore, artDir 
 			if !ok {
 				return
 			}
-			if !safeIfaceRe.MatchString(wIf) || wIf == "lo" {
-				fmt.Printf(tr("无效网口: %q\n", "Invalid NIC: %q\n"), wIf)
+			if !safeIfaceRe.MatchString(wIf) || !adapter.IsPhysicalNIC(wIf) {
+				fmt.Printf(tr("无效或非物理网卡: %q\n", "Invalid or non-physical NIC: %q\n"), wIf)
 				continue
 			}
 			modeIn, ok := readPrompt(tr("请选择 WAN1 模式 [1=DHCP / 2=静态IP / 3=PPPoE]: ", "Select WAN1 mode [1=DHCP / 2=Static / 3=PPPoE]: "))
@@ -540,11 +669,11 @@ func runLocalConsole(paths adapter.SystemPaths, art store.ArtifactStore, artDir 
 			}
 			switch modeIn {
 			case "1":
-				content := fmt.Sprintf("[Match]\nName=%s\n\n[Network]\nDHCP=yes\nIPv6AcceptRA=yes\n", wIf)
+				content := fmt.Sprintf("[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nDHCP=yes\nIPv6AcceptRA=yes\n", wIf)
 				if err := store.AtomicWriteFile(filepath.Join(paths.NetworkdDir, "25-nexvia-wan1.network"), []byte(content), 0o644); err != nil {
 					fmt.Printf("write failed: %v\n", err)
 				} else if applySystem {
-					_, _ = exec.Command("networkctl", "reload").CombinedOutput()
+					_, _ = exec.Command("systemctl", "restart", "systemd-networkd.service").CombinedOutput()
 					fmt.Println(tr("WAN1 已切换为 DHCP 模式。", "WAN1 switched to DHCP."))
 				}
 			case "2":
@@ -558,11 +687,11 @@ func runLocalConsole(paths adapter.SystemPaths, art store.ArtifactStore, artDir 
 					fmt.Println(tr("无效网关 IP。", "Invalid gateway IP."))
 					continue
 				}
-				content := fmt.Sprintf("[Match]\nName=%s\n\n[Network]\nAddress=%s\nGateway=%s\n", wIf, cidr, gw)
+				content := fmt.Sprintf("[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nAddress=%s\nGateway=%s\n", wIf, cidr, gw)
 				if err := store.AtomicWriteFile(filepath.Join(paths.NetworkdDir, "25-nexvia-wan1.network"), []byte(content), 0o644); err != nil {
 					fmt.Printf("write failed: %v\n", err)
 				} else if applySystem {
-					_, _ = exec.Command("networkctl", "reload").CombinedOutput()
+					_, _ = exec.Command("systemctl", "restart", "systemd-networkd.service").CombinedOutput()
 					fmt.Println(tr("WAN1 静态 IP 已应用。", "WAN1 Static IP applied."))
 				}
 			case "3":

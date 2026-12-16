@@ -42,54 +42,52 @@
               >闪灯定位</el-button>
             </div>
           </div>
-          <el-table :data="interfaces" size="small" border>
-            <el-table-column prop="name" label="接口名" width="130">
+          <el-table :data="physicalIfaces" size="small" border empty-text="暂未检测到物理以太网口">
+            <el-table-column prop="name" label="物理网口" width="130">
               <template #default="{ row }"><span class="nx-mono">{{ row.name }}</span></template>
             </el-table-column>
             <el-table-column prop="mac" label="MAC 地址" width="165">
               <template #default="{ row }"><span class="nx-mono">{{ row.mac || '-' }}</span></template>
             </el-table-column>
-            <el-table-column label="链路状态" width="100">
+            <el-table-column label="连接状态与速率" width="130">
               <template #default="{ row }">
-                <span class="nx-badge" :class="row.up ? 'ok' : ''">{{ row.up ? '已连接' : '未连接' }}</span>
+                <span class="nx-badge" :class="(typeof row.carrier === 'boolean' ? row.carrier : row.up) ? 'ok' : ''">
+                  {{ formatNicSpeed(row) }}
+                </span>
               </template>
             </el-table-column>
-            <el-table-column label="逻辑角色" width="150">
+            <el-table-column label="所属逻辑口" width="130">
               <template #default="{ row }">
                 <span class="nx-badge warn" v-if="ifaceRole(row.name).startsWith('WAN')">{{ ifaceRole(row.name) }}</span>
                 <span class="nx-badge info" v-else-if="ifaceRole(row.name).startsWith('LAN')">{{ ifaceRole(row.name) }}</span>
-                <span class="nx-badge" v-else>未绑定（静默）</span>
+                <span class="nx-badge" v-else>未绑定</span>
               </template>
             </el-table-column>
             <el-table-column label="当前 IP">
               <template #default="{ row }"><span class="nx-mono">{{ (row.addrs || []).join(', ') || '-' }}</span></template>
             </el-table-column>
-            <el-table-column label="操作" width="120">
+            <el-table-column label="操作" width="110">
               <template #default="{ row }">
-                <el-button size="small" :disabled="readonly || row.name === 'lo'" @click="locateIface(row.name)">闪灯定位</el-button>
+                <el-button size="small" :disabled="readonly" @click="locateIface(row.name)">闪灯定位</el-button>
               </template>
             </el-table-column>
           </el-table>
         </el-tab-pane>
 
-        <el-tab-pane label="逻辑网桥与归属" name="bridges">
-          <el-table :data="cfg?.lans || []" size="small" border empty-text="尚未配置逻辑网桥">
-            <el-table-column prop="name" label="内网名称" width="120" />
-            <el-table-column prop="bridge_name" label="网桥接口" width="130">
-              <template #default="{ row }"><span class="nx-mono">{{ row.bridge_name }}</span></template>
+        <el-tab-pane label="逻辑接口归属" name="bridges">
+          <el-table :data="cfg?.lans || []" size="small" border empty-text="尚未配置逻辑内网">
+            <el-table-column label="逻辑接口" width="110">
+              <template #default="{ row }"><span class="nx-mono">{{ formatLogicalName(row.name) }}</span></template>
             </el-table-column>
-            <el-table-column label="网段 CIDR" width="160">
+            <el-table-column label="管理 IP / 网段" width="160">
               <template #default="{ row }"><span class="nx-mono">{{ row.cidr }}</span></template>
             </el-table-column>
-            <el-table-column label="成员物理口">
-              <template #default="{ row }">
-                <el-tag v-for="m in row.members || []" :key="m" size="small" style="margin-right: 6px">{{ m }}</el-tag>
-                <span v-if="!row.members || row.members.length === 0" class="muted">未绑定成员口</span>
-              </template>
+            <el-table-column label="绑定与桥接物理网口" min-width="260">
+              <template #default="{ row }">{{ formatLanPortSummary(row) }}</template>
             </el-table-column>
             <el-table-column label="属性" width="120">
               <template #default="{ row }">
-                <span class="nx-badge ok" v-if="row.is_management">管理网口</span>
+                <span class="nx-badge ok" v-if="row.is_management">管理口</span>
                 <span class="nx-badge" v-else>业务内网</span>
               </template>
             </el-table-column>
@@ -186,18 +184,14 @@
 
       <el-card shadow="never">
         <el-table :data="cfg.lans" size="small" border>
-          <el-table-column prop="name" label="LAN 名称" width="110" />
-          <el-table-column label="网桥名" width="120">
-            <template #default="{ row }"><span class="nx-mono">{{ row.bridge_name }}</span></template>
+          <el-table-column label="逻辑接口" width="110">
+            <template #default="{ row }"><span class="nx-mono">{{ formatLogicalName(row.name) }}</span></template>
           </el-table-column>
-          <el-table-column label="网段 CIDR" width="160">
+          <el-table-column label="管理 IP / 网段" width="160">
             <template #default="{ row }"><span class="nx-mono">{{ row.cidr }}</span></template>
           </el-table-column>
-          <el-table-column label="成员物理口" min-width="180">
-            <template #default="{ row }">
-              <el-tag v-for="m in row.members || []" :key="m" size="small" style="margin-right: 6px">{{ m }}</el-tag>
-              <span v-if="!row.members || row.members.length === 0" class="muted">未绑定</span>
-            </template>
+          <el-table-column label="绑定与桥接物理网口" min-width="240">
+            <template #default="{ row }">{{ formatLanPortSummary(row) }}</template>
           </el-table-column>
           <el-table-column label="管理保护" width="130">
             <template #default="{ row }">
@@ -553,13 +547,12 @@
     </el-drawer>
 
     <!-- LAN 滑出编辑抽屉 -->
-    <el-drawer v-model="lanDrawerOpen" :title="lanEditIdx < 0 ? '新增 LAN 内网' : `编辑 ${lanDraft.name}`" size="460px">
+    <el-drawer v-model="lanDrawerOpen" :title="lanEditIdx < 0 ? '新增 LAN 内网' : `编辑 ${formatLogicalName(lanDraft.name)}`" size="460px">
       <el-form label-position="top" size="small" :disabled="readonly">
-        <el-form-item label="LAN 名称"><el-input v-model="lanDraft.name" placeholder="lan1" /></el-form-item>
-        <el-form-item label="网桥名"><el-input v-model="lanDraft.bridge_name" placeholder="br_lan1" /></el-form-item>
-        <el-form-item label="管理/网关 CIDR"><el-input v-model="lanDraft.cidr" placeholder="10.10.10.1/24" /></el-form-item>
-        <el-form-item label="桥接物理成员口">
-          <el-select v-model="lanDraft.members" multiple filterable allow-create style="width: 100%">
+        <el-form-item label="逻辑接口名称"><el-input v-model="lanDraft.name" placeholder="lan1" /></el-form-item>
+        <el-form-item label="管理 IP / 网段（CIDR）"><el-input v-model="lanDraft.cidr" placeholder="10.10.10.1/24" /></el-form-item>
+        <el-form-item label="绑定与桥接物理网口（可多选，仅展示物理网卡）">
+          <el-select v-model="lanDraft.members" multiple filterable style="width: 100%" placeholder="选择要绑定/桥接的物理网卡">
             <el-option v-for="i in physicalNames" :key="i" :label="i" :value="i" />
           </el-select>
         </el-form-item>
@@ -676,6 +669,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { apiRequest } from './api'
 import { formatLocalDateTime } from './time'
+import { formatLanPortSummary, formatLogicalName, formatNicSpeed, isPhysicalInterface } from './nic'
 import type {
   BaseConfig,
   DHCPLease,
@@ -775,11 +769,9 @@ const trialReauthPassword = ref('')
 const trialCountdown = ref(120)
 let timer: ReturnType<typeof setInterval> | null = null
 
-const physicalIfaces = computed(() =>
-  interfaces.value.filter((i) => i.name !== 'lo' && !i.name.startsWith('br_') && !i.name.startsWith('docker') && !i.name.startsWith('veth')),
-)
+const physicalIfaces = computed(() => interfaces.value.filter((i) => isPhysicalInterface(i)))
 
-const physicalNames = computed(() => interfaces.value.map((i) => i.name).filter((n) => n !== 'lo'))
+const physicalNames = computed(() => physicalIfaces.value.map((i) => i.name))
 
 const filteredWans = computed(() => {
   const list = cfg.value?.wans || []
@@ -841,10 +833,10 @@ function wanModeText(mode: string): string {
 function ifaceRole(name: string): string {
   if (!cfg.value) return ''
   for (const w of cfg.value.wans || []) {
-    if (w.interface === name) return `WAN (${w.name})`
+    if (w.interface === name) return formatLogicalName(w.name)
   }
   for (const l of cfg.value.lans || []) {
-    if (l.bridge_name === name || (l.members || []).includes(name)) return `LAN (${l.name})`
+    if ((l.members || []).includes(name)) return formatLogicalName(l.name)
   }
   return ''
 }

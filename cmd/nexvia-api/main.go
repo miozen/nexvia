@@ -26,6 +26,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/miozen/nexvia/internal/adapter"
 	"github.com/miozen/nexvia/internal/auth"
 	"github.com/miozen/nexvia/internal/components"
 	"github.com/miozen/nexvia/internal/contract"
@@ -214,12 +215,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 type bootstrapPortsState struct {
-	LANIface  string `json:"lan_iface,omitempty"`
-	WANIface  string `json:"wan_iface,omitempty"`
-	WANMode   string `json:"wan_mode,omitempty"`
-	LANCIDR   string `json:"lan_cidr,omitempty"`
-	MgmtIP    string `json:"mgmt_ip,omitempty"`
-	UpdatedAt string `json:"updated_at,omitempty"`
+	LANIface  string   `json:"lan_iface,omitempty"`
+	LANIfaces []string `json:"lan_ifaces,omitempty"`
+	WANIface  string   `json:"wan_iface,omitempty"`
+	WANMode   string   `json:"wan_mode,omitempty"`
+	LANCIDR   string   `json:"lan_cidr,omitempty"`
+	MgmtIP    string   `json:"mgmt_ip,omitempty"`
+	UpdatedAt string   `json:"updated_at,omitempty"`
 }
 
 func readBootstrapPorts() *bootstrapPortsState {
@@ -286,8 +288,12 @@ func (s *Server) handleInitApply(w http.ResponseWriter, r *http.Request) {
 		if req.LANPrefix == "" && boot.LANCIDR != "" {
 			req.LANPrefix = boot.LANCIDR
 		}
-		if len(req.BoundPorts) == 0 && boot.LANIface != "" {
-			req.BoundPorts = []string{boot.LANIface}
+		if len(req.BoundPorts) == 0 {
+			if len(boot.LANIfaces) > 0 {
+				req.BoundPorts = append([]string{}, boot.LANIfaces...)
+			} else if boot.LANIface != "" {
+				req.BoundPorts = []string{boot.LANIface}
+			}
 		}
 		if req.WANInterface == "" && boot.WANIface != "" {
 			req.WANInterface = boot.WANIface
@@ -438,7 +444,7 @@ func discoverPhysicalInterfaces() []string {
 	}
 	var out []string
 	for _, i := range ifaces {
-		if i.Flags&net.FlagLoopback != 0 {
+		if !adapter.IsPhysicalNIC(i.Name) {
 			continue
 		}
 		out = append(out, i.Name)

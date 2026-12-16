@@ -36,8 +36,8 @@
 
         <el-tab-pane label="内网 RA / SLAAC" name="lan">
           <el-table :data="cfg.lans" size="small" border>
-            <el-table-column prop="name" label="LAN" width="110" />
-            <el-table-column label="网桥" width="120"><template #default="{ row }"><span class="nx-mono">{{ row.bridge_name }}</span></template></el-table-column>
+            <el-table-column label="逻辑接口" width="110"><template #default="{ row }"><span class="nx-mono">{{ formatLogicalName(row.name) }}</span></template></el-table-column>
+            <el-table-column label="物理网口" min-width="200"><template #default="{ row }">{{ formatLanPortSummary(row) }}</template></el-table-column>
             <el-table-column label="发送 RA / SLAAC" width="150">
               <template #default="{ row }"><el-switch v-model="row.enable_ipv6_ra" :disabled="readonly" /></template>
             </el-table-column>
@@ -680,6 +680,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { apiRequest } from './api'
+import { formatLanPortSummary, formatLogicalName } from './nic'
 import type {
   ACLRule,
   AccessRestriction,

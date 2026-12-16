@@ -214,6 +214,9 @@ export interface InterfaceSnapshot {
   name: string
   mac?: string
   up: boolean
+  carrier?: boolean
+  speed_mbps?: number
+  is_physical?: boolean
   addrs: string[]
 }
 

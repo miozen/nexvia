@@ -105,7 +105,7 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		)
 		if br := lanBridgeByName[v.LANName]; br != "" {
 			files[fmt.Sprintf("16-nexvia-vlan-%s-%d.network", v.ParentIface, v.VID)] = fmt.Sprintf(
-				"[Match]\nName=%s\n\n[Network]\nBridge=%s\n",
+				"[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nBridge=%s\n",
 				vlanIf, br,
 			)
 		}
@@ -126,7 +126,7 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		files[fmt.Sprintf("10-nexvia-%s.netdev", l.BridgeName)] = nd.String()
 
 		var b strings.Builder
-		fmt.Fprintf(&b, "[Match]\nName=%s\n\n[Network]\nAddress=%s\nConfigureWithoutCarrier=yes\n", l.BridgeName, l.CIDR)
+		fmt.Fprintf(&b, "[Match]\nName=%s\n\n[Link]\nActivationPolicy=always-up\nRequiredForOnline=no-carrier\n\n[Network]\nAddress=%s\nConfigureWithoutCarrier=yes\n", l.BridgeName, l.CIDR)
 		for _, extra := range l.ExtraCIDRs {
 			fmt.Fprintf(&b, "Address=%s\n", extra)
 		}
@@ -205,7 +205,7 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 	// Emit ONE unified .network file per physical LAN/VLAN interface (N02)
 	for iface, pp := range physPlans {
 		var pb strings.Builder
-		fmt.Fprintf(&pb, "[Match]\nName=%s\n\n[Network]\n", iface)
+		fmt.Fprintf(&pb, "[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\n", iface)
 		if pp.nativeBridge != "" {
 			fmt.Fprintf(&pb, "Bridge=%s\n", pp.nativeBridge)
 		}
@@ -229,7 +229,7 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 	pppoePDHint := "::/56"
 	for _, w := range cfg.WANs {
 		var b strings.Builder
-		fmt.Fprintf(&b, "[Match]\nName=%s\n\n[Network]\n", w.Interface)
+		fmt.Fprintf(&b, "[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\n", w.Interface)
 		switch w.Mode {
 		case domain.WANModeDHCP:
 			if w.EnableIPv6PD {
@@ -311,6 +311,9 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		}
 		files["27-nexvia-px-in.network"] = px.String()
 	}
+
+	// Catch-all for unbound physical Ethernet interfaces so they remain silent and never block boot.
+	files["99-nexvia-unused.network"] = "[Match]\nType=ether\n\n[Link]\nUnmanaged=yes\nRequiredForOnline=no\n"
 
 	return files
 }

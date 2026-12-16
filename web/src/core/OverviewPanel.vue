@@ -105,14 +105,14 @@
                 <circle cx="50" cy="7" r="2.5" :fill="p.up ? '#e6bd60' : '#6f7c89'" />
               </svg>
               <div class="ovw-port-name nx-mono">{{ p.name }}</div>
-              <div class="ovw-port-role">{{ p.role }} · {{ p.up ? '已连通' : '未插线' }}</div>
+              <div class="ovw-port-role">{{ p.role }} · {{ p.speed }}</div>
               <div class="ovw-port-ip nx-mono" :title="p.ip || p.mac">{{ p.ip || p.mac || '-' }}</div>
             </div>
           </div>
           <div v-else class="ovw-muted-sm">暂未检测到物理以太网口</div>
           <div class="ovw-line" />
           <div class="ovw-muted-sm">
-            管理地址 <span class="nx-mono">{{ primaryLanCidr }}</span> · 仅限受信任局域网访问
+            {{ primaryLanSummary }} · 管理地址 <span class="nx-mono">{{ primaryLanCidr }}</span>
           </div>
         </section>
       </div>
@@ -288,6 +288,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { apiRequest } from './api'
 import JumpLink from './JumpLink.vue'
 import StatusBadge from './StatusBadge.vue'
+import { formatLanPortSummary, formatLogicalName, formatNicSpeed, isPhysicalInterface } from './nic'
 
 const emit = defineEmits<{
   (e: 'navigate', menuId: string): void
@@ -379,28 +380,33 @@ const primaryLanCidr = computed(() => {
   return lans[0]?.cidr || '10.10.10.1/24'
 })
 
+const primaryLanSummary = computed(() => {
+  const lans = data.value?.base_config?.config?.lans || []
+  if (lans.length === 0) return 'LAN1：未绑定物理网口'
+  return `${formatLogicalName(lans[0].name)}：${formatLanPortSummary(lans[0])}`
+})
+
 const physicalPorts = computed(() => {
   const ifaces = data.value?.runtime_state?.runtime?.interfaces || []
   const wans = data.value?.base_config?.config?.wans || []
   const lans = data.value?.base_config?.config?.lans || []
-  const lanMembers = new Set<string>()
+  const lanRoleByPort = new Map<string, string>()
   for (const l of lans) {
-    for (const m of l.members || []) lanMembers.add(m)
+    const label = formatLogicalName(l.name)
+    for (const m of l.members || []) lanRoleByPort.set(m, label)
   }
   return ifaces
-    .filter((i: any) => {
-      const n = String(i.name || '')
-      return n !== 'lo' && !n.startsWith('br_') && !n.startsWith('docker') && !n.startsWith('veth')
-    })
+    .filter((i: any) => isPhysicalInterface(i))
     .map((i: any) => {
       const wanMatch = wans.find((w: any) => w.interface === i.name)
-      let role = '空闲'
-      if (wanMatch) role = wanMatch.name || 'WAN'
-      else if (lanMembers.has(i.name)) role = 'LAN'
+      let role = '未绑定'
+      if (wanMatch) role = formatLogicalName(wanMatch.name || 'WAN1')
+      else if (lanRoleByPort.has(i.name)) role = lanRoleByPort.get(i.name)!
       return {
         name: i.name,
         mac: i.mac || '',
-        up: Boolean(i.up),
+        up: typeof i.carrier === 'boolean' ? i.carrier : Boolean(i.up),
+        speed: formatNicSpeed(i),
         role,
         ip: (i.addrs || [])[0] || '',
       }

@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-15（**已完成 `UI-R1A`～`UI-R4` 合入 `dev` 及本轮 `UI-D41：系统概览页面产品化精修与全局视觉/图标/术语规范`（`UI_TERMINOLOGY.md`、`JumpLink.vue` 方案 B 14px 线性 `chevron-right`、`StatusBadge.vue` 全中文状态徽章、硬盘/内存统一 `G` 显示、概览极简刷新头与静默自动刷新、组件简化默认名及后端/组件中心自定义显示名称）；已通过 Go `-race`、前端零 CDN 构建与真实浏览器完整页面截图验收；未重建 ISO、未擦除物理机**）
+版本：2026-12-16（**已合入 `UI-D41` 至 `dev`（`5dc74d9`），并在分支 `fix/console-fbterm-nic-boot` 完成 `CON-BOOT-FIX：本地控制台中文渲染、全局接口产品化展示与启动网络等待稳定性专项整改`（FbTerm + 文泉驿微米黑轻量化中文控制台及英文回退、`D84 / UI-D42` 全局物理/逻辑接口产品化展示规范、`br_lan* RequiredForOnline=no-carrier` + `99-nexvia-unused.network` 路由器启动网络等待架构）；已通过全量 Go `-race`、前端零 CDN 构建、文档一致性及隔离 Debian 13 KVM 零网线/WAN 离线/热插拔/3×冷启动与真实 VGA 帧缓冲截图验证；物理 N3710 UEFI/Legacy 实体显示器及真实宽带验收标记待实测，未擦除物理机、未重建正式 ISO**）
 
 > **权威入口**：
 > - 产品界面一致性审查与 N3710 实机缺陷清单：[UI_IMPL_REV_AUDIT.md](reviews/UI_IMPL_REV_AUDIT.md)

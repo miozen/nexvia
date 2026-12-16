@@ -50,6 +50,48 @@ install -m 0755 "$WORK_DIR/bin/nexvia-ctl"    "$BASE_STAGE/usr/local/sbin/nexvia
 install -m 0755 "$WORK_DIR/bin/nexvia-api"    "$BASE_STAGE/usr/local/sbin/nexvia-api"
 install -m 0755 "$WORK_DIR/bin/nexvia-rescue" "$BASE_STAGE/usr/local/sbin/nexvia-rescue"
 
+cat <<'EOF' > "$BASE_STAGE/usr/local/sbin/nexvia-console-launch"
+#!/bin/sh
+# Nexvia Local Trusted Console Launcher (D83 / CON-BOOT-FIX)
+# Renders Simplified Chinese via FbTerm + WenQuanYi Micro Hei on Linux /dev/fb0
+# without any desktop environment, and automatically falls back to ASCII English
+# when /dev/fb0, fbterm, or CJK font is unavailable (or on serial ttyS0).
+export SHELL=/usr/sbin/nologin
+export HOME=/root
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LANG=zh_CN.UTF-8
+export LC_ALL=zh_CN.UTF-8
+
+TTY_NAME="$(tty 2>/dev/null || true)"
+IS_LOCAL_VT=0
+case "$TTY_NAME" in
+  /dev/tty[1-9]|/dev/tty[1-6][0-9]) IS_LOCAL_VT=1 ;;
+esac
+
+if [ "$IS_LOCAL_VT" = "1" ] && [ -c /dev/fb0 ] && command -v fbterm >/dev/null 2>&1; then
+  HAS_CJK_FONT=0
+  if command -v fc-list >/dev/null 2>&1 && fc-list :lang=zh 2>/dev/null | grep -q .; then
+    HAS_CJK_FONT=1
+  fi
+  if [ "$HAS_CJK_FONT" = "1" ]; then
+    export NEXVIA_CONSOLE_LANG=zh
+    export TERM=fbterm
+    /usr/bin/fbterm --font-size=18 -- /usr/local/sbin/nexvia-rescue -mode console -apply-system
+    RC=$?
+    if [ "$RC" = "0" ]; then
+      exit 0
+    fi
+  fi
+fi
+
+# Graceful fallback to clean ASCII English (never render garbled CJK boxes on raw Linux VT)
+export LANG=C.UTF-8
+export LC_ALL=C.UTF-8
+export NEXVIA_CONSOLE_LANG=en
+exec /usr/local/sbin/nexvia-rescue -mode console -apply-system
+EOF
+chmod 0755 "$BASE_STAGE/usr/local/sbin/nexvia-console-launch"
+
 if [ ! -f "$ROOT_DIR/web/dist/index.html" ]; then
   echo "ERROR: web/dist/index.html missing; build web SPA before packaging" >&2
   exit 1
@@ -78,9 +120,23 @@ cat <<'EOF' > "$BASE_STAGE/usr/share/nexvia/bootstrap/20-nexvia-br_lan1.network"
 [Match]
 Name=br_lan1
 
+[Link]
+ActivationPolicy=always-up
+RequiredForOnline=no-carrier
+
 [Network]
 Address=10.10.10.1/24
 ConfigureWithoutCarrier=yes
+EOF
+
+cat <<'EOF' > "$BASE_STAGE/etc/systemd/network/99-nexvia-unused.network"
+# Unused physical Ethernet interfaces stay silent and never block systemd-networkd-wait-online
+[Match]
+Type=ether
+
+[Link]
+Unmanaged=yes
+RequiredForOnline=no
 EOF
 
 cat <<'EOF' > "$BASE_STAGE/usr/share/nexvia/bootstrap/nexvia.conf"
@@ -114,7 +170,7 @@ server:
     access-control: 127.0.0.0/8 allow
 EOF
 
-mkdir -p "$BASE_STAGE/lib/systemd/system/dnsdist.service.d" "$BASE_STAGE/lib/systemd/system/systemd-networkd-wait-online.service.d"
+mkdir -p "$BASE_STAGE/lib/systemd/system/dnsdist.service.d"
 cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/dnsdist.service.d/10-nexvia.conf"
 [Unit]
 After=unbound.service
@@ -123,12 +179,6 @@ Wants=unbound.service
 [Service]
 Restart=on-failure
 RestartSec=2
-EOF
-
-cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/systemd-networkd-wait-online.service.d/10-nexvia.conf"
-[Service]
-ExecStart=
-ExecStart=/lib/systemd/systemd-networkd-wait-online --any --timeout=5
 EOF
 
 cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/nexvia-dnsmasq.service"
@@ -239,7 +289,7 @@ Before=getty@tty1.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/sbin/nexvia-rescue -mode console -apply-system
+ExecStart=/usr/local/sbin/nexvia-console-launch
 StandardInput=tty
 StandardOutput=tty
 StandardError=tty
@@ -305,6 +355,14 @@ if [ -f /etc/nftables.conf ] && ! grep -q '/etc/nftables.d/\*.nft' /etc/nftables
   printf '\ninclude "/etc/nftables.d/*.nft"\n' >> /etc/nftables.conf
 fi
 
+# CON-BOOT-FIX: Remove legacy --any --timeout=5 override so systemd-networkd-wait-online uses real RequiredForOnline semantics
+rm -f /lib/systemd/system/systemd-networkd-wait-online.service.d/10-nexvia.conf
+
+# Pre-warm fontconfig cache offline for FbTerm Chinese console rendering
+if command -v fc-cache >/dev/null 2>&1; then
+  fc-cache -s >/dev/null 2>&1 || true
+fi
+
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload
   # A04: Prevent port-53/67 conflict if legacy Debian dnsmasq.service is installed alongside nexvia-dnsmasq.service
@@ -325,7 +383,7 @@ Section: net
 Priority: optional
 Architecture: amd64
 Maintainer: Nexvia Project <nexvia@local>
-Depends: nftables, dnsmasq-base, unbound, dns-root-data, dnsdist, ppp, chrony, dbus, iproute2, iputils-ping, traceroute, conntrack, ethtool, tcpdump, adduser
+Depends: nftables, dnsmasq-base, unbound, dns-root-data, dnsdist, ppp, chrony, dbus, iproute2, iputils-ping, traceroute, conntrack, ethtool, tcpdump, adduser, fbterm, fonts-wqy-microhei, fontconfig
 Description: Nexvia Debian 13 Autonomous Router Base System
  Standalone Debian 13 (trixie) amd64 router control plane, unprivileged HTTPS
  Web gateway, and offline rescue supervisor. Contains zero optional components.
