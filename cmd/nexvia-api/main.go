@@ -135,6 +135,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/apps/publishers/manage", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_publishers_manage")))
 	mux.HandleFunc("/api/v1/apps/tasks", s.requireAuth(false, nil, s.proxyCtlGet("app_tasks_list")))
 	mux.HandleFunc("/api/v1/apps/backup", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_backup_create")))
+	// APP-04: Signed Online Repo Sync & Offline Bundle Inspection
+	mux.HandleFunc("/api/v1/apps/repo/sync", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("app_repo_sync")))
+	mux.HandleFunc("/api/v1/apps/offline/inspect", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_offline_inspect")))
 	// Omnia independent component UDS proxy layer (PRO-01..10)
 	mux.HandleFunc("/api/v1/omnia/health", s.requireAuth(false, nil, s.proxyOmniaGet("health")))
 	mux.HandleFunc("/api/v1/omnia/runtime", s.requireAuth(false, nil, s.proxyOmniaGet("runtime_status")))

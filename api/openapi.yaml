@@ -626,6 +626,18 @@ paths:
       responses:
         "200":
           description: App backup created
+  /api/v1/apps/repo/sync:
+    post:
+      summary: Fetch and verify minisign-signed online app repository index via isolated outbound (APP-04)
+      responses:
+        "200":
+          description: Verified online repository catalog
+  /api/v1/apps/offline/inspect:
+    post:
+      summary: Inspect offline DEB or image-complete Compose bundle with 6-tier trust verdict (APP-04, superadmin)
+      responses:
+        "200":
+          description: Offline bundle inspection result
   /api/v1/monitoring/history:
     post:
       summary: Query bounded 1h/24h/7d/30d telemetry history window (M01)
