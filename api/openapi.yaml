@@ -734,3 +734,39 @@ paths:
       responses:
         "200":
           description: Restored version and rebound NICs
+  /api/v1/apps/install:
+    post:
+      summary: Execute real host DEB or Compose install/upgrade for any dynamic app_id (APP-R01, superadmin)
+      responses:
+        "200":
+          description: Host install or upgrade result with task ID and command log
+  /api/v1/apps/control:
+    post:
+      summary: Execute real host start/stop/restart/enable/disable/probe for any dynamic app_id (APP-R01)
+      responses:
+        "200":
+          description: Updated AppRecord with real probed state
+  /api/v1/apps/uninstall:
+    post:
+      summary: Execute real host uninstall (dpkg -r / docker compose down) preserving data by default (APP-R01, superadmin)
+      responses:
+        "200":
+          description: Uninstall result and menu revocation confirmation
+  /api/v1/apps/rollback:
+    post:
+      summary: Rollback an app to its previous DEB or Compose snapshot (APP-R01, superadmin)
+      responses:
+        "200":
+          description: Rollback result
+  /api/v1/apps/backup/list:
+    post:
+      summary: List age-encrypted independent backups for a specific app_id (APP-R01)
+      responses:
+        "200":
+          description: App backup file list
+  /api/v1/apps/backup/restore:
+    post:
+      summary: Decrypt and restore an independent age app backup (APP-R01, superadmin)
+      responses:
+        "200":
+          description: Restored file count

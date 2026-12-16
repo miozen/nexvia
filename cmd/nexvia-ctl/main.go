@@ -71,6 +71,8 @@ func main() {
 	upgMgr := upgrade.Manager{StateDir: filepath.Join(*stateDir, "upgrade")}
 	compExec := components.NewHostExecutor(*stateDir, *applySystem)
 	appPlatform := appplatform.NewPlatformManager(*stateDir)
+	appPlatform.ReconcileInterruptedTasks()
+	appHostDriver := appplatform.NewHostDriver(appPlatform)
 	if n := appPlatform.ReconcileInterruptedTasks(); n > 0 {
 		log.Printf("APP-02 boot reconcile transitioned %d interrupted app lifecycle task(s)", n)
 	}
@@ -1266,17 +1268,75 @@ func main() {
 			},
 			"app_config_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
-					AppID  string            `json:"app_id"`
-					Values map[string]string `json:"values"`
+					AppID    string            `json:"app_id"`
+					Values   map[string]string `json:"values"`
+					ApplyNow bool              `json:"apply_now"`
 				}
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
-				vals, err := appPlatform.SaveAppConfig(p.AppID, p.Values)
+				return appHostDriver.SaveAndApplyConfig(ctx, p.AppID, p.Values, p.ApplyNow)
+			},
+			// APP-R01: Real host execution lifecycle for arbitrary dynamic app_id
+			"app_install": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p appplatform.HostInstallRequest
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return appHostDriver.InstallOrUpgrade(ctx, p)
+			},
+			"app_control": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					AppID  string `json:"app_id"`
+					Action string `json:"action"` // start | stop | restart | enable | disable | probe
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return appHostDriver.ControlApp(ctx, p.AppID, p.Action)
+			},
+			"app_uninstall": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					AppID     string `json:"app_id"`
+					PurgeData bool   `json:"purge_data"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return appHostDriver.UninstallApp(ctx, p.AppID, p.PurgeData)
+			},
+			"app_rollback": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					AppID string `json:"app_id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return appHostDriver.RollbackApp(ctx, p.AppID)
+			},
+			"app_backup_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					AppID string `json:"app_id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				items, err := appHostDriver.ListBackups(p.AppID)
 				if err != nil {
 					return nil, err
 				}
-				return map[string]any{"app_id": p.AppID, "saved": true, "values": vals}, nil
+				return map[string]any{"app_id": p.AppID, "backups": items}, nil
+			},
+			"app_backup_restore": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					AppID      string `json:"app_id"`
+					File       string `json:"file"`
+					Passphrase string `json:"passphrase"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return appHostDriver.RestoreBackup(ctx, p.AppID, p.File, p.Passphrase)
 			},
 			"app_backup_create": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {

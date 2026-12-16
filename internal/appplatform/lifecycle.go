@@ -330,6 +330,43 @@ func (pm *PlatformManager) ListTasks() []AppTask {
 	return pm.loadTasksLocked()
 }
 
+// GetApp returns a single AppRecord by app_id.
+func (pm *PlatformManager) GetApp(appID string) (AppRecord, bool) {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	recs := pm.loadRegistryLocked()
+	rec, ok := recs[appID]
+	if !ok || rec == nil {
+		return AppRecord{}, false
+	}
+	return *rec, true
+}
+
+// UpdateAppRecord atomically updates an existing AppRecord in the registry.
+func (pm *PlatformManager) UpdateAppRecord(rec AppRecord) error {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	recs := pm.loadRegistryLocked()
+	cp := rec
+	recs[rec.Manifest.AppID] = &cp
+	return pm.saveRegistryLocked(recs)
+}
+
+// LoadAppConfigRaw reads unmasked persisted app parameters for host .env materialization only.
+func (pm *PlatformManager) LoadAppConfigRaw(appID string) (map[string]string, error) {
+	if !reAppID.MatchString(appID) {
+		return nil, verr("ERR_MANIFEST_INVALID", "app_id", "invalid app_id")
+	}
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	cfgPath := filepath.Join(pm.stateDir, "app-configs", appID+".json")
+	vals := map[string]string{}
+	if raw, err := os.ReadFile(cfgPath); err == nil {
+		_ = json.Unmarshal(raw, &vals)
+	}
+	return vals, nil
+}
+
 // SaveAppConfig atomically persists declarative app parameters (0600), preserving
 // existing secret values when the client submits the masked placeholder.
 func (pm *PlatformManager) SaveAppConfig(appID string, values map[string]string) (map[string]string, error) {

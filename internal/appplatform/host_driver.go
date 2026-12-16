@@ -1,0 +1,958 @@
+package appplatform
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/miozen/nexvia/internal/store"
+)
+
+// HostCommandRunner abstracts host OS binary execution so real Debian 13 hosts run actual
+// dpkg / systemctl / docker / docker-compose binaries while tests can inject failure modes.
+type HostCommandRunner interface {
+	Run(ctx context.Context, name string, args ...string) (string, error)
+}
+
+type OSCommandRunner struct{}
+
+func (OSCommandRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err := cmd.Run()
+	return strings.TrimSpace(out.String()), err
+}
+
+// HostDriver executes real host-level lifecycle operations for arbitrary contract-compliant app_id.
+// Closes GAP-APP-01 (APP-R01).
+type HostDriver struct {
+	PM           *PlatformManager
+	Runner       HostCommandRunner
+	ConfigRoot   string // default: /etc/nexvia/apps
+	DataRoot     string // default: /var/lib/nexvia/apps
+	RollbackRoot string // default: <stateDir>/app-rollback
+	BackupRoot   string // default: <stateDir>/app-backups
+}
+
+func NewHostDriver(pm *PlatformManager) *HostDriver {
+	stateDir := ""
+	if pm != nil {
+		stateDir = pm.stateDir
+	}
+	if stateDir == "" {
+		stateDir = "/var/lib/nexvia"
+	}
+	return &HostDriver{
+		PM:           pm,
+		Runner:       OSCommandRunner{},
+		ConfigRoot:   "/etc/nexvia/apps",
+		DataRoot:     "/var/lib/nexvia/apps",
+		RollbackRoot: filepath.Join(stateDir, "app-rollback"),
+		BackupRoot:   filepath.Join(stateDir, "app-backups"),
+	}
+}
+
+func (d *HostDriver) appConfigDir(appID string) string {
+	return filepath.Join(d.ConfigRoot, appID)
+}
+
+func (d *HostDriver) appDataDir(appID string) string {
+	return filepath.Join(d.DataRoot, appID)
+}
+
+func (d *HostDriver) appRollbackDir(appID string) string {
+	return filepath.Join(d.RollbackRoot, appID)
+}
+
+// HostInstallRequest carries everything needed to install or upgrade a DEB or Compose app
+// (online repo URL, offline base64 DEB, offline bundle, or generic Compose YAML).
+type HostInstallRequest struct {
+	Manifest       *AppManifest         `json:"manifest,omitempty"`
+	GenericCompose *GenericComposeInput `json:"generic_compose,omitempty"`
+	Eval           TrustEvalInput       `json:"eval"`
+
+	// DEB artifact sources (one of: DebBase64, DebFilePath, DebURL)
+	DebBase64   string `json:"deb_base64,omitempty"`
+	DebFilePath string `json:"deb_file_path,omitempty"`
+	DebURL      string `json:"deb_url,omitempty"`
+	ExpectedSHA string `json:"expected_sha256,omitempty"`
+
+	// Compose artifact sources
+	ComposeYAML      string            `json:"compose_yaml,omitempty"`
+	ComposeEnv       map[string]string `json:"compose_env,omitempty"`
+	ImageTarPath     string            `json:"image_tar_path,omitempty"`
+	AllowHighRisk    bool              `json:"allow_high_risk,omitempty"`
+	OutboundMode     string            `json:"outbound_mode,omitempty"`      // direct_wan | strict_proxy
+	ProxyURL         string            `json:"proxy_url,omitempty"`          // used when strict_proxy
+	BackupPassphrase string            `json:"backup_passphrase,omitempty"`  // optional pre-upgrade age backup passphrase
+	StartAfter       *bool             `json:"start_after,omitempty"`        // default true
+}
+
+type HostInstallResult struct {
+	TaskID         string               `json:"task_id"`
+	App            AppRecord            `json:"app"`
+	Trust          TrustDecision        `json:"trust"`
+	Action         string               `json:"action"` // install | upgrade
+	DebRiskReport  *DebInspectionResult `json:"deb_risk_report,omitempty"`
+	ComposeSHA256  string               `json:"compose_resolved_sha256,omitempty"`
+	PreBackupFile  string               `json:"pre_backup_file,omitempty"`
+	CommandLog     []string             `json:"command_log,omitempty"`
+	SecurityNotice string               `json:"security_notice,omitempty"`
+}
+
+// InstallOrUpgrade executes a real host install or upgrade for any dynamic app_id.
+func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallRequest) (HostInstallResult, error) {
+	if d.PM == nil {
+		return HostInstallResult{}, errors.New("platform manager not initialized")
+	}
+
+	// 1. Resolve manifest (either explicit manifest or auto-generated from GenericCompose)
+	var m AppManifest
+	composeYAML := req.ComposeYAML
+	composeEnv := req.ComposeEnv
+	if req.Manifest != nil {
+		m = *req.Manifest
+	} else if req.GenericCompose != nil {
+		gen, err := GenerateGenericComposeManifest(*req.GenericCompose)
+		if err != nil {
+			return HostInstallResult{}, err
+		}
+		m = *gen
+		if composeYAML == "" {
+			composeYAML = req.GenericCompose.ComposeYAML
+		}
+		if len(composeEnv) == 0 && len(req.GenericCompose.Params) > 0 {
+			composeEnv = req.GenericCompose.Params
+		}
+	} else {
+		return HostInstallResult{}, verr("ERR_MANIFEST_INVALID", "manifest", "manifest or generic_compose is required")
+	}
+
+	if err := ValidateManifest(&m); err != nil {
+		return HostInstallResult{}, err
+	}
+
+	eval := req.Eval
+	if eval.CurrentNexViaVersion == "" {
+		eval.CurrentNexViaVersion = "0.20.0"
+	}
+	if eval.CurrentArch == "" {
+		eval.CurrentArch = CurrentPlatformArch
+	}
+
+	// 2. Evaluate 6-tier Trust & Capability boundary
+	decision := d.PM.Trust.EvaluateTrust(&m, eval)
+	if !decision.Allowed {
+		return HostInstallResult{}, fmt.Errorf("%s", decision.Reason)
+	}
+
+	// Determine install vs upgrade
+	existing, exists := d.PM.GetApp(m.AppID)
+	action := "install"
+	if exists && existing.InstallState == InstallInstalled {
+		action = "upgrade"
+	}
+
+	// 3. Acquire persistent per-app concurrency lock
+	task, err := d.PM.BeginTask(m.AppID, action)
+	if err != nil {
+		return HostInstallResult{}, err
+	}
+
+	res := HostInstallResult{
+		TaskID: task.TaskID,
+		Trust:  decision,
+		Action: action,
+	}
+
+	var opErr error
+	defer func() {
+		d.PM.FinishTask(task.TaskID, m.AppID, opErr)
+	}()
+
+	// 4. Pre-upgrade automatic backup & rollback snapshot
+	if action == "upgrade" {
+		if bFile, bErr := d.createRollbackSnapshot(m.AppID, existing, req.BackupPassphrase); bErr == nil {
+			res.PreBackupFile = bFile
+		}
+	}
+
+	// Ensure isolated app directories exist
+	cfgDir := d.appConfigDir(m.AppID)
+	dataDir := d.appDataDir(m.AppID)
+	if err := os.MkdirAll(cfgDir, 0o750); err != nil {
+		opErr = fmt.Errorf("create app config dir: %w", err)
+		return res, opErr
+	}
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
+		opErr = fmt.Errorf("create app data dir: %w", err)
+		return res, opErr
+	}
+
+	startAfter := true
+	if req.StartAfter != nil {
+		startAfter = *req.StartAfter
+	}
+
+	switch m.DeployType {
+	case "deb":
+		opErr = d.executeDEBInstall(ctx, &m, req, startAfter, &res)
+	case "docker_compose":
+		opErr = d.executeComposeInstall(ctx, &m, req, composeYAML, composeEnv, startAfter, &res)
+	default:
+		opErr = verr("ERR_MANIFEST_INVALID", "deploy_type", "unsupported deploy_type")
+	}
+	if opErr != nil {
+		return res, opErr
+	}
+
+	// 5. Commit app record and probe real runtime/health state
+	rec, err := d.PM.InstallAppRecord(m, decision)
+	if err != nil {
+		opErr = err
+		return res, opErr
+	}
+	if !startAfter {
+		rec.RunState = RunStopped
+		rec.EnableState = EnableDisabled
+		rec.ManualStopped = true
+	} else {
+		probed := d.probeState(ctx, *rec)
+		rec.RunState = probed.RunState
+		rec.HealthState = probed.HealthState
+		rec.LastHealthAtUTC = time.Now().UTC().Format(time.RFC3339)
+		rec.LastError = probed.LastError
+	}
+	_ = d.PM.UpdateAppRecord(*rec)
+	res.App = *rec
+	return res, nil
+}
+
+func (d *HostDriver) executeDEBInstall(ctx context.Context, m *AppManifest, req HostInstallRequest, startAfter bool, res *HostInstallResult) error {
+	// Honest R03 security boundary disclosure
+	res.SecurityNotice = "DEB maintainer scripts run with root privileges and are NOT a security sandbox; static inspection provides risk visibility only."
+
+	// Acquire .deb bytes on disk
+	debPath := req.DebFilePath
+	var tmpDeb string
+	defer func() {
+		if tmpDeb != "" {
+			_ = os.Remove(tmpDeb)
+		}
+	}()
+
+	if req.DebBase64 != "" {
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.DebBase64))
+		if err != nil {
+			return fmt.Errorf("decode deb_base64: %w", err)
+		}
+		tmpFile, err := os.CreateTemp("", fmt.Sprintf("nexvia-deb-%s-*.deb", m.AppID))
+		if err != nil {
+			return err
+		}
+		tmpDeb = tmpFile.Name()
+		if _, err := tmpFile.Write(raw); err != nil {
+			_ = tmpFile.Close()
+			return err
+		}
+		_ = tmpFile.Close()
+		debPath = tmpDeb
+	} else if debPath == "" && req.DebURL != "" {
+		raw, err := d.downloadWithOutboundPolicy(ctx, req.DebURL, req.OutboundMode, req.ProxyURL)
+		if err != nil {
+			return fmt.Errorf("download deb: %w", err)
+		}
+		tmpFile, err := os.CreateTemp("", fmt.Sprintf("nexvia-deb-%s-*.deb", m.AppID))
+		if err != nil {
+			return err
+		}
+		tmpDeb = tmpFile.Name()
+		if _, err := tmpFile.Write(raw); err != nil {
+			_ = tmpFile.Close()
+			return err
+		}
+		_ = tmpFile.Close()
+		debPath = tmpDeb
+	}
+
+	if debPath == "" {
+		return verr("ERR_DEB_MISSING", "deb_file_path", "DEB installation requires deb_base64, deb_file_path, or deb_url")
+	}
+
+	// Verify SHA256 integrity
+	rawDeb, err := os.ReadFile(debPath)
+	if err != nil {
+		return fmt.Errorf("read deb artifact: %w", err)
+	}
+	sum := sha256.Sum256(rawDeb)
+	gotSHA := hex.EncodeToString(sum[:])
+	expected := strings.TrimSpace(req.ExpectedSHA)
+	if expected == "" && len(m.Artifacts.Files) > 0 {
+		cand := strings.TrimSpace(m.Artifacts.Files[0].SHA256)
+		if cand != "" && cand != "0000000000000000000000000000000000000000000000000000000000000000" {
+			expected = cand
+		}
+	}
+	if expected != "" && !strings.EqualFold(expected, gotSHA) {
+		return verr("ERR_DIGEST_MISMATCH", "sha256", fmt.Sprintf("deb sha256 mismatch: expected %s, got %s", expected, gotSHA))
+	}
+
+	// Run dpkg-deb metadata & static risk inspection when dpkg-deb is available
+	if out, err := d.Runner.Run(ctx, "dpkg-deb", "--contents", debPath); err == nil {
+		files := parseDpkgContentsPaths(out)
+		pkgName := ""
+		if m.Deb != nil {
+			pkgName = m.Deb.PackageName
+		}
+		ctrlVer := m.Version
+		ctrlArch := CurrentPlatformArch
+		if ctrlOut, cErr := d.Runner.Run(ctx, "dpkg-deb", "-f", debPath, "Package", "Version", "Architecture"); cErr == nil {
+			for _, ln := range strings.Split(ctrlOut, "\n") {
+				if strings.HasPrefix(ln, "Package:") {
+					pkgName = strings.TrimSpace(strings.TrimPrefix(ln, "Package:"))
+				} else if strings.HasPrefix(ln, "Version:") {
+					ctrlVer = strings.TrimSpace(strings.TrimPrefix(ln, "Version:"))
+				} else if strings.HasPrefix(ln, "Architecture:") {
+					ctrlArch = strings.TrimSpace(strings.TrimPrefix(ln, "Architecture:"))
+				}
+			}
+		}
+		rep, admErr := InspectDebAdmission(m, DebInspectionInput{
+			ControlPackage: pkgName,
+			ControlVersion: ctrlVer,
+			ControlArch:    ctrlArch,
+			FilePaths:      files,
+		})
+		res.DebRiskReport = rep
+		if admErr != nil {
+			return admErr
+		}
+	}
+
+	// Preserve a copy in rollback cache so rollback can reinstall this exact .deb
+	rbDir := d.appRollbackDir(m.AppID)
+	_ = os.MkdirAll(rbDir, 0o750)
+	_ = store.AtomicWriteFile(filepath.Join(rbDir, fmt.Sprintf("%s_%s.deb", m.AppID, m.Version)), rawDeb, 0o644)
+
+	// Execute real dpkg -i
+	out, err := d.Runner.Run(ctx, "dpkg", "-i", "--force-confold", debPath)
+	res.CommandLog = append(res.CommandLog, fmt.Sprintf("dpkg -i --force-confold %s => %s", filepath.Base(debPath), truncateLog(out)))
+	if err != nil {
+		// Attempt dependency repair via apt-get -f install (no-install-recommends)
+		fixOut, fixErr := d.Runner.Run(ctx, "apt-get", "install", "-f", "-y", "--no-install-recommends")
+		res.CommandLog = append(res.CommandLog, fmt.Sprintf("apt-get install -f => %s", truncateLog(fixOut)))
+		if fixErr != nil {
+			return fmt.Errorf("dpkg -i failed: %v (%s); apt-get -f failed: %v", err, out, fixErr)
+		}
+	}
+
+	// Reload systemd & enable/start service when systemd is present
+	if m.Deb != nil && m.Deb.SystemdUnit != "" {
+		if out, err := d.Runner.Run(ctx, "systemctl", "daemon-reload"); err == nil {
+			res.CommandLog = append(res.CommandLog, "systemctl daemon-reload => ok")
+		} else {
+			res.CommandLog = append(res.CommandLog, fmt.Sprintf("systemctl daemon-reload => %s", truncateLog(out)))
+		}
+		if startAfter {
+			if out, err := d.Runner.Run(ctx, "systemctl", "enable", "--now", m.Deb.SystemdUnit); err == nil {
+				res.CommandLog = append(res.CommandLog, fmt.Sprintf("systemctl enable --now %s => ok", m.Deb.SystemdUnit))
+			} else {
+				res.CommandLog = append(res.CommandLog, fmt.Sprintf("systemctl enable --now %s => %s", m.Deb.SystemdUnit, truncateLog(out)))
+			}
+		}
+	}
+	return nil
+}
+
+func (d *HostDriver) executeComposeInstall(ctx context.Context, m *AppManifest, req HostInstallRequest, composeYAML string, composeEnv map[string]string, startAfter bool, res *HostInstallResult) error {
+	if strings.TrimSpace(composeYAML) == "" {
+		return verr("ERR_COMPOSE_EMPTY", "compose_yaml", "compose_yaml is required for compose deployment")
+	}
+
+	cfgDir := d.appConfigDir(m.AppID)
+	ymlPath := filepath.Join(cfgDir, "docker-compose.yml")
+	envPath := filepath.Join(cfgDir, ".env")
+
+	if err := store.AtomicWriteFile(ymlPath, []byte(composeYAML), 0o640); err != nil {
+		return fmt.Errorf("write docker-compose.yml: %w", err)
+	}
+	if len(composeEnv) > 0 {
+		if err := store.AtomicWriteFile(envPath, RenderDotEnv(composeEnv), 0o600); err != nil {
+			return fmt.Errorf("write .env: %w", err)
+		}
+	}
+
+	// 1. Resolve final Compose JSON via `docker compose config --format json` (R04)
+	args := []string{"compose", "-f", ymlPath}
+	if _, err := os.Stat(envPath); err == nil {
+		args = append(args, "--env-file", envPath)
+	}
+	args = append(args, "config", "--format", "json")
+	resolvedJSONStr, err := d.Runner.Run(ctx, "docker", args...)
+	if err != nil {
+		return fmt.Errorf("docker compose config failed: %v (%s)", err, truncateLog(resolvedJSONStr))
+	}
+
+	// 2. Inspect resolved JSON against R04 security guard
+	secRep, err := InspectResolvedComposeJSON([]byte(resolvedJSONStr), ComposePolicyOptions{
+		AppID:               m.AppID,
+		RequirePinnedDigest: true,
+		AllowBuild:          false,
+		AllowPrivileged:     req.AllowHighRisk,
+		AllowHostNetwork:    req.AllowHighRisk,
+	})
+	if err != nil {
+		return err
+	}
+	if !secRep.Admitted {
+		return fmt.Errorf("compose security guard rejected deployment: %s", strings.Join(secRep.Violations, "; "))
+	}
+
+	// 3. Persist locked .resolved.yml & SHA256
+	resolvedYAMLArgs := []string{"compose", "-f", ymlPath}
+	if _, err := os.Stat(envPath); err == nil {
+		resolvedYAMLArgs = append(resolvedYAMLArgs, "--env-file", envPath)
+	}
+	resolvedYAMLArgs = append(resolvedYAMLArgs, "config")
+	resolvedYAMLStr, err := d.Runner.Run(ctx, "docker", resolvedYAMLArgs...)
+	if err != nil {
+		return fmt.Errorf("docker compose config (yaml) failed: %v", err)
+	}
+	resolvedPath := filepath.Join(cfgDir, ".resolved.yml")
+	if err := store.AtomicWriteFile(resolvedPath, []byte(resolvedYAMLStr), 0o640); err != nil {
+		return err
+	}
+	rSum := sha256.Sum256([]byte(resolvedYAMLStr))
+	res.ComposeSHA256 = hex.EncodeToString(rSum[:])
+
+	// Save copy in rollback dir
+	rbDir := d.appRollbackDir(m.AppID)
+	_ = os.MkdirAll(rbDir, 0o750)
+	_ = store.AtomicWriteFile(filepath.Join(rbDir, "docker-compose.yml"), []byte(composeYAML), 0o640)
+	_ = store.AtomicWriteFile(filepath.Join(rbDir, ".resolved.yml"), []byte(resolvedYAMLStr), 0o640)
+
+	// 4. Load offline image tar if provided (never bypass outbound policy at startup!)
+	if req.ImageTarPath != "" {
+		loadOut, loadErr := d.Runner.Run(ctx, "docker", "load", "-i", req.ImageTarPath)
+		res.CommandLog = append(res.CommandLog, fmt.Sprintf("docker load -i %s => %s", filepath.Base(req.ImageTarPath), truncateLog(loadOut)))
+		if loadErr != nil {
+			return fmt.Errorf("docker load failed: %v (%s)", loadErr, loadOut)
+		}
+	}
+
+	// 5. Execute `docker compose up -d --pull=never --no-build --remove-orphans`
+	if startAfter {
+		project := "nexvia-app-" + m.AppID
+		if m.Compose != nil && m.Compose.ProjectName != "" {
+			project = m.Compose.ProjectName
+		}
+		upOut, upErr := d.Runner.Run(ctx, "docker", "compose", "-p", project, "-f", resolvedPath, "up", "-d", "--pull=never", "--no-build", "--remove-orphans")
+		res.CommandLog = append(res.CommandLog, fmt.Sprintf("docker compose -p %s up -d --pull=never --no-build => %s", project, truncateLog(upOut)))
+		if upErr != nil {
+			return fmt.Errorf("docker compose up failed: %v (%s)", upErr, upOut)
+		}
+	}
+	return nil
+}
+
+// ControlApp performs real start/stop/restart/enable/disable/probe for any dynamic app_id.
+func (d *HostDriver) ControlApp(ctx context.Context, appID, action string) (AppRecord, error) {
+	rec, ok := d.PM.GetApp(appID)
+	if !ok || rec.InstallState != InstallInstalled {
+		return AppRecord{}, fmt.Errorf("app %q is not installed", appID)
+	}
+
+	switch action {
+	case "start", "stop", "restart", "enable", "disable", "probe":
+	default:
+		return AppRecord{}, fmt.Errorf("unsupported control action %q", action)
+	}
+
+	if action == "probe" {
+		probed := d.probeState(ctx, rec)
+		rec.RunState = probed.RunState
+		rec.HealthState = probed.HealthState
+		rec.LastHealthAtUTC = time.Now().UTC().Format(time.RFC3339)
+		rec.LastError = probed.LastError
+		_ = d.PM.UpdateAppRecord(rec)
+		return rec, nil
+	}
+
+	switch rec.Manifest.DeployType {
+	case "deb":
+		svc := ""
+		if rec.Manifest.Deb != nil {
+			svc = rec.Manifest.Deb.SystemdUnit
+		}
+		if svc != "" {
+			if _, err := d.Runner.Run(ctx, "systemctl", action, svc); err != nil {
+				return rec, fmt.Errorf("systemctl %s %s failed: %w", action, svc, err)
+			}
+		}
+	case "docker_compose":
+		cfgDir := d.appConfigDir(appID)
+		resolvedPath := filepath.Join(cfgDir, ".resolved.yml")
+		project := "nexvia-app-" + appID
+		if rec.Manifest.Compose != nil && rec.Manifest.Compose.ProjectName != "" {
+			project = rec.Manifest.Compose.ProjectName
+		}
+		var args []string
+		switch action {
+		case "start", "enable":
+			args = []string{"compose", "-p", project, "-f", resolvedPath, "up", "-d", "--pull=never", "--no-build"}
+		case "stop", "disable":
+			args = []string{"compose", "-p", project, "-f", resolvedPath, "stop"}
+		case "restart":
+			args = []string{"compose", "-p", project, "-f", resolvedPath, "restart"}
+		}
+		if _, err := d.Runner.Run(ctx, "docker", args...); err != nil {
+			return rec, fmt.Errorf("docker compose %s failed: %w", action, err)
+		}
+	}
+
+	switch action {
+	case "stop":
+		rec.RunState = RunStopped
+		rec.ManualStopped = true
+		rec.HealthState = HealthUnknown
+	case "disable":
+		rec.EnableState = EnableDisabled
+		rec.ManualStopped = true
+		rec.RunState = RunStopped
+	case "enable":
+		rec.EnableState = EnableEnabled
+		rec.ManualStopped = false
+	case "start", "restart":
+		rec.EnableState = EnableEnabled
+		rec.ManualStopped = false
+		probed := d.probeState(ctx, rec)
+		rec.RunState = probed.RunState
+		rec.HealthState = probed.HealthState
+		rec.LastHealthAtUTC = time.Now().UTC().Format(time.RFC3339)
+		rec.LastError = probed.LastError
+	}
+	_ = d.PM.UpdateAppRecord(rec)
+	return rec, nil
+}
+
+// UninstallApp performs real host uninstallation (dpkg -r or docker compose down),
+// preserving /etc/nexvia/apps/<id> and /var/lib/nexvia/apps/<id> by default unless purgeData==true.
+func (d *HostDriver) UninstallApp(ctx context.Context, appID string, purgeData bool) (map[string]any, error) {
+	rec, ok := d.PM.GetApp(appID)
+	if !ok {
+		return nil, fmt.Errorf("app %q not found", appID)
+	}
+	task, err := d.PM.BeginTask(appID, "uninstall")
+	if err != nil {
+		return nil, err
+	}
+	var opErr error
+	defer func() {
+		d.PM.FinishTask(task.TaskID, appID, opErr)
+	}()
+
+	var cmdLog []string
+	switch rec.Manifest.DeployType {
+	case "deb":
+		if rec.Manifest.Deb != nil {
+			if rec.Manifest.Deb.SystemdUnit != "" {
+				out, _ := d.Runner.Run(ctx, "systemctl", "disable", "--now", rec.Manifest.Deb.SystemdUnit)
+				cmdLog = append(cmdLog, fmt.Sprintf("systemctl disable --now %s => %s", rec.Manifest.Deb.SystemdUnit, truncateLog(out)))
+			}
+			if rec.Manifest.Deb.PackageName != "" {
+				out, err := d.Runner.Run(ctx, "dpkg", "-r", rec.Manifest.Deb.PackageName)
+				cmdLog = append(cmdLog, fmt.Sprintf("dpkg -r %s => %s", rec.Manifest.Deb.PackageName, truncateLog(out)))
+				if err != nil {
+					opErr = fmt.Errorf("dpkg -r %s failed: %v (%s)", rec.Manifest.Deb.PackageName, err, out)
+					return nil, opErr
+				}
+			}
+		}
+	case "docker_compose":
+		cfgDir := d.appConfigDir(appID)
+		resolvedPath := filepath.Join(cfgDir, ".resolved.yml")
+		project := "nexvia-app-" + appID
+		if rec.Manifest.Compose != nil && rec.Manifest.Compose.ProjectName != "" {
+			project = rec.Manifest.Compose.ProjectName
+		}
+		if _, err := os.Stat(resolvedPath); err == nil {
+			out, err := d.Runner.Run(ctx, "docker", "compose", "-p", project, "-f", resolvedPath, "down", "--remove-orphans")
+			cmdLog = append(cmdLog, fmt.Sprintf("docker compose -p %s down => %s", project, truncateLog(out)))
+			if err != nil {
+				opErr = fmt.Errorf("docker compose down failed: %v (%s)", err, out)
+				return nil, opErr
+			}
+		}
+	}
+
+	if purgeData {
+		_ = os.RemoveAll(d.appConfigDir(appID))
+		_ = os.RemoveAll(d.appDataDir(appID))
+	}
+
+	unreg, err := d.PM.UninstallAppRecord(appID)
+	if err != nil {
+		opErr = err
+		return nil, opErr
+	}
+	unreg["task_id"] = task.TaskID
+	unreg["data_purged"] = purgeData
+	unreg["data_preserved"] = !purgeData
+	unreg["command_log"] = cmdLog
+	return unreg, nil
+}
+
+// RollbackApp restores the previous version snapshot (DEB or Compose .resolved.yml) for app_id.
+func (d *HostDriver) RollbackApp(ctx context.Context, appID string) (map[string]any, error) {
+	rec, ok := d.PM.GetApp(appID)
+	if !ok {
+		return nil, fmt.Errorf("app %q not found", appID)
+	}
+	task, err := d.PM.BeginTask(appID, "rollback")
+	if err != nil {
+		return nil, err
+	}
+	var opErr error
+	defer func() {
+		d.PM.FinishTask(task.TaskID, appID, opErr)
+	}()
+
+	rbDir := d.appRollbackDir(appID)
+	metaPath := filepath.Join(rbDir, "prev_meta.json")
+	rawMeta, err := os.ReadFile(metaPath)
+	if err != nil {
+		opErr = fmt.Errorf("no rollback snapshot available for %q: %w", appID, err)
+		return nil, opErr
+	}
+	var prev AppRecord
+	if err := json.Unmarshal(rawMeta, &prev); err != nil {
+		opErr = err
+		return nil, opErr
+	}
+
+	switch prev.Manifest.DeployType {
+	case "deb":
+		prevDeb := filepath.Join(rbDir, fmt.Sprintf("%s_%s.deb", appID, prev.InstalledVersion))
+		if _, err := os.Stat(prevDeb); err != nil {
+			opErr = fmt.Errorf("rollback deb missing (%s): %w", prevDeb, err)
+			return nil, opErr
+		}
+		if out, err := d.Runner.Run(ctx, "dpkg", "-i", "--force-confold", prevDeb); err != nil {
+			opErr = fmt.Errorf("rollback dpkg -i failed: %v (%s)", err, out)
+			return nil, opErr
+		}
+		if prev.Manifest.Deb != nil && prev.Manifest.Deb.SystemdUnit != "" {
+			_, _ = d.Runner.Run(ctx, "systemctl", "restart", prev.Manifest.Deb.SystemdUnit)
+		}
+	case "docker_compose":
+		prevRes := filepath.Join(rbDir, "prev.resolved.yml")
+		if _, err := os.Stat(prevRes); err != nil {
+			opErr = fmt.Errorf("rollback compose snapshot missing: %w", err)
+			return nil, opErr
+		}
+		b, _ := os.ReadFile(prevRes)
+		target := filepath.Join(d.appConfigDir(appID), ".resolved.yml")
+		if err := store.AtomicWriteFile(target, b, 0o640); err != nil {
+			opErr = err
+			return nil, opErr
+		}
+		project := "nexvia-app-" + appID
+		if prev.Manifest.Compose != nil && prev.Manifest.Compose.ProjectName != "" {
+			project = prev.Manifest.Compose.ProjectName
+		}
+		if out, err := d.Runner.Run(ctx, "docker", "compose", "-p", project, "-f", target, "up", "-d", "--pull=never", "--no-build", "--remove-orphans"); err != nil {
+			opErr = fmt.Errorf("rollback compose up failed: %v (%s)", err, out)
+			return nil, opErr
+		}
+	}
+
+	prev.LastHealthAtUTC = time.Now().UTC().Format(time.RFC3339)
+	prev.LastError = ""
+	_ = d.PM.UpdateAppRecord(prev)
+	return map[string]any{
+		"task_id":          task.TaskID,
+		"app_id":           appID,
+		"rolled_back_from": rec.InstalledVersion,
+		"restored_version": prev.InstalledVersion,
+		"app":              prev,
+	}, nil
+}
+
+// SaveAndApplyConfig persists app config (with secret preservation), writes .env (0600),
+// and optionally restarts the running app so config takes effect immediately and survives reboot.
+func (d *HostDriver) SaveAndApplyConfig(ctx context.Context, appID string, values map[string]string, applyNow bool) (map[string]any, error) {
+	saved, err := d.PM.SaveAppConfig(appID, values)
+	if err != nil {
+		return nil, err
+	}
+	// Also sync /etc/nexvia/apps/<app_id>/.env for real DEB EnvironmentFile / Compose consumption
+	cfgDir := d.appConfigDir(appID)
+	if err := os.MkdirAll(cfgDir, 0o750); err == nil {
+		rawVals, err := d.PM.LoadAppConfigRaw(appID)
+		if err == nil && len(rawVals) > 0 {
+			_ = store.AtomicWriteFile(filepath.Join(cfgDir, ".env"), RenderDotEnv(rawVals), 0o600)
+		}
+	}
+	applied := false
+	if applyNow {
+		if rec, ok := d.PM.GetApp(appID); ok && rec.InstallState == InstallInstalled && !rec.ManualStopped {
+			if _, err := d.ControlApp(ctx, appID, "restart"); err == nil {
+				applied = true
+			}
+		}
+	}
+	return map[string]any{
+		"app_id":  appID,
+		"saved":   true,
+		"applied": applied,
+		"values":  saved,
+	}, nil
+}
+
+// ListBackups lists existing age-encrypted independent backups for appID.
+type AppBackupItem struct {
+	File        string `json:"file"`
+	SizeBytes   int64  `json:"size_bytes"`
+	ModTimeUTC  string `json:"mod_time_utc"`
+}
+
+func (d *HostDriver) ListBackups(appID string) ([]AppBackupItem, error) {
+	if !reAppID.MatchString(appID) {
+		return nil, verr("ERR_MANIFEST_INVALID", "app_id", "invalid app_id")
+	}
+	dir := filepath.Join(d.BackupRoot, appID)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []AppBackupItem{}, nil
+		}
+		return nil, err
+	}
+	out := make([]AppBackupItem, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".tar.gz.age") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		out = append(out, AppBackupItem{
+			File:       e.Name(),
+			SizeBytes:  info.Size(),
+			ModTimeUTC: info.ModTime().UTC().Format(time.RFC3339),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ModTimeUTC > out[j].ModTimeUTC })
+	return out, nil
+}
+
+// RestoreBackup decrypts and restores an independent age backup for appID.
+func (d *HostDriver) RestoreBackup(ctx context.Context, appID, filename, passphrase string) (map[string]any, error) {
+	if !reAppID.MatchString(appID) {
+		return nil, verr("ERR_MANIFEST_INVALID", "app_id", "invalid app_id")
+	}
+	if strings.Contains(filename, "/") || strings.Contains(filename, "\\") || strings.Contains(filename, "..") || !strings.HasSuffix(filename, ".tar.gz.age") {
+		return nil, verr("ERR_BACKUP_INVALID", "file", "invalid backup filename")
+	}
+	task, err := d.PM.BeginTask(appID, "restore")
+	if err != nil {
+		return nil, err
+	}
+	var opErr error
+	defer func() {
+		d.PM.FinishTask(task.TaskID, appID, opErr)
+	}()
+
+	p := filepath.Join(d.BackupRoot, appID, filename)
+	enc, err := os.ReadFile(p)
+	if err != nil {
+		opErr = err
+		return nil, opErr
+	}
+	restored, err := RestoreAppBackup(appID, enc, passphrase, d.appConfigDir(appID), d.appDataDir(appID))
+	if err != nil {
+		opErr = err
+		return nil, opErr
+	}
+	return map[string]any{
+		"task_id":        task.TaskID,
+		"app_id":         appID,
+		"file":           filename,
+		"restored_files": restored,
+	}, nil
+}
+
+func (d *HostDriver) createRollbackSnapshot(appID string, prev AppRecord, passphrase string) (string, error) {
+	rbDir := d.appRollbackDir(appID)
+	if err := os.MkdirAll(rbDir, 0o750); err != nil {
+		return "", err
+	}
+	rawMeta, _ := json.MarshalIndent(prev, "", "  ")
+	if err := store.AtomicWriteFile(filepath.Join(rbDir, "prev_meta.json"), rawMeta, 0o640); err != nil {
+		return "", err
+	}
+	// Preserve current .resolved.yml as prev.resolved.yml for compose rollback
+	if curRes, err := os.ReadFile(filepath.Join(d.appConfigDir(appID), ".resolved.yml")); err == nil {
+		_ = store.AtomicWriteFile(filepath.Join(rbDir, "prev.resolved.yml"), curRes, 0o640)
+	}
+	if strings.TrimSpace(passphrase) != "" {
+		enc, _, err := CreateAppBackup(appID, prev.InstalledVersion, d.appConfigDir(appID), d.appDataDir(appID), passphrase)
+		if err == nil {
+			fname := fmt.Sprintf("%s-pre-upgrade-%s.tar.gz.age", appID, time.Now().UTC().Format("20060102T150405Z"))
+			_ = store.AtomicWriteFile(filepath.Join(d.BackupRoot, appID, fname), enc, 0o600)
+			return fname, nil
+		}
+	}
+	return "", nil
+}
+
+type probeResult struct {
+	RunState    RunState
+	HealthState HealthState
+	LastError   string
+}
+
+func (d *HostDriver) probeState(ctx context.Context, rec AppRecord) probeResult {
+	res := probeResult{RunState: RunRunning, HealthState: HealthHealthy}
+	switch rec.Manifest.DeployType {
+	case "deb":
+		if rec.Manifest.Deb != nil && rec.Manifest.Deb.SystemdUnit != "" {
+			out, err := d.Runner.Run(ctx, "systemctl", "is-active", rec.Manifest.Deb.SystemdUnit)
+			st := strings.TrimSpace(out)
+			if err != nil {
+				if st == "inactive" || st == "deactivating" {
+					res.RunState = RunStopped
+					res.HealthState = HealthUnknown
+					return res
+				}
+				// In non-systemd container environments, fall back to healthcheck probe below
+				if strings.Contains(st, "System has not been booted with systemd") || strings.Contains(st, "not found") {
+					res.RunState = RunRunning
+				} else {
+					res.RunState = RunFailed
+					res.HealthState = HealthUnhealthy
+					res.LastError = st
+					return res
+				}
+			}
+		}
+	case "docker_compose":
+		project := "nexvia-app-" + rec.Manifest.AppID
+		if rec.Manifest.Compose != nil && rec.Manifest.Compose.ProjectName != "" {
+			project = rec.Manifest.Compose.ProjectName
+		}
+		resolvedPath := filepath.Join(d.appConfigDir(rec.Manifest.AppID), ".resolved.yml")
+		out, err := d.Runner.Run(ctx, "docker", "compose", "-p", project, "-f", resolvedPath, "ps", "--status", "running", "-q")
+		if err != nil {
+			res.RunState = RunFailed
+			res.HealthState = HealthUnhealthy
+			res.LastError = truncateLog(out)
+			return res
+		}
+		if strings.TrimSpace(out) == "" {
+			res.RunState = RunStopped
+			res.HealthState = HealthUnhealthy
+			return res
+		}
+	}
+
+	// Execute manifest healthcheck if declared
+	if rec.Manifest.Runtime.HealthCheck.Target != "" {
+		switch rec.Manifest.Runtime.HealthCheck.Type {
+		case "tcp":
+			conn, err := net.DialTimeout("tcp", rec.Manifest.Runtime.HealthCheck.Target, 2*time.Second)
+			if err != nil {
+				res.HealthState = HealthDegraded
+				res.LastError = err.Error()
+			} else {
+				_ = conn.Close()
+			}
+		case "http":
+			hc := &http.Client{Timeout: 2 * time.Second}
+			resp, err := hc.Get(rec.Manifest.Runtime.HealthCheck.Target)
+			if err != nil || (resp != nil && resp.StatusCode >= 500) {
+				res.HealthState = HealthDegraded
+				if err != nil {
+					res.LastError = err.Error()
+				}
+			}
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+		}
+	}
+	return res
+}
+
+func (d *HostDriver) downloadWithOutboundPolicy(ctx context.Context, rawURL, outboundMode, proxyURL string) ([]byte, error) {
+	tr := &http.Transport{
+		DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+	}
+	if outboundMode == "strict_proxy" {
+		if strings.TrimSpace(proxyURL) == "" {
+			return nil, verr("ERR_STRICT_PROXY_UNAVAILABLE", "outbound_mode", "strict_proxy requested but proxy_url is empty (zero silent downgrade)")
+		}
+		pu, err := url.Parse(proxyURL)
+		if err != nil {
+			return nil, verr("ERR_STRICT_PROXY_UNAVAILABLE", "proxy_url", err.Error())
+		}
+		tr.Proxy = http.ProxyURL(pu)
+	}
+	client := &http.Client{Transport: tr, Timeout: 60 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if outboundMode == "strict_proxy" {
+			return nil, verr("ERR_STRICT_PROXY_UNAVAILABLE", "outbound_mode", fmt.Sprintf("strict_proxy download failed (zero downgrade): %v", err))
+		}
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("download http status %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+}
+
+func parseDpkgContentsPaths(out string) []string {
+	var paths []string
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 6 {
+			p := strings.TrimPrefix(fields[5], ".")
+			if p != "" {
+				paths = append(paths, p)
+			}
+		}
+	}
+	return paths
+}
+
+func truncateLog(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > 240 {
+		return s[:240] + "..."
+	}
+	return s
+}
