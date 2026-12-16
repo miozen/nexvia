@@ -19,8 +19,10 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 mkdir -p "$WORK_DIR/bin"
 if [ -n "$PREBUILT_BIN_DIR" ]; then
   echo "[nexvia-deb] Using prebuilt static amd64 Go binaries from $PREBUILT_BIN_DIR..."
-  for b in nexvia-ctl nexvia-api nexvia-rescue nexvia-omnia; do
-    cp -f "$PREBUILT_BIN_DIR/$b" "$WORK_DIR/bin/$b"
+  for b in nexvia-ctl nexvia-api nexvia-rescue nexvia-omnia nexproxy; do
+    if [ -f "$PREBUILT_BIN_DIR/$b" ]; then
+      cp -f "$PREBUILT_BIN_DIR/$b" "$WORK_DIR/bin/$b"
+    fi
   done
 else
   echo "[nexvia-deb] Building static amd64 Go binaries..."
@@ -28,6 +30,7 @@ else
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexvia-api" ./cmd/nexvia-api
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexvia-rescue" ./cmd/nexvia-rescue
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexvia-omnia" ./cmd/nexvia-omnia
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexproxy" ./cmd/nexproxy
 fi
 
 # --- 1. nexvia-base ---
@@ -432,6 +435,90 @@ EOF
 
 chmod 0755 "$OMNIA_STAGE/DEBIAN"
 dpkg-deb --root-owner-group --build "$OMNIA_STAGE" "$OUT_DIR/nexvia-omnia_${OMNIA_VER}_amd64.deb"
+
+# --- 3. nexproxy (D3 Unified Optional Proxy Component replacing nexvia-omnia) ---
+if [ -f "$WORK_DIR/bin/nexproxy" ]; then
+  NEXPROXY_STAGE="$WORK_DIR/stage/nexproxy"
+  mkdir -p "$NEXPROXY_STAGE/DEBIAN" \
+           "$NEXPROXY_STAGE/usr/local/sbin" \
+           "$NEXPROXY_STAGE/lib/systemd/system" \
+           "$NEXPROXY_STAGE/usr/share/nexvia/apps/nexproxy" \
+           "$NEXPROXY_STAGE/etc/nexvia/apps/nexproxy" \
+           "$NEXPROXY_STAGE/var/lib/nexvia/apps/nexproxy"
+
+  install -m 0755 "$WORK_DIR/bin/nexproxy" "$NEXPROXY_STAGE/usr/local/sbin/nexproxy"
+
+  cat <<'EOF' > "$NEXPROXY_STAGE/lib/systemd/system/nexproxy.service"
+[Unit]
+Description=NexVia Independent NexProxy Proxy Component Daemon (D3)
+After=nexvia-ctl.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/nexproxy -socket-group nexvia -migrate-legacy=true
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+  cat <<EOF > "$NEXPROXY_STAGE/usr/share/nexvia/apps/nexproxy/app-manifest.json"
+{
+  "schema_version": "1.0",
+  "contract_version": "1.0.0",
+  "app_id": "nexproxy",
+  "display_name": "NexProxy",
+  "icon": "proxy",
+  "summary": "独立代理应用（基于 sing-box 的二级分流与策略管理）",
+  "version": "${OMNIA_VER}",
+  "version_scheme": "deb",
+  "publisher": { "id": "nexvia-official", "name": "NexVia Official", "license": "NexVia-Own + GPL-3.0-or-later" },
+  "nexvia_compat": { "min_version": "0.12.0", "max_version": "<1.0.0", "arch": ["amd64"] },
+  "deploy_type": "deb",
+  "deb": {
+    "package_name": "nexproxy",
+    "systemd_unit": "nexproxy.service",
+    "run_as_user": "nexproxy",
+    "replaces_packages": ["nexvia-omnia"],
+    "legacy_app_ids": ["omnia"]
+  },
+  "runtime": {
+    "auto_start_default": false,
+    "health_check": { "type": "uds", "target": "/run/nexvia/nexproxy.sock", "interval_sec": 15, "timeout_sec": 2 },
+    "outbound_defaults": { "runtime": "direct_wan", "updater": "strict_proxy" }
+  },
+  "network": { "listeners": [], "default_wan_expose": false },
+  "ui_entry": {
+    "mode": "independent_webui",
+    "menu_slot": "proxy",
+    "service_endpoints": [{ "type": "uds", "address": "/run/nexvia/nexproxy.sock" }]
+  },
+  "capabilities": ["cap.proxy.level2_handoff", "cap.outbound.policy", "cap.health.report", "cap.logs.alerts"],
+  "data": { "config_dir": "/etc/nexvia/apps/nexproxy", "data_dir": "/var/lib/nexvia/apps/nexproxy", "uninstall_keep_data_default": true }
+}
+EOF
+
+  cat <<EOF > "$NEXPROXY_STAGE/DEBIAN/control"
+Package: nexproxy
+Version: ${OMNIA_VER}
+Section: net
+Priority: optional
+Architecture: amd64
+Maintainer: NexVia Project <nexvia@local>
+Depends: iproute2
+Replaces: nexvia-omnia
+Conflicts: nexvia-omnia
+Description: NexVia Independent Optional NexProxy Component (D3 Unified Identity)
+ Independent optional proxy orchestration component implementing NexVia
+ Contract v1.0.0 with isolated /var/lib/nexvia/apps/nexproxy storage and
+ lossless pre-backed-up migration from legacy nexvia-omnia.
+ Not installed by default; installed on-demand from ISO local component repo.
+EOF
+
+  chmod 0755 "$NEXPROXY_STAGE/DEBIAN"
+  dpkg-deb --root-owner-group --build "$NEXPROXY_STAGE" "$OUT_DIR/nexproxy_${OMNIA_VER}_amd64.deb"
+fi
 
 echo "[nexvia-deb] Built packages:"
 ls -lh "$OUT_DIR"/*.deb
