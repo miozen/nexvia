@@ -1,17 +1,23 @@
 # Nexvia — HANDOFF
 
 日期：2026-12-16
-阶段：**已完成 `UI-ALIGN-04：全量交叉审查、桌面/1280/390px 浏览器验收与集成回归`**（分支 `feature/ui-global-alignment`，`UI-ALIGN-01`～`UI-ALIGN-04` 全序列软件与三视口浏览器验收已全部收口，报告归档于 [UI_ALIGN_04_CROSS_REGRESSION_REPORT.md](reviews/UI_ALIGN_04_CROSS_REGRESSION_REPORT.md)；尚未合入 `dev`、未重建 ISO、未擦除 N3710 或操作 J4125）。
+阶段：**已完成 `UI-ALIGN-FINAL`（合入 `dev` `391c01b`）并在独立设计分支 `feature/app-platform-design` 完成 `APP-00：应用扩展架构与现有组件能力专项审查` 与 `APP-01：统一应用开发、部署及接入契约设计`**（设计分支尚未合入 `dev`，未编写 APP 业务代码、未提前进入 `APP-02`、未重建 ISO、未擦除 N3710 或操作 J4125）。
 
-## 本轮 `UI-ALIGN-04` 完成摘要
+## 本轮完成摘要
 
-1. **全量软件与契约回归**：在 `golang:1.26-bookworm` 容器内完成 19/19 Go 包无缓存 `-race` 测试及 OpenAPI 92 路由零差集校验（`TestV05OpenAPIRouteZeroDiff`）；前端 `vue-tsc --noEmit`、`vite build`（1672 模块）、零外部 CDN 检查、零 `MiB/GiB/KiB/根分区` 静态扫描与 `python3 scripts/check_docs.py` 全部通过。
-2. **三视口真实浏览器交叉回归**：在本地隔离运行的 `nexvia-ctl` + `nexvia-api` + `nexvia-rescue` 上从全新 `InitWizard` 完成初始化，并在 `1440×900`、`1280×720`、`390×844` 三视口下逐模块复验 `OVW`、`MON-01`/`05`、`SEC-02`、`POL-01`/`06`、`NET-08`、`OBJ-08`、`LOG-01`/`04`/`05`、`SYS-02`/`03`/`05`/`06`/`08` 与 `PRO-01` Omnia 外部壳层。
-3. **回归缺陷闭环修复**：修复并复验了浏览器实测发现的 3 项真实缺陷——`MON-05` 非 systemd 环境下 `<StatusBadge>` 泄露长英文 `systemctl` 报错并裁切、桌面收起侧栏后移动端抽屉被锁在 `64px` 宽度、以及 Element Plus 分页控件未配置 `zhCn` 语言包导致英文 `Total N / 20/page`。
+1. **`UI-ALIGN-FINAL` 收口与 `dev` 合并**：
+   - 核验 `feature/ui-global-alignment`（`530bbcf`）远端 CI 3/3 全绿（`web-build-check`、`go-test-build`、`Minimal Documentation & Baseline Integrity`），确认 `dev` 无非预期远端变更后以 `--no-ff` 合入 `dev`（最终合并 SHA：`391c01b`）并推送至 `origin/dev`，保留原任务分支与完整历史。
+   - 合入后在 `dev`（`391c01b`）复验 `scripts/check_docs.py`、`vue-tsc --noEmit`、`vite build` 全部通过，且 `origin/dev` `391c01b` GitHub Actions CI 3/3 全绿。
+2. **`APP-00` 现有组件能力专项审查与产品决策同步**：
+   - 基于 `dev`（`391c01b`）建立独立设计分支 `feature/app-platform-design`（遵循仓库 `feature/*` 命名规范）。
+   - 定向审查 `internal/components/`、`internal/contract/`、`internal/backup/`、`packaging/repo/`、`api/openapi.yaml` 与 `web/src/core/nav.ts`，建立 12 项现有能力与目标架构对照矩阵（见 [APP_ARCHITECTURE.md](APP_ARCHITECTURE.md)）。
+   - 核实仓库内未提供 `Nexvia-DISCUSSION-ADDENDUM-2026-12-16.md`，如实记录未读取并依据本轮明确确认决策新增 `D87`～`D91`（Nexvia/NexProxy 命名、组件中心软件中心定位、统一应用扩展契约、「应用服务」菜单组织、在线/离线交付与 Docker 离线包红线）。
+3. **`APP-01` 统一应用开发及接入契约与四轨道规划**：
+   - 编写 [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md)（完整覆盖 A～H 八大契约与零核心修改示例应用 `sample-netprobe` 10 项核心验收标准，列明 3 项实质性待决事项与推荐方案）。
+   - 编写 [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)（规划 `APP-00`～`06`、`NexProxy`/`PRF-04`、`INST-01`～`05` 与 `UI-REFINE` 四条独立并行轨道）。
+   - 同步更新 [DECISIONS.md](DECISIONS.md)、[PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[UI_SPECIFICATION.md](UI_SPECIFICATION.md)、[FEATURE_GAP_MATRIX.md](FEATURE_GAP_MATRIX.md) 与 [CURRENT_PLAN.md](CURRENT_PLAN.md)。
 
-## 下一步停止点（等待用户授权）
+## 下一步停止点（等待用户审阅与授权）
 
-- **推荐下一步**：用户审阅 [UI_ALIGN_04_CROSS_REGRESSION_REPORT.md](reviews/UI_ALIGN_04_CROSS_REGRESSION_REPORT.md) 后，授权将 **`feature/ui-global-alignment` 合入 `dev`**。
-- **后续可选推进方向（均需单独授权）**：
-  - 重新执行 **`L4-Full` 断网 KVM 离线 ISO 构建与验收**（将 `UI-ALIGN` 与 `OBJ-08` 多地址库纳入离线镜像）并准备 **`L5` N3710 物理机实测**（含中文控制台与启动稳定性验证）；
-  - 或在独立轨道启动 **`PRF-04：Omnia 完整业务迁移`**（`O01`–`O04`）。
+- **等待用户审阅** [APP_ARCHITECTURE.md](APP_ARCHITECTURE.md)、[APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) 与 [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)，并对 `APP-01` 中 3 项实质性待决事项（签名工具选型、`proxy_webui` 访问模式、`NexProxy` 底层标识符切换时机）拍板确认。
+- **审阅通过后待授权动作**：将 `feature/app-platform-design` 合入 `dev`，并按用户授权选择进入 **`APP-02：软件中心与通用组件生命周期`**、**`NexProxy`（原 `PRF-04`）**、**`INST-01`～`05`** 或 **`UI-REFINE`** 轨道。
