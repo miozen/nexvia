@@ -44,42 +44,9 @@
       </el-card>
     </template>
 
-    <!-- SYS-06 产品版本升级 -->
+    <!-- SYS-06 产品版本升级（UPG-03） -->
     <template v-else-if="activeId === 'SYS-06'">
-      <div class="nx-pagehead">
-        <div>
-          <h1>产品版本升级</h1>
-          <div class="nx-pagehead-sub">查看 Nexvia 基础系统版本与硬盘升级余量（G），独立于代理服务与核心升级生命周期。</div>
-        </div>
-        <div class="nx-pagehead-actions">
-          <el-button size="small" @click="loadUpgrade">刷新</el-button>
-        </div>
-      </div>
-
-      <ResourceSourceCard
-        title="Nexvia 基础系统包"
-        description="升级前自动核验签名/摘要与当前文件系统可用余量，失败无损保留旧版运行态。"
-        :status-tone="upgInfo ? 'info' : 'neutral'"
-        :status-label="upgInfo?.upgrade_state || '空闲'"
-        :current-version="upgInfo?.ctl_version || '-'"
-        outbound-label="跟随系统更新出站"
-        style="margin-bottom: 14px"
-      />
-
-      <el-card shadow="never">
-        <el-descriptions :column="2" border size="small" v-if="upgInfo">
-          <el-descriptions-item label="当前系统版本"><span class="nx-mono">{{ upgInfo.ctl_version }}</span></el-descriptions-item>
-          <el-descriptions-item label="升级状态">
-            <StatusBadge tone="info" :label="upgInfo.upgrade_state || '空闲'" />
-          </el-descriptions-item>
-          <el-descriptions-item label="硬盘 / 分区可用空间">
-            <span class="nx-mono">{{ formatCapacityGFromMiB(upgInfo.root_free_mib) }}</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="升级安全余量门槛">
-            <span class="nx-mono">{{ formatCapacityGFromMiB(upgInfo.min_margin_mib) }}</span>
-          </el-descriptions-item>
-        </el-descriptions>
-      </el-card>
+      <SystemUpgradePanel :role="role" />
     </template>
 
     <!-- SYS-08 备份与恢复 -->
@@ -167,6 +134,7 @@ import { notifyError, notifySuccess, notifyWarning } from './notify'
 import NxIcon from './NxIcon.vue'
 import ResourceSourceCard from './ResourceSourceCard.vue'
 import StatusBadge from './StatusBadge.vue'
+import SystemUpgradePanel from './SystemUpgradePanel.vue'
 import { formatLocalDateTime } from './time'
 import { formatCapacityGFromMiB } from './units'
 

@@ -69,6 +69,7 @@ func main() {
 	opsStore := &ops.OpsStateStore{Dir: filepath.Join(*stateDir, "ops")}
 	backupRet := backup.RetentionStore{Dir: filepath.Join(*stateDir, "backups")}
 	upgMgr := upgrade.Manager{StateDir: filepath.Join(*stateDir, "upgrade")}
+	productUpgrader := upgrade.NewProductUpgrader(filepath.Join(*stateDir, "upgrade"), version)
 	compExec := components.NewHostExecutor(*stateDir, *applySystem)
 	appPlatform := appplatform.NewPlatformManager(*stateDir)
 	appPlatform.ReconcileInterruptedTasks()
@@ -649,14 +650,60 @@ func main() {
 			},
 			"sys_upgrade_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				res := adapter.ReadHostResources()
+				st := productUpgrader.LoadSettings()
 				return map[string]any{
-					"ctl_version":       version,
+					"ctl_version":       productUpgrader.CurrentVersion,
 					"contract_version":  contract.ContractVersion,
 					"upgrade_state":     upgMgr.DetectInterrupted(),
 					"root_free_mib":     res.RootFreeMiB,
-					"min_margin_mib":    upgrade.MinFreeMarginBytes / (1024 * 1024),
+					"min_margin_mib":    st.SafetyMarginMiB,
 					"auto_reboot":       false,
 				}, nil
+			},
+			"sys_upgrade_settings_get": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return productUpgrader.LoadSettings(), nil
+			},
+			"sys_upgrade_settings_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var st upgrade.UpgradeSettings
+				if err := json.Unmarshal(req.Payload, &st); err != nil {
+					return nil, err
+				}
+				return productUpgrader.SaveSettings(st)
+			},
+			"sys_upgrade_tasks": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return map[string]any{"tasks": productUpgrader.ListTasks()}, nil
+			},
+			"sys_upgrade_check": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return productUpgrader.CheckUpdate(ctx)
+			},
+			"sys_upgrade_online": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p upgrade.OnlineUpgradeRequest
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if p.AvailDiskBytes == 0 {
+					p.AvailDiskBytes = int64(adapter.ReadHostResources().RootFreeMiB) * 1024 * 1024
+				}
+				return productUpgrader.ApplyOnline(ctx, p)
+			},
+			"sys_upgrade_offline": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p upgrade.OfflineUpgradeRequest
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if p.AvailDiskBytes == 0 {
+					p.AvailDiskBytes = int64(adapter.ReadHostResources().RootFreeMiB) * 1024 * 1024
+				}
+				return productUpgrader.ApplyOffline(ctx, p)
+			},
+			"sys_upgrade_rollback": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return productUpgrader.Rollback(ctx)
+			},
+			"sys_upgrade_reconcile": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				if err := productUpgrader.Reconcile(); err != nil {
+					return nil, err
+				}
+				return map[string]any{"reconciled": true, "upgrade_state": upgMgr.DetectInterrupted()}, nil
 			},
 			"backup_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				entries, _ := os.ReadDir(backupRet.Dir)
