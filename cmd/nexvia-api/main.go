@@ -144,6 +144,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/apps/unregister", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_unregister")))
 	mux.HandleFunc("/api/v1/apps/config/get", s.requireAuth(true, nil, s.proxyCtl("app_config_get")))
 	mux.HandleFunc("/api/v1/apps/config/save", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("app_config_save")))
+	// APP-R01: Real host execution lifecycle for dynamic apps
+	mux.HandleFunc("/api/v1/apps/install", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_install")))
+	mux.HandleFunc("/api/v1/apps/control", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("app_control")))
+	mux.HandleFunc("/api/v1/apps/uninstall", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_uninstall")))
+	mux.HandleFunc("/api/v1/apps/rollback", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_rollback")))
+	mux.HandleFunc("/api/v1/apps/backup/list", s.requireAuth(true, nil, s.proxyCtl("app_backup_list")))
+	mux.HandleFunc("/api/v1/apps/backup/restore", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_backup_restore")))
 	// Omnia independent component UDS proxy layer (PRO-01..10)
 	mux.HandleFunc("/api/v1/omnia/health", s.requireAuth(false, nil, s.proxyOmniaGet("health")))
 	mux.HandleFunc("/api/v1/omnia/runtime", s.requireAuth(false, nil, s.proxyOmniaGet("runtime_status")))
