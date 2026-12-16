@@ -1,18 +1,20 @@
 # NexVia — HANDOFF
 
 日期：2026-12-16
-阶段：**已完成 Track A `APP-02`（`3c2cdbd`）、`APP-03`（`420333d`）、`APP-04`（`e6d8456`）与 `APP-05：服务入口、权限、出站及系统能力联动` 软件闭环（`L3`，分支 `feature/app-05-entries` 已合入 `dev`）**（未重建 ISO、未擦除 N3710 或操作 J4125、未合入 `main`）。
+阶段：**Track A（`APP-00`～`APP-06`）已全部完成 `L3` 软件与双视口真实浏览器端到端验收并合入 `dev`**（验收报告归档于 [APP_06_ACCEPTANCE_REPORT.md](reviews/APP_06_ACCEPTANCE_REPORT.md)；未重建 ISO、未擦除 N3710 或操作 J4125、未合入 `main`）。
 
-## 本轮 `APP-05` 完成摘要
+## Track A（`APP-00`～`APP-06`）全序列收口摘要
 
-1. **动态服务入口、受控 DNS 能力目录与来源隔离检验**：
-   - 新增 [entries.go](../internal/appplatform/entries.go) 与 [entries_test.go](../internal/appplatform/entries_test.go)：实现 `BuildServiceEntries`（固定 `proxy` 槽位给 `NexProxy` + 动态 `extensions` 槽位仅显示已安装且声明管理入口的应用 + 受控 `cap.dns.provider` 健康端点目录及底座 DNS 自动回退策略）、`ValidateIndependentWebEntry`（硬拒第三方 `independent_webui` 挂载至核心管理同源路径或暴露 WAN）、以及 `InstallAppRecord` / `UninstallAppRecord`（卸载即刻撤销动态入口且默认保留数据）。
-   - 接入 `GET /api/v1/apps/entries`、`POST /api/v1/apps/register` 与 `POST /api/v1/apps/unregister`（总路由 106 条零差集）。
-2. **前端「应用服务」导航升级与通用动态应用面板**：
-   - 更新 [nav.ts](../web/src/core/nav.ts) 与 [App.vue](../web/src/App.vue)：将侧栏「可选业务」正式升级为「应用服务」，`扩展服务` 从 `/api/v1/apps/entries` 动态加载（未安装普通应用不再长期占位）。
-   - 新增 [DynamicAppPanel.vue](../web/src/core/DynamicAppPanel.vue)：同时支持 `standard_schema`（NexVia 统一声明式表单）与 `independent_webui`（分离管理 URL 与业务服务端点，明确提示独立端口≠Cookie 隔离与独立认证/禁 WAN 暴露）。
-3. **验证**：20/20 Go `-race` 全绿、106 路由 OpenAPI 零差集、`vue-tsc --noEmit` + `vite build`（1675 模块）零 CDN、`check_docs.py` 全绿。
+- `APP-00` / `APP-01-R`（`0e0aee2`）：应用扩展架构、能力对照矩阵、`NexVia`/`NexProxy` 品牌统一、离线未签名自主安装、`D1`～`D3`、`R01`～`R07` 与 5 项复审细节全部落盘。
+- `APP-02`（`3c2cdbd`）：正式 JSON Schema、`internal/appplatform` 校验/六级信任/DEB 准入/四态生命周期与断电恢复/独立 `age` 应用备份。
+- `APP-03`（`420333d`）：通过 `R05` 旁路 OCI 并发混合直连/严格代理拉取前置门禁、实现 `R04` 最终展开配置安全校验与 `.resolved.yml` 防漂移锁定及 `PaoPaoDNS`/`Sub-Store` 模板。
+- `APP-04`（`e6d8456`）：实现纯 Go Ed25519 `minisign` 验签、签名在线仓同步、离线含镜像 Compose 包校验与原子升级自动回滚。
+- `APP-05`（`82c98f4`）：侧栏「应用服务」（固定 `代理服务` + 动态 `扩展服务`）、`/api/v1/apps/entries` 动态注册撤销、受控 `cap.dns.provider` 目录与 `DynamicAppPanel.vue`。
+- `APP-06`（本轮合入 `dev`）：实测关闭 `APP-AT-01`～`APP-AT-10` 全部 10 项标准，同步修复实测发现的 `TrustEvalInput` 蛇形 JSON 标签遗漏并完成双视口（`1440×900` / `390×844`）真实浏览器验收。
 
 ## 下一步推进计划（已获连续研发授权）
 
-- 立即基于最新 `dev` 推进 Track A 收官阶段 **`APP-06：示例自研应用零核心修改接入及集成验收`**（基于已编译的洁净 `nexvia-ctl` / `nexvia-api` / `web/dist` 二进制与静态产物，**零核心代码修改、零重编译、零重制 ISO**，用真实隔离守护进程 + 真实浏览器端到端实测不在内置名单中的自研应用 `sample-netprobe` 关闭 `APP-AT-01`～`APP-AT-10` 并归档验收报告）。
+Track A 已完整收口，后续按授权依次/并行推进剩余三条独立轨道：
+1. **Track D（`UI-REFINE` 产品化精修）**：系统盘整体真实容量统计（不重复计数 Overlay/bind mount/tmpfs）、`NexVia`/`NexProxy` 品牌落地与逐页专业术语/文案精修；
+2. **Track B（`NexProxy` 独立代理应用）**：前置 `D3` 统一内部标识与旧 `omnia` 无损兼容迁移设计，以及 `PRF-04`（`O01`–`O04`）完整业务迁移；
+3. **Track C（`INST-01`～`05` 安装与交付专项）**：`NexVia` ISO 引导品牌、中文离线安装向导、本地控制台与配置继承、隔离虚拟机 `L4-Full` 离线安装验收，形成 N3710 正式物理机验收候选版本。
