@@ -29,7 +29,7 @@
 | **分流策略** | `POL-01`～`POL-06` | `PolicyControlPanel.vue`、`FullBaseNetworkPanel.vue` | **已对齐（03B）** | 已接入全局悬浮消息、`StatusBadge`、对象组下拉选择器（`C22`）、上移/下移优先级保护、删除确认弹窗、公共 120s 试生效与 `POL-06` 应急直连独立危险确认（严守 `POL-02` 主备不负载均衡边界）。 | 已完成（待 `04` 回归） |
 | **安全设置** | `SEC-01`～`SEC-07` | `BaseRoutingPanel.vue`、`FullBaseNetworkPanel.vue` | **已对齐（03B）** | ACL/NAT/端口映射/静态邻居/访问限制均已接入危险删除确认、对象组下拉选择器、`StatusBadge`、ARP/NDP 默认 20 条分页与 ACL 首条匹配优先级保护。 | 已完成（待 `04` 回归） |
 | **DNS 服务** | `DNS-01`、`DNS-03`～`07` | `BaseRoutingPanel.vue`、`FullBaseNetworkPanel.vue`、`DiagnosticsPanel.vue` | **已对齐（03B）** | 已接入全局悬浮消息、上游/本地记录/解析策略删除确认、域名组下拉选择与抽屉窄屏适配；`DNS-02` 归组件页规范。 | 已完成（待 `04` 回归） |
-| **代理服务** | `PRO-01`～`PRO-10`（Omnia 壳层） | `OmniaMount.vue`、`OmniaWorkspace.vue` | 边界待对齐 | 外部壳层需接入全局悬浮消息、`StatusBadge`、`JumpLink` 与统一组件显示名（默认 `Omnia`）；内部详细业务按 `D81` / `PRF-04` 独立轨道推进，本阶段不重写内部业务。 | `UI-ALIGN-03`（仅壳层） / `PRF-04` |
+| **代理服务** | `PRO-01`～`PRO-10`（Omnia 壳层） | `OmniaMount.vue`、`OmniaWorkspace.vue` | **外部壳层已对齐（03D）** | 外部壳层已接入默认/自定义显示名（`Omnia`）、全局悬浮消息、`StatusBadge`、`JumpLink` 与未安装独立引导，零暴露工程编号；内部业务维持 `PRF-04` 独立轨道边界未重写。 | 壳层已完成（待 `04` 回归） / 业务归 `PRF-04` |
 | **扩展与组件** | `SYS-03`、`SYS-04`、`DNS-02`、`EXT-01`～`03` | `ComponentsExtPanel.vue` | **已对齐（02/03C）** | 默认名同步 `Omnia`/`PaoPaoDNS` 等，安装/运行双 `StatusBadge` 分列，停止/卸载接入危险确认与全局消息。 | 已完成（待 `04` 回归） |
 | **诊断工具** | `DIA-01`～`DIA-09` | `DiagnosticsPanel.vue` | **已对齐（02/03C）** | 异步抓包已接入 `tasks.ts` 真实后端查询与取消，体检结果中文化 `StatusBadge`，结果支持一键复制与全局消息。 | 已完成（待 `04` 回归） |
 | **日志告警** | `LOG-01`～`LOG-06` | `LogsAlertsPanel.vue` | **已对齐（03C）** | 消除 `MiB` 副标题；日志/审计/告警接入默认 20 条分页、一键复制、`StatusBadge`、设备时区与全局消息。 | 已完成（待 `04` 回归） |

@@ -139,8 +139,10 @@
           v-if="activeId.startsWith('PRO-')"
           :active-id="activeId"
           :installed="Boolean(overview?.omnia_installed)"
+          :display-name="omniaDisplayName"
           :contract-version="overview?.contract_version || '1.0.0'"
           :role="session.role"
+          @navigate="onSelect"
         />
         <OverviewPanel
           v-else-if="activeId === 'OVW' || activeId.startsWith('OVW-')"
@@ -341,6 +343,15 @@ function toggleSidebar() {
 }
 
 const runningTaskCount = computed(() => taskStore.items.filter((t) => t.status === 'running').length)
+
+const omniaDisplayName = computed(() => {
+  const comps = overview.value?.components
+  if (Array.isArray(comps)) {
+    const found = comps.find((c: any) => c.id === 'omnia')
+    if (found?.display_name) return String(found.display_name)
+  }
+  return 'Omnia'
+})
 
 function clearFinishedTasks() {
   taskStore.items = taskStore.items.filter((t) => t.status === 'running')

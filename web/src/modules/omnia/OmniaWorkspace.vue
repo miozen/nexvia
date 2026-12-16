@@ -1,7 +1,9 @@
 <template>
   <div v-loading="loading">
-    <el-alert v-if="err" :title="err" type="error" :closable="false" style="margin-bottom: 12px" />
-    <el-alert v-if="ok" :title="ok" type="success" :closable="false" style="margin-bottom: 12px" />
+    <div v-if="loadErr" class="nx-error-box">
+      <span>{{ loadErr }}</span>
+      <el-button size="small" type="danger" plain @click="load">重试</el-button>
+    </div>
 
     <!-- PRO-01: 代理服务概览 -->
     <div v-if="activeId === 'PRO-01'">
@@ -12,8 +14,8 @@
           {{ runtime.lifecycle?.singbox_channel || 'stable' }} / {{ runtime.lifecycle?.singbox_version || '未选定' }}
         </el-descriptions-item>
         <el-descriptions-item label="sing-box 进程实探">
-          <el-tag :type="runtime.singbox?.running ? 'success' : 'warning'">{{ runtime.singbox?.state }}</el-tag>
-          <span v-if="runtime.singbox?.pid"> (PID {{ runtime.singbox.pid }})</span>
+          <StatusBadge :tone="runtime.singbox?.running ? 'ok' : 'warn'" :label="runtime.singbox?.running ? '运行中' : (runtime.singbox?.state || '未运行')" />
+          <span v-if="runtime.singbox?.pid" class="nx-mono" style="margin-left: 6px">(PID {{ runtime.singbox.pid }})</span>
         </el-descriptions-item>
         <el-descriptions-item label="人工暂停状态">{{ runtime.manual_stopped ? '已人工暂停（受保护不自动拉起）' : '正常运行态' }}</el-descriptions-item>
         <el-descriptions-item label="节点 / 订阅 / 策略组">{{ runtime.node_count }} / {{ runtime.subscription_count }} / {{ runtime.policy_group_count }}</el-descriptions-item>
@@ -61,9 +63,9 @@
         <el-form-item label="名称"><el-input v-model="subForm.name" placeholder="main-sub" style="width: 130px" :disabled="readonly" /></el-form-item>
         <el-form-item label="远程 URL"><el-input v-model="subForm.url" placeholder="https://..." style="width: 260px" :disabled="readonly" /></el-form-item>
         <el-form-item label="更新出站">
-          <el-select v-model="subForm.outbound_mode" style="width: 150px" :disabled="readonly">
-            <el-option label="direct_wan" value="direct_wan" />
-            <el-option label="strict_proxy" value="strict_proxy" />
+          <el-select v-model="subForm.outbound_mode" style="width: 170px" :disabled="readonly">
+            <el-option label="直连 WAN" value="direct_wan" />
+            <el-option label="代理出站（不降级）" value="strict_proxy" />
           </el-select>
         </el-form-item>
         <el-form-item><el-button type="primary" :disabled="readonly" @click="saveSub">保存订阅</el-button></el-form-item>
@@ -222,15 +224,31 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { apiRequest as apiFetch } from '../../core/api'
+import { apiRequest as apiFetch, formatErrorMessage } from '../../core/api'
+import { notifyError, notifySuccess } from '../../core/notify'
+import StatusBadge from '../../core/StatusBadge.vue'
 import { formatLocalDateTime } from '../../core/time'
 
 const props = defineProps<{ activeId: string; contractVersion: string; role?: string }>()
 const readonly = computed(() => props.role === 'readonly')
 
 const loading = ref(false)
+const loadErr = ref('')
 const err = ref('')
 const ok = ref('')
+
+watch(ok, (val) => {
+  if (val) {
+    notifySuccess(val)
+    ok.value = ''
+  }
+})
+watch(err, (val) => {
+  if (val) {
+    notifyError('操作失败', formatErrorMessage(val))
+    err.value = ''
+  }
+})
 
 const runtime = ref<any>(null)
 const subs = ref<any[]>([])
@@ -277,7 +295,7 @@ async function load() {
       notifyCfg.value = await apiFetch<any>('/api/v1/omnia/notify')
     }
   } catch (e: any) {
-    err.value = e.message || String(e)
+    loadErr.value = formatErrorMessage(e)
   } finally {
     loading.value = false
   }
