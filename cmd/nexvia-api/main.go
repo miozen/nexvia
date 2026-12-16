@@ -114,6 +114,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/system/apt/upgrade", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("sys_apt_upgrade")))
 	mux.HandleFunc("/api/v1/system/upgrade/status", s.requireAuth(false, nil, s.proxyCtlGet("sys_upgrade_status")))
 	mux.HandleFunc("/api/v1/system/upgrade/apply", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("sys_upgrade_apply")))
+	mux.HandleFunc("/api/v1/system/upgrade/settings", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			s.requireAuth(false, nil, s.proxyCtlGet("sys_upgrade_settings_get"))(w, r)
+			return
+		}
+		s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("sys_upgrade_settings_save"))(w, r)
+	})
+	mux.HandleFunc("/api/v1/system/upgrade/tasks", s.requireAuth(false, nil, s.proxyCtlGet("sys_upgrade_tasks")))
+	mux.HandleFunc("/api/v1/system/upgrade/check", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("sys_upgrade_check")))
+	mux.HandleFunc("/api/v1/system/upgrade/online", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("sys_upgrade_online")))
+	mux.HandleFunc("/api/v1/system/upgrade/offline", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("sys_upgrade_offline")))
+	mux.HandleFunc("/api/v1/system/upgrade/rollback", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("sys_upgrade_rollback")))
+	mux.HandleFunc("/api/v1/system/upgrade/reconcile", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("sys_upgrade_reconcile")))
 	mux.HandleFunc("/api/v1/system/backups", s.requireAuth(false, nil, s.proxyCtlGet("backup_list")))
 	mux.HandleFunc("/api/v1/system/backups/create", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("backup_create")))
 	mux.HandleFunc("/api/v1/system/backups/verify", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("backup_verify")))

@@ -845,3 +845,50 @@ paths:
       responses:
         "200":
           description: Connectivity probe results
+  /api/v1/system/upgrade/settings:
+    get:
+      summary: Get NexVia product upgrade channel, source URL, and outbound settings (SYS-06 / UPG-03)
+      responses:
+        "200":
+          description: Upgrade settings
+    post:
+      summary: Save NexVia product upgrade channel, source URL, and outbound settings (SYS-06 / UPG-03, superadmin)
+      responses:
+        "200":
+          description: Saved upgrade settings
+  /api/v1/system/upgrade/tasks:
+    get:
+      summary: List persisted NexVia product upgrade tasks (SYS-06 / UPG-04)
+      responses:
+        "200":
+          description: Upgrade task history
+  /api/v1/system/upgrade/check:
+    post:
+      summary: Fetch and verify signed NexVia release index over configured outbound (SYS-06 / UPG-03)
+      responses:
+        "200":
+          description: Update check result
+  /api/v1/system/upgrade/online:
+    post:
+      summary: Download, verify minisign+SHA256, and apply online NexVia core DEB upgrade (SYS-06 / UPG-04, superadmin)
+      responses:
+        "200":
+          description: Upgrade task result
+  /api/v1/system/upgrade/offline:
+    post:
+      summary: Verify official minisign+SHA256 and apply uploaded offline NexVia core DEB upgrade (SYS-06 / UPG-04, superadmin)
+      responses:
+        "200":
+          description: Upgrade task result
+  /api/v1/system/upgrade/rollback:
+    post:
+      summary: Rollback NexVia base system to previous cached DEB snapshot (SYS-06 / UPG-04, superadmin)
+      responses:
+        "200":
+          description: Rollback result
+  /api/v1/system/upgrade/reconcile:
+    post:
+      summary: Clear UNKNOWN interrupted system upgrade state after admin verification (SYS-06 / UPG-04, superadmin)
+      responses:
+        "200":
+          description: Reconciled status
