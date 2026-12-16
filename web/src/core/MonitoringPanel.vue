@@ -232,9 +232,11 @@
         <template #header>核心系统服务状态</template>
         <el-table :data="serviceRows" size="small" border empty-text="暂无服务状态数据">
           <el-table-column label="服务单元"><template #default="{ row }"><span class="nx-mono">{{ row.unit }}</span></template></el-table-column>
-          <el-table-column label="运行状态" width="150">
+          <el-table-column label="运行状态" width="180">
             <template #default="{ row }">
-              <StatusBadge :tone="serviceTone(row.state)" :label="serviceLabel(row.state)" />
+              <span :title="String(row.state || '')">
+                <StatusBadge :tone="serviceTone(row.state)" :label="serviceLabel(row.state)" />
+              </span>
             </template>
           </el-table-column>
         </el-table>
@@ -263,18 +265,36 @@ const clientSearch = ref('')
 const ctSearch = ref('')
 
 function serviceLabel(st: unknown): string {
-  const s = String(st || '').toLowerCase()
+  const s = String(st || '').trim().toLowerCase()
+  if (!s) return '未知'
   if (s === 'active' || s === 'running') return '运行中'
-  if (s === 'inactive' || s === 'stopped') return '已停止'
+  if (s === 'inactive' || s === 'stopped' || s === 'dead') return '已停止'
+  if (s === 'activating') return '启动中'
+  if (s === 'deactivating') return '停止中'
+  if (s === 'reloading') return '重载中'
   if (s === 'failed') return '运行异常'
-  return s || '未知'
+  if (s === 'not-found' || s.includes('could not be found')) return '未安装'
+  if (s.includes('systemd') || s.includes('failed to connect to bus') || s.includes('not been booted')) {
+    return '非 systemd 环境'
+  }
+  return s.length <= 12 ? s : '检测异常'
 }
 
 function serviceTone(st: unknown): 'ok' | 'warn' | 'err' | 'neutral' {
-  const s = String(st || '').toLowerCase()
+  const s = String(st || '').trim().toLowerCase()
   if (s === 'active' || s === 'running') return 'ok'
   if (s === 'failed') return 'err'
-  if (s === 'inactive' || s === 'stopped') return 'neutral'
+  if (
+    s === 'inactive' ||
+    s === 'stopped' ||
+    s === 'dead' ||
+    s === 'not-found' ||
+    s.includes('systemd') ||
+    s.includes('failed to connect to bus') ||
+    s.includes('not been booted')
+  ) {
+    return 'neutral'
+  }
   return 'warn'
 }
 

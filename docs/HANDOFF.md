@@ -1,14 +1,17 @@
 # Nexvia — HANDOFF
 
 日期：2026-12-16
-阶段：**已完成 `UI-ALIGN-03D：Omnia 外部壳层规范对齐`**（分支 `feature/ui-global-alignment`，基于 `UI-ALIGN-03C` `37af555`；至此 `UI-ALIGN-03A`～`03D` 全站逐模块对齐全部完成，已通过 `vue-tsc --noEmit`、`vite build`、零 CDN 检查与 `scripts/check_docs.py`；尚未合入 `dev`、未重建 ISO、未擦除 N3710 或操作 J4125）。
+阶段：**已完成 `UI-ALIGN-04：全量交叉审查、桌面/1280/390px 浏览器验收与集成回归`**（分支 `feature/ui-global-alignment`，`UI-ALIGN-01`～`UI-ALIGN-04` 全序列软件与三视口浏览器验收已全部收口，报告归档于 [UI_ALIGN_04_CROSS_REGRESSION_REPORT.md](reviews/UI_ALIGN_04_CROSS_REGRESSION_REPORT.md)；尚未合入 `dev`、未重建 ISO、未擦除 N3710 或操作 J4125）。
 
-## 本轮 `UI-ALIGN-03D` 完成摘要
+## 本轮 `UI-ALIGN-04` 完成摘要
 
-1. **`App.vue` & `OmniaMount.vue`**：接入默认/自定义显示名（默认 `Omnia`）、移除页头内部编号暴露、统一 `<StatusBadge>` 与未安装状态下的 `<JumpLink>` 一键跳转组件管理中心（`SYS-03`）。
-2. **`OmniaWorkspace.vue`（仅壳层）**：移除顶部局部 `<el-alert>` 并统一接入全局悬浮消息与 `.nx-error-box` 重试，`sing-box` 进程状态改用 `<StatusBadge>`，出站下拉选项文案中文化；严守边界，零改动 `PRF-04` 内部业务与原 `miozen/Omnia` 仓库。
-3. **矩阵同步**：已更新 [UI_ALIGNMENT_MATRIX.md](UI_ALIGNMENT_MATRIX.md) 与 [CURRENT_PLAN.md](CURRENT_PLAN.md)。
+1. **全量软件与契约回归**：在 `golang:1.26-bookworm` 容器内完成 19/19 Go 包无缓存 `-race` 测试及 OpenAPI 92 路由零差集校验（`TestV05OpenAPIRouteZeroDiff`）；前端 `vue-tsc --noEmit`、`vite build`（1672 模块）、零外部 CDN 检查、零 `MiB/GiB/KiB/根分区` 静态扫描与 `python3 scripts/check_docs.py` 全部通过。
+2. **三视口真实浏览器交叉回归**：在本地隔离运行的 `nexvia-ctl` + `nexvia-api` + `nexvia-rescue` 上从全新 `InitWizard` 完成初始化，并在 `1440×900`、`1280×720`、`390×844` 三视口下逐模块复验 `OVW`、`MON-01`/`05`、`SEC-02`、`POL-01`/`06`、`NET-08`、`OBJ-08`、`LOG-01`/`04`/`05`、`SYS-02`/`03`/`05`/`06`/`08` 与 `PRO-01` Omnia 外部壳层。
+3. **回归缺陷闭环修复**：修复并复验了浏览器实测发现的 3 项真实缺陷——`MON-05` 非 systemd 环境下 `<StatusBadge>` 泄露长英文 `systemctl` 报错并裁切、桌面收起侧栏后移动端抽屉被锁在 `64px` 宽度、以及 Element Plus 分页控件未配置 `zhCn` 语言包导致英文 `Total N / 20/page`。
 
-## 下一步停止点
+## 下一步停止点（等待用户授权）
 
-- **等待用户审阅并授权进入下一阶段**：**`UI-ALIGN-04：全量交叉审查、桌面/1280/390px 浏览器验收与集成回归`**（在同一洁净提交上执行 `golang:1.26-bookworm` 19/19 Go 无缓存 `-race`、OpenAPI 92 路由零差集、前端构建与零 CDN 检查、全站主要模块 1440/1280/390px 三视口真实浏览器综合验收并输出最终回归报告，评估合入 `dev` 准入条件）。
+- **推荐下一步**：用户审阅 [UI_ALIGN_04_CROSS_REGRESSION_REPORT.md](reviews/UI_ALIGN_04_CROSS_REGRESSION_REPORT.md) 后，授权将 **`feature/ui-global-alignment` 合入 `dev`**。
+- **后续可选推进方向（均需单独授权）**：
+  - 重新执行 **`L4-Full` 断网 KVM 离线 ISO 构建与验收**（将 `UI-ALIGN` 与 `OBJ-08` 多地址库纳入离线镜像）并准备 **`L5` N3710 物理机实测**（含中文控制台与启动稳定性验证）；
+  - 或在独立轨道启动 **`PRF-04：Omnia 完整业务迁移`**（`O01`–`O04`）。

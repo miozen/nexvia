@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-16（**已在分支 `feature/ui-global-alignment` 依次完成 `UI-ALIGN-01`/`01-R`、`UI-ALIGN-02`（`dc3fae1`）、`UI-ALIGN-03A`（`691691c`）、`UI-ALIGN-03B`（`9459e17`）、`UI-ALIGN-03C`（`37af555`）与 `UI-ALIGN-03D：Omnia 外部壳层规范对齐`（全部 `UI-ALIGN-03` 子阶段已完成，已通过 `vue-tsc`、`vite build`、零 CDN 与 `check_docs.py`）；停止等待审阅并授权进入 `UI-ALIGN-04：全量交叉审查、桌面/1280/390px 浏览器验收与集成回归`；保留中文控制台与启动稳定性物理机验收事项待 `L5` 实测；未重建 ISO、未擦除物理机**）
+版本：2026-12-16（**已在分支 `feature/ui-global-alignment` 完整收口 `UI-ALIGN-01`/`01-R`、`UI-ALIGN-02`（`dc3fae1`）、`UI-ALIGN-03A`（`691691c`）、`UI-ALIGN-03B`（`9459e17`）、`UI-ALIGN-03C`（`37af555`）、`UI-ALIGN-03D`（`e3f9967`）与 `UI-ALIGN-04：全量交叉审查、桌面/1280/390px 浏览器验收与集成回归`（归档于 [UI_ALIGN_04_CROSS_REGRESSION_REPORT.md](reviews/UI_ALIGN_04_CROSS_REGRESSION_REPORT.md)，通过 19/19 Go `-race`、OpenAPI 92 路由零差集、前端构建零 CDN、零旧单位静态扫描及三视口真实浏览器回归并闭环修复 3 项回归缺陷）；当前已具备合入 `dev` 的软件与浏览器门禁条件，停止等待用户审阅并授权合入 `dev`；保留中文控制台与启动稳定性物理机验收事项待 `L5` 实测；未合入 `dev`、未重建 ISO、未擦除物理机**）
 
 > **权威入口**：
 > - 全局 UI 规范与对齐计划：[UI_GLOBAL_STANDARDS.md](UI_GLOBAL_STANDARDS.md) | [UI_TERMINOLOGY.md](UI_TERMINOLOGY.md) | [UI_COMPONENT_MATRIX.md](UI_COMPONENT_MATRIX.md) | [UI_ALIGNMENT_MATRIX.md](UI_ALIGNMENT_MATRIX.md) | [FEATURE_GAP_MATRIX.md](FEATURE_GAP_MATRIX.md) | [UI_ALIGNMENT_PLAN.md](UI_ALIGNMENT_PLAN.md)

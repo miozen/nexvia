@@ -905,10 +905,23 @@ onBeforeUnmount(() => {
   .nx-role-label {
     display: none;
   }
-  .nx-sidebar {
+  .nx-sidebar,
+  .is-collapsed .nx-sidebar {
     transform: translateX(-100%);
     width: 230px;
     transition: transform 0.18s ease;
+  }
+  .is-collapsed .nx-nav-main {
+    justify-content: flex-start;
+    padding: 9px 10px;
+  }
+  .is-collapsed .nx-nav-text,
+  .is-collapsed .nx-nav-arrow {
+    display: inline;
+  }
+  .is-collapsed .nx-sec-label,
+  .is-collapsed .nx-sidebar-foot {
+    display: block;
   }
   .mobile-open .nx-sidebar {
     transform: translateX(0);
