@@ -9,8 +9,8 @@
           </svg>
         </div>
         <div>
-          <h2>Nexvia 首次初始化向导</h2>
-          <p class="nx-init-sub">基础路由独立运行 · 无默认密码 · 所有可选组件默认不安装</p>
+          <h2>NexVia 首次初始化向导</h2>
+          <p class="nx-init-sub">Debian Stable 自治底座 · 无默认密码 · 所有可选应用默认不安装</p>
         </div>
       </div>
 
@@ -37,7 +37,7 @@
         type="info"
         :closable="false"
         style="margin-bottom: 16px"
-        title="初始化完成后将保存超级管理员账号与初始管理网段，管理平台仅限局域网 HTTPS 访问。"
+        title="初始化完成后将保存超级管理员账号与初始管理网段（默认 https://10.10.10.1），管理平台仅限局域网 HTTPS 访问。"
       />
 
       <el-form @submit.prevent="submitInit" label-position="top">
