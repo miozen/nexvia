@@ -770,3 +770,78 @@ paths:
       responses:
         "200":
           description: Restored file count
+  /api/v1/omnia/subscriptions/delete:
+    post:
+      summary: Delete a persisted NexProxy subscription source (PRO-03)
+      responses:
+        "200":
+          description: Subscription deleted
+  /api/v1/omnia/subscriptions/policy:
+    get:
+      summary: Get NexProxy global subscription conversion policy (PRO-03)
+      responses:
+        "200":
+          description: Subscription policy
+    post:
+      summary: Save NexProxy global subscription conversion policy (PRO-03)
+      responses:
+        "200":
+          description: Saved policy
+  /api/v1/omnia/nodes/save:
+    post:
+      summary: Add or edit a manual NexProxy node (PRO-04)
+      responses:
+        "200":
+          description: Saved node
+  /api/v1/omnia/nodes/delete:
+    post:
+      summary: Delete a NexProxy node by tag (PRO-04)
+      responses:
+        "200":
+          description: Deleted node
+  /api/v1/omnia/nodes/probe:
+    post:
+      summary: Probe TCP connect latency for a NexProxy node (PRO-04)
+      responses:
+        "200":
+          description: Probe latency
+  /api/v1/omnia/config/generate:
+    post:
+      summary: Generate complete sing-box candidate JSON from persisted NexProxy state (PRO-06)
+      responses:
+        "200":
+          description: Candidate config generated
+  /api/v1/omnia/config/rollback:
+    post:
+      summary: Rollback active sing-box profile to last-good snapshot (PRO-06)
+      responses:
+        "200":
+          description: Rolled back
+  /api/v1/omnia/dashboard:
+    get:
+      summary: Get NexProxy Clash API / Dashboard settings (PRO-02/PRO-10)
+      responses:
+        "200":
+          description: Dashboard settings
+    post:
+      summary: Save NexProxy Clash API / Dashboard settings with secret masking (PRO-02/PRO-10)
+      responses:
+        "200":
+          description: Saved dashboard settings
+  /api/v1/omnia/rulesets/policy:
+    get:
+      summary: Get NexProxy ruleset auto-sync policy (PRO-07)
+      responses:
+        "200":
+          description: RuleSet policy
+    post:
+      summary: Save NexProxy ruleset auto-sync policy (PRO-07)
+      responses:
+        "200":
+          description: Saved ruleset policy
+  /api/v1/omnia/connectivity/probe:
+    post:
+      summary: Run multi-target connectivity latency probe (PRO-01/PRO-09)
+      responses:
+        "200":
+          description: Connectivity probe results

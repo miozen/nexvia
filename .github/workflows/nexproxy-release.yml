@@ -1,0 +1,71 @@
+name: NexProxy Independent Release Build
+
+on:
+  push:
+    tags:
+      - 'nexproxy-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'NexProxy Debian version (e.g. 1.0.0-1)'
+        required: true
+        default: '1.0.0-1'
+
+permissions:
+  contents: read
+
+jobs:
+  build-nexproxy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Resolve version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ github.event.inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            TAG="${GITHUB_REF_NAME#nexproxy-v}"
+            echo "version=${TAG}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test NexProxy Go packages
+        run: go test -race -count=1 ./internal/omnia/... ./cmd/nexproxy/...
+
+      - name: Build independent NexProxy binary
+        run: |
+          mkdir -p out/bin
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o out/bin/nexproxy ./cmd/nexproxy
+
+      - name: Build independent NexProxy frontend (D99)
+        env:
+          VITE_NEXPROXY_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build:nexproxy
+          ! grep -rnE 'https?://(cdn|unpkg|jsdelivr|cdnjs|fonts\.googleapis)' web/dist-nexproxy/
+
+      - name: Package independent nexproxy.deb + manifest + SHA256
+        run: |
+          chmod +x packaging/deb/build_nexproxy_deb.sh
+          NEXPROXY_PREBUILT_BIN=out/bin/nexproxy \
+          NEXPROXY_WEB_DIR=web/dist-nexproxy \
+          bash packaging/deb/build_nexproxy_deb.sh "${{ steps.ver.outputs.version }}" out/release
+
+      - name: Upload NexProxy release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexproxy-${{ steps.ver.outputs.version }}-amd64
+          path: out/release/

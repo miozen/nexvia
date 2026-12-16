@@ -171,6 +171,49 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/omnia/notify", s.handleOmniaDual("notify_get", "notify_save"))
 	mux.HandleFunc("/api/v1/omnia/notify/test", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("notify_test")))
 	mux.HandleFunc("/api/v1/omnia/backup", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyOmniaPost("backup_data")))
+	// NP-04: NexProxy extended business APIs (O01..O03)
+	mux.HandleFunc("/api/v1/omnia/subscriptions/delete", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("subscription_delete")))
+	mux.HandleFunc("/api/v1/omnia/subscriptions/policy", s.handleOmniaDual("sub_policy_get", "sub_policy_save"))
+	mux.HandleFunc("/api/v1/omnia/nodes/save", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("node_save")))
+	mux.HandleFunc("/api/v1/omnia/nodes/delete", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("node_delete")))
+	mux.HandleFunc("/api/v1/omnia/nodes/probe", s.requireAuth(true, nil, s.proxyOmniaPost("node_probe")))
+	mux.HandleFunc("/api/v1/omnia/config/generate", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("config_generate")))
+	mux.HandleFunc("/api/v1/omnia/config/rollback", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("config_rollback")))
+	mux.HandleFunc("/api/v1/omnia/dashboard", s.handleOmniaDual("dashboard_get", "dashboard_save"))
+	mux.HandleFunc("/api/v1/omnia/rulesets/policy", s.handleOmniaDual("ruleset_policy_get", "ruleset_policy_save"))
+	mux.HandleFunc("/api/v1/omnia/connectivity/probe", s.requireAuth(true, nil, s.proxyOmniaPost("connectivity_probe")))
+
+	// D99: Controlled disk-backed independent NexProxy business frontend route
+	// Upgrading nexproxy.deb replaces /usr/share/nexvia/apps/nexproxy/web/ on disk without rebuilding NexVia core.
+	mux.HandleFunc("/app-ui/nexproxy/", s.requireAuth(false, nil, func(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+		webRoot := os.Getenv("NEXVIA_NEXPROXY_WEB_DIR")
+		if webRoot == "" {
+			webRoot = "/usr/share/nexvia/apps/nexproxy/web"
+		}
+		rel := strings.TrimPrefix(r.URL.Path, "/app-ui/nexproxy/")
+		if rel == "" {
+			rel = "index.html"
+		}
+		clean := filepath.Clean("/" + rel)
+		target := filepath.Join(webRoot, clean)
+		if !strings.HasPrefix(target, filepath.Clean(webRoot)) {
+			http.Error(w, "forbidden path", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'")
+		if st, err := os.Stat(target); err == nil && !st.IsDir() {
+			http.ServeFile(w, r, target)
+			return
+		}
+		idx := filepath.Join(webRoot, "index.html")
+		if _, err := os.Stat(idx); err == nil {
+			http.ServeFile(w, r, idx)
+			return
+		}
+		http.NotFound(w, r)
+	}))
 
 	if s.WebDir != "" {
 		fs := http.FileServer(http.Dir(s.WebDir))

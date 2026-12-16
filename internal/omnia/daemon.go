@@ -84,6 +84,20 @@ func (d *Daemon) Server() *ipc.Server {
 			"notify_save":          d.handleNotifySave,
 			"notify_test":          d.handleNotifyTest,
 			"backup_data":          d.handleBackupData,
+			// NP-04 full Omnia 78ad086 business extensions (O01..O03)
+			"subscription_delete": d.handleSubscriptionDelete,
+			"sub_policy_get":      d.handleSubPolicyGet,
+			"sub_policy_save":     d.handleSubPolicySave,
+			"node_save":           d.handleNodeSave,
+			"node_delete":         d.handleNodeDelete,
+			"node_probe":          d.handleNodeProbe,
+			"config_generate":     d.handleConfigGenerate,
+			"config_rollback":     d.handleConfigRollback,
+			"dashboard_get":       d.handleDashboardGet,
+			"dashboard_save":      d.handleDashboardSave,
+			"ruleset_policy_get":  d.handleRuleSetPolicyGet,
+			"ruleset_policy_save": d.handleRuleSetPolicySave,
+			"connectivity_probe":  d.handleConnectivityProbe,
 		},
 	}
 }

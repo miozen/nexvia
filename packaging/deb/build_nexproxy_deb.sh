@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Independent NexProxy DEB + Frontend + Manifest Builder (D98 / D99 / NP-05)
+# Builds nexproxy_<ver>_amd64.deb WITHOUT rebuilding NexVia core or ISO.
+set -euo pipefail
+
+VER="${1:-1.0.0-1}"
+OUT_DIR="${2:-/tmp/nexproxy-release}"
+BIN_PATH="${NEXPROXY_PREBUILT_BIN:-}"
+WEB_DIR="${NEXPROXY_WEB_DIR:-web/dist-nexproxy}"
+
+mkdir -p "$OUT_DIR"
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+
+if [[ -z "$BIN_PATH" || ! -f "$BIN_PATH" ]]; then
+  echo "ERROR: set NEXPROXY_PREBUILT_BIN to compiled cmd/nexproxy binary" >&2
+  exit 1
+fi
+if [[ ! -d "$WEB_DIR" ]]; then
+  echo "ERROR: NEXPROXY_WEB_DIR ($WEB_DIR) does not exist; run npm --prefix web run build:nexproxy" >&2
+  exit 1
+fi
+
+PKG_ROOT="$STAGE/nexproxy_${VER}_amd64"
+mkdir -p "$PKG_ROOT/DEBIAN" \
+  "$PKG_ROOT/usr/bin" \
+  "$PKG_ROOT/lib/systemd/system" \
+  "$PKG_ROOT/usr/share/nexvia/apps/nexproxy/web" \
+  "$PKG_ROOT/etc/nexvia/apps/nexproxy" \
+  "$PKG_ROOT/var/lib/nexvia/apps/nexproxy"
+
+install -m 0755 "$BIN_PATH" "$PKG_ROOT/usr/bin/nexproxy"
+cp -a "$WEB_DIR/." "$PKG_ROOT/usr/share/nexvia/apps/nexproxy/web/"
+if [[ -f "$PKG_ROOT/usr/share/nexvia/apps/nexproxy/web/nexproxy.html" && ! -f "$PKG_ROOT/usr/share/nexvia/apps/nexproxy/web/index.html" ]]; then
+  mv "$PKG_ROOT/usr/share/nexvia/apps/nexproxy/web/nexproxy.html" "$PKG_ROOT/usr/share/nexvia/apps/nexproxy/web/index.html"
+fi
+cat > "$PKG_ROOT/usr/share/nexvia/apps/nexproxy/web/version.json" <<EOF
+{"app_id":"nexproxy","version":"${VER}","independent_frontend":true}
+EOF
+
+cat > "$PKG_ROOT/lib/systemd/system/nexproxy.service" <<'EOF'
+[Unit]
+Description=NexProxy Independent Proxy Daemon (sing-box Level-2 Handoff)
+After=network-online.target nexvia-ctl.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/nexproxy -data-dir /var/lib/nexvia/apps/nexproxy -socket /run/nexvia/nexproxy.sock
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > "$PKG_ROOT/DEBIAN/control" <<EOF
+Package: nexproxy
+Version: ${VER}
+Architecture: amd64
+Maintainer: NexVia Project <dev@nexvia.local>
+Depends: libc6
+Replaces: nexvia-omnia
+Conflicts: nexvia-omnia
+Provides: nexvia-omnia
+Section: net
+Priority: optional
+Description: NexProxy independent proxy application for NexVia (D98/D99)
+ Independent Go daemon, sing-box lifecycle supervisor, and standalone Vue UI
+ packaged under APP-01 contract for zero-core-rebuild upgrades.
+EOF
+
+DEB_FILE="$OUT_DIR/nexproxy_${VER}_amd64.deb"
+dpkg-deb --build --root-owner-group "$PKG_ROOT" "$DEB_FILE" >/dev/null
+SHA256="$(sha256sum "$DEB_FILE" | awk '{print $1}')"
+echo "${SHA256}  $(basename "$DEB_FILE")" > "${DEB_FILE}.sha256"
+
+cat > "$OUT_DIR/nexproxy_${VER}_app-manifest.json" <<EOF
+{
+  "schema_version": 1,
+  "contract_version": "1.0.0",
+  "app_id": "nexproxy",
+  "display_name": "NexProxy",
+  "icon": "proxy",
+  "summary": "独立代理应用（基于 sing-box 的二级分流与策略管理，含独立前端产物）",
+  "version": "${VER}",
+  "version_scheme": "deb",
+  "publisher": {
+    "id": "nexvia-official",
+    "name": "NexVia Official",
+    "license": "MIT"
+  },
+  "nexvia_compat": {
+    "min_version": "0.12.0",
+    "max_version": "<1.0.0",
+    "arch": ["amd64"]
+  },
+  "deploy_type": "deb",
+  "deb": {
+    "package_name": "nexproxy",
+    "systemd_unit": "nexproxy.service"
+  },
+  "artifacts": {
+    "source_type": "official_online",
+    "files": [
+      {
+        "path": "$(basename "$DEB_FILE")",
+        "sha256": "${SHA256}"
+      }
+    ],
+    "signature": {
+      "scheme": "minisign"
+    }
+  },
+  "runtime": {
+    "health_check": {
+      "type": "systemd",
+      "target": "nexproxy.service"
+    },
+    "outbound_defaults": {
+      "runtime": "direct_wan",
+      "updater": "strict_proxy"
+    }
+  },
+  "network": {
+    "default_wan_expose": false
+  },
+  "ui_entry": {
+    "mode": "independent_webui",
+    "menu_slot": "proxy",
+    "management_url": {
+      "origin_mode": "controlled_disk_route",
+      "path": "/app-ui/nexproxy/"
+    }
+  },
+  "capabilities": [
+    "cap.proxy.level2_handoff",
+    "cap.outbound.policy",
+    "cap.health.report",
+    "cap.logs.alerts"
+  ],
+  "data": {
+    "config_dir": "/etc/nexvia/apps/nexproxy",
+    "data_dir": "/var/lib/nexvia/apps/nexproxy",
+    "uninstall_keep_data_default": true
+  }
+}
+EOF
+
+echo "NEXPROXY_DEB_BUILT: ${DEB_FILE} (sha256=${SHA256})"
