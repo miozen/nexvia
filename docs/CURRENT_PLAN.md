@@ -1,8 +1,9 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-16（**已合入 `UI-D41` 至 `dev`（`5dc74d9`），并在分支 `fix/console-fbterm-nic-boot` 完成 `CON-BOOT-FIX：本地控制台中文渲染、全局接口产品化展示与启动网络等待稳定性专项整改`（FbTerm + 文泉驿微米黑轻量化中文控制台及英文回退、`D84 / UI-D42` 全局物理/逻辑接口产品化展示规范、`br_lan* RequiredForOnline=no-carrier` + `99-nexvia-unused.network` 路由器启动网络等待架构）；已通过全量 Go `-race`、前端零 CDN 构建、文档一致性及隔离 Debian 13 KVM 零网线/WAN 离线/热插拔/3×冷启动与真实 VGA 帧缓冲截图验证；物理 N3710 UEFI/Legacy 实体显示器及真实宽带验收标记待实测，未擦除物理机、未重建正式 ISO**）
+版本：2026-12-16（**已将 `CON-BOOT-FIX`（`6806e7c`）合入 `dev` 并推送远程，在分支 `feature/ui-global-alignment` 完成 `UI-ALIGN-01：全局产品规范收敛、公共组件审查与功能缺口核查`（交付 `UI_GLOBAL_STANDARDS.md`、`UI_TERMINOLOGY.md` v1.1、`UI_COMPONENT_MATRIX.md`、`UI_ALIGNMENT_MATRIX.md`、`FEATURE_GAP_MATRIX.md`、`UI_ALIGNMENT_PLAN.md` 与 `D85 / UI-D43` 决策）；保留中文控制台与启动稳定性物理机验收事项待 `L5` 实测；本轮未修改业务代码、未重建 ISO、未擦除物理机**）
 
 > **权威入口**：
+> - 全局 UI 规范与对齐计划：[UI_GLOBAL_STANDARDS.md](UI_GLOBAL_STANDARDS.md) | [UI_TERMINOLOGY.md](UI_TERMINOLOGY.md) | [UI_COMPONENT_MATRIX.md](UI_COMPONENT_MATRIX.md) | [UI_ALIGNMENT_MATRIX.md](UI_ALIGNMENT_MATRIX.md) | [FEATURE_GAP_MATRIX.md](FEATURE_GAP_MATRIX.md) | [UI_ALIGNMENT_PLAN.md](UI_ALIGNMENT_PLAN.md)
 > - 产品界面一致性审查与 N3710 实机缺陷清单：[UI_IMPL_REV_AUDIT.md](reviews/UI_IMPL_REV_AUDIT.md)
 > - `L4-Full` 离线 ISO 验收报告与 N3710 安装指南：[L4_FULL_OFFLINE_ISO_REPORT.md](reviews/L4_FULL_OFFLINE_ISO_REPORT.md)
 > - 归档独立审查报告：[PRE_RELEASE_REVIEW.md](reviews/pre_release_a25edb0/PRE_RELEASE_REVIEW.md)（含 4 份子报告）
