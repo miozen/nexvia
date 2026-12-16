@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-16（**已完成四条并行轨道核心集成并通过 `INST-05` `L4-Full` 隔离 KVM 断网全流程安装与冷启动验收！候选离线 ISO `nexvia-0.20.0-rc1-debian13-amd64.iso`（SHA256 `2a2eeafaa87f4fb7584b364e9bf735dd067f025a21242c25db4d187e2035b047`，含 166 个 Debian 13 离线依赖 + 3 套 NexVia DEB）实测通过防误擦盘取消/确认、GRUB `*NexVia GNU/Linux`、7/7 核心 systemd 服务 `active`、HTTPS 443 初始化、SSH 默认关闭、`/api/v1/apps/entries` 动态入口及洁净整盘 0.83 G 真实占用基线，归档于 [INST_05_DELIVERY_VERIFICATION_REPORT.md](reviews/INST_05_DELIVERY_VERIFICATION_REPORT.md)；正式提交 N3710 物理机验收候选版本，停止等待用户单独授权物理机安装测试；未擦除 N3710、未操作 J4125、未合入 `main`**）
+版本：2026-12-16（**已完成 `INST-05` 候选 ISO 归档至 `D:\00_Inbox\`（SHA256 复核一致）、`INST-05`/`APP`/`NexProxy` 诚实成熟度复审与 `DEF-APP-01`（动态应用配置真实持久化）修复，归档于 [PRE_INDEPENDENT_AUDIT_STATUS_2026_12_16.md](reviews/PRE_INDEPENDENT_AUDIT_STATUS_2026_12_16.md) 与 `D97`；已具备独立全系统交叉审查条件，当前停在独立审查关口等待另一 AI 审查；未启动 N3710 `L5`、未操作 J4125、未重建下一版 ISO、未合入 `main`**）
 
 > **权威入口**：
 > - 应用扩展架构、契约与四轨道规划：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md) | [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) | [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)

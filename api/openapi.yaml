@@ -656,6 +656,18 @@ paths:
       responses:
         "200":
           description: App unregistered and entry revoked
+  /api/v1/apps/config/get:
+    post:
+      summary: Load persisted declarative app parameters with secret masking (APP-05)
+      responses:
+        "200":
+          description: App config values
+  /api/v1/apps/config/save:
+    post:
+      summary: Atomically persist declarative app parameters to app-configs store (APP-05)
+      responses:
+        "200":
+          description: App config saved
   /api/v1/monitoring/history:
     post:
       summary: Query bounded 1h/24h/7d/30d telemetry history window (M01)

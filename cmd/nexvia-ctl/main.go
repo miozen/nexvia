@@ -1251,6 +1251,33 @@ func main() {
 				}
 				return appPlatform.UninstallAppRecord(p.AppID)
 			},
+			"app_config_get": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					AppID string `json:"app_id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				vals, err := appPlatform.LoadAppConfig(p.AppID)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"app_id": p.AppID, "values": vals}, nil
+			},
+			"app_config_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					AppID  string            `json:"app_id"`
+					Values map[string]string `json:"values"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				vals, err := appPlatform.SaveAppConfig(p.AppID, p.Values)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"app_id": p.AppID, "saved": true, "values": vals}, nil
+			},
 			"app_backup_create": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
 					AppID      string `json:"app_id"`

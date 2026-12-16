@@ -52,4 +52,17 @@ func TestDynamicServiceEntriesAndCapabilityRevocation(t *testing.T) {
 	if err := ValidateIndependentWebEntry(&badWeb); err == nil || !strings.Contains(err.Error(), "ERR_ORIGIN_ISOLATION_VIOLATION") {
 		t.Fatalf("expected ERR_ORIGIN_ISOLATION_VIOLATION, got %v", err)
 	}
+
+	// 5. Real declarative app config persistence & secret masking (DEF-APP-01 fix)
+	mSec := sampleSelfDevDebManifest()
+	mSec.Config = &ConfigSpec{SecretFields: []string{"api_token"}}
+	_, _ = pm.RegisterApp(mSec, TrustUnsignedOffline)
+	saved, err := pm.SaveAppConfig("sample-netprobe", map[string]string{"target_host": "8.8.8.8", "api_token": "super-secret"})
+	if err != nil || saved["target_host"] != "8.8.8.8" || saved["api_token"] != "***CONFIGURED***" {
+		t.Fatalf("expected masked secret and persisted target_host, got %+v, %v", saved, err)
+	}
+	loaded, err := pm.LoadAppConfig("sample-netprobe")
+	if err != nil || loaded["target_host"] != "8.8.8.8" || loaded["api_token"] != "***CONFIGURED***" {
+		t.Fatalf("expected persisted values on reload, got %+v, %v", loaded, err)
+	}
 }
