@@ -1,0 +1,461 @@
+package appplatform
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/miozen/nexvia/internal/store"
+)
+
+// ComposeConfigMode enforces Single Source of Truth (R04):
+// template_params -> template YAML read-only, params.json renders .env;
+// custom_yaml     -> full docker-compose.yml is sole source, form read-only.
+type ComposeConfigMode string
+
+const (
+	ComposeModeTemplateParams ComposeConfigMode = "template_params"
+	ComposeModeCustomYAML     ComposeConfigMode = "custom_yaml"
+)
+
+// CoreReservedPorts are NexVia base router ports that NO Compose app may bind.
+var CoreReservedPorts = map[int]string{
+	22:   "SSH management",
+	53:   "NexVia base DNS",
+	67:   "DHCPv4 server",
+	68:   "DHCPv4 client",
+	80:   "HTTP redirect/management",
+	443:  "NexVia HTTPS management",
+	547:  "DHCPv6 server",
+	5335: "NexVia unbound base resolver",
+	5354: "NexVia dnsdist dispatcher",
+}
+
+// DangerousLinuxCaps are high-privilege capabilities blocked by default in Compose.
+var DangerousLinuxCaps = map[string]bool{
+	"ALL":          true,
+	"SYS_ADMIN":    true,
+	"NET_ADMIN":    true,
+	"NET_RAW":      true,
+	"SYS_MODULE":   true,
+	"SYS_PTRACE":   true,
+	"DAC_OVERRIDE": true,
+	"SYS_RAWIO":    true,
+}
+
+// ComposePolicyOptions governs final resolved Compose security inspection (R04).
+type ComposePolicyOptions struct {
+	AppID               string
+	RequirePinnedDigest bool // Enforce pinned @sha256: or reject :latest mutable tags
+	AllowBuild          bool // Default false: prevents build bypass during up
+	AllowPrivileged     bool // Default false: explicit superadmin approval required
+	AllowHostNetwork    bool // Default false: explicit superadmin approval required
+	AllowedLANBindIPs   []string
+}
+
+// ComposeInspectionReport summarizes the resolved final configuration audit.
+type ComposeInspectionReport struct {
+	AppID                 string   `json:"app_id"`
+	Admitted              bool     `json:"admitted"`
+	IsFullSecuritySandbox bool     `json:"is_full_security_sandbox"` // Always false (honest boundary)
+	ResolvedSHA256        string   `json:"resolved_sha256"`
+	Services              []string `json:"services"`
+	Images                []string `json:"images"`
+	Violations            []string `json:"violations,omitempty"`
+}
+
+// ResolvedComposeLock persists the verified snapshot hash & external resource hashes
+// to detect drift before executing `docker compose up --pull=never --no-build`.
+type ResolvedComposeLock struct {
+	AppID               string            `json:"app_id"`
+	Mode                ComposeConfigMode `json:"mode"`
+	ResolvedYAMLSHA256  string            `json:"resolved_yaml_sha256"`
+	ResolvedJSONSHA256  string            `json:"resolved_json_sha256"`
+	ExternalFileHashes  map[string]string `json:"external_file_hashes,omitempty"`
+	PinnedImages        []string          `json:"pinned_images"`
+	LockedAtUTC         string            `json:"locked_at_utc"`
+}
+
+// InspectResolvedComposeJSON audits the FINAL resolved Compose configuration JSON
+// (produced after variable substitution, include, extends, and overrides — e.g. via
+// `docker compose config --format json`), NEVER relying on raw unexpanded YAML alone.
+func InspectResolvedComposeJSON(resolvedJSON []byte, opts ComposePolicyOptions) (*ComposeInspectionReport, error) {
+	if !reAppID.MatchString(opts.AppID) {
+		return nil, verr("ERR_MANIFEST_INVALID", "app_id", "invalid app_id for compose inspection")
+	}
+	var doc struct {
+		Services map[string]map[string]any `json:"services"`
+	}
+	if err := json.Unmarshal(resolvedJSON, &doc); err != nil {
+		return nil, verr("ERR_COMPOSE_INVALID_JSON", "compose", fmt.Sprintf("parse resolved compose JSON: %v", err))
+	}
+	if len(doc.Services) == 0 {
+		return nil, verr("ERR_COMPOSE_NO_SERVICES", "services", "resolved compose defines zero services")
+	}
+
+	sum := sha256.Sum256(resolvedJSON)
+	rep := &ComposeInspectionReport{
+		AppID:                 opts.AppID,
+		Admitted:              true,
+		IsFullSecuritySandbox: false, // Honest contract: hash locking is NOT a full security sandbox
+		ResolvedSHA256:        hex.EncodeToString(sum[:]),
+	}
+
+	allowedAppData := filepath.Clean("/var/lib/nexvia/apps/" + opts.AppID)
+	allowedAppCfg := filepath.Clean("/etc/nexvia/apps/" + opts.AppID)
+	allowedLAN := map[string]bool{"127.0.0.1": true, "::1": true}
+	for _, ip := range opts.AllowedLANBindIPs {
+		if s := strings.TrimSpace(ip); s != "" {
+			allowedLAN[s] = true
+		}
+	}
+
+	svcNames := make([]string, 0, len(doc.Services))
+	for name := range doc.Services {
+		svcNames = append(svcNames, name)
+	}
+	sort.Strings(svcNames)
+	rep.Services = svcNames
+
+	addViolation := func(code, detail string) {
+		rep.Admitted = false
+		rep.Violations = append(rep.Violations, fmt.Sprintf("%s: %s", code, detail))
+	}
+
+	for _, name := range svcNames {
+		svc := doc.Services[name]
+
+		// 1. Disallow build: directives by default (prevents outbound bypass at `up` time)
+		if _, hasBuild := svc["build"]; hasBuild && !opts.AllowBuild {
+			addViolation("ERR_COMPOSE_BUILD_FORBIDDEN", fmt.Sprintf("service %q uses build: directive (forbidden by default)", name))
+		}
+
+		// 2. Image & mutable tag (:latest) guard
+		imgStr, _ := svc["image"].(string)
+		imgStr = strings.TrimSpace(imgStr)
+		if imgStr == "" {
+			addViolation("ERR_COMPOSE_IMAGE_MISSING", fmt.Sprintf("service %q missing image reference", name))
+		} else {
+			rep.Images = append(rep.Images, imgStr)
+			hasDigest := strings.Contains(imgStr, "@sha256:")
+			if opts.RequirePinnedDigest && !hasDigest {
+				addViolation("ERR_COMPOSE_UNPINNED_IMAGE", fmt.Sprintf("service %q image %q must be pinned by @sha256: digest", name, imgStr))
+			} else if !hasDigest && (strings.HasSuffix(imgStr, ":latest") || !strings.Contains(imgStr[strings.LastIndex(imgStr, "/")+1:], ":")) {
+				addViolation("ERR_COMPOSE_MUTABLE_TAG", fmt.Sprintf("service %q uses mutable :latest or untagged image %q", name, imgStr))
+			}
+		}
+
+		// 3. Privileged / host PID / host IPC / host network
+		if priv, _ := svc["privileged"].(bool); priv && !opts.AllowPrivileged {
+			addViolation("ERR_COMPOSE_PRIVILEGED_FORBIDDEN", fmt.Sprintf("service %q requests privileged=true", name))
+		}
+		if pid, _ := svc["pid"].(string); strings.EqualFold(strings.TrimSpace(pid), "host") {
+			addViolation("ERR_COMPOSE_HOST_NAMESPACE", fmt.Sprintf("service %q requests pid=host", name))
+		}
+		if ipc, _ := svc["ipc"].(string); strings.EqualFold(strings.TrimSpace(ipc), "host") {
+			addViolation("ERR_COMPOSE_HOST_NAMESPACE", fmt.Sprintf("service %q requests ipc=host", name))
+		}
+		if nm, _ := svc["network_mode"].(string); strings.EqualFold(strings.TrimSpace(nm), "host") && !opts.AllowHostNetwork {
+			addViolation("ERR_COMPOSE_HOST_NETWORK", fmt.Sprintf("service %q requests network_mode=host", name))
+		}
+
+		// 4. Dangerous Linux capabilities
+		if rawCaps, ok := svc["cap_add"].([]any); ok {
+			for _, rc := range rawCaps {
+				c := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(fmt.Sprint(rc)), "CAP_"))
+				if DangerousLinuxCaps[c] {
+					addViolation("ERR_COMPOSE_DANGEROUS_CAP", fmt.Sprintf("service %q requests high-risk capability %q", name, c))
+				}
+			}
+		}
+
+		// 5. Devices (block devices always hard-rejected; any device blocked by default)
+		if rawDevs, ok := svc["devices"].([]any); ok && len(rawDevs) > 0 {
+			for _, rd := range rawDevs {
+				addViolation("ERR_COMPOSE_DEVICE_FORBIDDEN", fmt.Sprintf("service %q requests host device mount %v", name, rd))
+			}
+		}
+
+		// 6. Volumes (host bind mounts & docker.sock & cross-app protection)
+		if rawVols, ok := svc["volumes"].([]any); ok {
+			for _, rv := range rawVols {
+				var srcPath string
+				isBind := false
+				switch v := rv.(type) {
+				case string:
+					parts := strings.Split(v, ":")
+					if len(parts) >= 2 && (strings.HasPrefix(parts[0], "/") || strings.HasPrefix(parts[0], ".")) {
+						srcPath = parts[0]
+						isBind = true
+					}
+				case map[string]any:
+					typ, _ := v["type"].(string)
+					src, _ := v["source"].(string)
+					if typ == "bind" || strings.HasPrefix(src, "/") || strings.HasPrefix(src, ".") {
+						srcPath = src
+						isBind = true
+					}
+				}
+				if !isBind || srcPath == "" {
+					continue
+				}
+				cleanSrc := filepath.Clean(srcPath)
+				if strings.Contains(cleanSrc, "docker.sock") {
+					addViolation("ERR_COMPOSE_DOCKER_SOCK_FORBIDDEN", fmt.Sprintf("service %q mounts docker.sock (%s)", name, cleanSrc))
+					continue
+				}
+				if !isWithinDir(cleanSrc, allowedAppData) && !isWithinDir(cleanSrc, allowedAppCfg) {
+					addViolation("ERR_COMPOSE_FORBIDDEN_MOUNT", fmt.Sprintf("service %q bind-mounts outside app dirs (%s not under %s or %s)", name, cleanSrc, allowedAppData, allowedAppCfg))
+				}
+			}
+		}
+
+		// 7. Ports (no WAN 0.0.0.0 bind by default, no NexVia core port conflict)
+		if rawPorts, ok := svc["ports"].([]any); ok {
+			for _, rp := range rawPorts {
+				var hostIP string
+				var pubPort int
+				switch p := rp.(type) {
+				case map[string]any:
+					hostIP, _ = p["host_ip"].(string)
+					switch pv := p["published"].(type) {
+					case string:
+						pubPort, _ = strconv.Atoi(pv)
+					case float64:
+						pubPort = int(pv)
+					}
+				case string:
+					// Format: [ip:]hostPort:containerPort[/proto]
+					base := strings.Split(p, "/")[0]
+					parts := strings.Split(base, ":")
+					if len(parts) == 3 {
+						hostIP = parts[0]
+						pubPort, _ = strconv.Atoi(parts[1])
+					} else if len(parts) == 2 {
+						hostIP = ""
+						pubPort, _ = strconv.Atoi(parts[0])
+					}
+				}
+				if hostIP == "" || hostIP == "0.0.0.0" || hostIP == "::" {
+					addViolation("ERR_COMPOSE_WAN_BIND_FORBIDDEN", fmt.Sprintf("service %q publishes port %d on wildcard %q (must bind 127.0.0.1 or explicit LAN IP)", name, pubPort, hostIP))
+				} else if !allowedLAN[hostIP] {
+					addViolation("ERR_COMPOSE_WAN_BIND_FORBIDDEN", fmt.Sprintf("service %q binds non-loopback/non-LAN address %q", name, hostIP))
+				}
+				if reason, reserved := CoreReservedPorts[pubPort]; reserved {
+					addViolation("ERR_COMPOSE_CORE_PORT_CONFLICT", fmt.Sprintf("service %q conflicts with NexVia core port %d (%s)", name, pubPort, reason))
+				}
+			}
+		}
+	}
+
+	if !rep.Admitted {
+		return rep, verr("ERR_COMPOSE_POLICY_VIOLATION", "compose", strings.Join(rep.Violations, "; "))
+	}
+	return rep, nil
+}
+
+func isWithinDir(target, base string) bool {
+	target = filepath.Clean(target)
+	base = filepath.Clean(base)
+	return target == base || strings.HasPrefix(target, base+string(os.PathSeparator))
+}
+
+// ResolveComposeWithCLI invokes real `docker compose config --format json` (and YAML)
+// to expand all variables, includes, extends, and overrides before inspection.
+func ResolveComposeWithCLI(ctx context.Context, composeFile, envFile string) (resolvedJSON, resolvedYAML []byte, err error) {
+	bin, err := exec.LookPath("docker")
+	if err != nil {
+		return nil, nil, fmt.Errorf("docker binary not found")
+	}
+	runCfg := func(format string) ([]byte, error) {
+		args := []string{"compose", "-f", composeFile}
+		if envFile != "" {
+			if _, statErr := os.Stat(envFile); statErr == nil {
+				args = append(args, "--env-file", envFile)
+			}
+		}
+		args = append(args, "config", "--format", format)
+		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(cctx, bin, args...).CombinedOutput()
+		if err != nil {
+			return nil, fmt.Errorf("docker compose config --format %s failed: %w: %s", format, err, strings.TrimSpace(string(out)))
+		}
+		return out, nil
+	}
+	resolvedJSON, err = runCfg("json")
+	if err != nil {
+		return nil, nil, err
+	}
+	resolvedYAML, err = runCfg("yaml")
+	if err != nil {
+		return nil, nil, err
+	}
+	return resolvedJSON, resolvedYAML, nil
+}
+
+// LockResolvedCompose writes the verified `.resolved.yml` snapshot (read-only 0444) and
+// `.resolved.lock.json` including external file hashes to prevent TOCTOU drift.
+func LockResolvedCompose(composeDir string, mode ComposeConfigMode, resolvedYAML, resolvedJSON []byte, report *ComposeInspectionReport, externalFiles []string) (*ResolvedComposeLock, error) {
+	if report == nil || !report.Admitted {
+		return nil, verr("ERR_COMPOSE_NOT_ADMITTED", "compose", "cannot lock unadmitted compose configuration")
+	}
+	if err := os.MkdirAll(composeDir, 0o750); err != nil {
+		return nil, err
+	}
+	yamlPath := filepath.Join(composeDir, ".resolved.yml")
+	lockPath := filepath.Join(composeDir, ".resolved.lock.json")
+
+	// Make writable temporarily if previously locked 0444
+	_ = os.Chmod(yamlPath, 0o600)
+	if err := store.AtomicWriteFile(yamlPath, resolvedYAML, 0o444); err != nil {
+		return nil, err
+	}
+
+	ySum := sha256.Sum256(resolvedYAML)
+	extHashes := map[string]string{}
+	for _, p := range externalFiles {
+		if raw, err := os.ReadFile(p); err == nil {
+			s := sha256.Sum256(raw)
+			extHashes[p] = hex.EncodeToString(s[:])
+		}
+	}
+
+	lock := &ResolvedComposeLock{
+		AppID:              report.AppID,
+		Mode:               mode,
+		ResolvedYAMLSHA256: hex.EncodeToString(ySum[:]),
+		ResolvedJSONSHA256: report.ResolvedSHA256,
+		ExternalFileHashes: extHashes,
+		PinnedImages:       report.Images,
+		LockedAtUTC:        time.Now().UTC().Format(time.RFC3339),
+	}
+	rawLock, err := json.MarshalIndent(lock, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := store.AtomicWriteFile(lockPath, rawLock, 0o600); err != nil {
+		return nil, err
+	}
+	return lock, nil
+}
+
+// VerifyComposeLockConsistent ensures `.resolved.yml` and all tracked external files
+// have NOT drifted since validation before running `docker compose up --pull=never --no-build`.
+func VerifyComposeLockConsistent(composeDir string) (*ResolvedComposeLock, error) {
+	yamlPath := filepath.Join(composeDir, ".resolved.yml")
+	lockPath := filepath.Join(composeDir, ".resolved.lock.json")
+	rawLock, err := os.ReadFile(lockPath)
+	if err != nil {
+		return nil, verr("ERR_COMPOSE_LOCK_MISSING", "compose", "missing .resolved.lock.json (must validate before start)")
+	}
+	var lock ResolvedComposeLock
+	if err := json.Unmarshal(rawLock, &lock); err != nil {
+		return nil, verr("ERR_COMPOSE_LOCK_CORRUPT", "compose", err.Error())
+	}
+	rawYAML, err := os.ReadFile(yamlPath)
+	if err != nil {
+		return nil, verr("ERR_COMPOSE_LOCK_MISSING", "compose", "missing .resolved.yml")
+	}
+	ySum := sha256.Sum256(rawYAML)
+	if hex.EncodeToString(ySum[:]) != lock.ResolvedYAMLSHA256 {
+		return nil, verr("ERR_COMPOSE_LOCK_DRIFT", "compose", ".resolved.yml modified after validation; re-validation required")
+	}
+	for p, want := range lock.ExternalFileHashes {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return nil, verr("ERR_COMPOSE_LOCK_DRIFT", "compose", fmt.Sprintf("tracked external file %s missing; re-validation required", p))
+		}
+		s := sha256.Sum256(raw)
+		if hex.EncodeToString(s[:]) != want {
+			return nil, verr("ERR_COMPOSE_LOCK_DRIFT", "compose", fmt.Sprintf("tracked external file %s changed after validation; re-validation required", p))
+		}
+	}
+	return &lock, nil
+}
+
+// ComposeUpArgs returns the safe `docker compose up` argument list enforcing
+// `--pull=never --no-build` so runtime start NEVER bypasses controlled outbound pulling.
+func ComposeUpArgs(projectName, resolvedYAMLPath string) []string {
+	return []string{"compose", "-p", projectName, "-f", resolvedYAMLPath, "up", "-d", "--pull=never", "--no-build"}
+}
+
+// ComposeTemplate defines an official NexVia pre-configured Compose template (Single Source of Truth).
+type ComposeTemplate struct {
+	AppID        string            `json:"app_id"`
+	DisplayName  string            `json:"display_name"`
+	TemplateYAML string            `json:"template_yaml"`
+	DefaultEnv   map[string]string `json:"default_env"`
+}
+
+// BuiltinComposeTemplates provides official templates for PaoPaoDNS and Sub-Store (APP-03).
+func BuiltinComposeTemplates() map[string]ComposeTemplate {
+	return map[string]ComposeTemplate{
+		"paopaodns": {
+			AppID:       "paopaodns",
+			DisplayName: "PaoPaoDNS",
+			DefaultEnv: map[string]string{
+				"PAOPAO_IMAGE": "public.ecr.aws/sliamb/paopaodns@sha256:2222222222222222222222222222222222222222222222222222222222222222",
+				"PAOPAO_PORT":  "5353",
+				"TZ":           "Asia/Shanghai",
+			},
+			TemplateYAML: `services:
+  paopaodns:
+    image: ${PAOPAO_IMAGE}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PAOPAO_PORT}:53/udp"
+      - "127.0.0.1:${PAOPAO_PORT}:53/tcp"
+    environment:
+      - TZ=${TZ}
+    volumes:
+      - /var/lib/nexvia/apps/paopaodns/data:/data
+`,
+		},
+		"substore": {
+			AppID:       "substore",
+			DisplayName: "Sub-Store",
+			DefaultEnv: map[string]string{
+				"SUBSTORE_IMAGE": "xream/sub-store@sha256:3333333333333333333333333333333333333333333333333333333333333333",
+				"SUBSTORE_PORT":  "3001",
+				"TZ":             "Asia/Shanghai",
+			},
+			TemplateYAML: `services:
+  substore:
+    image: ${SUBSTORE_IMAGE}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${SUBSTORE_PORT}:3001/tcp"
+    environment:
+      - TZ=${TZ}
+      - SUB_STORE_BACKEND_SYNC_CRON=55 23 * * *
+    volumes:
+      - /var/lib/nexvia/apps/substore/data:/opt/app/data
+`,
+		},
+	}
+}
+
+// RenderDotEnv atomically serializes template params into a sorted .env file.
+func RenderDotEnv(env map[string]string) []byte {
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	b.WriteString("# Managed by NexVia APP-03 (Single Source of Truth)\n")
+	for _, k := range keys {
+		fmt.Fprintf(&b, "%s=%s\n", k, env[k])
+	}
+	return []byte(b.String())
+}

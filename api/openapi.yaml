@@ -590,6 +590,18 @@ paths:
       responses:
         "200":
           description: Generated AppManifest
+  /api/v1/apps/compose/templates:
+    get:
+      summary: List official pre-configured Compose templates such as PaoPaoDNS and Sub-Store (APP-03)
+      responses:
+        "200":
+          description: Official Compose templates
+  /api/v1/apps/compose/validate:
+    post:
+      summary: Resolve and audit final expanded Compose configuration against R04 security rules (APP-03)
+      responses:
+        "200":
+          description: Resolved Compose inspection report
   /api/v1/apps/publishers:
     get:
       summary: List trusted publisher public keys (APP-02)
