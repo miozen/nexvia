@@ -164,9 +164,33 @@ func (tc *TrialCoordinator) Confirm(trialID, authEntry string, authenticated boo
 	return err
 }
 
+// IsTrialPending returns true if an unconfirmed trial marker currently exists (AUD-P1-001 mutual exclusion).
+func (tc *TrialCoordinator) IsTrialPending() bool {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	tc.syncActiveWithDiskLocked()
+	if tc.active != nil {
+		return true
+	}
+	_, err := os.Stat(tc.artifacts.TrialMarkerPath())
+	return err == nil
+}
+
 // ConfirmAtomic arbitrates confirmation under cross-process flock using the disk-verified candidate,
 // invoking commitFn (e.g. SQLite commit) BEFORE clearing trial_unconfirmed.json (A02).
 func (tc *TrialCoordinator) ConfirmAtomic(trialID, authEntry, expectedSHA string, authenticated bool, commitFn func(domain.BaseConfig) error) (domain.BaseConfig, error) {
+	return tc.ConfirmAtomicVersioned(trialID, authEntry, expectedSHA, authenticated, func(cfg domain.BaseConfig) (int64, error) {
+		if commitFn == nil {
+			return cfg.Version, nil
+		}
+		return cfg.Version, commitFn(cfg)
+	})
+}
+
+// ConfirmAtomicVersioned commits the verified candidate, stamps the exact committed SQLite version
+// onto candEnv.Config BEFORE persisting last_good.json (eliminating AUD-P1-001 version-label divergence),
+// and clears the trial marker atomically under cross-process flock.
+func (tc *TrialCoordinator) ConfirmAtomicVersioned(trialID, authEntry, expectedSHA string, authenticated bool, commitFn func(domain.BaseConfig) (int64, error)) (domain.BaseConfig, error) {
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
 	var committed domain.BaseConfig
@@ -196,8 +220,12 @@ func (tc *TrialCoordinator) ConfirmAtomic(trialID, authEntry, expectedSHA string
 			return errors.New("disk candidate sha256 tampered or mismatched")
 		}
 		if commitFn != nil {
-			if err := commitFn(candEnv.Config); err != nil {
+			ver, err := commitFn(candEnv.Config)
+			if err != nil {
 				return fmt.Errorf("authoritative commit failed: %w", err)
+			}
+			if ver > 0 {
+				candEnv.Config.Version = ver
 			}
 		}
 		if _, err := tc.artifacts.SaveLastGood(candEnv.Config); err != nil {
