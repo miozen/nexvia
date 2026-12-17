@@ -198,52 +198,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/omnia/rulesets/policy", s.handleOmniaDual("ruleset_policy_get", "ruleset_policy_save"))
 	mux.HandleFunc("/api/v1/omnia/connectivity/probe", s.requireAuth(true, nil, s.proxyOmniaPost("connectivity_probe")))
 
-	// D99: Controlled disk-backed independent NexProxy business frontend route
-	// Upgrading nexproxy.deb replaces /usr/share/nexvia/apps/nexproxy/web/ on disk without rebuilding NexVia core.
-	mux.HandleFunc("/app-ui/nexproxy/", s.requireAuth(false, nil, func(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
-		webRoot := os.Getenv("NEXVIA_NEXPROXY_WEB_DIR")
-		if webRoot == "" {
-			webRoot = "/usr/share/nexvia/apps/nexproxy/web"
-		}
-		rel := strings.TrimPrefix(r.URL.Path, "/app-ui/nexproxy/")
-		if rel == "" {
-			rel = "index.html"
-		}
-		realRoot, rErr := filepath.EvalSymlinks(webRoot)
-		if rErr != nil {
-			http.NotFound(w, r)
-			return
-		}
-		clean := filepath.Clean("/" + rel)
-		target := filepath.Join(realRoot, clean)
-		if !strings.HasPrefix(target, realRoot+string(filepath.Separator)) && target != realRoot {
-			http.Error(w, "forbidden path", http.StatusForbidden)
-			return
-		}
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'")
-		if st, err := os.Stat(target); err == nil && !st.IsDir() {
-			// AUD-P1-009: Reject symlinks escaping webRoot
-			realTarget, tErr := filepath.EvalSymlinks(target)
-			if tErr != nil || (realTarget != realRoot && !strings.HasPrefix(realTarget, realRoot+string(filepath.Separator))) {
-				http.Error(w, "forbidden symlink escape", http.StatusForbidden)
-				return
-			}
-			http.ServeFile(w, r, realTarget)
-			return
-		}
-		for _, fallback := range []string{"index.html", "nexproxy.html"} {
-			idx := filepath.Join(realRoot, fallback)
-			if _, err := os.Stat(idx); err == nil {
-				realIdx, iErr := filepath.EvalSymlinks(idx)
-				if iErr == nil && (realIdx == realRoot || strings.HasPrefix(realIdx, realRoot+string(filepath.Separator))) {
-					http.ServeFile(w, r, realIdx)
-					return
-				}
-			}
-		}
-		http.NotFound(w, r)
+	// Keep optional application documents off the management origin during the base-router phase.
+	mux.HandleFunc("/app-ui/", s.requireAuth(false, nil, func(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": contract.OptionalOperationDisabled})
 	}))
 
 	if s.WebDir != "" {
@@ -263,6 +220,54 @@ func (s *Server) Handler() http.Handler {
 		})
 	}
 	return mux
+}
+
+// serveNexProxyWeb preserves the existing independent frontend implementation.
+// It is deliberately not registered on the management router while the app trust boundary is open.
+func (s *Server) serveNexProxyWeb(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+	webRoot := os.Getenv("NEXVIA_NEXPROXY_WEB_DIR")
+	if webRoot == "" {
+		webRoot = "/usr/share/nexvia/apps/nexproxy/web"
+	}
+	rel := strings.TrimPrefix(r.URL.Path, "/app-ui/nexproxy/")
+	if rel == "" {
+		rel = "index.html"
+	}
+	realRoot, rErr := filepath.EvalSymlinks(webRoot)
+	if rErr != nil {
+		http.NotFound(w, r)
+		return
+	}
+	clean := filepath.Clean("/" + rel)
+	target := filepath.Join(realRoot, clean)
+	if !strings.HasPrefix(target, realRoot+string(filepath.Separator)) && target != realRoot {
+		http.Error(w, "forbidden path", http.StatusForbidden)
+		return
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'")
+	if st, err := os.Stat(target); err == nil && !st.IsDir() {
+		// AUD-P1-009: Reject symlinks escaping webRoot
+		realTarget, tErr := filepath.EvalSymlinks(target)
+		if tErr != nil || (realTarget != realRoot && !strings.HasPrefix(realTarget, realRoot+string(filepath.Separator))) {
+			http.Error(w, "forbidden symlink escape", http.StatusForbidden)
+			return
+		}
+		http.ServeFile(w, r, realTarget)
+		return
+	}
+	for _, fallback := range []string{"index.html", "nexproxy.html"} {
+		idx := filepath.Join(realRoot, fallback)
+		if _, err := os.Stat(idx); err == nil {
+			realIdx, iErr := filepath.EvalSymlinks(idx)
+			if iErr == nil && (realIdx == realRoot || strings.HasPrefix(realIdx, realRoot+string(filepath.Separator))) {
+				http.ServeFile(w, r, realIdx)
+				return
+			}
+		}
+	}
+	http.NotFound(w, r)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -1066,6 +1071,11 @@ func (s *Server) proxyCtl(action string) func(http.ResponseWriter, *http.Request
 	return func(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+			return
+		}
+		if contract.IsOptionalOperationDisabled(action) {
+			s.Auth.RecordAudit(sess.Username, sess.Role, action, "REJECTED", contract.OptionalOperationDisabled)
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": contract.OptionalOperationDisabled})
 			return
 		}
 		var raw json.RawMessage

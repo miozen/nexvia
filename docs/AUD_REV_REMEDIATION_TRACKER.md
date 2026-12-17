@@ -1,6 +1,6 @@
 # NexVia — AUD-REV 独立交叉审查整改追踪矩阵与现场故障治理（AUD-R00）
 
-> **当前阶段**：`AUD-R07：全系统集成及独立复审关口收口`（已完成 `AUD-R00`～`AUD-R07` 全部源码整改与软件/隔离回归，**停在独立第三方交叉复审关口**，等待外部独立复审与后续新版 ISO 构建授权）
+> **当前治理**：见 §7 产品阶段归属与 [BASE-D02 至 BASE-D04](DECISIONS.md)。下列早期整改状态为历史事实。
 > **原始独立审查基线 SHA**：`7ca573d2ab5f2cc005dd4cd3b9e6c6a4aac00d27`
 > **归档原始独立审查报告（只读原样保留）**：[CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md](reviews/CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md)（SHA256 `bf732f3d26c38f500fbf0c59aeb607c62e4961cb7fc323c3d2f619d1`）
 > **原始裁决**：P0 **1** 项、P1 **13** 项、P2 **4** 项、P3 **0** 项；独立证据缺口 **4** 项；待核实风险 **2** 项；当前源码与跨模块集成 **FAIL**；进入独立审查整改阶段 **PASS**；新版 ISO 构建准入 **FAIL**；物理机正式验收及发布准入 **FAIL**。
@@ -216,3 +216,19 @@ timeout 20 tcpdump -ni br_lan1 -c 20 -vvv 'udp and (port 67 or port 68)'
 | `AUD-P2-003` 修复前门禁失效实证 | 本轮本地复现 | `bash packaging/tests/test_gate_assertions.sh` → **退出 1**（检出 `verify_np05_independent_upgrade.sh:49` 裸 `! dpkg` 断言） | 确认与独立审查结论完全一致 |
 | `AUD-P2-003` 修复后门禁正负自测 | [verify_np05_independent_upgrade.sh](../packaging/deb/verify_np05_independent_upgrade.sh)、[test_gate_assertions.sh](../packaging/tests/test_gate_assertions.sh) | `bash -n ... && bash packaging/tests/test_gate_assertions.sh` → **退出 0**（`I03_GATE_ASSERTION_SELF_TEST: PASS`） | 显式 `if dpkg-query ...; then exit 1; fi` 失败分支 + 正负分支自测（不触碰宿主机真实安装）；`AUD-P2-003` 整体仍待 `AUD-R05` |
 | 独立负向测试（回退失败仍返 `ROLLED_BACK`、半盘未分配统计、独立前端缺 CSRF） | 归档报告 §6（`AUD-P1-011`、`AUD-P2-001`、`AUD-P1-009`） | 原临时目录在独立审查云容器中未落本机；完整命令与退出状态已固化于归档报告 §6 | 后续将在 `AUD-R05`/`AUD-R06` 转化为正式回归用例 |
+
+## 7. 当前产品阶段与原始问题归属
+
+第二轮独立复审原件及剩余清单固定于基线 `57878c38e520a263e6f592795124d9de0e1fb757`，原始 18 项完整关闭为 **0/18**。以下只变更归属。原严重程度、完整关闭条件、已验证子项及历史 FAIL / NOT VERIFIED 维持原口径。历史 `FIX-00：整改治理及真实集成环境` 至 `FIX-08：全系统集成及最终独立复审` 不再是当前执行顺序。旧候选仍保留为 REVIEW_FAILED。
+
+| 产品阶段 | 现行归属 |
+|---|---|
+| 一，好用的软路由 | AUD-P1-002；AUD-P1-004 基础 DNS；AUD-P1-010 基础系统权限与凭据；AUD-P2-004 基础线路诊断。 |
+| 二，稳定的软路由 | AUD-P1-001；AUD-P1-012；现场 AUD-FIELD-001、AUD-FIELD-002。两项现场根因维持 UNKNOWN。 |
+| 三，增强网络能力 | AUD-P1-003、AUD-P1-005；AUD-P1-004 代理 DNS 子项；AUD-P1-010 代理凭据子项。 |
+| 四，丰富扩展能力 | AUD-P0-001、AUD-P1-006、AUD-P1-007、AUD-P1-008、AUD-P1-009、AUD-P2-003。 |
+| 五，完善系统运维 | AUD-P1-011、AUD-P1-013、AUD-P2-001、AUD-P2-002。 |
+
+- `BASE-01：基础功能收口、可选组件隔离、独立基础制品` 先处理 AUD-P1-013 的基础 DEB 打包子项，并隔离 AUD-P0-001 / AUD-P1-009 所涉高风险可选入口。可信发布、安装信任和应用入口完整关闭条件保持未完成。
+- `BASE-02：配置事务、试生效、持久化及失败回退` 负责 AUD-P1-001 和 AUD-P1-012 的公共事务前置部分。异机备份恢复由 `BASE-08：SSH、本地维护、备份及恢复` 承担。
+- 四项环境证据缺口和两项风险仍取证未闭合。Docker 与真实代理数据面归各自扩展阶段。正式安装 ISO、N3710 实机和长稳仍走独立授权。

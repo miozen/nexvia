@@ -43,7 +43,7 @@ func TestAUDP1009NexProxyWebUISymlinkEscapeBlocked(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/app-ui/nexproxy/leak.txt", nil)
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, req)
+	srv.requireAuth(false, nil, srv.serveNexProxyWeb)(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("AUD-P1-009 violation: symlink escape expected 403, got %d (body=%q)", rec.Code, rec.Body.String())
 	}
@@ -52,7 +52,7 @@ func TestAUDP1009NexProxyWebUISymlinkEscapeBlocked(t *testing.T) {
 	reqOK := httptest.NewRequest(http.MethodGet, "/app-ui/nexproxy/", nil)
 	reqOK.AddCookie(cookie)
 	recOK := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(recOK, reqOK)
+	srv.requireAuth(false, nil, srv.serveNexProxyWeb)(recOK, reqOK)
 	if recOK.Code != http.StatusOK {
 		t.Fatalf("expected 200 for legitimate index.html, got %d", recOK.Code)
 	}

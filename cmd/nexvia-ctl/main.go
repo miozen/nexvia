@@ -658,12 +658,12 @@ func main() {
 				res := adapter.ReadHostResources()
 				st := productUpgrader.LoadSettings()
 				return map[string]any{
-					"ctl_version":       productUpgrader.CurrentVersion,
-					"contract_version":  contract.ContractVersion,
-					"upgrade_state":     upgMgr.DetectInterrupted(),
-					"root_free_mib":     res.RootFreeMiB,
-					"min_margin_mib":    st.SafetyMarginMiB,
-					"auto_reboot":       false,
+					"ctl_version":      productUpgrader.CurrentVersion,
+					"contract_version": contract.ContractVersion,
+					"upgrade_state":    upgMgr.DetectInterrupted(),
+					"root_free_mib":    res.RootFreeMiB,
+					"min_margin_mib":   st.SafetyMarginMiB,
+					"auto_reboot":      false,
 				}, nil
 			},
 			"sys_upgrade_settings_get": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -1251,10 +1251,10 @@ func main() {
 			// APP-04: Signed Online Repo Sync & Offline Bundle Inspection
 			"app_repo_sync": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
-					IndexURL      string `json:"index_url"`
-					SigURL        string `json:"sig_url"`
-					OutboundMode  string `json:"outbound_mode"`
-					ProxyURL      string `json:"proxy_url,omitempty"`
+					IndexURL     string `json:"index_url"`
+					SigURL       string `json:"sig_url"`
+					OutboundMode string `json:"outbound_mode"`
+					ProxyURL     string `json:"proxy_url,omitempty"`
 				}
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
@@ -1719,6 +1719,12 @@ func main() {
 		},
 	}
 
+	for action := range srv.Handlers {
+		if contract.IsOptionalOperationDisabled(action) {
+			srv.Handlers[action] = rejectOptionalOperation
+		}
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -1726,6 +1732,10 @@ func main() {
 	if err := srv.ListenAndServe(ctx); err != nil {
 		log.Fatalf("serve: %v", err)
 	}
+}
+
+func rejectOptionalOperation(context.Context, ipc.PeerCred, ipc.Request) (any, error) {
+	return nil, errors.New(contract.OptionalOperationDisabled)
 }
 
 func resolvePaths(renderDir string) adapter.SystemPaths {

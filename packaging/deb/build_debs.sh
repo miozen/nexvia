@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Reproducible offline Debian 13 (trixie) amd64 DEB builder for Nexvia (R1-A).
+# Usage: build_debs.sh [output-directory] [base|all]
+# The core release uses base. Existing component/ISO callers default to all.
 # Produces:
 #   1. nexvia-base_<ver>_amd64.deb  (base system, zero optional components, full R1-A deps & privilege isolation)
 #   2. nexvia-omnia_<ver>_amd64.deb (independent optional component, NOT installed by default)
@@ -8,6 +10,11 @@ umask 022
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${1:-/tmp/nexvia-r1a-debs}"
+TARGET="${2:-all}"
+case "$TARGET" in
+  base|all) ;;
+  *) echo "Unknown DEB build target: $TARGET (expected base or all)" >&2; exit 2 ;;
+esac
 BASE_VER="${NEXVIA_BASE_VER:-0.19.0-uir1}"
 OMNIA_VER="${NEXVIA_OMNIA_VER:-0.5.0-r5}"
 PREBUILT_BIN_DIR="${NEXVIA_PREBUILT_BIN_DIR:-}"
@@ -17,21 +24,25 @@ WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 mkdir -p "$WORK_DIR/bin"
-if [ -n "$PREBUILT_BIN_DIR" ]; then
-  echo "[nexvia-deb] Using prebuilt static amd64 Go binaries from $PREBUILT_BIN_DIR..."
-  for b in nexvia-ctl nexvia-api nexvia-rescue nexvia-omnia nexproxy; do
-    if [ -f "$PREBUILT_BIN_DIR/$b" ]; then
-      cp -f "$PREBUILT_BIN_DIR/$b" "$WORK_DIR/bin/$b"
-    fi
-  done
-else
-  echo "[nexvia-deb] Building static amd64 Go binaries..."
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexvia-ctl" ./cmd/nexvia-ctl
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexvia-api" ./cmd/nexvia-api
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexvia-rescue" ./cmd/nexvia-rescue
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexvia-omnia" ./cmd/nexvia-omnia
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/nexproxy" ./cmd/nexproxy
+binaries=(nexvia-ctl nexvia-api nexvia-rescue)
+if [[ "$TARGET" == all ]]; then
+  binaries+=(nexvia-omnia nexproxy)
 fi
+for bin in "${binaries[@]}"; do
+  if [[ -n "$PREBUILT_BIN_DIR" ]]; then
+    # The historical combined target allowed an absent NexProxy binary.
+    if [[ "$bin" == nexproxy && ! -f "$PREBUILT_BIN_DIR/$bin" ]]; then
+      continue
+    fi
+    if [[ ! -f "$PREBUILT_BIN_DIR/$bin" ]]; then
+      echo "Missing prebuilt binary for $TARGET target: $PREBUILT_BIN_DIR/$bin" >&2
+      exit 1
+    fi
+    cp -f "$PREBUILT_BIN_DIR/$bin" "$WORK_DIR/bin/$bin"
+  else
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C "$ROOT_DIR" -trimpath -ldflags="-s -w" -o "$WORK_DIR/bin/$bin" "./cmd/$bin"
+  fi
+done
 
 # --- 1. nexvia-base ---
 BASE_STAGE="$WORK_DIR/stage/nexvia-base"
@@ -398,6 +409,9 @@ EOF
 
 chmod 0755 "$BASE_STAGE/DEBIAN"
 dpkg-deb --root-owner-group --build "$BASE_STAGE" "$OUT_DIR/nexvia-base_${BASE_VER}_amd64.deb"
+if [[ "$TARGET" == base ]]; then
+  exit 0
+fi
 
 # --- 2. nexvia-omnia (Independent Optional Component) ---
 OMNIA_STAGE="$WORK_DIR/stage/nexvia-omnia"

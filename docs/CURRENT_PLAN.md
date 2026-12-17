@@ -1,6 +1,39 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-17（**当前处于 `AUD-R07：全系统集成及独立复审关口收口` 停止点** — 已按连续执行授权依次完成 `AUD-R00`（`61220ef`）、`AUD-R01`（`e2df0dc`）、`AUD-R02`（`564c436`）、`AUD-R03`（`4e67d9c`）、`AUD-R04`（`c778756`）、`AUD-R05`（`e3b7771`）、`AUD-R06`（`9ae4af4`）与 `AUD-R07` 全系统集成回归（20/20 Go `-race`、双前端零 CDN、`check_docs.py`、`test_gate_assertions.sh` 及真实 Debian `dpkg` DEB/跨版本升级 E2E 全通过），原始 18 项独立审查问题已完成源码整改与正负回归测试（15 项 `L3`、3 项 `L4-Stage`），现场问题 `AUD-FIELD-001` 根因保持诚实 `UNKNOWN` 并已防御加固、`AUD-FIELD-002` 完成源码修复；详见统一追踪矩阵 [AUD_REV_REMEDIATION_TRACKER.md](AUD_REV_REMEDIATION_TRACKER.md) 与复审材料包 [AUD_REV_FINAL_REAUDIT_DOSSIER_2026_12_17.md](reviews/AUD_REV_FINAL_REAUDIT_DOSSIER_2026_12_17.md)；**现已停在独立第三方交叉复审关口，不自动构建 RC2 ISO、不操作 N3710/J4125、不合入 `main`**）
+当前执行 `BASE-01：基础功能收口、可选组件隔离、独立基础制品`。通过实际验收后进入 `BASE-02：配置事务、试生效、持久化及失败回退`。本轮授权范围到此为止。治理依据见 [BASE-D01 至 BASE-D10](DECISIONS.md) 和 [验收契约](IMPLEMENTATION_ACCEPTANCE_CONTRACT.md)。
+
+## 当前产品开发主线
+
+1. 好用的软路由。基础网络、路由、一级分流、防火墙、NAT、基础 DNS、Web 管理。
+2. 稳定的软路由。配置事务、故障恢复、备份恢复、维护入口、长期稳定运行。前两阶段可按实际依赖协同推进。
+3. 增强网络能力。NexProxy、sing-box、二级分流、订阅、策略组及增强 DNS。
+4. 丰富扩展能力。软件中心、Docker、Sub-Store、PaoPaoDNS、cloudflared、DDNS 及独立应用交付。
+5. 完善系统运维。独立系统升级、可信发布、高级诊断及工程契约。
+
+| 基础开发任务 | 当前状态 |
+|---|---|
+| BASE-01：基础功能收口、可选组件隔离、独立基础制品 | 开发检查点已就绪，隔离 Debian 验收中 |
+| BASE-02：配置事务、试生效、持久化及失败回退 | 已授权，待上项实际验收 |
+| BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换 | 登记，待授权 |
+| BASE-04：LAN、DHCP、网桥及 VLAN 稳定性 | 登记，待授权 |
+| BASE-05：一级分流、对象、防火墙及 NAT | 登记，待授权 |
+| BASE-06：基础 DNS、上游切换及线路诊断 | 登记，待授权 |
+| BASE-07：Web 日常使用、基础权限及凭据安全 | 登记，待授权 |
+| BASE-08：SSH、本地维护、备份及恢复 | 登记，待授权 |
+| BASE-09：基础系统集成、安装制品及隔离长稳 | 登记，待授权 |
+| BASE-10：N3710 实机测试及长稳 | 登记，待独立实机授权 |
+
+## 基础软路由实际使用验收清单
+
+以下为 `BASE-09：基础系统集成、安装制品及隔离长稳` 和 `BASE-10：N3710 实机测试及长稳` 的目标，全部待按对应环境取证。
+
+- 安装及管理。整盘 ISO 安装与 UEFI/Legacy 启动，默认管理地址 10.10.10.1，断网首次初始化，Web、SSH、本地控制台及重启配置恢复。
+- 基础网络。WAN DHCP、静态 IP、PPPoE，LAN 多网口、网桥、DHCP 静态绑定与续租，IPv6-PD、RA、LAN 双栈，VLAN 隔离及光猫管理地址。
+- 路由及分流。默认与静态路由，多 WAN 真实故障切换，IPv4/IPv6 出口策略、国内外 IP 一级分流、自定义分流与对象组、严格出口保持。
+- 防火墙及 DNS。基础 ACL、WAN 入站保护、NAT、端口映射、基础 DNS 上游切换及本地域名解析，基础系统独立运行。
+- 稳定性及维护。终端及线路状态、配置回退、备份恢复，WAN 断线、网桥变化及服务异常恢复，72 小时隔离长稳及 N3710 168 小时实机长稳。禁止用周期性重启掩盖故障。
+
+以下审查阶段和技术交付记录供历史追溯。现行问题归属见 [审查整改追踪](AUD_REV_REMEDIATION_TRACKER.md)。
 
 > **权威入口**：
 > - 应用扩展架构、契约与四轨道规划：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md) | [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) | [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)
