@@ -388,7 +388,15 @@ if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl disable --now dnsmasq.service
   fi
   systemctl enable systemd-networkd.service nftables.service unbound.service dnsdist.service chrony.service nexvia-dnsmasq.service nexvia-rescue-boot.service nexvia-ctl.service nexvia-api.service nexvia-console.service
-  systemctl restart systemd-networkd.service nexvia-dnsmasq.service nexvia-ctl.service nexvia-api.service
+  systemctl restart systemd-networkd.service
+  # Fresh Debian dependencies may already be started with their stock DNS settings.
+  # Reload the managed listeners in order before the LAN DHCP/DNS service is available.
+  if [ -z "${2:-}" ]; then
+    systemctl start nftables.service
+    systemctl restart unbound.service
+    systemctl restart dnsdist.service
+  fi
+  systemctl restart nexvia-dnsmasq.service nexvia-ctl.service nexvia-api.service
 fi
 exit 0
 EOF
