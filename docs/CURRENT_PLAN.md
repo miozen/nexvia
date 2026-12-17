@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-17（**当前处于 `AUD-R00：审查基线及验收治理` 收口状态** — 已正式归档 Codex 独立全系统交叉审查报告 [CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md](reviews/CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md)（原始审查基线 `7ca573d2ab5f2cc005dd4cd3b9e6c6a4aac00d27`，裁决：源码与跨模块集成 **FAIL**，P0 1 / P1 13 / P2 4 / P3 0，证据缺口 4，待核实风险 2），建立统一 `AUD-R00`～`AUD-R07` 整改追踪矩阵与 `AUD-FIELD-001` 现场故障取证方案 [AUD_REV_REMEDIATION_TRACKER.md](AUD_REV_REMEDIATION_TRACKER.md)（`D101`），重新打开未通过复核的历史任务，并完成 `AUD-P2-003` Bash 测试门禁断言修复与正负自测；**停在 `AUD-R00` 关口等待用户审阅及裁决后授权进入 `AUD-R01`**；禁止提前构建新版 ISO、操作物理机或正式发布）
+版本：2026-12-17（**当前处于 `AUD-R07：全系统集成及独立复审关口收口` 停止点** — 已按连续执行授权依次完成 `AUD-R00`（`61220ef`）、`AUD-R01`（`e2df0dc`）、`AUD-R02`（`564c436`）、`AUD-R03`（`4e67d9c`）、`AUD-R04`（`c778756`）、`AUD-R05`（`e3b7771`）、`AUD-R06`（`9ae4af4`）与 `AUD-R07` 全系统集成回归（20/20 Go `-race`、双前端零 CDN、`check_docs.py`、`test_gate_assertions.sh` 及真实 Debian `dpkg` DEB/跨版本升级 E2E 全通过），原始 18 项独立审查问题已完成源码整改与正负回归测试（15 项 `L3`、3 项 `L4-Stage`），现场问题 `AUD-FIELD-001` 根因保持诚实 `UNKNOWN` 并已防御加固、`AUD-FIELD-002` 完成源码修复；详见统一追踪矩阵 [AUD_REV_REMEDIATION_TRACKER.md](AUD_REV_REMEDIATION_TRACKER.md) 与复审材料包 [AUD_REV_FINAL_REAUDIT_DOSSIER_2026_12_17.md](reviews/AUD_REV_FINAL_REAUDIT_DOSSIER_2026_12_17.md)；**现已停在独立第三方交叉复审关口，不自动构建 RC2 ISO、不操作 N3710/J4125、不合入 `main`**）
 
 > **权威入口**：
 > - 应用扩展架构、契约与四轨道规划：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md) | [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) | [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)
