@@ -68,7 +68,7 @@ jobs:
       - name: Package independent nexvia-base.deb + SHA256 + release index
         run: |
           chmod +x packaging/deb/build_debs.sh
-          NEXVIA_PREBUILT_BIN_DIR="$PWD/out/bin" bash packaging/deb/build_debs.sh "${{ steps.ver.outputs.version }}" out/release
+          NEXVIA_BASE_VER="${{ steps.ver.outputs.version }}" NEXVIA_PREBUILT_BIN_DIR="$PWD/out/bin" bash packaging/deb/build_debs.sh out/release
           DEB="out/release/nexvia-base_${{ steps.ver.outputs.version }}_amd64.deb"
           SHA="$(sha256sum "$DEB" | awk '{print $1}')"
           SIZE="$(stat -c%s "$DEB")"

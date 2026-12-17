@@ -29,10 +29,12 @@ type DiskSummary struct {
 	FilesystemTotalBytes       uint64       `json:"filesystem_total_bytes"`
 	FilesystemUsedBytes        uint64       `json:"filesystem_used_bytes"`
 	FilesystemAvailBytes       uint64       `json:"filesystem_avail_bytes"`
-	FilesystemReservedBytes    uint64       `json:"filesystem_reserved_bytes"` // ext4/fs root-reserved blocks (total - used - avail)
-	EFIBytes                   uint64       `json:"efi_bytes,omitempty"`       // /boot/efi allocated partition bytes (counted inside FilesystemTotalBytes)
-	SwapBytes                  uint64       `json:"swap_bytes,omitempty"`      // Active swap partition bytes on this disk (excluded from UnallocatedBytes)
-	UnallocatedBytes           uint64       `json:"unallocated_bytes"`         // PhysicalBytes - FilesystemTotalBytes - SwapBytes
+	FilesystemReservedBytes    uint64       `json:"filesystem_reserved_bytes"`          // Non-root available delta (Bfree - Bavail, incl. ext4 root-reserved blocks)
+	EFIBytes                   uint64       `json:"efi_bytes,omitempty"`                // /boot/efi allocated partition bytes (counted inside FilesystemTotalBytes)
+	SwapBytes                  uint64       `json:"swap_bytes,omitempty"`               // Active swap partition bytes on this disk (excluded from UnallocatedBytes)
+	PartitionTotalBytes        uint64       `json:"partition_total_bytes,omitempty"`    // Sum of all physical partitions on this disk from /sys/block/<disk>/<part>/size (AUD-P2-001)
+	AllocatedUnmountedBytes    uint64       `json:"allocated_unmounted_bytes,omitempty"`// Partition bytes allocated on disk but currently unmounted (excluded from UnallocatedBytes)
+	UnallocatedBytes           uint64       `json:"unallocated_bytes"`                  // Truly unpartitioned physical disk space
 	UnallocatedOrReservedBytes uint64       `json:"unallocated_or_reserved_bytes"`
 	UsedPercent                float64      `json:"used_percent"`            // Backward-compatible alias for FilesystemUsedPercent
 	FilesystemUsedPercent      float64      `json:"filesystem_used_percent"` // FilesystemUsedBytes / FilesystemTotalBytes * 100
@@ -142,6 +144,32 @@ func readSysBlockBytes(diskName string) uint64 {
 	return sectors * 512
 }
 
+// readSysPartitionTotalBytes sums all physical partition sizes for diskName from /sys/block/<disk>/<part>/size (AUD-P2-001)
+// so unmounted partitions are never misclassified as unallocated disk space.
+func readSysPartitionTotalBytes(diskName string) uint64 {
+	if diskName == "" || strings.Contains(diskName, "/") {
+		return 0
+	}
+	entries, err := os.ReadDir(filepath.Join("/sys/block", diskName))
+	if err != nil {
+		return 0
+	}
+	var total uint64
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), diskName) || e.Name() == diskName {
+			continue
+		}
+		raw, rErr := os.ReadFile(filepath.Join("/sys/block", diskName, e.Name(), "size"))
+		if rErr != nil {
+			continue
+		}
+		if sectors, pErr := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 64); pErr == nil {
+			total += sectors * 512
+		}
+	}
+	return total
+}
+
 func statfsBytes(path string) (total, used, avail uint64, ok bool) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(path, &st); err != nil || st.Bsize <= 0 {
@@ -163,6 +191,17 @@ func ComputeDiskStorageReport(
 	mountInfoRaw string,
 	statFn func(mountPoint string) (total, used, avail uint64, ok bool),
 	sysBlockFn func(diskName string) uint64,
+) DiskStorageReport {
+	return ComputeDiskStorageReportWithPartitions(mountInfoRaw, statFn, sysBlockFn, nil)
+}
+
+// ComputeDiskStorageReportWithPartitions additionally accounts for physical partition table sizes
+// so unmounted partitions are reported under AllocatedUnmountedBytes instead of UnallocatedBytes (AUD-P2-001).
+func ComputeDiskStorageReportWithPartitions(
+	mountInfoRaw string,
+	statFn func(mountPoint string) (total, used, avail uint64, ok bool),
+	sysBlockFn func(diskName string) uint64,
+	sysPartTotalFn func(diskName string) uint64,
 ) DiskStorageReport {
 	mounts := parseMountInfo(mountInfoRaw)
 
@@ -242,6 +281,15 @@ func ComputeDiskStorageReport(
 			return ds.Mounts[i].MountPoint < ds.Mounts[j].MountPoint
 		})
 		allocated := ds.FilesystemTotalBytes + ds.SwapBytes
+		if sysPartTotalFn != nil {
+			if partTotal := sysPartTotalFn(ds.DiskName); partTotal > 0 {
+				ds.PartitionTotalBytes = partTotal
+				if partTotal > allocated {
+					ds.AllocatedUnmountedBytes = partTotal - allocated
+					allocated = partTotal
+				}
+			}
+		}
 		if ds.PhysicalBytes > allocated {
 			ds.UnallocatedBytes = ds.PhysicalBytes - allocated
 			ds.UnallocatedOrReservedBytes = ds.UnallocatedBytes
@@ -299,7 +347,7 @@ func ReadDiskStorageReport() DiskStorageReport {
 			Note: "仅读取到根挂载点信息",
 		}
 	}
-	rep := ComputeDiskStorageReport(string(raw), statfsBytes, readSysBlockBytes)
+	rep := ComputeDiskStorageReportWithPartitions(string(raw), statfsBytes, readSysBlockBytes, readSysPartitionTotalBytes)
 	// INT-05: subtract active swap partitions on system disk so swap is never misclassified as unallocated space.
 	if swRaw, err := os.ReadFile("/proc/swaps"); err == nil && rep.SystemDisk.DiskName != "" {
 		var swapBytes uint64

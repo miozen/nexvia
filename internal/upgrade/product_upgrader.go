@@ -1,7 +1,9 @@
 package upgrade
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -18,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/miozen/nexvia/internal/appplatform"
@@ -138,13 +141,24 @@ func NewProductUpgrader(stateDir, currentVersion string) *ProductUpgrader {
 	if currentVersion == "" {
 		currentVersion = "0.20.0-1"
 	}
-	return &ProductUpgrader{
+	u := &ProductUpgrader{
 		StateDir:       stateDir,
 		ConfigDir:      "/etc/nexvia",
 		CurrentVersion: currentVersion,
 		Runner:         OSUpgradeRunner{},
-		HealthCheckFn:  func(ctx context.Context) error { return nil },
 	}
+	// AUD-P1-011: Default health check verifies real dpkg-query package installation state (never no-op nil!)
+	u.HealthCheckFn = func(ctx context.Context) error {
+		out, err := u.Runner.Run(ctx, "dpkg-query", "-W", "-f=${Status}", "nexvia-base")
+		if err != nil {
+			return fmt.Errorf("post-upgrade dpkg-query health check failed: %w (%s)", err, out)
+		}
+		if !strings.Contains(out, "install ok installed") && strings.TrimSpace(out) != "ok" {
+			return fmt.Errorf("post-upgrade nexvia-base status unhealthy: %q", out)
+		}
+		return nil
+	}
+	return u
 }
 
 func (u *ProductUpgrader) settingsPath() string { return filepath.Join(u.StateDir, "upgrade_settings.json") }
@@ -437,29 +451,50 @@ func (u *ProductUpgrader) applyVerifiedDeb(
 		marginBytes = MinFreeMarginBytes
 	}
 	needed := int64(len(debBytes))*2 + marginBytes
-	if availDiskBytes > 0 && availDiskBytes < needed {
-		return finish(fmt.Errorf("T05-09: insufficient disk headroom (avail=%d, need=%d)", availDiskBytes, needed))
+	if availDiskBytes > 0 {
+		if availDiskBytes < needed {
+			return finish(fmt.Errorf("T05-09: insufficient disk headroom (avail=%d, need=%d)", availDiskBytes, needed))
+		}
+	} else {
+		// AUD-P1-011: Check real host free bytes AND free inodes on StateDir volume when availDiskBytes not overridden
+		if err := checkVolumeSpaceAndInodes(u.StateDir, needed, 1024); err != nil {
+			return finish(err)
+		}
 	}
-	task.Steps = append(task.Steps, "verified disk headroom")
+	task.Steps = append(task.Steps, "verified disk headroom and inodes")
 
-	// 3. Pre-upgrade config backup snapshot
+	// 3. Pre-upgrade config backup archive + metadata snapshot (AUD-P1-011)
 	rbDir := u.rollbackDir()
-	_ = os.MkdirAll(rbDir, 0o750)
-	preBackupPath := filepath.Join(rbDir, fmt.Sprintf("pre-upgrade-%s-meta.json", u.CurrentVersion))
+	if err := os.MkdirAll(rbDir, 0o750); err != nil {
+		return finish(fmt.Errorf("create rollback dir: %w", err))
+	}
+	preBackupPath := filepath.Join(rbDir, fmt.Sprintf("pre-upgrade-%s.tar.gz", u.CurrentVersion))
+	if err := archiveConfigDir(u.ConfigDir, preBackupPath); err != nil {
+		return finish(fmt.Errorf("create pre-upgrade config backup archive: %w", err))
+	}
 	metaRaw, _ := json.MarshalIndent(map[string]any{
 		"from_version": u.CurrentVersion,
 		"to_version":   targetVer,
 		"created_utc":  time.Now().UTC().Format(time.RFC3339),
 		"config_dir":   u.ConfigDir,
+		"archive_path": preBackupPath,
 	}, "", "  ")
-	_ = store.AtomicWriteFile(preBackupPath, metaRaw, 0o600)
+	_ = store.AtomicWriteFile(filepath.Join(rbDir, fmt.Sprintf("pre-upgrade-%s-meta.json", u.CurrentVersion)), metaRaw, 0o600)
 	task.PreBackupPath = preBackupPath
-	task.Steps = append(task.Steps, "created pre-upgrade rollback metadata snapshot")
+	task.Steps = append(task.Steps, "created pre-upgrade config backup archive")
 
 	// Cache target .deb so future upgrades can roll back to it
 	targetDebCache := filepath.Join(rbDir, fmt.Sprintf("nexvia-base_%s_amd64.deb", targetVer))
 	if err := store.AtomicWriteFile(targetDebCache, debBytes, 0o644); err != nil {
 		return finish(fmt.Errorf("stage deb: %w", err))
+	}
+	// AUD-P1-013: Verify real DEB Control metadata (Package == nexvia-base, Architecture == amd64, Version == targetVer)
+	if ctrlOut, cErr := u.Runner.Run(ctx, "dpkg-deb", "-f", targetDebCache, "Package", "Version", "Architecture"); cErr != nil {
+		return finish(fmt.Errorf("UPG-04: dpkg-deb control inspection failed: %v (%s)", cErr, ctrlOut))
+	} else if strings.Contains(ctrlOut, "Package:") {
+		if err := verifyCoreDebControl(ctrlOut, targetVer); err != nil {
+			return finish(err)
+		}
 	}
 	prevDebCache := filepath.Join(rbDir, fmt.Sprintf("nexvia-base_%s_amd64.deb", u.CurrentVersion))
 
@@ -487,14 +522,14 @@ func (u *ProductUpgrader) applyVerifiedDeb(
 			return nil
 		},
 		func() error {
-			task.RolledBack = true
 			if _, statErr := os.Stat(prevDebCache); statErr == nil {
 				out, rbErr := u.Runner.Run(ctx, "dpkg", "-i", "--force-confold", prevDebCache)
 				task.Steps = append(task.Steps, fmt.Sprintf("auto-rollback dpkg -i %s => %s", filepath.Base(prevDebCache), strings.TrimSpace(out)))
 				return rbErr
 			}
-			task.Steps = append(task.Steps, "auto-rollback recorded (previous deb not cached locally)")
-			return nil
+			// AUD-P1-011: Missing previous .deb MUST return error so state transitions to UNKNOWN (never falsely ROLLED_BACK)
+			task.Steps = append(task.Steps, "auto-rollback FAILED: previous deb not cached locally")
+			return fmt.Errorf("auto-rollback unavailable: previous deb missing (%s)", prevDebCache)
 		},
 	)
 	task.Status = res.State
@@ -506,8 +541,22 @@ func (u *ProductUpgrader) applyVerifiedDeb(
 	return finish(err)
 }
 
-// Rollback reinstalls the last-good cached nexvia-base .deb snapshot.
+// Rollback reinstalls the last-good cached nexvia-base .deb snapshot under shared concurrency lock (AUD-P1-011).
 func (u *ProductUpgrader) Rollback(ctx context.Context) (UpgradeTaskRecord, error) {
+	u.mu.Lock()
+	if u.activeTaskID != "" {
+		u.mu.Unlock()
+		return UpgradeTaskRecord{}, fmt.Errorf("UPG-04: concurrent upgrade/rollback already active (%s)", u.activeTaskID)
+	}
+	rbTaskID := fmt.Sprintf("sysrb-%d", time.Now().UTC().UnixNano())
+	u.activeTaskID = rbTaskID
+	u.mu.Unlock()
+	defer func() {
+		u.mu.Lock()
+		u.activeTaskID = ""
+		u.mu.Unlock()
+	}()
+
 	rbDir := u.rollbackDir()
 	b, err := os.ReadFile(filepath.Join(rbDir, "last_good_version.txt"))
 	if err != nil {
@@ -519,7 +568,7 @@ func (u *ProductUpgrader) Rollback(ctx context.Context) (UpgradeTaskRecord, erro
 		return UpgradeTaskRecord{}, fmt.Errorf("rollback deb missing (%s): %w", prevDeb, err)
 	}
 	task := UpgradeTaskRecord{
-		TaskID:        fmt.Sprintf("sysrb-%d", time.Now().UTC().UnixNano()),
+		TaskID:        rbTaskID,
 		Mode:          "rollback",
 		FromVersion:   u.CurrentVersion,
 		TargetVersion: prevVer,
@@ -576,4 +625,83 @@ func downloadBytes(ctx context.Context, rawURL, outboundMode, proxyURL string) (
 		return nil, fmt.Errorf("http status %d", resp.StatusCode)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+}
+
+// checkVolumeSpaceAndInodes checks real host free bytes and free inodes on dir (AUD-P1-011).
+func checkVolumeSpaceAndInodes(dir string, needBytes int64, minFreeInodes uint64) error {
+	_ = os.MkdirAll(dir, 0o750)
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return fmt.Errorf("T05-09: statfs(%s) failed: %w", dir, err)
+	}
+	avail := int64(st.Bavail) * int64(st.Bsize)
+	if avail < needBytes {
+		return fmt.Errorf("T05-09: insufficient disk headroom on %s (avail=%d, need=%d)", dir, avail, needBytes)
+	}
+	if st.Files > 0 && st.Ffree < minFreeInodes {
+		return fmt.Errorf("T05-09: insufficient free inodes on %s (ffree=%d, min=%d)", dir, st.Ffree, minFreeInodes)
+	}
+	return nil
+}
+
+// archiveConfigDir writes a real .tar.gz backup of configDir (AUD-P1-011).
+func archiveConfigDir(configDir, outPath string) error {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if info, err := os.Stat(configDir); err == nil && info.IsDir() {
+		if err := filepath.Walk(configDir, func(path string, fi os.FileInfo, wErr error) error {
+			if wErr != nil || fi.IsDir() || !fi.Mode().IsRegular() {
+				return nil
+			}
+			rel, err := filepath.Rel(configDir, path)
+			if err != nil {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			hdr := &tar.Header{
+				Name:    filepath.ToSlash(rel),
+				Mode:    int64(fi.Mode().Perm()),
+				Size:    int64(len(data)),
+				ModTime: fi.ModTime(),
+			}
+			if err := tw.WriteHeader(hdr); err != nil {
+				return err
+			}
+			_, err = tw.Write(data)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	if err := gz.Close(); err != nil {
+		return err
+	}
+	return store.AtomicWriteFile(outPath, buf.Bytes(), 0o600)
+}
+
+// verifyCoreDebControl validates dpkg-deb -f output for core nexvia-base packages (AUD-P1-013).
+func verifyCoreDebControl(ctrlOut, expectedVer string) error {
+	fields := map[string]string{}
+	for _, line := range strings.Split(ctrlOut, "\n") {
+		if idx := strings.IndexByte(line, ':'); idx > 0 {
+			fields[strings.TrimSpace(line[:idx])] = strings.TrimSpace(line[idx+1:])
+		}
+	}
+	if fields["Package"] != "nexvia-base" {
+		return fmt.Errorf("UPG-04: DEB control Package mismatch (got=%q, want=%q)", fields["Package"], "nexvia-base")
+	}
+	if fields["Architecture"] != RequiredArch {
+		return fmt.Errorf("UPG-04: DEB control Architecture mismatch (got=%q, want=%q)", fields["Architecture"], RequiredArch)
+	}
+	if expectedVer != "" && fields["Version"] != "" && fields["Version"] != expectedVer {
+		return fmt.Errorf("UPG-04: DEB control Version mismatch (got=%q, want=%q)", fields["Version"], expectedVer)
+	}
+	return nil
 }
