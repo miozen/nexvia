@@ -308,11 +308,14 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 		d.PM.FinishTask(task.TaskID, m.AppID, opErr)
 	}()
 
-	// 4. Pre-upgrade automatic backup & rollback snapshot
+	// 4. Pre-upgrade automatic backup & rollback snapshot (AUD-P1-008: never silently ignore backup failure)
 	if action == "upgrade" {
-		if bFile, bErr := d.createRollbackSnapshot(m.AppID, existing, req.BackupPassphrase); bErr == nil {
-			res.PreBackupFile = bFile
+		bFile, bErr := d.createRollbackSnapshot(m.AppID, existing, req.BackupPassphrase)
+		if bErr != nil {
+			opErr = fmt.Errorf("pre-upgrade rollback/backup snapshot failed: %w", bErr)
+			return res, opErr
 		}
+		res.PreBackupFile = bFile
 	}
 
 	// Ensure isolated app directories exist
@@ -534,6 +537,10 @@ func (d *HostDriver) executeComposeInstall(ctx context.Context, m *AppManifest, 
 	}
 	rSum := sha256.Sum256([]byte(resolvedYAMLStr))
 	res.ComposeSHA256 = hex.EncodeToString(rSum[:])
+	// AUD-P1-007: Persist verified resolved SHA256 lock for anti-drift verification on start/restart
+	if err := writeComposeLock(cfgDir, res.ComposeSHA256); err != nil {
+		return fmt.Errorf("write compose lock: %w", err)
+	}
 
 	// Save copy in rollback dir
 	rbDir := d.appRollbackDir(m.AppID)
@@ -588,6 +595,23 @@ func (d *HostDriver) ControlApp(ctx context.Context, appID, action string) (AppR
 		return rec, nil
 	}
 
+	// AUD-P1-008: Acquire per-app lifecycle lock for mutating control actions
+	task, err := d.PM.BeginTask(appID, "control:"+action)
+	if err != nil {
+		return rec, err
+	}
+	var opErr error
+	defer func() {
+		d.PM.FinishTask(task.TaskID, appID, opErr)
+	}()
+
+	updated, err := d.controlAppLocked(ctx, rec, action)
+	opErr = err
+	return updated, err
+}
+
+func (d *HostDriver) controlAppLocked(ctx context.Context, rec AppRecord, action string) (AppRecord, error) {
+	appID := rec.Manifest.AppID
 	switch rec.Manifest.DeployType {
 	case "deb":
 		svc := ""
@@ -602,6 +626,12 @@ func (d *HostDriver) ControlApp(ctx context.Context, appID, action string) (AppR
 	case "docker_compose":
 		cfgDir := d.appConfigDir(appID)
 		resolvedPath := filepath.Join(cfgDir, ".resolved.yml")
+		// AUD-P1-007: Enforce anti-drift SHA256 verification against .resolved.lock.json before start/restart
+		if action == "start" || action == "enable" || action == "restart" {
+			if err := verifyComposeLock(cfgDir, resolvedPath); err != nil {
+				return rec, err
+			}
+		}
 		project := "nexvia-app-" + appID
 		if rec.Manifest.Compose != nil && rec.Manifest.Compose.ProjectName != "" {
 			project = rec.Manifest.Compose.ProjectName
@@ -761,11 +791,14 @@ func (d *HostDriver) RollbackApp(ctx context.Context, appID string) (map[string]
 			return nil, opErr
 		}
 		b, _ := os.ReadFile(prevRes)
-		target := filepath.Join(d.appConfigDir(appID), ".resolved.yml")
+		cfgDir := d.appConfigDir(appID)
+		target := filepath.Join(cfgDir, ".resolved.yml")
 		if err := store.AtomicWriteFile(target, b, 0o640); err != nil {
 			opErr = err
 			return nil, opErr
 		}
+		sum := sha256.Sum256(b)
+		_ = writeComposeLock(cfgDir, hex.EncodeToString(sum[:]))
 		project := "nexvia-app-" + appID
 		if prev.Manifest.Compose != nil && prev.Manifest.Compose.ProjectName != "" {
 			project = prev.Manifest.Compose.ProjectName
@@ -773,6 +806,17 @@ func (d *HostDriver) RollbackApp(ctx context.Context, appID string) (map[string]
 		if out, err := d.Runner.Run(ctx, "docker", "compose", "-p", project, "-f", target, "up", "-d", "--pull=never", "--no-build", "--remove-orphans"); err != nil {
 			opErr = fmt.Errorf("rollback compose up failed: %v (%s)", err, out)
 			return nil, opErr
+		}
+	}
+
+	// AUD-P1-008: Restore previous app config snapshot (.env + prev_config.json) when available
+	if prevEnv, err := os.ReadFile(filepath.Join(rbDir, "prev.env")); err == nil {
+		_ = store.AtomicWriteFile(filepath.Join(d.appConfigDir(appID), ".env"), prevEnv, 0o600)
+	}
+	if prevCfgRaw, err := os.ReadFile(filepath.Join(rbDir, "prev_config.json")); err == nil {
+		var prevVals map[string]string
+		if json.Unmarshal(prevCfgRaw, &prevVals) == nil {
+			_, _ = d.PM.SaveAppConfig(appID, prevVals)
 		}
 	}
 
@@ -789,29 +833,87 @@ func (d *HostDriver) RollbackApp(ctx context.Context, appID string) (map[string]
 }
 
 // SaveAndApplyConfig persists app config (with secret preservation), writes .env (0600),
-// and optionally restarts the running app so config takes effect immediately and survives reboot.
+// re-resolves Compose YAML when applicable (AUD-P1-007), and restarts/recreates under per-app lock (AUD-P1-008).
 func (d *HostDriver) SaveAndApplyConfig(ctx context.Context, appID string, values map[string]string, applyNow bool) (map[string]any, error) {
-	saved, err := d.PM.SaveAppConfig(appID, values)
+	task, err := d.PM.BeginTask(appID, "config_apply")
 	if err != nil {
 		return nil, err
 	}
-	// Also sync /etc/nexvia/apps/<app_id>/.env for real DEB EnvironmentFile / Compose consumption
+	var opErr error
+	defer func() {
+		d.PM.FinishTask(task.TaskID, appID, opErr)
+	}()
+
+	saved, err := d.PM.SaveAppConfig(appID, values)
+	if err != nil {
+		opErr = err
+		return nil, err
+	}
 	cfgDir := d.appConfigDir(appID)
-	if err := os.MkdirAll(cfgDir, 0o750); err == nil {
-		rawVals, err := d.PM.LoadAppConfigRaw(appID)
-		if err == nil && len(rawVals) > 0 {
-			_ = store.AtomicWriteFile(filepath.Join(cfgDir, ".env"), RenderDotEnv(rawVals), 0o600)
-		}
+	rawVals, _ := d.PM.LoadAppConfigRaw(appID)
+	if err := os.MkdirAll(cfgDir, 0o750); err == nil && len(rawVals) > 0 {
+		_ = store.AtomicWriteFile(filepath.Join(cfgDir, ".env"), RenderDotEnv(rawVals), 0o600)
 	}
 	applied := false
 	if applyNow {
 		if rec, ok := d.PM.GetApp(appID); ok && rec.InstallState == InstallInstalled && !rec.ManualStopped {
-			if _, err := d.ControlApp(ctx, appID, "restart"); err == nil {
+			if rec.Manifest.DeployType == "docker_compose" {
+				// AUD-P1-007: Re-resolve docker-compose.yml with updated .env via `docker compose config` + R04 guard
+				ymlPath := filepath.Join(cfgDir, "docker-compose.yml")
+				envPath := filepath.Join(cfgDir, ".env")
+				if _, sErr := os.Stat(ymlPath); sErr == nil {
+					cfgArgs := []string{"compose", "-f", ymlPath}
+					if _, eErr := os.Stat(envPath); eErr == nil {
+						cfgArgs = append(cfgArgs, "--env-file", envPath)
+					}
+					resolvedJSONStr, cErr := d.Runner.Run(ctx, "docker", append(append([]string{}, cfgArgs...), "config", "--format", "json")...)
+					if cErr != nil {
+						opErr = fmt.Errorf("docker compose config failed after env update: %v (%s)", cErr, truncateLog(resolvedJSONStr))
+						return nil, opErr
+					}
+					secRep, sErr := InspectResolvedComposeJSON([]byte(resolvedJSONStr), ComposePolicyOptions{
+						AppID:               appID,
+						RequirePinnedDigest: true,
+						AllowBuild:          false,
+					})
+					if sErr != nil {
+						opErr = sErr
+						return nil, opErr
+					}
+					if !secRep.Admitted {
+						opErr = fmt.Errorf("compose security guard rejected updated config: %s", strings.Join(secRep.Violations, "; "))
+						return nil, opErr
+					}
+					resolvedYAMLStr, yErr := d.Runner.Run(ctx, "docker", append(append([]string{}, cfgArgs...), "config")...)
+					if yErr != nil {
+						opErr = fmt.Errorf("docker compose config yaml failed: %v", yErr)
+						return nil, opErr
+					}
+					resolvedPath := filepath.Join(cfgDir, ".resolved.yml")
+					if wErr := store.AtomicWriteFile(resolvedPath, []byte(resolvedYAMLStr), 0o640); wErr != nil {
+						opErr = wErr
+						return nil, wErr
+					}
+					rSum := sha256.Sum256([]byte(resolvedYAMLStr))
+					if lErr := writeComposeLock(cfgDir, hex.EncodeToString(rSum[:])); lErr != nil {
+						opErr = lErr
+						return nil, lErr
+					}
+					if _, cErr := d.controlAppLocked(ctx, rec, "start"); cErr != nil {
+						opErr = cErr
+						return nil, cErr
+					}
+					applied = true
+				} else if _, cErr := d.controlAppLocked(ctx, rec, "restart"); cErr == nil {
+					applied = true
+				}
+			} else if _, cErr := d.controlAppLocked(ctx, rec, "restart"); cErr == nil {
 				applied = true
 			}
 		}
 	}
 	return map[string]any{
+		"task_id": task.TaskID,
 		"app_id":  appID,
 		"saved":   true,
 		"applied": applied,
@@ -902,19 +1004,64 @@ func (d *HostDriver) createRollbackSnapshot(appID string, prev AppRecord, passph
 	if err := store.AtomicWriteFile(filepath.Join(rbDir, "prev_meta.json"), rawMeta, 0o640); err != nil {
 		return "", err
 	}
-	// Preserve current .resolved.yml as prev.resolved.yml for compose rollback
+	// Preserve current .resolved.yml + .env + raw config for rollback (AUD-P1-008)
 	if curRes, err := os.ReadFile(filepath.Join(d.appConfigDir(appID), ".resolved.yml")); err == nil {
 		_ = store.AtomicWriteFile(filepath.Join(rbDir, "prev.resolved.yml"), curRes, 0o640)
 	}
-	if strings.TrimSpace(passphrase) != "" {
-		enc, _, err := CreateAppBackup(appID, prev.InstalledVersion, d.appConfigDir(appID), d.appDataDir(appID), passphrase)
-		if err == nil {
-			fname := fmt.Sprintf("%s-pre-upgrade-%s.tar.gz.age", appID, time.Now().UTC().Format("20060102T150405Z"))
-			_ = store.AtomicWriteFile(filepath.Join(d.BackupRoot, appID, fname), enc, 0o600)
-			return fname, nil
+	if curEnv, err := os.ReadFile(filepath.Join(d.appConfigDir(appID), ".env")); err == nil {
+		_ = store.AtomicWriteFile(filepath.Join(rbDir, "prev.env"), curEnv, 0o600)
+	}
+	if curVals, err := d.PM.LoadAppConfigRaw(appID); err == nil && len(curVals) > 0 {
+		if rawVals, mErr := json.MarshalIndent(curVals, "", "  "); mErr == nil {
+			_ = store.AtomicWriteFile(filepath.Join(rbDir, "prev_config.json"), rawVals, 0o600)
 		}
 	}
+	if strings.TrimSpace(passphrase) != "" {
+		enc, _, err := CreateAppBackup(appID, prev.InstalledVersion, d.appConfigDir(appID), d.appDataDir(appID), passphrase)
+		if err != nil {
+			return "", fmt.Errorf("create encrypted pre-upgrade backup: %w", err)
+		}
+		fname := fmt.Sprintf("%s-pre-upgrade-%s.tar.gz.age", appID, time.Now().UTC().Format("20060102T150405Z"))
+		if err := store.AtomicWriteFile(filepath.Join(d.BackupRoot, appID, fname), enc, 0o600); err != nil {
+			return "", fmt.Errorf("persist encrypted pre-upgrade backup: %w", err)
+		}
+		return fname, nil
+	}
 	return "", nil
+}
+
+type composeLockRecord struct {
+	ResolvedSHA256 string `json:"resolved_sha256"`
+	LockedAtUTC    string `json:"locked_at_utc"`
+}
+
+func writeComposeLock(cfgDir, resolvedSHA string) error {
+	raw, _ := json.MarshalIndent(composeLockRecord{
+		ResolvedSHA256: resolvedSHA,
+		LockedAtUTC:    time.Now().UTC().Format(time.RFC3339),
+	}, "", "  ")
+	return store.AtomicWriteFile(filepath.Join(cfgDir, ".resolved.lock.json"), raw, 0o640)
+}
+
+func verifyComposeLock(cfgDir, resolvedPath string) error {
+	lockRaw, err := os.ReadFile(filepath.Join(cfgDir, ".resolved.lock.json"))
+	if err != nil {
+		return fmt.Errorf("ERR_COMPOSE_DRIFT: compose lock missing (%w)", err)
+	}
+	var lock composeLockRecord
+	if err := json.Unmarshal(lockRaw, &lock); err != nil || lock.ResolvedSHA256 == "" {
+		return errors.New("ERR_COMPOSE_DRIFT: compose lock corrupted")
+	}
+	curBytes, err := os.ReadFile(resolvedPath)
+	if err != nil {
+		return fmt.Errorf("ERR_COMPOSE_DRIFT: resolved compose file missing (%w)", err)
+	}
+	sum := sha256.Sum256(curBytes)
+	got := hex.EncodeToString(sum[:])
+	if !strings.EqualFold(got, lock.ResolvedSHA256) {
+		return fmt.Errorf("ERR_COMPOSE_DRIFT: .resolved.yml modified after verification (got=%s, locked=%s)", got, lock.ResolvedSHA256)
+	}
+	return nil
 }
 
 type probeResult struct {

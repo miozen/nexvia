@@ -3,13 +3,20 @@
     <div class="nx-pagehead">
       <div>
         <h1>{{ titleText }}</h1>
-        <div class="nx-pagehead-sub">独立可选代理服务模块，拥有独立进程、数据与备份生命周期；未安装或停用时基础网络与 DNS 保持自治运行。</div>
+        <div class="nx-pagehead-sub">独立可选代理服务模块，拥有独立进程、数据、前端交付与备份生命周期；未安装或停用时基础网络与 DNS 保持自治运行。</div>
       </div>
-      <div class="nx-pagehead-actions">
+      <div class="nx-pagehead-actions" style="display:flex; align-items:center; gap:8px;">
         <StatusBadge
           :tone="installed ? 'ok' : 'neutral'"
           :label="installed ? '已安装（独立运行）' : '未安装（可选组件）'"
         />
+        <a
+          v-if="installed"
+          :href="standaloneUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="el-button el-button--small"
+        >新窗口打开独立界面</a>
       </div>
     </div>
 
@@ -17,7 +24,7 @@
       <div class="nx-notice-bar" style="margin-bottom: 12px">
         <span>ⓘ</span>
         <div>
-          <strong>{{ componentLabel }} 当前未安装</strong> — Nexvia 基础路由、DHCP、DNS 与防火墙均独立运行，不依赖代理组件。
+          <strong>{{ componentLabel }} 当前未安装</strong> — NexVia 基础路由、DHCP、DNS 与防火墙均独立运行，不依赖代理组件。
         </div>
       </div>
       <div style="font-size: 13px; color: var(--nx-muted); margin-bottom: 14px">
@@ -26,11 +33,12 @@
       <JumpLink label="前往组件管理中心安装" @click="$emit('navigate', 'SYS-03')" />
     </el-card>
 
-    <el-card v-else shadow="never">
-      <OmniaWorkspace
-        :active-id="activeId"
-        :contract-version="contractVersion"
-        :role="role"
+    <!-- D102 方案 A / AUD-P1-009: 官方可信签名 NexProxy 通过受控同源磁盘路由 /app-ui/nexproxy/ 独立承载业务前端，移除核心重复内嵌 -->
+    <el-card v-else shadow="never" :body-style="{ padding: '0' }">
+      <iframe
+        :src="standaloneUrl"
+        title="NexProxy 独立业务界面"
+        style="width: 100%; min-height: 760px; border: none; display: block;"
       />
     </el-card>
   </div>
@@ -40,7 +48,6 @@
 import { computed } from 'vue'
 import JumpLink from '../../core/JumpLink.vue'
 import StatusBadge from '../../core/StatusBadge.vue'
-import OmniaWorkspace from './OmniaWorkspace.vue'
 
 const props = defineProps<{
   activeId: string
@@ -67,6 +74,7 @@ const pageTitles: Record<string, string> = {
   'PRO-10': '通知与调度',
 }
 
-const componentLabel = computed(() => (props.displayName || 'Omnia').trim() || 'Omnia')
+const componentLabel = computed(() => (props.displayName || 'NexProxy').trim() || 'NexProxy')
 const titleText = computed(() => `${componentLabel.value} · ${pageTitles[props.activeId] || '代理服务'}`)
+const standaloneUrl = computed(() => `/app-ui/nexproxy/?tab=${encodeURIComponent(props.activeId || 'PRO-01')}`)
 </script>

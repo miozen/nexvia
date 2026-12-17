@@ -209,9 +209,14 @@ func (s *Server) Handler() http.Handler {
 		if rel == "" {
 			rel = "index.html"
 		}
+		realRoot, rErr := filepath.EvalSymlinks(webRoot)
+		if rErr != nil {
+			http.NotFound(w, r)
+			return
+		}
 		clean := filepath.Clean("/" + rel)
-		target := filepath.Join(webRoot, clean)
-		if !strings.HasPrefix(target, filepath.Clean(webRoot)) {
+		target := filepath.Join(realRoot, clean)
+		if !strings.HasPrefix(target, realRoot+string(filepath.Separator)) && target != realRoot {
 			http.Error(w, "forbidden path", http.StatusForbidden)
 			return
 		}
@@ -219,14 +224,23 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'")
 		if st, err := os.Stat(target); err == nil && !st.IsDir() {
-			http.ServeFile(w, r, target)
+			// AUD-P1-009: Reject symlinks escaping webRoot
+			realTarget, tErr := filepath.EvalSymlinks(target)
+			if tErr != nil || (realTarget != realRoot && !strings.HasPrefix(realTarget, realRoot+string(filepath.Separator))) {
+				http.Error(w, "forbidden symlink escape", http.StatusForbidden)
+				return
+			}
+			http.ServeFile(w, r, realTarget)
 			return
 		}
 		for _, fallback := range []string{"index.html", "nexproxy.html"} {
-			idx := filepath.Join(webRoot, fallback)
+			idx := filepath.Join(realRoot, fallback)
 			if _, err := os.Stat(idx); err == nil {
-				http.ServeFile(w, r, idx)
-				return
+				realIdx, iErr := filepath.EvalSymlinks(idx)
+				if iErr == nil && (realIdx == realRoot || strings.HasPrefix(realIdx, realRoot+string(filepath.Separator))) {
+					http.ServeFile(w, r, realIdx)
+					return
+				}
 			}
 		}
 		http.NotFound(w, r)

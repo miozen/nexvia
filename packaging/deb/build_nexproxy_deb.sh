@@ -70,6 +70,28 @@ Description: NexProxy independent proxy application for NexVia (D98/D99)
  packaged under APP-01 contract for zero-core-rebuild upgrades.
 EOF
 
+cat > "$PKG_ROOT/DEBIAN/postinst" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+# AUD-P1-006: Safe legacy nexvia-omnia data migration + systemd reload/restart
+if [[ -d /var/lib/nexvia-omnia && ! -f /var/lib/nexvia/apps/nexproxy/.migrated_from_omnia ]]; then
+  mkdir -p /var/lib/nexvia/apps/nexproxy
+  cp -an /var/lib/nexvia-omnia/. /var/lib/nexvia/apps/nexproxy/ 2>/dev/null || true
+  date -u +%Y-%m-%dT%H:%M:%SZ > /var/lib/nexvia/apps/nexproxy/.migrated_from_omnia
+fi
+if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+  systemctl daemon-reload || true
+  if systemctl is-active --quiet nexvia-omnia.service 2>/dev/null; then
+    systemctl stop nexvia-omnia.service || true
+    systemctl disable nexvia-omnia.service || true
+  fi
+  if systemctl is-active --quiet nexproxy.service 2>/dev/null || systemctl is-enabled --quiet nexproxy.service 2>/dev/null; then
+    systemctl restart nexproxy.service || true
+  fi
+fi
+EOF
+chmod 0755 "$PKG_ROOT/DEBIAN/postinst"
+
 DEB_FILE="$OUT_DIR/nexproxy_${VER}_amd64.deb"
 dpkg-deb --build --root-owner-group "$PKG_ROOT" "$DEB_FILE" >/dev/null
 SHA256="$(sha256sum "$DEB_FILE" | awk '{print $1}')"
@@ -77,7 +99,7 @@ echo "${SHA256}  $(basename "$DEB_FILE")" > "${DEB_FILE}.sha256"
 
 cat > "$OUT_DIR/nexproxy_${VER}_app-manifest.json" <<EOF
 {
-  "schema_version": 1,
+  "schema_version": "1.0.0",
   "contract_version": "1.0.0",
   "app_id": "nexproxy",
   "display_name": "NexProxy",
