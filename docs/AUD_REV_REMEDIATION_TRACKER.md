@@ -1,0 +1,210 @@
+# NexVia — AUD-REV 独立交叉审查整改追踪矩阵与现场故障治理（AUD-R00）
+
+> **当前阶段**：`AUD-R00：审查基线及验收治理`
+> **原始独立审查基线 SHA**：`7ca573d2ab5f2cc005dd4cd3b9e6c6a4aac00d27`
+> **归档原始独立审查报告（只读原样保留）**：[CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md](reviews/CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md)（SHA256 `bf732f3d26c38f500fbf0c59aeb607c62e4961cb7fc323c3d2f619d1`）
+> **原始裁决**：P0 **1** 项、P1 **13** 项、P2 **4** 项、P3 **0** 项；独立证据缺口 **4** 项；待核实风险 **2** 项；当前源码与跨模块集成 **FAIL**；进入独立审查整改阶段 **PASS**；新版 ISO 构建准入 **FAIL**；物理机正式验收及发布准入 **FAIL**。
+> **用户补充规划文件核查**：`NexVia-OPS-UPG-DECISIONS-2026-12-17.md` 在本地 `D:\00_Inbox\`、`D:\90_Temp\` 及仓库 `docs/` 均未取得，本文件不声称已完成该文件全文核对，严格以 `D100`、用户明确指令及现行权威文档为依据。
+
+---
+
+## 1. AUD-R00～AUD-R07 分阶段整改计划与依赖关系
+
+| 阶段 | 中文任务名称 | 主要关联问题与范围 | 前置依赖 | 阶段退出关口 |
+|---|---|---|---|---|
+| `AUD-R00` | 审查基线及验收治理 | 归档原始报告、建 18 项追踪矩阵、恢复历史任务状态、登记 `AUD-FIELD-001` 与取证方案、收敛 4 项架构契约、修复 `AUD-P2-003` Bash 门禁断言 | 独立审查完成 | 14 项治理条件满足 + `check_docs.py` 与 `test_gate_assertions.sh` 通过（本轮终点） |
+| `AUD-R01` | 安全信任与权限整改 | `AUD-P0-001`、`AUD-P1-010`（后端独立信任裁决、签名/摘要/身份强绑定、宿主执行边界、后端敏感凭据投影与 RBAC） | `AUD-R00` 通过 + 用户授权 | 无害工件负向验签/越权拦截通过 + 三角色 API 投影零泄漏 |
+| `AUD-R02` | 核心事务与恢复机制 | `AUD-P1-001`、`AUD-P1-012`（配置事务/代际/试生效并发排他、SQLite/Linux/IP库/last-good 对账、基础备份与异机恢复） | `AUD-R01` | 并发写入/失败注入/断电/异机换口恢复三方一致 |
+| `AUD-R03` | 基础网络与 DNS 闭环 | `AUD-P1-002`、`AUD-P1-004`（基础 DNS）、`AUD-P2-004`、`AUD-FIELD-001`（WAN 健康路由联动、DHCP/PPPoE/IPv6-PD、LAN DHCP 稳定性、双栈动态集合、六层诊断） | `AUD-R02` + `AUD-FIELD-001` 现场取证 | 断上游/双栈/LAN DHCP 稳定性与线路诊断实测通过 |
+| `AUD-R04` | NexProxy 完整业务与真实转发 | `AUD-P1-003`、`AUD-P1-005`、`AUD-P1-004`（代理 DNS）、`EVID-NP-SINGBOX-L4`（原 Omnia 模板/生成器/规则/专用 DNS、Plan A 双栈 TUN、防回环与严格代理故障保护） | `AUD-R03` | 真实 `sing-box` + netns 双栈转发、原样本回归与零静默直连通过 |
+| `AUD-R05` | 应用平台及独立交付 | `AUD-P1-006`、`AUD-P1-007`、`AUD-P1-008`、`AUD-P1-009`、`AUD-P2-003`、`EVID-APP-01-DOCKERD`（DEB/Compose 生命周期与防漂移、真实 `dockerd` Hairpin/出站、NexProxy 独立前端会话与双版本软件中心升级/旧包迁移） | `AUD-R01`、`AUD-R04` | 真实 `dockerd` + 软件中心签名双版本升级/回退/迁移闭环 |
+| `AUD-R06` | NexVia 系统升级与工程收口 | `AUD-P1-011`、`AUD-P1-013`、`AUD-P2-001`、`AUD-P2-002`（复用 `UPG-REV` 整改正式核心签发/分卷与 inode 门禁/真实健康与回退、块设备磁盘未分配口径、OpenAPI 完整契约与权限测试） | `AUD-R02`、`AUD-R05` | 正式核心 DEB 跨版本在线/离线升级回退 + REST 契约全量测试通过 |
+| `AUD-R07` | 全系统集成及独立复审 | 全部 18 项问题 + `AUD-FIELD-001` 复核、长稳验收、全系统集成回归、独立第三方交叉复审 | `AUD-R01`～`AUD-R06` | 独立复审 PASS 后方可申请新版 ISO 构建授权 |
+
+---
+
+## 2. 历史任务状态恢复表（依据独立审查结论）
+
+| 任务 | 整改后管理状态 | 说明（保留既有有效代码与局部证据，不虚标整体关闭） |
+|---|---|---|
+| `APP-R01：应用平台真实安装执行与生命周期闭环` | **重新打开** | 保留 `HostDriver` 动态 `app_id` 框架与历史 DEB 文件级测试，待 `AUD-R01`/`AUD-R05` 关闭信任/Compose/事务缺口 |
+| `APP-R02：软件中心完整操作界面及前后端联动` | **重新打开** | 保留 `SoftwareCenterPanel.vue` 前端实现，待 `AUD-R01`/`AUD-R05` 闭合后端信任与真实状态联动 |
+| `NP-00：原 Omnia 基线核验` | **保持 PASS** | 远端与本地只读对齐 `78ad0860bf6959a59dc4211dd4a5f732a0156388` |
+| `NP-01：原 Omnia 全量功能对照` | **CONDITIONAL PASS** | 保留对照矩阵索引，关闭业务须逐项满足 `O01`～`O04` 实测条件 |
+| `NP-02：详细业务设计与模块解耦审查` | **CONDITIONAL PASS** | 保留 `D98`/`D99` 解耦文档，独立来源与同源静态边界待用户裁决 |
+| `NP-03：复用既有实现与模块边界完善` | **重新打开** | 归入 `AUD-R04` 补齐原模板/生成器/统一状态机 |
+| `NP-04：分模块完整业务迁移` | **重新打开** | 归入 `AUD-R04`/`AUD-R05` 补齐真实业务与独立前端 CSRF/会话 |
+| `NP-05：独立发布、升级及应用平台集成验收` | **重新打开** | `AUD-R00` 仅修复脚本门禁断言；真实签名仓/软件中心/进程切换归入 `AUD-R05` |
+| `INST-R：交付证据补齐与磁盘口径修正` | **重新打开** | 保留既有去重与历史 UEFI 启动证据；未挂载分区口径与新版零联网验收归入 `AUD-R06`/`AUD-R07` |
+| `UPG-REV：NexVia 系统独立版本升级` | **已有部分实现，独立审查未通过，待整改** | 保留 `ProductUpgrader` 与 `SYS-06` UI，归入 `AUD-R06` 整改签发/健康/分卷与回退 |
+| `OPS-REV：日常使用及运维能力复审` | **按已确认范围及优先级继续追踪** | `OPS-02`（`AUD-P1-012`）、`OPS-03`（`AUD-P1-001`）、`OPS-05`（`AUD-P2-004`）随对应阶段整改 |
+
+---
+
+## 3. 独立审查 18 项问题整改追踪矩阵（原始编号不变）
+
+> **特别管理要求**：
+> 1. `AUD-P1-003` 保留 P1 原始定级；若真实验证证实未经授权的代理流量直连，再评估升级为 P0。
+> 2. `AUD-P1-010` 保留 P1 原始定级；按真实凭据暴露范围进一步评估。
+> 3. `AUD-P2-003` 属 P2，其 Bash 测试门禁失效在 `AUD-R00` 提前修复，但整体问题须待 `AUD-R05` 软件中心双版本签名升级与迁移闭环后方可关闭。
+
+| 原始编号 | 性质/严重度 | 原始结论 | 对应契约 | 所属阶段 | 实际影响 | 依赖 | 整改状态 | 整改提交 SHA | 预期验收条件 | 实测证据 | 证据等级 | 独立复核 | 阻断 ISO/发布 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `AUD-P0-001` | DEFECT / **P0** | FAIL | APP-01-R §A/§C、SYS-03 | `AUD-R01` | 客户端可传入信任事实，宿主特权安装路径信任边界失效 | `AUD-R00` | 待整改 | — | 服务端独立验签/摘要/绑定 `app_id`/包名/单元/路径；负向拒绝坏签名、错摘要与核心路径覆盖 | 审查定位 `host_driver.go`/`trust.go` | 源码审查 | 待复核 | **是 / 是** |
+| `AUD-P1-001` | DEFECT / **P1** | FAIL | ENG-D02 §4、NET-01～08、SYS-11 | `AUD-R02` | 普通提交与试生效竞争同一候选；DB/Linux/IP库/last-good 可能分叉 | `AUD-R01` | 待整改 | — | 同一持久事务协调代际与排他；注入失败/断电后内核、SQLite、last-good 三方一致 | 审查定位 `ctl/main.go`/`tx.go` | 源码审查 | 待复核 | **是 / 是** |
+| `AUD-P1-002` | GAP / **P1** | FAIL | POL-02/03、NET-02/04、AT03 | `AUD-R03` | WAN 健康仅写内存未联动路由撤销；PPPoE 探测底层口；策略优先级可冲突 | `AUD-R02` | 待整改 | — | 按 WAN/族联动路由意图、无冲突优先级、清晰 `UNKNOWN`；断上游保载波实包验收 | 审查定位 `wan_health.go`/`render.go` | 源码审查 | 待复核 | **是 / 是** |
+| `AUD-P1-003` | GAP / **P1** *(特管)* | FAIL | D56/D79、D98、POL-01/04/06、PRO-02 | `AUD-R04` | 缺生产 `px_in`/netns/veth 执行者；每族交付与 D56 回退未驱动正式表 | `AUD-R03` | 待整改 | — | 单一每族交付状态驱动路由，严格出口 fail-closed；真实 `sing-box`+netns 双栈验证 | 审查定位 `render.go`/`daemon.go` | 源码审查 | 待复核 | **是 / 是** |
+| `AUD-P1-004` | GAP / **P1** | FAIL | DNS-01/03～06、POL-01、D79 | `AUD-R03` + `AUD-R04` | 单 dnsdist 后端、域名集仅 IPv4、代理候选固定基础 DNS 引用 | `AUD-R02` | 待整改 | — | 基础 DNS 自治 + 双栈动态集合 + 代理专用/Profile DNS 接通；无回环无明文降级 | 审查定位 `render.go`/`business_ext.go` | 源码审查 | 待复核 | **是 / 是** |
+| `AUD-P1-005` | GAP / **P1** | FAIL | NP-01/02、PRO-03～08/10 | `AUD-R04` | 候选/激活/启动/回退读写不同文件；缺失原模板 `x_rule`/Main Pool/完整协议字段 | `AUD-R03` | 待整改 | — | 基于原模板生成完整可运行配置 + 统一自检/激活/启动/回退状态机 + 真实 Telegram/调度 | 审查定位 `business_ext.go`/`profile.go` | 源码审查 | 待复核 | **是 / 是** |
+| `AUD-P1-006` | DEFECT / **P1** | FAIL | D97/D99、APP-01-R §A、NP-05 | `AUD-R05` | 独立打包 `schema_version` 数值与解析字符串冲突；缺签名/keyID；两套打包产物不一 | `AUD-R01`、`AUD-R04` | 待整改 | — | 统一正式打包器与 manifest 校验 + 官方签名链 + 旧包替换与服务重启进程切换 | 审查定位 `build_nexproxy_deb.sh`/`manifest.go` | 源码审查 | 待复核 | **是 / 是** |
+| `AUD-P1-007` | GAP / **P1** | FAIL | APP-01-R §C.2/§D、SYS-03/04 | `AUD-R05` | Compose 启动/重启未查防漂移锁；OCI 分流拉取未接 `HostDriver`；`.env` 变更不重建 | `AUD-R01` | 待整改 | — | 同一展开产物审查/锁/部署；显式镜像与运行出站；真实 `dockerd` Hairpin/严格代理验收 | 审查定位 `host_driver.go`/`oci_pull.go` | 源码审查 | 待复核 | **是 / 是** |
+| `AUD-P1-008` | DEFECT / **P1** | FAIL | APP-01-R §B/§G、D75、D99 | `AUD-R05` | 升级备份失败不阻断；启停/改配未共享安装锁；回退未统一恢复配置与数据 | `AUD-R01` | 待整改 | — | 共享任务锁、强制预备份/容量/健康门禁、回退恢复配置数据与台账一致 | 审查定位 `host_driver.go`/`lifecycle.go` | 源码审查 | 待复核 | **是 / 是** |
+| `AUD-P1-009` | DEFECT / **P1** | FAIL | D99、APP-01-R §F、PRO-01～10 | `AUD-R05` | 独立壳硬编码 `superadmin` 且缺 CSRF/会话初始化；核心主入口仍内嵌旧代理组件 | `AUD-R01` + §5.2 裁决 | 待整改 | — | 独立前端初始化真实会话与 CSRF；核心入口直连独立产物；三角色与来源隔离验收 | Playwright 独立负向测试（缺 CSRF 403） | 独立负向证据 | 待复核 | **是 / 是** |
+| `AUD-P1-010` | DEFECT / **P1** *(特管)* | FAIL | SYS-09、ENG-D02 §2、PRO-03/04/10 | `AUD-R01` | 低权限登录角色可读取含凭据的代理模型；`operator` 读取完整基础配置 | `AUD-R00` | 待整改 | — | API/UDS 按角色显式白名单投影与敏感字段掩码；合成数据三角色零泄漏验证 | 审查定位 `nexvia-api`/`daemon.go` | 源码审查 | 待复核 | **是 / 是** |
+| `AUD-P1-011` | DEFECT / **P1** | FAIL | D100、D81、ENG-D02 §4 | `AUD-R06` | `HealthCheckFn` 默认返回 nil；预备份仅元数据；缺分卷/inode 检查；回退失败仍报 `ROLLED_BACK` | `AUD-R02` | 待整改 | — | 真实服务/转发健康检查、完整备份与旧包缓存、分卷+inode 门禁、回退失败报 `UNKNOWN` | 独立负向 Go 测试（回退报错仍返 `ROLLED_BACK`） | 独立负向证据 | 待复核 | **是 / 是** |
+| `AUD-P1-012` | DEFECT / **P1** | FAIL | D75、SYS-08/11、ENG-D02 §4 | `AUD-R02` | 备份仅含单配置、读 `last_good` 失败忽略；LAN 仅首成员映射；异机恢复缺试生效与 SQLite 补偿 | `AUD-R01` | 待整改 | — | 完整必需清单备份、全接口/VLAN 映射、经独立试生效恢复与失败补偿演练 | 审查定位 `backup.go`/`ctl/main.go` | 源码审查 | 待复核 | **是 / 是** |
+| `AUD-P1-013` | DEFECT / **P1** | FAIL | D100、SYS-05/06 | `AUD-R06` | `nexvia-system-release.yml` 传参错位导致 `build_debs.sh` 无法按版本组包；缺索引/包签名与 Control 绑定 | `AUD-R02` | 待整改 | — | 核心发布流仅构建锁定基础包 + 官方签名索引与包 + 运行时核验实际 Control 身份 | 审查定位 `nexvia-system-release.yml`/`build_debs.sh` | 源码审查 | 待复核 | **是 / 是** |
+| `AUD-P2-001` | DEFECT / **P2** | FAIL | D81、D92、SYS-02、INST-R | `AUD-R06` | 未挂载分区/非根盘 swap/映射设备误计入未分配空间；`Bfree-Bavail` 非全部为 ext4 保留块 | `AUD-R00` | 待整改 | — | 从块设备/分区表另算物理未分配空间，按原生接口区分文件系统统计与未知值 | 独立负向 Go 测试（半盘挂载误报 5 GiB 未分配） | 独立负向证据 | 待复核 | 否 / 容量验收阻断 |
+| `AUD-P2-002` | CONTRACT / **P2** | FAIL | ENG-D02 §2、OpenAPI | `AUD-R06` | 新路由缺请求/响应/错误/角色 Schema；契约测试仅正则比对路径，未验方法与 401/403 | `AUD-R01`～`R05` | 待整改 | — | 补全 OpenAPI Schema、错误与角色定义，逐项自动化验证方法拒绝与三角色权限 | 135 路径一致 / 148 方法未验行为 | 静态核查 | 待复核 | 否 / L3与发布阻断 |
+| `AUD-P2-003` | EVIDENCE / **P2** *(门禁提前修)* | FAIL | ENG-D02 §3、D97/D99 | `AUD-R00`（门禁）+ `AUD-R05`（全闭环） | `verify_np05_independent_upgrade.sh:49` 否定断言受 `set -e` 豁免导致门禁自测失败；双版本测试缺真实软件中心与进程切换 | `AUD-R00` | **门禁已修复 / 整体待 AUD-R05** | 本分支 `AUD-R00` 提交 | `AUD-R00`：显式失败分支 + `test_gate_assertions.sh` 正负自测退出 0；`AUD-R05`：真实软件中心双版本升级/迁移闭环 | 修复前 `test_gate_assertions.sh` 退出 1；修复后退出 0 | 门禁自测 PASS（非整项关闭） | 待复核 | **是（NP-05 与发布）** |
+| `AUD-P2-004` | DEFECT / **P2** | FAIL | DIA-06、MON-01、OPS-05 | `AUD-R03` | 物理链路取任意 UP 接口；IPv6 混合全接口；网关存在即称可达；TCP/DNS 未绑定目标 WAN | `AUD-R02` | 待整改 | — | 按所选 WAN 报告真实载波、地址来源、网关可达、双栈及 DNS 行为并区分未知/失效 | 审查定位 `diag_bundle.go` | 源码审查 | 待复核 | 否 / 诊断关闭阻断 |
+
+### 独立证据缺口（4 项）与待核实风险（2 项，不计入 18 项）
+
+- `EVID-APP-01-DOCKERD`（P1，归属 `AUD-R05`/`AUD-R07`）：真实 Debian `dockerd` 并发直连/代理拉取、IPv4/IPv6 Hairpin、桥网与 ACL。
+- `EVID-NP-SINGBOX-L4`（P1，归属 `AUD-R04`/`AUD-R07`）：真实 `sing-box` 二进制双栈 TUN 转发、防回环与严格代理故障零降级。
+- `EVID-INST-01/02-FULL`（P1，归属 `AUD-R07` 获授权重建新版 ISO 后）：同一摘要完成零网线、真离线安装、UEFI/Legacy 双引导、WAN 热插拔、3 次冷重启、装卸峰值。
+- `L5-N3710-01/02`（P1，待独立授权）：N3710 物理机真实安装与双栈验收（J4125 L6 独立窗口）。
+- `AUD-RISK-001`（P2）：静态挂载符号链接边界、Origin/会话运行行为、非标准凭据日志投影。
+- `AUD-RISK-002`（P2）：PPPoE 重拨与 PD、混合 VLAN、光猫路径、Docker 重载、自建 DNS 故障、长期日志增长与服务自愈。
+
+---
+
+## 4. 新增真实物理机运行故障登记：`AUD-FIELD-001`
+
+> **编号**：`AUD-FIELD-001`（单独编号，不计入原始 18 项审查问题）
+> **标题**：长时间运行后 LAN DHCP 地址分配异常
+> **类型 / 优先级**：`FIELD-INCIDENT` / **P1（关键稳定性问题）**
+> **故障现象**：已确认；**根因**：**`UNKNOWN`**；**当前状态**：待现场取证与根因定位
+> **主要整改阶段**：`AUD-R03`（关联 `AUD-R02`、`AUD-R07`）；**发布门禁**：必须完成根因定位或形成有充分证据的故障解释、针对性整改及稳定性验收。
+
+### 4.1 已确认现场事实 vs 尚未确认事项
+
+- **已确认事实**：
+  - 拓扑：`光猫 → J4125 软路由 → N3710 NexVia → 开发电脑`
+  - 设备：N3710 NexVia（上一轮全新安装的 ISO）
+  - 现象：持续运行约 1 天后突发网络中断；网卡指示灯仍闪烁；**开发电脑无法获取 N3710 分配的 LAN IP 地址**（已确认非“有正常 LAN IP 但无法上网”）；重启 N3710 后恢复正常。
+- **尚未确认事项（严禁补写为已确认事实）**：
+  - 精确故障时间与持续时长、对应 ISO 完整 SHA256 与版本；
+  - 故障时 N3710 WAN 地址是否同时丢失、LAN 静态管理 IP（如 `10.10.10.1`）是否可达；
+  - `nexvia-dnsmasq.service` 当时是否存活、监听 UDP 67、租约文件状态；
+  - DHCP Discover / Offer / Request / ACK 具体中断环节；
+  - 网桥成员、网卡驱动、`systemd-networkd`、`nftables`、内存/磁盘/OOM/FD 与周期任务状态。
+
+### 4.2 定向源码核查：NexVia 实际 LAN DHCP 实现路径与潜在故障链路
+
+1. **正式服务与启动入口**：
+   - `systemd` 单元：`/lib/systemd/system/nexvia-dnsmasq.service`（`After=systemd-networkd.service dnsdist.service`，`Restart=on-failure`，`RestartSec=2`，无 `BindsTo=`/`PartOf=`、无 `WatchdogSec=`）。
+   - 启动命令：`/usr/sbin/dnsmasq -k --conf-file=/etc/dnsmasq.d/nexvia.conf`（`ExecStartPre` 执行 `--test`）。
+   - 安装时 `postinst` 自动禁用传统 `dnsmasq.service` 以防 53/67 端口冲突。
+2. **配置渲染与绑定语义**（`internal/adapter/render.go:927-1010` & `packaging/deb/build_debs.sh:145-153`）：
+   - **关键点 A（`bind-interfaces` 静态绑定）**：`RenderDnsmasq` 与 bootstrap 配置均写入 `bind-interfaces`（而非 `bind-dynamic`），并按 LAN 写入 `interface=<br_lan1>`、`dhcp-range=set:<lan>,<start>,<end>,12h`（默认 12h 租约）。
+   - **关键点 B（租约文件与权威标志）**：未显式指定 `dhcp-leasefile=`（依赖 Debian 默认 `/var/lib/misc/dnsmasq.leases`），未显式写入 `dhcp-authoritative`。
+   - **关键点 C（防火墙与重载路径）**：`nftables` 表 `inet nexvia_base` 的 `chain input` 默认 `policy accept;`（仅对 WAN 接口丢弃入站，LAN 网桥未阻断 UDP 67/68）；`adapter/exec.go:500-512` 在主配置应用时依次重启 `systemd-networkd.service` 与 `nexvia-dnsmasq.service`，但无运行态持续健康监测与自愈。
+3. **可核查的根因假设（须由现场证据证伪或证实，严禁凭约 24h 推断单一根因）**：
+   - **H1（接口/网桥抖动 + `bind-interfaces` 套接字脱绑）**：若运行期间 `systemd-networkd` 或网桥成员发生链路重建/重配而未联动重启 `nexvia-dnsmasq.service`，`bind-interfaces` 模式的 dnsmasq 可能不再在重建后的接口地址上响应 DHCP。
+   - **H2（`nexvia-dnsmasq` 异常僵死/退出或 `dnsmasq` 与其他进程竞争）**：进程存活但主循环阻塞/FD 耗尽，或异常退出后 `ExecStartPre` 校验失败导致无法拉起（`Restart=on-failure` 仅在进程退出时触发）。
+   - **H3（租约库/磁盘/权限/地址池耗尽）**：`/var/lib/misc/dnsmasq.leases` 写入失败、磁盘满、只读挂载或短池耗尽。
+   - **H4（周期性任务/日志轮转/上游变动触发的间接影响）**：计划任务或上游 DHCP/WAN 事件间接触发配置/防火墙/网络重载异常。
+   - **H5（N3710 物理网卡驱动/硬件挂起）**：网卡灯闪但驱动 TX/RX 队列挂死（`dmesg` 存在 reset/hang/link flap 记录）。
+
+### 4.3 N3710 本地控制台只读取证方案（供用户手工执行）
+
+> **安全边界**：以下命令均为**纯只读**命令，不修改配置、不重启服务/设备、不清空租约、不重载防火墙、不碰 J4125、不输出明文凭据；当前环境无法直连 N3710，未取得任何物理机日志。
+
+#### A. 已重启后的历史日志取证（立即执行）
+
+```bash
+# 1. 系统时间、运行时长与启动记录（核对是否已持久化 journald）
+date -u; uptime; journalctl --list-boots; ls -ld /var/log/journal 2>/dev/null
+
+# 2. 上一次启动周期（-b -1）中与 DHCP、网络、防火墙、核心服务及内核相关的日志
+journalctl -b -1 -u nexvia-dnsmasq.service -u systemd-networkd.service -u nftables.service -u nexvia-ctl.service --no-pager -n 300
+journalctl -b -1 -k --no-pager -n 200 | grep -iE 'oom|kill|link|eth|enp|br|r8169|igb|e1000|igc|reset|hang|error|warn|dhcp'
+
+# 3. 当前版本、配置文件与租约文件只读核对（不含凭据）
+dpkg-query -W -f='${Package} ${Version} ${Status}\n' nexvia-base 2>/dev/null
+cat /etc/dnsmasq.d/nexvia.conf
+ls -la /var/lib/misc/dnsmasq.leases /etc/systemd/network/
+cat /var/lib/misc/dnsmasq.leases 2>/dev/null
+```
+
+#### B. 下次故障发生时的即时运行态取证（重启 N3710 前执行）
+
+```bash
+# 1. 基础状态、失败服务与资源水位
+date -u; uptime; systemctl --failed --no-pager
+free -h; df -h / /var; df -ih / /var
+
+# 2. 接口、地址、网桥成员、驱动链路与统计
+ip -br link; ip -br addr; ip route show table main
+bridge link show 2>/dev/null
+for i in /sys/class/net/*; do n=$(basename "$i"); [ "$n" = lo ] && continue; echo "=== $n ==="; ethtool "$n" 2>/dev/null | grep -E 'Speed|Duplex|Link detected'; ethtool -S "$n" 2>/dev/null | grep -iE 'err|drop|miss|fifo|over|crc' | head -n 15; done
+
+# 3. DHCP 服务进程、UDP 67 监听与最近日志
+systemctl status nexvia-dnsmasq.service systemd-networkd.service --no-pager -l
+ss -ulnp | grep -E ':67\b|:68\b|:53\b'
+journalctl -u nexvia-dnsmasq.service -u systemd-networkd.service --since "2 hours ago" --no-pager -n 200
+
+# 4. 防火墙 input 链只读核对与内核告警
+nft list chain inet nexvia_base input_guard 2>/dev/null || nft list table inet nexvia_base 2>/dev/null | head -n 80
+dmesg -T | tail -n 100
+
+# 5. 限时限量抓取 LAN 网桥 DHCP 报文（最多 20 秒或 20 个包，请将 br_lan1 替换为实际网桥名）
+timeout 20 tcpdump -ni br_lan1 -c 20 -vvv 'udp and (port 67 or port 68)'
+```
+
+### 4.4 后续稳定性验收计划（归属 `AUD-R03` / `AUD-R07` / `L5`）
+
+- 必须覆盖 15 项场景：初次获取、客户端释放/重获、多次租约续期、租约到期重分配、开发电脑断线重连、WAN 断线恢复、上游 DHCP 变更、LAN 网桥成员变化、DHCP 异常退出恢复、网络配置重载、防火墙重载、周期任务、日志轮转、长时资源水位、故障日志可追溯性。
+- 隔离环境可用短租约加速测试覆盖生命周期，但**不可替代真实硬件长稳验证**；严禁以定时重启整机或定时强制重启 DHCP 掩盖根因。
+- **待用户确认验收参数**：建议安排 **72 小时连续运行验证** 与 **168 小时最终长期运行验证**（当前登记为建议参数，待用户确认后转为正式门禁）。
+
+---
+
+## 5. 四项关键架构契约收敛结论与待用户裁决事项
+
+### 5.1 基础网络自治与严格代理（D56 / D79）
+- **已收敛**：NexVia 基础网络不依赖 NexProxy 独立运行；`strict_proxy` 严格代理流量绝不允许未经授权静默降级直连；普通 WAN 故障切换与代理故障切换严格区分；用户明确授权的应急直连与自动降级严格区分；按 IPv4/IPv6 分族独立判定真实交付状态。
+- **契约核对**：`D56` 原生分流回退仅适用于“整体真实接入失败且用户允许原生分流回退”的显式边界，**绝不授予**单应用/订阅/规则集 `strict_proxy` 策略静默降级直连权限；`AUD-R03`/`AUD-R04` 将用单一每族交付状态驱动正式规则表，消除推演与正式渲染分叉。
+
+### 5.2 NexProxy 独立前端访问边界（D99 + APP 契约 §F）— **【待用户裁决】**
+- **现状冲突**（独立审查 `AUD-P1-009` 指出）：`NEXPROXY_DETAILED_DESIGN.md §2` 同时描述了“独立 Origin（独立端口/域名）”与“核心同源受控磁盘静态路由 `/app-ui/nexproxy/`”；且主后台 `OmniaMount.vue` 仍内嵌编译了一份前端，导致更新磁盘包后主入口未自动切换。
+- **可选方案对比**：
+  - **方案 A（推荐：官方可信 NexProxy 采用核心受控同源磁盘路由 `/app-ui/nexproxy/` + 统一单一入口；第三方非官方独立 Web 应用一律强制独立 Origin）**：
+    - 依据：NexProxy 为官方签名发布（`nexvia-official`），随 `nexproxy.deb` 更新磁盘静态资源；移除主后台重复内嵌编译页，主菜单 `代理服务` 直接加载/进入 `/app-ui/nexproxy/` 并由独立前端从 `/api/v1/auth/me` 初始化真实角色与 CSRF；第三方应用（如 Sub-Store）仍严格走独立端口/Origin。
+    - 优点：复用核心 HTTPS/443 与现有会话/RBAC/CSRF，零额外端口暴露，升级 `nexproxy.deb` 即时更新主入口 UI，避免维护两套前端。
+    - 边界要求：仅限经官方 `minisign` 验签的官方应用允许使用核心受控同源静态挂载，并强制 `filepath.EvalSymlinks` 文件树实路径防穿越与严格 CSP。
+  - **方案 B（彻底独立 Origin：NexProxy 自身监听独立端口/域名 + 独立认证会话）**：
+    - 优点：浏览器同源策略层面与核心后台完全隔离。
+    - 成本：需新增独立 TLS 证书/端口暴露、独立登录或短令牌换会话机制，增加局域网访问与运维复杂度。
+- **结论**：本轮不擅自迁移前端架构，**提请用户在方案 A（推荐）与方案 B 之间裁决**，作为 `AUD-R05` 实施依据。
+
+### 5.3 四类独立更新链路（D100）
+- **已收敛**：保持 `SYS-06`（NexVia 核心 DEB）、`SYS-05`（Debian APT/内核）、`SYS-03`（NexProxy 及其他应用）、业务模块（IP 库/规则集）四条独立更新链路；共享 `minisign`/任务锁基础设施但不混淆权限、生命周期与回退语义。核心系统升级强制官方 `minisign` 验签，严禁未签名绕过；`UPG-REV` 剩余签发、健康、分卷/inode 与回退缺陷归入 `AUD-R06` 整改，不另起炉灶。
+
+### 5.4 事务与状态管理
+- **已收敛**：保持网络配置、应用生命周期、核心系统升级各自独立模块化状态机，不建巨型全局状态机；统一遵循权威状态源、持久化任务、代际一致性、共享资源互斥、幂等、失败补偿、重启对账与真实健康检查；诚实区分 Linux 运行态与 SQLite 协调边界，不将其伪称为天然数据库原子事务。
+
+---
+
+## 6. 独立审查证据固化清单
+
+> **说明**：Codex 独立审查在独立云端容器 `/tmp/nexvia-cross-*` 中产生的临时实验目录不在本机工作区中，无法直接拷回原始临时文件（严禁伪造原始输出）。本节固化可在本机直接复现的门禁证据，并精确引用已归档独立审查报告第 6 节的完整命令、环境与结果记录。
+
+| 证据项 | 来源与固化位置 | 实际命令与退出状态 | 说明 |
+|---|---|---|---|
+| 原始独立审查完整报告 | [CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md](reviews/CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md) | SHA256 `bf732f3d...`（原样归档，未改一字） | 含全部 18 项问题、6 项证据缺口/风险、OpenAPI 135 路径核查、Omnia `main-profile.json` SHA 核对、负向 Go 与 Playwright 实验记录及 Go 依赖 HTTP 403 环境限制 |
+| `AUD-P2-003` 修复前门禁失效实证 | 本轮本地复现 | `bash packaging/tests/test_gate_assertions.sh` → **退出 1**（检出 `verify_np05_independent_upgrade.sh:49` 裸 `! dpkg` 断言） | 确认与独立审查结论完全一致 |
+| `AUD-P2-003` 修复后门禁正负自测 | [verify_np05_independent_upgrade.sh](../packaging/deb/verify_np05_independent_upgrade.sh)、[test_gate_assertions.sh](../packaging/tests/test_gate_assertions.sh) | `bash -n ... && bash packaging/tests/test_gate_assertions.sh` → **退出 0**（`I03_GATE_ASSERTION_SELF_TEST: PASS`） | 显式 `if dpkg-query ...; then exit 1; fi` 失败分支 + 正负分支自测（不触碰宿主机真实安装）；`AUD-P2-003` 整体仍待 `AUD-R05` |
+| 独立负向测试（回退失败仍返 `ROLLED_BACK`、半盘未分配统计、独立前端缺 CSRF） | 归档报告 §6（`AUD-P1-011`、`AUD-P2-001`、`AUD-P1-009`） | 原临时目录在独立审查云容器中未落本机；完整命令与退出状态已固化于归档报告 §6 | 后续将在 `AUD-R05`/`AUD-R06` 转化为正式回归用例 |
