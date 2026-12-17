@@ -14,6 +14,7 @@ import (
 	"github.com/miozen/nexvia/internal/ipc"
 	"github.com/miozen/nexvia/internal/omnia/convert"
 	omniart "github.com/miozen/nexvia/internal/omnia/runtime"
+	"github.com/miozen/nexvia/internal/store"
 )
 
 // Daemon implements Nexvia's frozen v1.0.0 contract over /run/nexvia/omnia.sock (0660 UDS).
@@ -253,8 +254,10 @@ func (d *Daemon) handleProfileActivate(ctx context.Context, peer ipc.PeerCred, r
 	if err := json.Unmarshal(req.Payload, &p); err != nil {
 		return nil, err
 	}
+	var activatedRaw []byte
 	checked := false
 	rec, err := d.Profiles.ActivateProfile(p.ID, func(rendered []byte) error {
+		activatedRaw = append([]byte(nil), rendered...)
 		if d.SingBoxBin == "" {
 			return nil
 		}
@@ -267,7 +270,17 @@ func (d *Daemon) handleProfileActivate(ctx context.Context, peer ipc.PeerCred, r
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"active_id": rec.ID, "name": rec.Name, "singbox_checked": checked}, nil
+	// AUD-P1-005: Unify activation -> active_profile.prev.json backup + active_profile.json (exact file read by supervisor)
+	activePath := filepath.Join(d.Store.DataDir, "active_profile.json")
+	if prevBytes, rErr := os.ReadFile(activePath); rErr == nil && len(prevBytes) > 0 {
+		_ = store.AtomicWriteFile(filepath.Join(d.Store.DataDir, "active_profile.prev.json"), prevBytes, 0o600)
+	}
+	if len(activatedRaw) > 0 {
+		if wErr := store.AtomicWriteFile(activePath, activatedRaw, 0o600); wErr != nil {
+			return nil, fmt.Errorf("write unified active_profile.json: %w", wErr)
+		}
+	}
+	return map[string]any{"active_id": rec.ID, "name": rec.Name, "singbox_checked": checked, "active_profile": activePath}, nil
 }
 
 func (d *Daemon) handleRuleSetSync(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -469,7 +482,13 @@ func (d *Daemon) handleSubscriptionFetch(ctx context.Context, peer ipc.PeerCred,
 		_ = d.Store.SaveExtra(ex)
 		return nil, fmt.Errorf("fetch subscription %s failed (last-good preserved): %w", sub.Name, err)
 	}
-	res, err := convert.Convert(string(raw), sub.Name, convert.OperatorConfig{Deduplicate: true})
+	opCfg := convert.OperatorConfig{
+		Deduplicate: ex.SubPolicy.Deduplicate || len(ex.SubPolicy.BannedKeywords) == 0,
+	}
+	if len(ex.SubPolicy.BannedKeywords) > 0 {
+		opCfg.ExcludeRegex = strings.Join(ex.SubPolicy.BannedKeywords, "|")
+	}
+	res, err := convert.Convert(string(raw), sub.Name, opCfg)
 	if err != nil {
 		ex.Subscriptions[idx].LastError = err.Error()
 		_ = d.Store.SaveExtra(ex)
