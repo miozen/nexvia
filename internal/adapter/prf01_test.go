@@ -156,8 +156,9 @@ func TestA02AndA08DomainSecurityHelpers(t *testing.T) {
 	if ro.WANs[0].PPPoEPass != "***REDACTED***" {
 		t.Fatalf("A08 violation: readonly PPPoEPass not masked, got %q", ro.WANs[0].PPPoEPass)
 	}
+	// AUD-P1-010: ALL roles (including superadmin & operator) receive masked PPPoEPass in normal config reads
 	sa := prev.SanitizedForRole("superadmin")
-	if sa.WANs[0].PPPoEPass != "super_secret_pppoe_pw" {
-		t.Fatalf("superadmin PPPoEPass should remain intact")
+	if sa.WANs[0].PPPoEPass != "***REDACTED***" {
+		t.Fatalf("AUD-P1-010: superadmin normal config read should mask PPPoEPass, got %q", sa.WANs[0].PPPoEPass)
 	}
 }
