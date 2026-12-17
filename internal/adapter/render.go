@@ -415,6 +415,7 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 	var b strings.Builder
 	b.WriteString("table inet nexvia_base {\n")
 	b.WriteString("    set dom_direct_v4 {\n        type ipv4_addr\n        flags timeout\n        timeout 300s\n    }\n\n")
+	b.WriteString("    set dom_direct_v6 {\n        type ipv6_addr\n        flags timeout\n        timeout 300s\n    }\n\n")
 	b.WriteString("    set cn_ip_v4 {\n        type ipv4_addr\n        flags interval\n    }\n\n")
 	b.WriteString("    set cn_ip_v6 {\n        type ipv6_addr\n        flags interval\n    }\n\n")
 	if cfg.Security.ConnLimitPerIP > 0 {
@@ -610,6 +611,7 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 	b.WriteString("        ip daddr { 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255 } accept\n")
 	b.WriteString("        ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } accept\n")
 	b.WriteString("        ip daddr @dom_direct_v4 accept\n")
+	b.WriteString("        ip6 daddr @dom_direct_v6 accept\n")
 	if !emergDirect {
 		// POL-04 custom path rules (evaluated before default Level-1 CN IP split, LAN-scoped for proxy_tun)
 		for _, cp := range cfg.Policy.CustomPaths {
@@ -926,7 +928,9 @@ func RenderDnsdist(cfg domain.BaseConfig) string {
 // and --nftset forwarding to dnsdist.
 func RenderDnsmasq(cfg domain.BaseConfig) string {
 	var b strings.Builder
-	b.WriteString("bind-interfaces\nno-resolv\nno-hosts\ndomain-needed\nbogus-priv\nport=53\n")
+	// AUD-FIELD-001 defensive hardening: use bind-dynamic + dhcp-authoritative + explicit leasefile
+	// so LAN bridge/interface link flaps or systemd-networkd reloads never detach UDP 67 sockets.
+	b.WriteString("bind-dynamic\ndhcp-authoritative\ndhcp-leasefile=/var/lib/misc/dnsmasq.leases\nno-resolv\nno-hosts\ndomain-needed\nbogus-priv\nport=53\n")
 	if cfg.DNS.IsRebindProtectionEnabled() {
 		b.WriteString("stop-dns-rebind\nrebind-localhost-ok\n")
 	}
@@ -1042,11 +1046,11 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 			}
 		}
 		if rp.DirectNFTSet {
-			fmt.Fprintf(&b, "nftset=/%s/4#inet#nexvia_base#dom_direct_v4\n", d)
+			fmt.Fprintf(&b, "nftset=/%s/4#inet#nexvia_base#dom_direct_v4,6#inet#nexvia_base#dom_direct_v6\n", d)
 		}
 	}
 	for _, dom := range cfg.DNS.NFTSetDirectDomain {
-		fmt.Fprintf(&b, "nftset=/%s/4#inet#nexvia_base#dom_direct_v4\n", dom)
+		fmt.Fprintf(&b, "nftset=/%s/4#inet#nexvia_base#dom_direct_v4,6#inet#nexvia_base#dom_direct_v6\n", dom)
 	}
 	return b.String()
 }

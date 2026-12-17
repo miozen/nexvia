@@ -60,6 +60,7 @@ type WANHealthStatus struct {
 	ProbeTarget   string `json:"probe_target"`
 	IntervalSec   int    `json:"interval_sec"`
 	Healthy       bool   `json:"healthy"`
+	State         string `json:"state"` // HEALTHY | DEGRADED | UNHEALTHY | UNKNOWN (AUD-P1-002)
 	ConsecFail    int    `json:"consec_fail"`
 	ConsecSuccess int    `json:"consec_success"`
 	LastCheckUTC  string `json:"last_check_utc,omitempty"`
@@ -98,31 +99,43 @@ func (m *WANHealthMonitor) ProbeOnce(ctx context.Context, wans []domain.WANConfi
 		}
 		st, ok := m.statuses[w.Name]
 		if !ok {
+			initHealthy := target != ""
+			initState := "UNKNOWN"
+			if initHealthy {
+				initState = "HEALTHY"
+			}
 			st = &WANHealthStatus{
 				WANName:     w.Name,
 				Interface:   w.Interface,
 				ProbeTarget: target,
 				IntervalSec: w.HealthIntervalSec,
-				Healthy:     true,
+				Healthy:     initHealthy,
+				State:       initState,
 			}
 			m.statuses[w.Name] = st
 		}
-		st.Interface = w.Interface
+		probeIface := w.Interface
+		if w.Mode == domain.WANModePPPoE {
+			probeIface = "ppp0"
+		}
+		st.Interface = probeIface
 		st.ProbeTarget = target
 		st.IntervalSec = w.HealthIntervalSec
 		st.LastCheckUTC = now
 
 		if target == "" {
+			st.State = "UNKNOWN"
 			st.LastError = "no_probe_target"
 			out = append(out, *st)
 			continue
 		}
 		pingBin := "ping"
-		args := []string{"-c", "1", "-W", "2", "-I", w.Interface, target}
+		args := []string{"-c", "1", "-W", "2", "-I", probeIface, target}
 		if addr, err := netip.ParseAddr(target); err == nil && addr.Is6() {
-			args = []string{"-6", "-c", "1", "-W", "2", "-I", w.Interface, target}
+			args = []string{"-6", "-c", "1", "-W", "2", "-I", probeIface, target}
 		}
 		if _, err := m.runner.LookPath(pingBin); err != nil {
+			st.State = "UNKNOWN"
 			st.LastError = "ping_not_installed"
 			out = append(out, *st)
 			continue
@@ -134,6 +147,9 @@ func (m *WANHealthMonitor) ProbeOnce(ctx context.Context, wans []domain.WANConfi
 			st.LastError = err.Error()
 			if st.ConsecFail >= 3 {
 				st.Healthy = false
+				st.State = "UNHEALTHY"
+			} else {
+				st.State = "DEGRADED"
 			}
 		} else {
 			st.ConsecSuccess++
@@ -141,6 +157,9 @@ func (m *WANHealthMonitor) ProbeOnce(ctx context.Context, wans []domain.WANConfi
 			st.LastError = ""
 			if st.ConsecSuccess >= 2 {
 				st.Healthy = true
+				st.State = "HEALTHY"
+			} else if !st.Healthy {
+				st.State = "DEGRADED"
 			}
 		}
 		out = append(out, *st)

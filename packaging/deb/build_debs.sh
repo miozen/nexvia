@@ -144,7 +144,9 @@ EOF
 
 cat <<'EOF' > "$BASE_STAGE/usr/share/nexvia/bootstrap/nexvia.conf"
 # Bootstrap Nexvia DHCP/DNS config (copied on fresh install only; never overwrites operator config on upgrade)
-bind-interfaces
+bind-dynamic
+dhcp-authoritative
+dhcp-leasefile=/var/lib/misc/dnsmasq.leases
 listen-address=10.10.10.1
 domain-needed
 bogus-priv
@@ -188,6 +190,8 @@ cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/nexvia-dnsmasq.service"
 [Unit]
 Description=Nexvia Managed dnsmasq (LAN DHCP & Local DNS)
 After=systemd-networkd.service dnsdist.service
+Wants=systemd-networkd.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

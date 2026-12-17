@@ -11,7 +11,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -42,9 +44,10 @@ func RunLayeredLineDiagnostics(ctx context.Context) LayeredLineCheckReport {
 		Layers:       make([]LineCheckLayer, 0, 6),
 	}
 
-	// 1. Physical link
+	// 1. Physical link (AUD-P2-004: verify actual kernel carrier=/sys/class/net/<if>/carrier, not merely admin FlagUp)
 	ifaces, _ := net.Interfaces()
 	upCount := 0
+	carrierUpCount := 0
 	var upNames []string
 	var v4Addrs, v6Global []string
 	for _, iface := range ifaces {
@@ -53,7 +56,13 @@ func RunLayeredLineDiagnostics(ctx context.Context) LayeredLineCheckReport {
 		}
 		if iface.Flags&net.FlagUp != 0 {
 			upCount++
-			upNames = append(upNames, iface.Name)
+			carrier := readIfaceCarrier(iface.Name)
+			if carrier == "1" {
+				carrierUpCount++
+				upNames = append(upNames, iface.Name+"(carrier=1)")
+			} else {
+				upNames = append(upNames, iface.Name+"(carrier="+carrier+")")
+			}
 		}
 		addrs, _ := iface.Addrs()
 		for _, a := range addrs {
@@ -68,12 +77,19 @@ func RunLayeredLineDiagnostics(ctx context.Context) LayeredLineCheckReport {
 			}
 		}
 	}
-	if upCount > 0 {
+	if carrierUpCount > 0 {
 		rep.Layers = append(rep.Layers, LineCheckLayer{
 			Layer:  "physical_link",
 			Label:  "1. 物理链路状态",
 			Status: "ok",
-			Detail: fmt.Sprintf("检测到 %d 个活跃网口 (%s)", upCount, strings.Join(upNames, ", ")),
+			Detail: fmt.Sprintf("检测到 %d 个物理载波 UP 网口 (%s)", carrierUpCount, strings.Join(upNames, ", ")),
+		})
+	} else if upCount > 0 {
+		rep.Layers = append(rep.Layers, LineCheckLayer{
+			Layer:  "physical_link",
+			Label:  "1. 物理链路状态",
+			Status: "warn",
+			Detail: fmt.Sprintf("存在 %d 个管理 UP 网口但未检测到物理载波 (%s)", upCount, strings.Join(upNames, ", ")),
 		})
 	} else {
 		rep.Layers = append(rep.Layers, LineCheckLayer{
@@ -111,12 +127,27 @@ func RunLayeredLineDiagnostics(ctx context.Context) LayeredLineCheckReport {
 		}
 	}
 	if gwErr == nil && gwIP != "" {
-		rep.Layers = append(rep.Layers, LineCheckLayer{
-			Layer:  "gateway_reachability",
-			Label:  "3. 默认网关可达性",
-			Status: "ok",
-			Detail: fmt.Sprintf("默认网关 %s 已配置", gwIP),
-		})
+		// AUD-P2-004: Verify actual gateway reachability via ping -c 1 -W 1 instead of assuming route == reachable
+		tGw := time.Now()
+		_, pingErr := runBoundedCmd(ctx, 2*time.Second, "ping", "-c", "1", "-W", "1", gwIP)
+		msGw := time.Since(tGw).Milliseconds()
+		if pingErr == nil {
+			rep.Layers = append(rep.Layers, LineCheckLayer{
+				Layer:     "gateway_reachability",
+				Label:     "3. 默认网关可达性",
+				Status:    "ok",
+				Detail:    fmt.Sprintf("默认网关 %s ICMP 可达", gwIP),
+				LatencyMs: msGw,
+			})
+		} else {
+			rep.Layers = append(rep.Layers, LineCheckLayer{
+				Layer:     "gateway_reachability",
+				Label:     "3. 默认网关可达性",
+				Status:    "warn",
+				Detail:    fmt.Sprintf("默认网关 %s 路由存在但 ICMP 探测未响应（可能禁 Ping 或网关异常）", gwIP),
+				LatencyMs: msGw,
+			})
+		}
 	} else {
 		rep.Layers = append(rep.Layers, LineCheckLayer{
 			Layer:  "gateway_reachability",
@@ -325,6 +356,14 @@ func GenerateRedactedDiagBundle(ctx context.Context, nexviaVersion string, extra
 		GeneratedUTC:  now.Format(time.RFC3339),
 		ArchiveBase64: base64.StdEncoding.EncodeToString(raw),
 	}, nil
+}
+
+func readIfaceCarrier(name string) string {
+	b, err := os.ReadFile(filepath.Join("/sys/class/net", name, "carrier"))
+	if err != nil {
+		return "unknown"
+	}
+	return strings.TrimSpace(string(b))
 }
 
 func runBoundedCmd(ctx context.Context, timeout time.Duration, name string, args ...string) (string, error) {
