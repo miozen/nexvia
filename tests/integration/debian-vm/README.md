@@ -1,32 +1,54 @@
-# NexVia — FIX-00 可复用隔离 Debian 13 (trixie) amd64 集成测试环境
+# NexVia — FIX-00 可复用隔离 Debian 13 (trixie) amd64 集成测试环境（D104 / D105）
 
-本目录提供可重复、与宿主生产网络完全隔离的 Debian 13 (`trixie`) amd64 KVM 虚拟机集成测试基础设施，用于支撑 `FIX-01`～`FIX-08` 真实 `systemd`、`networkd`、`nftables`、`dnsmasq`、`dnsdist`、`Unbound`、`sing-box`/TUN、真实 `dockerd`/Compose、OpenSSH 与跨版本 DEB 升级验收。
+本目录提供可重复、支持多实例并发隔离、可供整改执行端与**本地 Codex 独立审查端**在同一宿主安全并行使用的 Debian 13 (`trixie`) amd64 KVM 集成测试基础设施。
 
-## 1. 环境与隔离拓扑
+## 1. 共享只读资源 vs 强隔离实例资源（D105）
 
-- **虚拟化底座**：复用本机既有 Docker 镜像 `nexvia-iso-qemu:trixie`（Debian 13.8、QEMU `10.0.13`、OVMF UEFI）+ 宿主 `/dev/kvm` 硬件加速，**不修改 Windows 功能、不重启宿主、不安装大型虚拟化平台**。
-- **Guest 镜像**：官方 `debian-13-genericcloud-amd64.qcow2`（SHA512 校验，缓存在 `${NEXVIA_TESTBED_DIR:-/tmp/nexvia-testbed}/cache/`，**严禁提交 Git**）。
-- **四口隔离拓扑（零宿主桥接、零生产 LAN DHCP 广播）**：
-  - `ens3`（`52:54:00:10:00:01`）：QEMU `user` 模式管理网，SSH 仅绑定 `127.0.0.1:22222`（管理通道）。
-  - `ens4`（`52:54:00:10:00:02`）：独立隔离 WAN1 虚拟链路（`socket mcast=230.0.0.1:12341,localaddr=127.0.0.1`）。
-  - `ens5`（`52:54:00:10:00:03`）：独立隔离 WAN2 虚拟链路（`socket mcast=230.0.0.1:12342,localaddr=127.0.0.1`）。
-  - `ens6`（`52:54:00:10:00:04`）：独立隔离 LAN 虚拟链路（`socket mcast=230.0.0.1:12343,localaddr=127.0.0.1`）。
-- **快照与恢复**：基于 `qemu-img` CoW backing overlay（`dut.qcow2`），支持离线一致性快照（`vm_ctl.sh snapshot <name>`）与秒级回退（`vm_ctl.sh restore <name>`）。
+- **允许共享（只读 / 可复现）**：
+  - 同一宿主 WSL2/Linux `/dev/kvm` 与 `/dev/net/tun`
+  - 固定配方 QEMU Runner 镜像 `nexvia-iso-qemu:trixie`（由 [Dockerfile.qemu](Dockerfile.qemu) 与 `build_qemu_image.sh` 可复现构建）
+  - 固定版本只读 Debian 13 来宾镜像（不可变版本 `20261209-2687`，默认缓存路径 `${XDG_CACHE_HOME:-$HOME/.cache}/nexvia-testbed/debian-13-genericcloud-amd64-20261209-2687.qcow2`，SHA512 `5edd7292735159fc16780bd3a4316e35a3efd1cfd0bf4f8696ebb59142c764d793a4b274bbae704c7cf63b8de8dc8bff03ac8ec2c4f6e1d5e7bd0d13607afb9b`）
+  - 仓库内标准脚本、Go/npm 只读依赖缓存
+- **强制隔离（按 `NEXVIA_VM_INSTANCE` 唯一派生）**：
+  - Git 工作区（独立审查端使用独立 clone/worktree）
+  - 实例目录 `${NEXVIA_VM_STATE_ROOT:-/tmp/nexvia-vm-instances}/${NEXVIA_VM_INSTANCE}`（可写 CoW 盘、种子 ISO、临时 SSH 密钥、快照、串口日志）
+  - 容器名 `nexvia-vm-${NEXVIA_VM_INSTANCE}`
+  - 本地管理端口 `127.0.0.1:${SSH_PORT}`（按实例名自动哈希派生，亦可用 `NEXVIA_VM_SSH_PORT` 指定）
+  - 3 条隔离虚拟链路 `localaddr=127.0.0.1` QEMU `mcast` 端口（WAN1/WAN2/LAN 按实例独立派生）与 4 枚预期 MAC 地址
+  - 证据输出目录 `NEXVIA_EVIDENCE_DIR`
 
-## 2. 常用命令
+## 2. 出站隔离边界
+
+- `vm_ctl.sh start` **默认开启 `NEXVIA_VM_RESTRICT_EGRESS=1`**（QEMU user net `restrict=on`），彻底阻断来宾对宿主生产 LAN 与任意外部网络的出站流量，同时保留 `127.0.0.1:${SSH_PORT}` 管理连接。
+- 仅在一次性包安装准备阶段显式传入 `NEXVIA_VM_RESTRICT_EGRESS=0`，完成后立即切回 `restrict=on` 并由 `smoke_test.sh` 对合成外部目标（`1.1.1.1`、`192.168.1.1`）执行负向阻断断言。
+
+## 3. 本地 Codex 独立审查标准命令（可直接复制执行）
 
 ```bash
-bash tests/integration/debian-vm/check_env.sh          # 1. 只读探测宿主能力
-bash tests/integration/debian-vm/init_vm.sh            # 2. 初始化 Debian 13 CoW 盘与 seed.iso
-bash tests/integration/debian-vm/vm_ctl.sh start       # 3. 启动隔离 KVM DUT
-bash tests/integration/debian-vm/vm_ctl.sh ssh "id"    # 4. SSH 管理命令
-bash tests/integration/debian-vm/vm_ctl.sh snapshot s1 # 5. 停机后保存一致性快照
-bash tests/integration/debian-vm/vm_ctl.sh restore s1  # 6. 恢复快照
-bash tests/integration/debian-vm/smoke_test.sh         # 7. 运行 FIX-00 全套环境冒烟验收
-bash tests/integration/debian-vm/vm_ctl.sh clean       # 8. 清理临时 overlay（保留镜像缓存）
+# 1. 环境能力检查（区分宿主/容器/来宾缓存）
+NEXVIA_VM_INSTANCE=codex-review bash tests/integration/debian-vm/check_env.sh
+
+# 2. 若本机尚无 QEMU Runner 镜像，按固定配方构建
+bash tests/integration/debian-vm/build_qemu_image.sh
+
+# 3. 初始化独立审查实例（共享只读基础镜像缓存，独立 overlay/密钥/端口）
+NEXVIA_VM_INSTANCE=codex-review bash tests/integration/debian-vm/init_vm.sh
+
+# 4. 启动隔离测试实例（默认 restrict=on 出站阻断）与 SSH
+NEXVIA_VM_INSTANCE=codex-review bash tests/integration/debian-vm/vm_ctl.sh start
+NEXVIA_VM_INSTANCE=codex-review bash tests/integration/debian-vm/vm_ctl.sh ssh "id"
+
+# 5. 运行完整隔离冒烟验收（含异常退出自动清理、4-MAC 校验、出站隔离负向测试、TUN/双栈/dockerd/快照回退）
+NEXVIA_VM_INSTANCE=codex-review NEXVIA_EVIDENCE_DIR=/tmp/codex-fix00-evidence \
+  bash tests/integration/debian-vm/smoke_test.sh
+
+# 6. 快照、恢复、证据采集与彻底清理
+NEXVIA_VM_INSTANCE=codex-review bash tests/integration/debian-vm/vm_ctl.sh stop
+NEXVIA_VM_INSTANCE=codex-review bash tests/integration/debian-vm/vm_ctl.sh snapshot s1
+NEXVIA_VM_INSTANCE=codex-review bash tests/integration/debian-vm/vm_ctl.sh restore s1
+NEXVIA_VM_INSTANCE=codex-review bash tests/integration/debian-vm/vm_ctl.sh clean
 ```
 
-## 3. 已知边界与跨机接力说明
+## 4. 跨电脑接力说明
 
-- 虚拟机磁盘、临时 SSH 密钥与运行日志均位于 `/tmp/nexvia-testbed/`（仓库外），**绝不提交 Git**；换机接力时仅需运行 `init_vm.sh` 即可重建等价环境。
-- 本环境用于替代物理机完成 `FIX-01`～`FIX-08` 隔离真实服务与数据面验收（含 `D103` 72h 隔离长稳）；N3710 `L5` 物理网卡/硬件驱动/168h 实机长稳与 J4125 `L6` 生产验收仍保留独立物理机授权门禁。
+所有 VM 磁盘、临时密钥与证据目录均位于仓库外，**严禁提交 Git**。换机接力时仅需执行 `build_qemu_image.sh`（如缺镜像）与 `init_vm.sh`（自动拉取并 SHA512 校验不可变版本 `20261209-2687`），即可重建完全等价的隔离测试环境。

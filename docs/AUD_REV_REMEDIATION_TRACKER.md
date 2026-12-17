@@ -262,6 +262,19 @@ timeout 20 tcpdump -ni br_lan1 -c 20 -vvv 'udp and (port 67 or port 68)'
 | `AUD-P2-002` / **P2** | `FIX-07` | `FIX-01`～`06` | 135 路径一致与部分 401/403/405 用例 | **FAIL** | 在 `api/openapi.yaml` 补齐请求/响应/错误/角色 schema，按方法级条目对正式 handler 逐项自动化验证 | Go `-race` 全路由契约测试 | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | 静态+局部行为 / L3 关闭、发布 |
 | `AUD-P2-003` / **P2** | `FIX-05` | `FIX-01`, `FIX-04` | Bash `set -e` 断言修复与 `test_gate_assertions.sh` 通过 | **FAIL** | 与 `AUD-P1-006` 共用真实不同核心版本 NexProxy 制品通过软件中心完成升级、迁移、进程版本/数据/菜单读回与回退 | Debian VM + 软件中心 | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | 门禁自测 PASS / NP-05、发布 |
 | `AUD-P2-004` / **P2** | `FIX-03` | `FIX-02` | sysfs 载波与真实 ICMP | **FAIL** | 按所选 WAN 接口/源地址/路由表运行六层检查并区分不可用与未知；双 WAN 单族失效与禁 ICMP 实测 | Debian VM 双 WAN 拓扑 | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | 局部单测 / 诊断关闭（不阻断 ISO） |
-| `REAUD-P2-001` / **P2** *(文档证据)* | `FIX-00` | — | 首轮归档原件逐字节完整未改 | 新增 | 修正交接/追踪文档中首轮报告 56 字符截断笔误为完整 64 字符 SHA256 `bf732f3d...f619d1`，并在 `scripts/check_docs.py` 或复核清单校验 | 本地文档检查 | **`READY_FOR_REVIEW`** | 本分支 / 待复核 / — / — | 文档证据 / 无 ISO 阻断 |
+| `REAUD-P2-001` / **P2** *(文档证据)* | `FIX-00` | — | 首轮归档原件逐字节完整未改 | **PASS**（Codex 复核 `674cce1` 通过） | 64 位 SHA256 `bf732f3d...f619d1` 已核验吻合，待 `FIX-00` 整体通过合入 `dev` 后关闭 | 本地文档检查 | **`REVIEW_PASSED`** | `674cce1` / `674cce1` / `REVIEW_PASSED` / 待合入 | 文档证据 / 无 ISO 阻断 |
 | `AUD-FIELD-001` / **P1** *(现场)* | `FIX-03` + `FIX-08` | `FIX-02` | `bind-dynamic`、`dhcp-authoritative`、显式租约路径 | **NOT VERIFIED**（根因 `UNKNOWN`） | 保留现场根因 `UNKNOWN`；在隔离 VM 真实拓扑完成 DHCP 续租/链路抖动/网桥/崩溃恢复及 `D103` **72h 隔离长稳**；N3710 168h 实机长稳待授权 | Debian VM（72h）+ N3710（168h） | `OPEN` | — / — / `NOT VERIFIED` / — | 根因未知 / 发布阻断 |
 | `AUD-FIELD-002` / **P1** *(现场)* | `FIX-02` | `FIX-00` | `T6` 真实 OpenSSH 公钥+密码双认证通过 | **FAIL**（根因 `UNKNOWN`） | 补齐 `ListenLANOnly` 与 LAN/WAN 边界、失败后账号/口令/公钥/服务全回滚、`sudo` 默认关闭与开关及本地控制台保留；真实 systemd 验闭环 | Debian VM + `T6` + N3710 | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | `T6` 子项 PASS / 现场关闭与发布阻断 |
+
+### 7.3 四项独立环境证据缺口与两项原始待核实风险现行归属（不计入 18 项产品缺陷，不升级风险等级）
+
+| 编号 / 类型 | 原始定义位置 | 现行负责批次 | 前置依赖 | 当前状态 | 所需环境与关闭/授权门禁 |
+|---|---|---|---|---|---|
+| `EVID-APP-01-DOCKERD` / 环境证据缺口（P1） | §3 & [第二轮报告 §3](reviews/CODEX_INDEPENDENT_REAUDIT_REPORT_2026_12_17.md) | `FIX-05` + `FIX-08` | `FIX-00`、`FIX-01`、`AUD-P1-007` | `OPEN` | 隔离 Debian 13 KVM 真实 `dockerd` 并发直连/代理拉取、双栈 Hairpin、桥网与 ACL 实测（无需等待物理机） |
+| `EVID-NP-SINGBOX-L4` / 环境证据缺口（P1） | §3 & [第二轮报告 §3](reviews/CODEX_INDEPENDENT_REAUDIT_REPORT_2026_12_17.md) | `FIX-04` + `FIX-08` | `FIX-00`、`FIX-03`、`AUD-P1-003`/`004`/`005` | `OPEN` | 隔离 Debian 13 KVM 真实 `sing-box` 二进制 Plan A 双栈 TUN 转发、防回环与严格代理故障零降级实测（无需等待物理机） |
+| `EVID-INST-01/02-FULL` / 环境证据缺口（P1） | §3 & [第二轮报告 §3](reviews/CODEX_INDEPENDENT_REAUDIT_REPORT_2026_12_17.md) | `FIX-08` 后独立 RC2 ISO 验收窗口 | `FIX-08` 独立复审 PASS + **用户单独授权构建 RC2 ISO** | `BLOCKED_ENVIRONMENT`（待授权构建 RC2） | 锁定同一正式 RC2 ISO SHA256，完成 UEFI/Legacy 双引导、零网线真离线安装、首次建管、WAN 热插拔、3 次冷启动与装卸峰值 |
+| `L5-N3710-01/02` / 物理机证据缺口（P1） | §3 & [第二轮报告 §3](reviews/CODEX_INDEPENDENT_REAUDIT_REPORT_2026_12_17.md) | 物理机 L5 验收窗口（J4125 L6 独立窗口） | `EVID-INST-01/02-FULL` PASS + **用户单独物理机擦盘授权** | `BLOCKED_ENVIRONMENT`（待物理机授权） | N3710 真实硬件安装、双栈、真实 PPPoE/IPv6-PD、异常冷启与 `D103` 168h 实机长稳；J4125 L6 沿用同一制品与独立生产窗口 |
+| `AUD-RISK-001` / 待核实风险（P2） | §3 & [第二轮报告 §3](reviews/CODEX_INDEPENDENT_REAUDIT_REPORT_2026_12_17.md) | `FIX-01`（主）+ `FIX-05` + `FIX-08` | `AUD-P1-009`、`AUD-P1-010` | `OPEN`（风险保留，不升级） | 真实受管包目录切换、第三方独立 Origin/Cookie、各类真实日志与诊断输出脱敏端到端核验 |
+| `AUD-RISK-002` / 待核实风险（P2） | §3 & [第二轮报告 §3](reviews/CODEX_INDEPENDENT_REAUDIT_REPORT_2026_12_17.md) | `FIX-03`（主）+ `FIX-05` + `FIX-08`（72h） | `AUD-P1-002`/`004`/`007`、`AUD-FIELD-001` | `OPEN`（风险保留，不升级） | 多 PPPoE/PD、混合 VLAN、光猫路径、Docker 重载、自建 DNS 故障、磁盘日志增长与服务自愈；隔离先验可执行项并在 `D103` 长稳采时序证据 |
+
+> **历史独立复核归档记录**：`FIX-00` 首轮候选 `674cce10e7b8976118b6652b7afc08f656fa3ebe` 复核报告已原样归档于 [CODEX_FIX_00_INDEPENDENT_REVIEW_2026_12_17.md](reviews/CODEX_FIX_00_INDEPENDENT_REVIEW_2026_12_17.md)（SHA256 `0ca3c0d39789a024f481cbd8126b839dc46e6767d2cb121f6b2562716b879a60`，裁决 `REVIEW_FAILED`）；本轮按该报告 §4 完成 8 项定向增量整改并提交新候选供本地 Codex（`D105`）复核。

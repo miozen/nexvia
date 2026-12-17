@@ -1,0 +1,15 @@
+# Reproducible QEMU/KVM + OVMF runner image for NexVia FIX-REV Debian 13 integration testbed (D104 / D105)
+FROM debian:trixie
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    iproute2 \
+    openssh-client \
+    ovmf \
+    python3 \
+    qemu-system-x86 \
+    qemu-utils \
+    xorriso \
+  && rm -rf /var/lib/apt/lists/*

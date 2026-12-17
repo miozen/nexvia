@@ -10,12 +10,12 @@
 - **第二轮复审裁决**：原始 18 项完整关闭 **0/18**（P0 1 / P1 13 / P2 4）；2 项现场故障未关闭（根因仍 `UNKNOWN`）；4 项环境证据缺口未关闭；2 项风险继续追踪；新增 `REAUD-P2-001`；**RC2 ISO 构建准入 FAIL**；**正式发布 FAIL**。
 - **OPS-UPG 规划归档**：[NexVia-OPS-UPG-DECISIONS-2026-12-17.md](reviews/NexVia-OPS-UPG-DECISIONS-2026-12-17.md)（SHA256 `2e76471bab845d43b65ce4cb59bc12602c413a0ffbe1e47b357fbbfceb0f9389`）。
 
-## 2. FIX-00 本轮交付成果
+## 2. FIX-00 本轮交付成果（含 `674cce1` 复核后定向补充整改）
 
-- **治理与契约**：新增 `D104`（[DECISIONS.md](DECISIONS.md)）、补充 [IMPLEMENTATION_ACCEPTANCE_CONTRACT.md](IMPLEMENTATION_ACCEPTANCE_CONTRACT.md) §5、扩展 [AUD_REV_REMEDIATION_TRACKER.md](AUD_REV_REMEDIATION_TRACKER.md) §7（`FIX-00`～`FIX-08` 与九级状态机）、修正 `REAUD-P2-001`。
-- **可复用隔离 Debian 13 KVM 集成测试环境**：`tests/integration/debian-vm/`（复用既有 `nexvia-iso-qemu:trixie` + 宿主 `/dev/kvm` + 官方 `debian-13-genericcloud-amd64.qcow2` SHA512 校验 + 4 口完全隔离 virtio NIC + CoW 快照/回退；VM 盘与临时密钥严格位于 `/tmp/nexvia-testbed/`，不进 Git）。
-- **固化独立复审等价复现实验**：`tests/audit_repro/`（`T5` 如实复现 `AUD-P1-001` 退出 1、`T6` 真实 Debian OpenSSH 双认证子项、`T8` 如实复现 `AUD-P1-013` 退出 1）。
-- **标准化独立复核交接材料**：[FIX_00_REVIEW_HANDOFF_2026_12_17.md](reviews/FIX_00_REVIEW_HANDOFF_2026_12_17.md)。
+- **治理与契约**：新增 `D104`、`D105`（[DECISIONS.md](DECISIONS.md)，正式确立**本地 Codex 独立审查运行模式**）、原样归档 [CODEX_FIX_00_INDEPENDENT_REVIEW_2026_12_17.md](reviews/CODEX_FIX_00_INDEPENDENT_REVIEW_2026_12_17.md)（SHA256 `0ca3c0d39789a024f481cbd8126b839dc46e6767d2cb121f6b2562716b879a60`）、补充 [AUD_REV_REMEDIATION_TRACKER.md](AUD_REV_REMEDIATION_TRACKER.md) §7.3（四项环境证据缺口与两项风险现行归属）。
+- **可复用隔离 Debian 13 KVM 集成测试环境**：`tests/integration/debian-vm/`（[Dockerfile.qemu](../tests/integration/debian-vm/Dockerfile.qemu) 可复现配方、不可变版本 `20261209-2687` Debian 13 来宾镜像 + SHA512、按 `NEXVIA_VM_INSTANCE` 强隔离目录/容器/SSH 端口/mcast 端口/4 枚 MAC、默认 `restrict=on` 出站阻断与正反验证、异常退出 `trap` 清理）。
+- **固化独立复审等价复现实验**：`tests/audit_repro/`（`T5` 改用 root 无关的非空目录 `os.Rename` 故障注入；`T6` 去除私人路径并覆盖禁用保钥→启用双认证及 Cloud/Clean 两种条件；`T8` 去除私人路径并自动在临时 staging 准备 SPA，精确验证 `nexvia-omnia` 阶段失败退出 1）。
+- **标准化独立复核交接材料**：[FIX_00_REVIEW_HANDOFF_2026_12_17.md](reviews/FIX_00_REVIEW_HANDOFF_2026_12_17.md)（含本地 Codex 直接可执行的环境与独立实例命令）。
 
 ## 3. 下一步与复核关口（当前已停止）
 
