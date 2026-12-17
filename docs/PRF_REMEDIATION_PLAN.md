@@ -9,6 +9,8 @@
   - [PRE_RELEASE_OMNIA_PARITY.md](reviews/pre_release_a25edb0/review/PRE_RELEASE_OMNIA_PARITY.md)
 - **上位契约**：[IMPLEMENTATION_ACCEPTANCE_CONTRACT.md](IMPLEMENTATION_ACCEPTANCE_CONTRACT.md)（`ENG-D02`）
 
+- 2026-12-18 现行 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` WIP 证据补充（N01、N03、A05、L01）：隔离 Debian 实测 DHCP WAN、两个真实 PPPoE 会话、IPv4 多 WAN 故障切换及回切、严格来源不走备用、以太网 PD 与 LAN RA 双栈及故障恢复。双独立 PD 已取得、不同前缀切换未通过。原缺陷完整验收条件及历史成熟度保留，当前候选详见 [HANDOFF](HANDOFF.md)。
+
 ---
 
 ## 1. 独立审查结论源码复核汇总
