@@ -1,7 +1,7 @@
 # NexVia — AUD-REV 独立交叉复审提交材料包（AUD-R07 最终收口）
 
 - **生成日期**：2026-12-17
-- **原始独立审查基线 SHA**：`7ca573d2ab5f2cc005dd4cd3b9e6c6a4aac00d27`（归档原文未改：[CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md](CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md)，SHA256 `bf732f3d26c38f500fbf0c59aeb607c62e4961cb7fc323c3d2f619d1`）
+- **原始独立审查基线 SHA**：`7ca573d2ab5f2cc005dd4cd3b9e6c6a4aac00d27`（归档原文未改：[CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md](CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md)，完整 64 位 SHA256 `bf732f3d26c38f500fbf0c59aeb607c62e496c5052a961cb7fc323c3d2f619d1`；*注：`FIX-00` 已修正此处此前记录的 56 字符截断笔误，对应 `REAUD-P2-001`*）
 - **用户补充规划归档（未改）**：[NexVia-OPS-UPG-DECISIONS-2026-12-17.md](NexVia-OPS-UPG-DECISIONS-2026-12-17.md)（SHA256 `2e76471bab845d43b65ce4cb59bc12602c413a0ffbe1e47b357fbbfceb0f9389`）
 - **执行主体说明**：本材料包由连续整改执行端整理。按独立性原则，**本执行端不自审裁决复审通过**，已停在 `AUD-R07` 关口等待独立第三方（Codex）交叉复审。
 

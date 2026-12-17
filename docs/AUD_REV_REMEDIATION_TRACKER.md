@@ -1,10 +1,12 @@
 # NexVia — AUD-REV 独立交叉审查整改追踪矩阵与现场故障治理（AUD-R00）
 
-> **当前阶段**：`AUD-R07：全系统集成及独立复审关口收口`（已完成 `AUD-R00`～`AUD-R07` 全部源码整改与软件/隔离回归，**停在独立第三方交叉复审关口**，等待外部独立复审与后续新版 ISO 构建授权）
-> **原始独立审查基线 SHA**：`7ca573d2ab5f2cc005dd4cd3b9e6c6a4aac00d27`
-> **归档原始独立审查报告（只读原样保留）**：[CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md](reviews/CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md)（SHA256 `bf732f3d26c38f500fbf0c59aeb607c62e4961cb7fc323c3d2f619d1`）
-> **原始裁决**：P0 **1** 项、P1 **13** 项、P2 **4** 项、P3 **0** 项；独立证据缺口 **4** 项；待核实风险 **2** 项；当前源码与跨模块集成 **FAIL**；进入独立审查整改阶段 **PASS**；新版 ISO 构建准入 **FAIL**；物理机正式验收及发布准入 **FAIL**。
-> **用户补充规划文件核查**：[NexVia-OPS-UPG-DECISIONS-2026-12-17.md](reviews/NexVia-OPS-UPG-DECISIONS-2026-12-17.md)（SHA256 `2e76471bab845d43b65ce4cb59bc12602c413a0ffbe1e47b357fbbfceb0f9389`）已原样归档并完成全文核对，与 `D100`～`D103` 及本追踪矩阵 100% 一致。
+> **当前阶段**：`FIX-00：整改治理及真实集成环境`（基于 Codex 第二轮独立全系统交叉复审基线 `57878c38e520a263e6f592795124d9de0e1fb757` 启动 `FIX-00`～`FIX-08` 定向增量整改，`D104`；本轮停在 `READY_FOR_REVIEW`，等待 Codex 独立复核）
+> **第一轮独立审查基线 SHA**：`7ca573d2ab5f2cc005dd4cd3b9e6c6a4aac00d27`
+> **第一轮归档报告（只读原样保留）**：[CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md](reviews/CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md)（完整 64 位 SHA256 `bf732f3d26c38f500fbf0c59aeb607c62e496c5052a961cb7fc323c3d2f619d1`；*已修正此前 56 字符笔误，处理 `REAUD-P2-001`*）
+> **第二轮独立复审基线 SHA**：`57878c38e520a263e6f592795124d9de0e1fb757`
+> **第二轮归档报告与剩余清单（只读原样保留）**：[CODEX_INDEPENDENT_REAUDIT_REPORT_2026_12_17.md](reviews/CODEX_INDEPENDENT_REAUDIT_REPORT_2026_12_17.md)（SHA256 `0ccbaaba9e03170ba73a7e5902d1e62a915497bc88ed9ced826c7a173dcc7438`）| [CODEX_REAUDIT_REMAINING_ACTIONS_2026_12_17.md](reviews/CODEX_REAUDIT_REMAINING_ACTIONS_2026_12_17.md)（SHA256 `bb5a58ed62e39af360cea2af04577ee1860aaa1b8cd8556eb63457be57257018`）
+> **第二轮独立复审裁决**：原始 18 项完整关闭 **0/18**（P0 **1** / P1 **13** / P2 **4** / P3 **0**）；现场故障 **2** 项未关闭；环境证据缺口 **4** 项未关闭；待核实风险 **2** 项继续追踪；新增文档证据偏差 `REAUD-P2-001`；**RC2 ISO 构建技术准入 FAIL**；**正式发布 FAIL**。
+> **用户补充规划文件核查**：[NexVia-OPS-UPG-DECISIONS-2026-12-17.md](reviews/NexVia-OPS-UPG-DECISIONS-2026-12-17.md)（SHA256 `2e76471bab845d43b65ce4cb59bc12602c413a0ffbe1e47b357fbbfceb0f9389`）已原样归档并完成全文核对，与 `D100`～`D104` 100% 一致。
 
 ---
 
@@ -216,3 +218,50 @@ timeout 20 tcpdump -ni br_lan1 -c 20 -vvv 'udp and (port 67 or port 68)'
 | `AUD-P2-003` 修复前门禁失效实证 | 本轮本地复现 | `bash packaging/tests/test_gate_assertions.sh` → **退出 1**（检出 `verify_np05_independent_upgrade.sh:49` 裸 `! dpkg` 断言） | 确认与独立审查结论完全一致 |
 | `AUD-P2-003` 修复后门禁正负自测 | [verify_np05_independent_upgrade.sh](../packaging/deb/verify_np05_independent_upgrade.sh)、[test_gate_assertions.sh](../packaging/tests/test_gate_assertions.sh) | `bash -n ... && bash packaging/tests/test_gate_assertions.sh` → **退出 0**（`I03_GATE_ASSERTION_SELF_TEST: PASS`） | 显式 `if dpkg-query ...; then exit 1; fi` 失败分支 + 正负分支自测（不触碰宿主机真实安装）；`AUD-P2-003` 整体仍待 `AUD-R05` |
 | 独立负向测试（回退失败仍返 `ROLLED_BACK`、半盘未分配统计、独立前端缺 CSRF） | 归档报告 §6（`AUD-P1-011`、`AUD-P2-001`、`AUD-P1-009`） | 原临时目录在独立审查云容器中未落本机；完整命令与退出状态已固化于归档报告 §6 | 后续将在 `AUD-R05`/`AUD-R06` 转化为正式回归用例 |
+
+---
+
+## 7. FIX-REV 定向增量整改计划与剩余关闭条件追踪矩阵（`D104`，基线 `57878c38e520a263e6f592795124d9de0e1fb757`）
+
+> **状态枚举（强制）**：`OPEN` | `IN_PROGRESS` | `IMPLEMENTED` | `SELF_TESTED` | `READY_FOR_REVIEW` | `REVIEW_FAILED` | `REVIEW_PASSED` | `CLOSED` | `BLOCKED_ENVIRONMENT`。
+> **硬门禁**：执行端最高仅可标 `READY_FOR_REVIEW`，严禁自行标 `CLOSED`；未经 Codex 对同一完整候选 SHA 独立复核 `REVIEW_PASSED` 不得合入 `dev`。
+
+### 7.1 FIX-00～FIX-08 分批计划与分支映射
+
+| 批次 | 中文任务名称 | 整改分支 | 关联问题与范围 | 前置依赖 | 当前状态 |
+|---|---|---|---|---|---|
+| `FIX-00` | 整改治理及真实集成环境 | `feature/fix-00-integration-governance` | 归档第二轮复审、修 `REAUD-P2-001`、建隔离 Debian 13 KVM 集成环境、固化 `T5`/`T6`/`T8`、建双执行端交接机制 | `57878c3` | **`READY_FOR_REVIEW`** |
+| `FIX-01` | 安全信任及权限闭环 | `feature/fix-01-security-trust` | `AUD-P0-001`、`AUD-P1-009`、`AUD-P1-010` | `FIX-00` PASS | `OPEN` |
+| `FIX-02` | 核心事务及系统恢复 | `feature/fix-02-transaction-recovery` | `AUD-P1-001`、`AUD-P1-012`、`AUD-FIELD-002` | `FIX-00` PASS | `OPEN` |
+| `FIX-03` | 基础网络及 DNS | `feature/fix-03-base-network` | `AUD-P1-002`、`AUD-P1-004`（基础 DNS）、`AUD-FIELD-001`、`AUD-P2-004` | `FIX-02` PASS | `OPEN` |
+| `FIX-04` | NexProxy 真实业务闭环 | `feature/fix-04-nexproxy-runtime` | `AUD-P1-003`、`AUD-P1-005`、`AUD-P1-004`（代理 DNS）、`EVID-NP-SINGBOX-L4` | `FIX-01`/`FIX-03` PASS | `OPEN` |
+| `FIX-05` | 应用平台及独立交付 | `feature/fix-05-app-delivery` | `AUD-P1-006`、`AUD-P1-007`、`AUD-P1-008`、`AUD-P2-003`、`EVID-APP-01-DOCKERD` | `FIX-01`/`FIX-04` PASS | `OPEN` |
+| `FIX-06` | 核心升级及可信发布 | `feature/fix-06-system-upgrade` | `AUD-P1-011`、`AUD-P1-013`、`UPG-REV` 剩余阻断项 | `FIX-02` PASS | `OPEN` |
+| `FIX-07` | 剩余工程契约 | `feature/fix-07-contracts` | `AUD-P2-001`、`AUD-P2-002`、OPS-REV 已确认剩余项 | `FIX-01`～`FIX-06` | `OPEN` |
+| `FIX-08` | 全系统集成及最终独立复审 | `feature/fix-08-final-integration` | 18 项完整关闭条件、跨模块集成、`D103` 72h 隔离长稳、同基线回归、最终独立复审提交包 | `FIX-01`～`FIX-07` PASS | `OPEN` |
+
+### 7.2 原始 18 项问题 + 现场故障 + 证据偏差剩余关闭追踪总表
+
+| 编号 / 严重度 | 所属批次 | 前置依赖 | 上一轮有效成果（保留） | 第二轮复审结论 | 剩余源码 / 调用链 / 运行态关闭条件 | 所需测试环境 | 状态 | 候选 SHA / 复核 SHA / 复核结论 / `dev` 合并 SHA | 当前证据等级 / 阻断范围 |
+|---|---|---|---|---|---|---|---|---|---|
+| `AUD-P0-001` / **P0** | `FIX-01` | `FIX-00` | 同暂存 DEB 摘要/dpkg-deb 预检/防 TOCTOU/核心保护 | **FAIL** | 在线/官方以已验签清单统一绑定发布者/来源/能力/包/单元；后端独立核实开发授权；闭合软件中心签名资料传递 | Go `-race` + Debian VM `dpkg` | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | `L3` 子项 / 复审、ISO、发布 |
+| `AUD-P1-001` / **P1** | `FIX-02` | `FIX-00` | 普通提交排他、OBJ-08 校验、版本盖章 | **FAIL**（T5 复现） | 持久化代际事务 + 重启续作/补偿统一 SQLite、Linux、`last-good` 与待确认标记；先令 `T5` 通过并注入断电/写满 | Go `-race` + Debian VM + `T5` | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | `L3` 子项 / 复审、ISO、发布 |
+| `AUD-P1-002` / **P1** | `FIX-03` | `FIX-02` | 显式 `UNKNOWN` 状态 | **FAIL** | 绑定实际多 PPPoE 实例与双栈族；健康变更联动受控路由执行器；规范路由规则优先级与 PD 归属；断上游保载波实测 | Debian VM 双 WAN/PPPoE 拓扑 | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | 源码/单测 / 复审、ISO、发布 |
+| `AUD-P1-003` / **P1** *(特管)* | `FIX-04` | `FIX-03` | 每族探测与 `strict_proxy` 部分 `drop` | **FAIL** | 实装正式 Plan A `netns`/`veth`/`px_in` 生命周期、双栈数据面、故障/暂停联动与 `dom_direct` 优先权；真实 `sing-box` 转发实测 | Debian VM + 真实 `sing-box`/TUN | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | 规则单测 / 复审、ISO、发布 |
+| `AUD-P1-004` / **P1** | `FIX-03` + `FIX-04` | `FIX-02` | 双栈 `dom_direct_v6` 与 `nftset` 规则 | **FAIL** | 基础 DNS 逐上游 DoT/切换/按 WAN 出站闭环（`FIX-03`）+ 代理专用 DNS/订阅拉取/每节点解析闭环（`FIX-04`） | Debian VM（受控上游 + 证书失败） | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | 规则单测 / 复审、ISO、发布 |
+| `AUD-P1-005` / **P1** | `FIX-04` | `FIX-03` | 协议字段/区域组/Main Pool/统一活动文件 | **FAIL** | 贯通原 Omnia 模板、`x_rule`、规则集、FakeIP/Clash、真实 `sing-box check`/原子切换/回退与真实 Telegram/调度 | Debian VM + 原 Omnia 锁定样本 | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | 模型单测 / 复审、ISO、发布 |
+| `AUD-P1-006` / **P1** | `FIX-05` | `FIX-01`, `FIX-04` | `"schema_version": "1.0.0"` 与 `postinst` 雏形 | **FAIL** | 正式签名包与索引（含 Key ID/minisign）、`postinst` 迁移与服务失败显式报错、软件中心双版本实装/迁移/PID/回退 | Debian VM + 软件中心 + 真 DEB | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | 打包单测 / 复审、ISO、发布 |
+| `AUD-P1-007` / **P1** | `FIX-05` | `FIX-01` | `.resolved.lock.json` 防漂移与 `.env` 重解析 | **FAIL** | 接入 `PullImageWithOutbound` 与应用运行双栈出口；失败保留旧运行态；真实 `dockerd` 冷缓存/Hairpin/ACL/严格代理故障实测 | Debian VM + 真实 `dockerd` | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | Mock 单测 / 复审、ISO、发布 |
+| `AUD-P1-008` / **P1** | `FIX-05` | `FIX-01` | 预备份阻断与共享任务锁 | **FAIL** | 以预备份/真实运行健康/保存结果为提交条件；安装中断与回退完整恢复包/配置/数据/台账 | Debian VM + 真实服务故障注入 | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | `L4-Stage` 夹具 / 复审、ISO、发布 |
+| `AUD-P1-009` / **P1** | `FIX-01` | `FIX-00` | 移除核心内嵌、真实 `/auth/me` 与 CSRF、`EvalSymlinks` | **FAIL** | 用可信官方安装记录/文件来源约束 `/app-ui/nexproxy/` 同源挂载与撤销行为；三角色+升级即时生效+第三方独立 Origin/Cookie 实测 | Debian VM + 真实后端 + 浏览器 | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | T4 浏览器夹具 / 复审、ISO、发布 |
+| `AUD-P1-010` / **P1** *(特管)* | `FIX-01` | `FIX-00` | 基础 PPPoE 掩码与部分代理 GET 掩码 | **FAIL** | 统一类型投影与 `__CLEAR__` 语义覆盖 API/UDS（含 POST 响应）、错误、审计与诊断导出 | Go `-race` 三角色全端点测试 | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | 辅助单测 / 复审、ISO、发布 |
+| `AUD-P1-011` / **P1** | `FIX-06` | `FIX-02` | 回退失败 `StateUnknown`、`statfs`、配置归档 | **FAIL** | 服务端强制实测分卷/inode、前置签名旧包校验、配置归档参与回退、正式产品包与真实控制面/HTTPS/DNS/转发健康与中断恢复 | Debian VM + 正式产品 DEB | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | T3 夹具 / 复审、UPG-REV、ISO、发布 |
+| `AUD-P1-012` / **P1** | `FIX-02` | `FIX-00` | 全 LAN 成员登记、坏 `last_good` 拒绝 | **FAIL** | 必需快照清单校验、单一真实 WAN/LAN/VLAN 接口重绑落地、复用修复后的排他试生效与恢复事务 | Debian VM 多网卡改名恢复 | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | 辅助单测 / 复审、ISO、发布 |
+| `AUD-P1-013` / **P1** | `FIX-06` | `FIX-02` | 修正工作流版本/输出参数、`dpkg-deb -f` 雏形 | **FAIL**（T8 复现） | 发布工作流仅构建正式基础包（先令 `T8` 通过）并产出正式签名索引与包；安装时强制绑定已验索引、摘要、通道与 Control | CI + Debian VM + `T8` | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | 负向单测 / 复审、UPG-REV、ISO、发布 |
+| `AUD-P2-001` / **P2** | `FIX-07` | `FIX-00` | `readSysPartitionTotalBytes` 雏形与半盘单测 | **FAIL** | 物理空闲始终由分区拓扑得出，活跃 swap 不覆盖分区统计，支持多盘/EFI/swap/未挂载/LVM/映射/Overlay 正式 collector 测试 | Debian VM 真实块设备/loop 分区 | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | 模拟单测 / 容量验收（不阻断 ISO） |
+| `AUD-P2-002` / **P2** | `FIX-07` | `FIX-01`～`06` | 135 路径一致与部分 401/403/405 用例 | **FAIL** | 在 `api/openapi.yaml` 补齐请求/响应/错误/角色 schema，按方法级条目对正式 handler 逐项自动化验证 | Go `-race` 全路由契约测试 | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | 静态+局部行为 / L3 关闭、发布 |
+| `AUD-P2-003` / **P2** | `FIX-05` | `FIX-01`, `FIX-04` | Bash `set -e` 断言修复与 `test_gate_assertions.sh` 通过 | **FAIL** | 与 `AUD-P1-006` 共用真实不同核心版本 NexProxy 制品通过软件中心完成升级、迁移、进程版本/数据/菜单读回与回退 | Debian VM + 软件中心 | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | 门禁自测 PASS / NP-05、发布 |
+| `AUD-P2-004` / **P2** | `FIX-03` | `FIX-02` | sysfs 载波与真实 ICMP | **FAIL** | 按所选 WAN 接口/源地址/路由表运行六层检查并区分不可用与未知；双 WAN 单族失效与禁 ICMP 实测 | Debian VM 双 WAN 拓扑 | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | 局部单测 / 诊断关闭（不阻断 ISO） |
+| `REAUD-P2-001` / **P2** *(文档证据)* | `FIX-00` | — | 首轮归档原件逐字节完整未改 | 新增 | 修正交接/追踪文档中首轮报告 56 字符截断笔误为完整 64 字符 SHA256 `bf732f3d...f619d1`，并在 `scripts/check_docs.py` 或复核清单校验 | 本地文档检查 | **`READY_FOR_REVIEW`** | 本分支 / 待复核 / — / — | 文档证据 / 无 ISO 阻断 |
+| `AUD-FIELD-001` / **P1** *(现场)* | `FIX-03` + `FIX-08` | `FIX-02` | `bind-dynamic`、`dhcp-authoritative`、显式租约路径 | **NOT VERIFIED**（根因 `UNKNOWN`） | 保留现场根因 `UNKNOWN`；在隔离 VM 真实拓扑完成 DHCP 续租/链路抖动/网桥/崩溃恢复及 `D103` **72h 隔离长稳**；N3710 168h 实机长稳待授权 | Debian VM（72h）+ N3710（168h） | `OPEN` | — / — / `NOT VERIFIED` / — | 根因未知 / 发布阻断 |
+| `AUD-FIELD-002` / **P1** *(现场)* | `FIX-02` | `FIX-00` | `T6` 真实 OpenSSH 公钥+密码双认证通过 | **FAIL**（根因 `UNKNOWN`） | 补齐 `ListenLANOnly` 与 LAN/WAN 边界、失败后账号/口令/公钥/服务全回滚、`sudo` 默认关闭与开关及本地控制台保留；真实 systemd 验闭环 | Debian VM + `T6` + N3710 | `OPEN` | — / — / `REVIEW_FAILED`（`57878c3`） / — | `T6` 子项 PASS / 现场关闭与发布阻断 |

@@ -1,34 +1,24 @@
 # NexVia — HANDOFF
 
 日期：2026-12-17
-当前阶段：**`AUD-R07：全系统集成及独立复审关口收口` 已完成，现已停在独立第三方（Codex）交叉复审关口，等待外部独立复审与用户后续授权**。
+当前阶段：**`FIX-00：整改治理及真实集成环境` 已完成实施与自验，候选分支 `feature/fix-00-integration-governance` 停在 `READY_FOR_REVIEW`，等待 Codex 针对候选完整 SHA 进行定向独立复核（未合入 `dev`，未提前实施 `FIX-01`）**。
 
-## 1. 基线与连续整改成果汇总
+## 1. 权威基线与第二轮独立复审状态
 
-- **原始独立审查基线 SHA**：`7ca573d2ab5f2cc005dd4cd3b9e6c6a4aac00d27`（归档原文未改：[CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md](reviews/CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md)，SHA256 `bf732f3d...`）。
-- **连续整改已合入并推送 `origin/dev` 的阶段提交**：
-  - `AUD-R00：审查基线及验收治理` → `61220ef`
-  - `AUD-R01：安全信任与权限整改` → `e2df0dc`
-  - `AUD-R02：核心事务与恢复机制` → `564c436`
-  - `AUD-R03：基础网络、DNS 与 LAN DHCP 稳定性` → `4e67d9c`
-  - `AUD-R04：NexProxy 完整业务与转发状态机` → `c778756`
-  - `AUD-R05：应用平台及独立交付` → `e3b7771`
-  - `AUD-R06：NexVia 系统升级与工程收口` → `9ae4af4`
-  - `AUD-R07：全系统集成及独立复审关口收口` → 见 `dev` 最新提交
-- **统一追踪矩阵与复审材料包**：
-  - [AUD_REV_REMEDIATION_TRACKER.md](AUD_REV_REMEDIATION_TRACKER.md)
-  - [AUD_REV_FINAL_REAUDIT_DOSSIER_2026_12_17.md](reviews/AUD_REV_FINAL_REAUDIT_DOSSIER_2026_12_17.md)
+- **第一轮独立审查基线 SHA**：`7ca573d2ab5f2cc005dd4cd3b9e6c6a4aac00d27`（归档原件未改：[CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md](reviews/CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md)，完整 64 位 SHA256 `bf732f3d26c38f500fbf0c59aeb607c62e496c5052a961cb7fc323c3d2f619d1`）。
+- **第二轮独立复审基线 SHA**：`57878c38e520a263e6f592795124d9de0e1fb757`（归档原件未改：[CODEX_INDEPENDENT_REAUDIT_REPORT_2026_12_17.md](reviews/CODEX_INDEPENDENT_REAUDIT_REPORT_2026_12_17.md)，SHA256 `0ccbaaba9e03170ba73a7e5902d1e62a915497bc88ed9ced826c7a173dcc7438`；[CODEX_REAUDIT_REMAINING_ACTIONS_2026_12_17.md](reviews/CODEX_REAUDIT_REMAINING_ACTIONS_2026_12_17.md)，SHA256 `bb5a58ed62e39af360cea2af04577ee1860aaa1b8cd8556eb63457be57257018`）。
+- **第二轮复审裁决**：原始 18 项完整关闭 **0/18**（P0 1 / P1 13 / P2 4）；2 项现场故障未关闭（根因仍 `UNKNOWN`）；4 项环境证据缺口未关闭；2 项风险继续追踪；新增 `REAUD-P2-001`；**RC2 ISO 构建准入 FAIL**；**正式发布 FAIL**。
+- **OPS-UPG 规划归档**：[NexVia-OPS-UPG-DECISIONS-2026-12-17.md](reviews/NexVia-OPS-UPG-DECISIONS-2026-12-17.md)（SHA256 `2e76471bab845d43b65ce4cb59bc12602c413a0ffbe1e47b357fbbfceb0f9389`）。
 
-## 2. 本轮实测结果与诚实成熟度边界
+## 2. FIX-00 本轮交付成果
 
-- **全量回归通过**：`go test -race -count=1 ./...`（20/20 包）、`TestHostDriverRealDebianDEB`（真实 `dpkg -i`/`dpkg -r`）、`TestProductUpgraderRealDebianCrossVersionE2E`（真实 `dpkg` 跨版本升级与回退）、`vue-tsc` + `vite build` + `build:nexproxy`（零外部 CDN）、`scripts/check_docs.py` 与 `packaging/tests/test_gate_assertions.sh` 全绿。
-- **诚实边界（不虚标）**：
-  - 18 项原始审查问题全部完成源码整改与正负回归，**但均须经独立第三方复核后方可正式关闭**。
-  - `AUD-FIELD-001`（N3710 长跑 LAN DHCP 异常）已完成防御性加固（`bind-dynamic`/`dhcp-authoritative`/租约路径），但**现场根因仍为 `UNKNOWN`**，待用户回传 N3710 只读日志并完成 `D103` 72h/168h 稳定性验收。
-  - 4 项环境绑定证据缺口（`EVID-APP-01-DOCKERD`、`EVID-NP-SINGBOX-L4`、`EVID-INST-01/02-FULL`、`L5-N3710-01/02`）保持诚实未关闭。
+- **治理与契约**：新增 `D104`（[DECISIONS.md](DECISIONS.md)）、补充 [IMPLEMENTATION_ACCEPTANCE_CONTRACT.md](IMPLEMENTATION_ACCEPTANCE_CONTRACT.md) §5、扩展 [AUD_REV_REMEDIATION_TRACKER.md](AUD_REV_REMEDIATION_TRACKER.md) §7（`FIX-00`～`FIX-08` 与九级状态机）、修正 `REAUD-P2-001`。
+- **可复用隔离 Debian 13 KVM 集成测试环境**：`tests/integration/debian-vm/`（复用既有 `nexvia-iso-qemu:trixie` + 宿主 `/dev/kvm` + 官方 `debian-13-genericcloud-amd64.qcow2` SHA512 校验 + 4 口完全隔离 virtio NIC + CoW 快照/回退；VM 盘与临时密钥严格位于 `/tmp/nexvia-testbed/`，不进 Git）。
+- **固化独立复审等价复现实验**：`tests/audit_repro/`（`T5` 如实复现 `AUD-P1-001` 退出 1、`T6` 真实 Debian OpenSSH 双认证子项、`T8` 如实复现 `AUD-P1-013` 退出 1）。
+- **标准化独立复核交接材料**：[FIX_00_REVIEW_HANDOFF_2026_12_17.md](reviews/FIX_00_REVIEW_HANDOFF_2026_12_17.md)。
 
-## 3. 下一步与人工验收关口（当前已停止）
+## 3. 下一步与复核关口（当前已停止）
 
-1. **独立第三方交叉复审**：请将最新 `origin/dev` 及 [AUD_REV_FINAL_REAUDIT_DOSSIER_2026_12_17.md](reviews/AUD_REV_FINAL_REAUDIT_DOSSIER_2026_12_17.md) 交由独立审查端（Codex）复核全部 18 项整改项与 `AUD-FIELD-002`。
-2. **N3710 现场只读取证（非阻断）**：可在 N3710 本地控制台执行 [AUD_REV_REMEDIATION_TRACKER.md](AUD_REV_REMEDIATION_TRACKER.md) §4.3 Part A 只读命令回传 `AUD-FIELD-001` 历史日志。
-3. **新版 RC2 ISO 与物理机授权**：须待独立交叉复审 PASS 后，由用户明确授权再启动 RC2 ISO 构建、离线 KVM 验收及后续 N3710 L5 物理机验收。
+1. **等待 Codex 针对 `feature/fix-00-integration-governance` 候选完整 SHA 进行定向独立复核**。
+2. 复核 `REVIEW_PASSED` 并核对复核 SHA 与候选 SHA 一致后，按规范合入 `dev`，再按依赖顺序启动 **`FIX-01：安全信任及权限闭环`**（`feature/fix-01-security-trust`）及 **`FIX-02：核心事务及系统恢复`**（`feature/fix-02-transaction-recovery`）。
+3. 未经独立复核通过与用户单独授权，继续禁止构建 RC2 ISO、操作 N3710/J4125 或合入 `main`。
