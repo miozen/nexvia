@@ -99,12 +99,13 @@ assert_not_grep '223.5.5.5' /etc/unbound/unbound.conf.d/nexvia.conf "N07 no plai
 dnsdist --check-config /etc/dnsdist/dnsdist.conf >/dev/null
 
 echo "=== [4/5] Verify N01/N02/N03/L01 networkd & PPPoE artifacts ==="
-assert_grep 'Priority=32767' /etc/systemd/network/25-nexvia-wan-wan2.network "N01 router default fallback"
-assert_grep 'Priority=90' /etc/systemd/network/20-nexvia-br_lan1.network "L01 strict rule priority 90"
+assert_grep 'Priority=12001' /etc/systemd/network/20-nexvia-br_lan1.network "N01 router default fallback"
+assert_grep 'Priority=12003' /etc/systemd/network/20-nexvia-br_lan1.network "N01 router backup fallback"
+assert_grep 'Priority=1000' /etc/systemd/network/20-nexvia-br_lan1.network "L01 strict rule priority 1000"
 assert_grep 'Bridge=br_lan1' /etc/systemd/network/15-nexvia-port-eth_mgmt0.network "N02 unified port bridge"
 assert_grep 'VLAN=eth_mgmt0.20' /etc/systemd/network/15-nexvia-port-eth_mgmt0.network "N02 unified port VLAN"
-assert_grep 'Name=ppp\*' /etc/systemd/network/26-nexvia-ppp-ipv6pd.network "N03 PPPoE IPv6-PD unit"
-assert_grep '+ipv6' /etc/ppp/peers/nexvia-wan1 "N03 PPPoE peer +ipv6"
+assert_grep '^Name=nxppp201$' /etc/systemd/network/26-nexvia-ppp-wan1.network "N03 PPPoE IPv6-PD unit"
+assert_grep '^\+ipv6$' /etc/ppp/peers/nexvia-wan1 "N03 PPPoE peer +ipv6"
 
 echo "=== [5/5] Verify A05 stale PPPoE cleanup & A04/N04 runtime/lease APIs ==="
 VER2="$(curl -skf -b "$ADMIN_COOKIE" "$BASE_URL/api/v1/config/base" | jq -r '.config.version')"

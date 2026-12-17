@@ -123,18 +123,24 @@ func ApplyWANHealthRules(ctx context.Context, runner CommandRunner, cfg domain.B
 }
 
 func reconcileWANRules(ctx context.Context, runner CommandRunner, family string, want map[int]int) error {
-	out, err := runner.Run(ctx, "ip", family, "-j", "rule", "show", "protocol", wanRuleProtocol)
+	// iproute2's rule listing does not reliably filter on protocol. Read
+	// numeric protocol IDs and check ownership before inspecting each rule.
+	out, err := runner.Run(ctx, "ip", family, "-N", "-j", "rule", "show")
 	if err != nil {
 		return fmt.Errorf("read owned %s WAN policy rules: %w: %s", family, err, strings.TrimSpace(string(out)))
 	}
 	var existing []struct {
-		Priority int `json:"priority"`
-		Target   int `json:"goto"`
+		Priority int    `json:"priority"`
+		Target   int    `json:"goto"`
+		Protocol string `json:"protocol"`
 	}
 	if err := json.Unmarshal(out, &existing); err != nil {
 		return fmt.Errorf("parse %s WAN policy rules: %w", family, err)
 	}
 	for _, rule := range existing {
+		if rule.Protocol != wanRuleProtocol {
+			continue
+		}
 		if rule.Target > rule.Priority && want[rule.Priority] == rule.Target {
 			delete(want, rule.Priority)
 			continue

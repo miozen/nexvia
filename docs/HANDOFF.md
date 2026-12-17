@@ -1,9 +1,10 @@
 # NexVia — HANDOFF
 
-## 当前接力（2026-12-17）
+## 当前接力（2026-12-18）
 
 - 用户已确认基础制品与事务恢复成果，授权从 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 连续执行至 `BASE-08：SSH、本地维护、备份及恢复`，各任务验收后按顺序合入及同步。起始 dev 已核实为 `5f5d91281badcfeeb102a7a00c709c77ccc3c52c`，当前任务分支为 `feature/base-03-wan`。
-- WAN 定向候选已做实际拨号接口命名、IPv4 健康选路、PD 归属及防止不兼容 IPv6 出站的调整。定向 Go race 与正式基础 DEB 构建已通过。当前仍在真实 Debian 双拨与 PD 实测，候选尚未合入。已用无外网 Debian 13.8 通过正式 DEB 安装、DHCP WAN、LAN 和真实 IPv4 NAT 回归。初次 PPPoE 因 cloud 内核不带 /dev/ppp 未建立会话，现以一次性标准 Debian 内核来宾重试。初次 PD 接入端配置未加载，另行复验。
+- `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 当前仍为 WIP。真实 Debian 13.8 标准内核 `6.12.117+deb13-amd64` 已双路 PPPoE CHAP 拨号，`nxppp201` / `nxppp202` 分表默认路由，云内核来宾已实测以太网 DHCPv6 /56 PD、LAN /64 SLAAC 以及原生 IPv6 通信。两类来宾均通过正式基础 DEB 离线安装和 DHCP WAN/LAN、IPv4 NAT。实际 iproute2 的 `rule show protocol 196` 会返回其他所有权的规则，已修复为 `-N -j rule show` 并显式核验协议编号，定向 Go race 通过。修复后的基础 DEB SHA256 `0418432477a3ddc71d5fb3731144a48e16132b7729e3b17d3a56e3b8f1faf074` 已实际验证主 PPPoE 链路仍在时上游丢包切换到备用，以及 IPv6 故障隔离且 IPv4 HTTP 保持可用。回切在执行中。两条不同 PD 的自动 LAN 前缀切换仍未实现。
+- 临时独立来宾编排和日志保存在本机忽略目录 `out/base03/`，来宾内探针保存在 [base_wan](../packaging/deb/probes/base_wan/)（WIP）。使用已安装基础 DEB、独立 `nexvia-base03-*` KVM 来宾、Docker `--network none`、只读 backing image、受限容器内 SSH。当前分支尚未合入或同步，禁止以本阶段局部证据宣告全部 WAN 功能通过。
 
 - 由 Codex 执行 `BASE-01：基础功能收口、可选组件隔离、独立基础制品`，分支 `feature/base-01-router-foundation`，起点为远端 dev `57878c38e520a263e6f592795124d9de0e1fb757`。正式基础制品及独立运行冒烟已通过，本检查点不预记远端合入结果。
 - 基础制品验证：CI 同构的三个 Go 核心二进制与 Vite SPA，通过 `NEXVIA_BASE_VER=0.23.0-base01 NEXVIA_PREBUILT_BIN_DIR=<核心二进制目录> bash packaging/deb/build_debs.sh <输出目录> base` 生成唯一基础 DEB，退出 0，SHA256 `957448e481532318b885af80664f280f1887b5b5c7e9196d45af3f5ae640f74d`。`dpkg-deb -f/-c` 确认无可选运行依赖与二进制。前端 typecheck/build、API 与配置渲染/一级分流等定向 Go race 和文档门禁通过。

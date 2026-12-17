@@ -72,7 +72,7 @@ echo "[R1-B E2E] 5. Verifying real rendered & preflight-checked Debian 13 files.
 grep -q "Kind=bridge" /etc/systemd/network/10-nexvia-br_lan1.netdev
 grep -q "Bridge=br_lan1" /etc/systemd/network/15-nexvia-br_lan1-enp2s0.network
 grep -q "Address=192.168.1.2/24" /etc/systemd/network/25-nexvia-wan-wan1.network
-grep -q "plugin rp-pppoe.so" /etc/ppp/peers/nexvia-wan1
+grep -q "plugin pppoe.so" /etc/ppp/peers/nexvia-wan1
 test "$(stat -c '%a' /etc/ppp/chap-secrets)" = "600"
 grep -q "dhcp-range=set:lan1,10.10.10.100,10.10.10.199,12h" /etc/dnsmasq.d/nexvia.conf
 grep -q "dhcp-host=aa:bb:cc:dd:ee:01,10.10.10.50,nas" /etc/dnsmasq.d/nexvia.conf
