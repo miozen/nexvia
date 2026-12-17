@@ -167,26 +167,44 @@ func (m Manager) ApplyControlUpgrade(
 	}
 
 	if err := applyFn(); err != nil {
-		_ = rollbackFn()
+		if rbErr := rollbackFn(); rbErr != nil {
+			_ = os.WriteFile(m.stateFile(), []byte(StateUnknown), 0o600)
+			return ControlUpgradeResult{
+				State:           StateUnknown,
+				ActiveVersion:   prevVersion,
+				PreviousVersion: prevVersion,
+				RolledBack:      false,
+				Reason:          fmt.Sprintf("apply failed (%v) AND rollback failed (%v)", err, rbErr),
+			}, fmt.Errorf("apply failed (%w); rollback also failed (%v)", err, rbErr)
+		}
 		_ = os.WriteFile(m.stateFile(), []byte(StateRolledBack), 0o600)
 		return ControlUpgradeResult{
-			State:          StateRolledBack,
-			ActiveVersion:  prevVersion,
+			State:           StateRolledBack,
+			ActiveVersion:   prevVersion,
 			PreviousVersion: prevVersion,
-			RolledBack:     true,
-			Reason:         "apply failed: " + err.Error(),
+			RolledBack:      true,
+			Reason:          "apply failed: " + err.Error(),
 		}, err
 	}
 
 	if err := healthCheckFn(); err != nil {
-		_ = rollbackFn()
+		if rbErr := rollbackFn(); rbErr != nil {
+			_ = os.WriteFile(m.stateFile(), []byte(StateUnknown), 0o600)
+			return ControlUpgradeResult{
+				State:           StateUnknown,
+				ActiveVersion:   prevVersion,
+				PreviousVersion: prevVersion,
+				RolledBack:      false,
+				Reason:          fmt.Sprintf("health check failed (%v) AND rollback failed (%v)", err, rbErr),
+			}, fmt.Errorf("health check failed (%w); rollback also failed (%v)", err, rbErr)
+		}
 		_ = os.WriteFile(m.stateFile(), []byte(StateRolledBack), 0o600)
 		return ControlUpgradeResult{
-			State:          StateRolledBack,
-			ActiveVersion:  prevVersion,
+			State:           StateRolledBack,
+			ActiveVersion:   prevVersion,
 			PreviousVersion: prevVersion,
-			RolledBack:     true,
-			Reason:         "health check failed: " + err.Error(),
+			RolledBack:      true,
+			Reason:          "health check failed: " + err.Error(),
 		}, err
 	}
 
