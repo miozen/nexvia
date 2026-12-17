@@ -619,11 +619,15 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 				continue
 			}
 			var parts []string
+			hasV4, hasV6 := false, false
 			if cp.SrcCIDR != "" {
 				if p, err := netip.ParsePrefix(cp.SrcCIDR); err == nil {
 					fam := "ip"
 					if p.Addr().Is6() {
 						fam = "ip6"
+						hasV6 = true
+					} else {
+						hasV4 = true
 					}
 					parts = append(parts, fmt.Sprintf("%s saddr %s", fam, p.String()))
 				}
@@ -633,14 +637,34 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 					fam := "ip"
 					if p.Addr().Is6() {
 						fam = "ip6"
+						hasV6 = true
+					} else {
+						hasV4 = true
 					}
 					parts = append(parts, fmt.Sprintf("%s daddr %s", fam, p.String()))
 				}
 			}
 			if len(parts) > 0 {
-				if cp.Action == "proxy_tun" {
-					fmt.Fprintf(&b, "        %s%s meta mark set 0x10 accept\n", lanIifMatch, strings.Join(parts, " "))
-				} else {
+				famDeliverable := true
+				if hasV4 && !v4Deliverable {
+					famDeliverable = false
+				}
+				if hasV6 && !v6Deliverable {
+					famDeliverable = false
+				}
+				switch cp.Action {
+				case "strict_proxy":
+					if famDeliverable {
+						fmt.Fprintf(&b, "        %s%s meta mark set 0x10 accept\n", lanIifMatch, strings.Join(parts, " "))
+					} else {
+						// AUD-P1-003: strict_proxy MUST fail-closed (drop), never silently fall back to direct WAN
+						fmt.Fprintf(&b, "        %s%s drop\n", lanIifMatch, strings.Join(parts, " "))
+					}
+				case "proxy_tun":
+					if famDeliverable {
+						fmt.Fprintf(&b, "        %s%s meta mark set 0x10 accept\n", lanIifMatch, strings.Join(parts, " "))
+					}
+				default:
 					fmt.Fprintf(&b, "        %s accept\n", strings.Join(parts, " "))
 				}
 			}

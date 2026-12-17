@@ -172,12 +172,53 @@ func (d *Daemon) handleConfigGenerate(ctx context.Context, peer ipc.PeerCred, re
 	nodeTags := make([]string, 0, len(snap.Nodes))
 	for _, n := range snap.Nodes {
 		nodeTags = append(nodeTags, n.Name)
-		outbounds = append(outbounds, map[string]any{
+		ob := map[string]any{
 			"type":        n.Type,
 			"tag":         n.Name,
 			"server":      n.Server,
 			"server_port": n.Port,
-		})
+		}
+		// AUD-P1-005: Preserve full NodeIR protocol parameters (uuid/password/method/flow/tls/transport)
+		for k, v := range n.Params {
+			if v == "" {
+				continue
+			}
+			switch k {
+			case "uuid", "password", "method", "flow", "packet_encoding":
+				ob[k] = v
+			case "sni":
+				tlsMap, _ := ob["tls"].(map[string]any)
+				if tlsMap == nil {
+					tlsMap = map[string]any{"enabled": true}
+				}
+				tlsMap["server_name"] = v
+				ob["tls"] = tlsMap
+			case "ws_path":
+				ob["transport"] = map[string]any{"type": "ws", "path": v}
+			}
+		}
+		outbounds = append(outbounds, ob)
+	}
+	// AUD-P1-005: Dynamic region groups from SubPolicy.RegionKeywords
+	for regionTag, kw := range ex.SubPolicy.RegionKeywords {
+		if regionTag == "" || kw == "" {
+			continue
+		}
+		var matched []string
+		for _, t := range nodeTags {
+			if strings.Contains(strings.ToLower(t), strings.ToLower(kw)) {
+				matched = append(matched, t)
+			}
+		}
+		if len(matched) > 0 {
+			outbounds = append(outbounds, map[string]any{
+				"type":      "urltest",
+				"tag":       regionTag,
+				"outbounds": matched,
+				"url":       "https://www.gstatic.com/generate_204",
+				"interval":  "5m",
+			})
+		}
 	}
 	for _, g := range ex.PolicyGroups {
 		obs := g.Outbounds
@@ -210,14 +251,30 @@ func (d *Daemon) handleConfigGenerate(ctx context.Context, peer ipc.PeerCred, re
 		dnsProxy = "https://1.1.1.1/dns-query"
 	}
 
+	dnsServers := []map[string]any{
+		{"tag": "base_dns", "address": dnsDomestic, "detour": "direct"},
+		{"tag": "proxy_dns", "address": dnsProxy, "detour": "proxy-select"},
+	}
+	// AUD-P1-004 / AUD-P1-005: Include per-subscription dedicated DNS servers (Omnia 78ad086)
+	for _, sub := range ex.Subscriptions {
+		if sub.DedicatedDNSMode == "dedicated" && sub.DedicatedDNSAddr != "" {
+			dnsServers = append(dnsServers, map[string]any{
+				"tag":     "sub_dns_" + sub.ID,
+				"address": sub.DedicatedDNSAddr,
+				"detour":  "direct",
+			})
+		}
+	}
+	mainPool := ex.SubPolicy.MainPoolTag
+	if mainPool == "" {
+		mainPool = "proxy-select"
+	}
+
 	candidate := map[string]any{
 		"log": map[string]any{"level": "info", "timestamp": true},
 		"dns": map[string]any{
-			"servers": []map[string]any{
-				{"tag": "base_dns", "address": dnsDomestic, "detour": "direct"},
-				{"tag": "proxy_dns", "address": dnsProxy, "detour": "proxy-select"},
-			},
-			"final": "proxy_dns",
+			"servers": dnsServers,
+			"final":   "proxy_dns",
 		},
 		"inbounds": []map[string]any{
 			{
@@ -231,7 +288,7 @@ func (d *Daemon) handleConfigGenerate(ctx context.Context, peer ipc.PeerCred, re
 		},
 		"outbounds": outbounds,
 		"route": map[string]any{
-			"final":                   "proxy-select",
+			"final":                   mainPool,
 			"default_domain_resolver": ex.ProxyDNS.DefaultDomainResolver,
 		},
 	}
@@ -261,6 +318,8 @@ func (d *Daemon) handleConfigGenerate(ctx context.Context, peer ipc.PeerCred, re
 	if err := store.AtomicWriteFile(candPath, raw, 0o600); err != nil {
 		return nil, err
 	}
+	// AUD-P1-005: Also stage unified candidate at DataDir/candidate.json
+	_ = store.AtomicWriteFile(filepath.Join(d.Store.DataDir, "candidate.json"), raw, 0o600)
 	return map[string]any{
 		"generated":       true,
 		"candidate_file":  "candidate.json",
@@ -271,18 +330,18 @@ func (d *Daemon) handleConfigGenerate(ctx context.Context, peer ipc.PeerCred, re
 	}, nil
 }
 
-// handleConfigRollback restores the last-good active profile snapshot (PRO-06).
+// handleConfigRollback atomically restores the unified active_profile.prev.json -> active_profile.json (AUD-P1-005).
 func (d *Daemon) handleConfigRollback(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	prevPath := filepath.Join(d.Store.DataDir, "profiles", "active.prev.json")
-	activePath := filepath.Join(d.Store.DataDir, "profiles", "active.json")
+	prevPath := filepath.Join(d.Store.DataDir, "active_profile.prev.json")
+	activePath := filepath.Join(d.Store.DataDir, "active_profile.json")
 	b, err := os.ReadFile(prevPath)
 	if err != nil {
-		return nil, fmt.Errorf("no previous active profile snapshot to rollback: %w", err)
+		return nil, fmt.Errorf("no previous active_profile.prev.json snapshot to rollback: %w", err)
 	}
 	if err := store.AtomicWriteFile(activePath, b, 0o600); err != nil {
 		return nil, err
 	}
-	return map[string]any{"rolled_back": true, "size_bytes": len(b)}, nil
+	return map[string]any{"rolled_back": true, "active_profile": activePath, "size_bytes": len(b)}, nil
 }
 
 // handleDashboardGet / Save manages PRO-02 / PRO-10 Clash API settings with secret masking.

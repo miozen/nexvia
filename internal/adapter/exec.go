@@ -112,12 +112,35 @@ func RenderSysctl(cfg domain.BaseConfig) string {
 // so `nft -f` atomically replaces only table inet nexvia_base without flushing
 // unrelated tables.
 func RenderNftablesAtomic(cfg domain.BaseConfig) string {
+	return RenderNftablesAtomicWithHandoff(cfg, true, true)
+}
+
+// RenderNftablesAtomicWithHandoff renders atomic nftables with real per-family
+// proxy handoff deliverability (AUD-P1-003).
+func RenderNftablesAtomicWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverable bool) string {
 	var b strings.Builder
 	b.WriteString("#!/usr/sbin/nft -f\n")
 	b.WriteString("table inet nexvia_base\n")
 	b.WriteString("flush table inet nexvia_base\n\n")
-	b.WriteString(RenderNftables(cfg))
+	b.WriteString(RenderNftablesWithHandoff(cfg, v4Deliverable, v6Deliverable))
 	return b.String()
+}
+
+// ProbeProxyHandoffDeliverability probes real Linux table 100 & px_in readiness per address family (AUD-P1-003).
+func ProbeProxyHandoffDeliverability(ctx context.Context, runner CommandRunner) (v4OK, v6OK bool) {
+	if runner == nil {
+		return false, false
+	}
+	if out, err := runner.Run(ctx, "ip", "link", "show", "dev", "px_in"); err != nil || !strings.Contains(string(out), "UP") {
+		return false, false
+	}
+	if out, err := runner.Run(ctx, "ip", "-4", "route", "show", "table", "100"); err == nil && strings.Contains(string(out), "px_in") {
+		v4OK = true
+	}
+	if out, err := runner.Run(ctx, "ip", "-6", "route", "show", "table", "100"); err == nil && strings.Contains(string(out), "px_in") {
+		v6OK = true
+	}
+	return v4OK, v6OK
 }
 
 type fileSnapshot struct {
@@ -152,7 +175,11 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 	if err != nil {
 		return ApplyReport{}, err
 	}
-	targets[nftPath] = RenderNftablesAtomic(cfg)
+	v4Deliv, v6Deliv := true, true
+	if a.ApplySystem {
+		v4Deliv, v6Deliv = ProbeProxyHandoffDeliverability(ctx, runner)
+	}
+	targets[nftPath] = RenderNftablesAtomicWithHandoff(cfg, v4Deliv, v6Deliv)
 
 	ubPath, err := safeJoin(a.Paths.UnboundDir, "nexvia.conf")
 	if err != nil {
