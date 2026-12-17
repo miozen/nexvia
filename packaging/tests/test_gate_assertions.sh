@@ -40,4 +40,24 @@ if grep -rnE '^\s*!\s+(grep|dpkg|dpkg-query|curl|nft|systemctl)\b' "$SCRIPT_DIR/
   exit 1
 fi
 
+# 5. AUD-P2-003 self-test: verify explicit failure branch exits non-zero when package IS still installed,
+#    and exits zero when package is NOT installed (without touching host dpkg).
+if (
+  set -euo pipefail
+  fake_status="install ok installed"
+  if printf '%s\n' "$fake_status" | grep -q "install ok installed"; then
+    exit 1
+  fi
+); then
+  echo "SELF-TEST FAIL (AUD-P2-003): explicit installed-package branch did not exit non-zero" >&2
+  exit 1
+fi
+(
+  set -euo pipefail
+  fake_status="deinstall ok config-files"
+  if printf '%s\n' "$fake_status" | grep -q "install ok installed"; then
+    exit 1
+  fi
+)
+
 echo "I03_GATE_ASSERTION_SELF_TEST: PASS"

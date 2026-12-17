@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-17（**已完成 `D98`～`D100` 决策固化、`APP-R01`/`R02`、`NP-00`～`05`、`INST-R`、`UPG-REV`（独立系统在线/离线签名升级与 `debian:trixie` 三版本实测）、`OPS-REV`（`OPS-02`～`09` 核查与六层线路检测/脱敏诊断包补齐）及 `INT-REV`（真实浏览器回归与 3 项集成缺陷修复 + EFI/swap 磁盘口径完善），汇总于 [PRE_CODEX_CROSS_AUDIT_DOSSIER_2026_12_17.md](reviews/PRE_CODEX_CROSS_AUDIT_DOSSIER_2026_12_17.md)；现正式停在 Codex 独立全系统交叉审查关口；未启动 N3710 `L5`、未操作 J4125、未重建 RC2 ISO、未合入 `main`**）
+版本：2026-12-17（**当前处于 `AUD-R00：审查基线及验收治理` 收口状态** — 已正式归档 Codex 独立全系统交叉审查报告 [CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md](reviews/CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md)（原始审查基线 `7ca573d2ab5f2cc005dd4cd3b9e6c6a4aac00d27`，裁决：源码与跨模块集成 **FAIL**，P0 1 / P1 13 / P2 4 / P3 0，证据缺口 4，待核实风险 2），建立统一 `AUD-R00`～`AUD-R07` 整改追踪矩阵与 `AUD-FIELD-001` 现场故障取证方案 [AUD_REV_REMEDIATION_TRACKER.md](AUD_REV_REMEDIATION_TRACKER.md)（`D101`），重新打开未通过复核的历史任务，并完成 `AUD-P2-003` Bash 测试门禁断言修复与正负自测；**停在 `AUD-R00` 关口等待用户审阅及裁决后授权进入 `AUD-R01`**；禁止提前构建新版 ISO、操作物理机或正式发布）
 
 > **权威入口**：
 > - 应用扩展架构、契约与四轨道规划：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md) | [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) | [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)

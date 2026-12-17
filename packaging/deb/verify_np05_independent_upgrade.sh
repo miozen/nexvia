@@ -46,28 +46,38 @@ EOF
 
   echo "[NP-05] 5. Installing nexproxy 1.0.0-1 (replaces nexvia-omnia)..."
   dpkg -i /work/rel/nexproxy_1.0.0-1_amd64.deb >/dev/null
-  ! dpkg -s nexvia-omnia 2>/dev/null | grep -q "Status: install ok installed"
-  grep -q "\"1.0.0-1\"" /usr/share/nexvia/apps/nexproxy/web/version.json
-  grep -q "1.0.0-1" /usr/share/nexvia/apps/nexproxy/web/assets/*.js
+  if dpkg-query -W -f='${Status}\n' nexvia-omnia 2>/dev/null | grep -q "install ok installed"; then
+    echo "ASSERTION FAIL (AUD-P2-003): legacy nexvia-omnia is still installed after nexproxy 1.0.0-1 install" >&2
+    exit 1
+  fi
+  if ! dpkg-query -W -f='${Status}\n' nexproxy 2>/dev/null | grep -q "install ok installed"; then
+    echo "ASSERTION FAIL (AUD-P2-003): nexproxy is not installed after dpkg -i" >&2
+    exit 1
+  fi
+  grep -q "\"1.0.0-1\"" /usr/share/nexvia/apps/nexproxy/web/version.json || { echo "ASSERTION FAIL: version.json != 1.0.0-1" >&2; exit 1; }
+  grep -q "1.0.0-1" /usr/share/nexvia/apps/nexproxy/web/assets/*.js || { echo "ASSERTION FAIL: assets/*.js missing 1.0.0-1" >&2; exit 1; }
 
   # Seed real user subscription/node data
   echo "{\"subscriptions\":[{\"id\":\"sub-1\",\"name\":\"main-airport\"}]}" > /var/lib/nexvia/apps/nexproxy/omnia_extra.json
 
   echo "[NP-05] 6. Upgrading nexproxy 1.0.0-1 -> 1.1.0-1 (zero NexVia core rebuild)..."
   dpkg -i /work/rel/nexproxy_1.1.0-1_amd64.deb >/dev/null
-  grep -q "\"1.1.0-1\"" /usr/share/nexvia/apps/nexproxy/web/version.json
-  grep -q "1.1.0-1" /usr/share/nexvia/apps/nexproxy/web/assets/*.js
-  grep -q "main-airport" /var/lib/nexvia/apps/nexproxy/omnia_extra.json
+  grep -q "\"1.1.0-1\"" /usr/share/nexvia/apps/nexproxy/web/version.json || { echo "ASSERTION FAIL: version.json != 1.1.0-1" >&2; exit 1; }
+  grep -q "1.1.0-1" /usr/share/nexvia/apps/nexproxy/web/assets/*.js || { echo "ASSERTION FAIL: assets/*.js missing 1.1.0-1" >&2; exit 1; }
+  grep -q "main-airport" /var/lib/nexvia/apps/nexproxy/omnia_extra.json || { echo "ASSERTION FAIL: user data lost on upgrade" >&2; exit 1; }
 
   echo "[NP-05] 7. Rolling back nexproxy 1.1.0-1 -> 1.0.0-1..."
   dpkg -i /work/rel/nexproxy_1.0.0-1_amd64.deb >/dev/null
-  grep -q "\"1.0.0-1\"" /usr/share/nexvia/apps/nexproxy/web/version.json
-  grep -q "main-airport" /var/lib/nexvia/apps/nexproxy/omnia_extra.json
+  grep -q "\"1.0.0-1\"" /usr/share/nexvia/apps/nexproxy/web/version.json || { echo "ASSERTION FAIL: version.json != 1.0.0-1 after rollback" >&2; exit 1; }
+  grep -q "main-airport" /var/lib/nexvia/apps/nexproxy/omnia_extra.json || { echo "ASSERTION FAIL: user data lost on rollback" >&2; exit 1; }
 
   echo "[NP-05] 8. Uninstalling nexproxy (default preserve user data)..."
   dpkg -r nexproxy >/dev/null
-  test ! -f /usr/bin/nexproxy
-  grep -q "main-airport" /var/lib/nexvia/apps/nexproxy/omnia_extra.json
+  if [ -f /usr/bin/nexproxy ]; then
+    echo "ASSERTION FAIL: /usr/bin/nexproxy still present after dpkg -r" >&2
+    exit 1
+  fi
+  grep -q "main-airport" /var/lib/nexvia/apps/nexproxy/omnia_extra.json || { echo "ASSERTION FAIL: user data lost on default uninstall" >&2; exit 1; }
 
   echo "NP05_DEBIAN13_INDEPENDENT_UPGRADE_E2E_PASS"
 '
