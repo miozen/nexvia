@@ -736,7 +736,11 @@ func main() {
 					return nil, err
 				}
 				files := map[string][]byte{}
-				if lg, err := os.ReadFile(artStore.LastGoodPath()); err == nil {
+				if _, statErr := os.Stat(artStore.LastGoodPath()); statErr == nil {
+					lg, err := os.ReadFile(artStore.LastGoodPath())
+					if err != nil {
+						return nil, fmt.Errorf("backup_create failed reading existing last_good.json: %w", err)
+					}
 					files["last_good.json"] = lg
 				}
 				cfg, err := cfgStore.CurrentConfig()
@@ -750,9 +754,14 @@ func main() {
 				for _, w := range cfg.WANs {
 					nicRoles[w.Name] = w.Interface
 				}
+				// AUD-P1-012: Register ALL LAN member interfaces (not only Members[0])
 				for _, l := range cfg.LANs {
-					if len(l.Members) > 0 {
-						nicRoles[l.Name] = l.Members[0]
+					for idx, m := range l.Members {
+						if idx == 0 {
+							nicRoles[l.Name] = m
+						} else {
+							nicRoles[fmt.Sprintf("%s:%d", l.Name, idx)] = m
+						}
 					}
 				}
 				man := backup.Manifest{
@@ -806,6 +815,9 @@ func main() {
 			"backup_restore": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				writeMu.Lock()
 				defer writeMu.Unlock()
+				if trialCoord.IsTrialPending() {
+					return nil, errors.New("conflict: active trial pending confirmation; confirm or rollback trial before restoring backup")
+				}
 				var p struct {
 					Name       string            `json:"name"`
 					Passphrase string            `json:"passphrase"`
@@ -871,20 +883,27 @@ func main() {
 				if err := restoredCfg.Validate(); err != nil {
 					return nil, err
 				}
+				prevCfg, hasPrev := cfgStore.CurrentConfig()
 				applyRep, err := applier.Apply(ctx, restoredCfg)
 				if err != nil {
 					return nil, err
 				}
 				curVer := int64(0)
-				if cur, err := cfgStore.CurrentConfig(); err == nil {
-					curVer = cur.Version
+				if hasPrev == nil {
+					curVer = prevCfg.Version
 				}
 				ver, err := cfgStore.CommitConfig(curVer, req.OpID, restoredCfg)
 				if err != nil {
-					return nil, err
+					// AUD-P1-012: Compensate Linux state if SQLite commit fails
+					if hasPrev == nil {
+						_, _ = applier.Apply(ctx, prevCfg)
+					}
+					return nil, fmt.Errorf("backup_restore commit failed (Linux compensated): %w", err)
 				}
 				restoredCfg.Version = ver
-				_, _ = artStore.SaveLastGood(restoredCfg)
+				if _, lgErr := artStore.SaveLastGood(restoredCfg); lgErr != nil {
+					return nil, fmt.Errorf("backup_restore committed v%d but SaveLastGood failed: %w", ver, lgErr)
+				}
 				return map[string]any{"restored": true, "version": ver, "rebound_nics": rebound, "apply_report": applyRep}, nil
 			},
 			"metrics_history": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -1530,6 +1549,10 @@ func main() {
 						return nil, errors.New("level1_iplist_required: active OBJ-08 library has 0 IPv6 CIDRs")
 					}
 				}
+				// AUD-P1-001: Block ordinary commits while a trial is pending confirmation
+				if trialCoord.IsTrialPending() {
+					return nil, errors.New("conflict: active trial pending confirmation; confirm or cancel trial before committing")
+				}
 				// 1. Stage candidate first (never touch last_good before real apply succeeds).
 				if _, err := artStore.SaveCandidate(p.Config); err != nil {
 					return nil, err
@@ -1542,19 +1565,25 @@ func main() {
 				// L02: Re-populate same-table cn_ip_v4/v6 sets into table inet nexvia_base immediately after base nft reload
 				if snap, sErr := ipListMgr.ActiveSnapshot(); sErr == nil {
 					if ipErr := applyIPListNft(ctx, applier, paths.NftablesDir, snap); ipErr != nil {
-						return nil, fmt.Errorf("reapply OBJ-08 sets into nexvia_base failed: %w", ipErr)
+						if prevErr == nil {
+							_, _ = applier.Apply(ctx, prevCfg)
+						}
+						return nil, fmt.Errorf("reapply OBJ-08 sets into nexvia_base failed (Linux compensated): %w", ipErr)
 					}
 				}
-				// 3. Commit authoritative version to SQLite WAL.
+				// 3. Commit authoritative version to SQLite WAL (compensate Linux on failure).
 				ver, err := cfgStore.CommitConfig(p.ExpectedVersion, req.OpID, p.Config)
 				if err != nil {
-					return nil, err
+					if prevErr == nil {
+						_, _ = applier.Apply(ctx, prevCfg)
+					}
+					return nil, fmt.Errorf("commit config failed (Linux compensated): %w", err)
 				}
 				p.Config.Version = ver
 				// 4. Promote to verified + last-good recovery point ONLY after apply + commit succeed.
 				env, err := artStore.SaveLastGood(p.Config)
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("committed v%d but SaveLastGood failed: %w", ver, err)
 				}
 				return map[string]any{
 					"version":         ver,
@@ -1612,12 +1641,30 @@ func main() {
 					trialCoord.CancelTrial(p.TrialID)
 					return nil, fmt.Errorf("watchdog_arm_failed (aborted before Linux apply): %w", wErr)
 				}
-				// 3. Apply candidate to Linux; on failure abort trial and keep last_good intact.
+				// 3. Apply candidate to Linux + OBJ-08 IP sets; on failure abort trial and keep last_good intact (AUD-P1-001).
+				if p.Config.Policy.EnableLevel1CNv4 || p.Config.Policy.EnableLevel1CNv6 {
+					snap, sErr := ipListMgr.ActiveSnapshot()
+					if sErr != nil || (p.Config.Policy.EnableLevel1CNv4 && len(snap.IPv4) == 0) || (p.Config.Policy.EnableLevel1CNv6 && len(snap.IPv6) == 0) {
+						stopWatchdog(p.TrialID)
+						trialCoord.CancelTrial(p.TrialID)
+						return nil, errors.New("level1_iplist_required: cannot begin trial enabling Level-1 CN split without active OBJ-08 IP library")
+					}
+				}
 				applyRep, err := applier.Apply(ctx, p.Config)
 				if err != nil {
 					stopWatchdog(p.TrialID)
 					trialCoord.CancelTrial(p.TrialID)
 					return nil, fmt.Errorf("trial apply failed (last_good preserved): %w", err)
+				}
+				if snap, sErr := ipListMgr.ActiveSnapshot(); sErr == nil {
+					if ipErr := applyIPListNft(ctx, applier, paths.NftablesDir, snap); ipErr != nil {
+						if prevErr == nil {
+							_, _ = applier.Apply(ctx, prevCfg)
+						}
+						stopWatchdog(p.TrialID)
+						trialCoord.CancelTrial(p.TrialID)
+						return nil, fmt.Errorf("trial OBJ-08 set reload failed (rolled back): %w", ipErr)
+					}
 				}
 				return map[string]any{
 					"status":           tx.StatusTrialPending,
@@ -1646,17 +1693,17 @@ func main() {
 				// A02: Arbitrate confirmation under cross-process flock using the disk-verified candidate
 				// and commit SQLite BEFORE clearing trial_unconfirmed.json.
 				var committedVer int64
-				_, err := trialCoord.ConfirmAtomic(p.TrialID, p.AuthEntry, p.CandidateSHA256, p.Authenticated, func(candCfg domain.BaseConfig) error {
+				_, err := trialCoord.ConfirmAtomicVersioned(p.TrialID, p.AuthEntry, p.CandidateSHA256, p.Authenticated, func(candCfg domain.BaseConfig) (int64, error) {
 					expVer := p.ExpectedVersion
 					if cur, cErr := cfgStore.CurrentConfig(); cErr == nil && expVer == 0 {
 						expVer = cur.Version
 					}
 					v, cErr := cfgStore.CommitConfig(expVer, req.OpID, candCfg)
 					if cErr != nil {
-						return cErr
+						return 0, cErr
 					}
 					committedVer = v
-					return nil
+					return v, nil
 				})
 				if err != nil {
 					return nil, err
