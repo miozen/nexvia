@@ -145,6 +145,15 @@ func (ts *TrustStore) ListKeys() []PublisherKey {
 	return out
 }
 
+// GetKey returns a trusted publisher key by key_id if present in the TrustStore.
+func (ts *TrustStore) GetKey(keyID string) (PublisherKey, bool) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	d := ts.loadLocked()
+	k, ok := d.Keys[keyID]
+	return k, ok
+}
+
 func (ts *TrustStore) RecordBinding(b AppIdentityBinding) error {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
