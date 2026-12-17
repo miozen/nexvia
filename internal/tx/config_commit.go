@@ -70,6 +70,51 @@ func equalConfig(a, b domain.BaseConfig) bool {
 	return errA == nil && errB == nil && string(left) == string(right)
 }
 
+// WithRuntimeConfig serializes derived network state with commits, trial
+// application and the separate watchdog process. During a trial only the
+// verified, actually applied candidate may drive the runtime controller.
+func (tc *TrialCoordinator) WithRuntimeConfig(db *store.ConfigStore, expected *domain.BaseConfig, fn func(domain.BaseConfig) error) error {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	return withTrialLock(tc.artifacts.Dir, func() error {
+		if err := RequireNoConfigRecovery(tc.artifacts); err != nil {
+			return err
+		}
+		cfg, err := db.CurrentConfig()
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(tc.artifacts.TrialMarkerPath()); err == nil {
+			markerData, err := os.ReadFile(tc.artifacts.TrialMarkerPath())
+			if err != nil {
+				return err
+			}
+			var marker TrialMarker
+			if err := json.Unmarshal(markerData, &marker); err != nil {
+				return err
+			}
+			candidate, err := tc.artifacts.LoadVerifiedCandidate()
+			if err != nil {
+				return err
+			}
+			applied, err := tc.artifacts.LoadVerifiedApplied()
+			if err != nil {
+				return err
+			}
+			if marker.CandidateSHA256 != candidate.SHA256 || candidate.SHA256 != applied.SHA256 {
+				return errors.New("trial candidate not yet applied")
+			}
+			cfg = candidate.Config
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		if expected != nil && !equalConfig(cfg, *expected) {
+			return errors.New("runtime configuration changed during probe")
+		}
+		return fn(cfg)
+	})
+}
+
 // removeState synchronizes the removal so a completed rollback never exposes a
 // reappeared trial marker without its journal after a power cut.
 func removeState(path string) error {

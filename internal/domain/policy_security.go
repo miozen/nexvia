@@ -51,6 +51,16 @@ func (p PolicyConfig) Validate(obj ObjectCatalog) error {
 		return fmt.Errorf("invalid update_outbound %q", p.UpdateOutbound)
 	}
 	for _, lr := range p.LineRules {
+		for _, raw := range []string{lr.SrcCIDR, lr.DstCIDR} {
+			if raw == "" {
+				continue
+			}
+			if _, err := netip.ParsePrefix(raw); err != nil {
+				if _, addrErr := netip.ParseAddr(raw); addrErr != nil {
+					return fmt.Errorf("line rule %q has invalid IP or CIDR %q", lr.Name, raw)
+				}
+			}
+		}
 		if lr.SrcGroup != "" {
 			if _, ok := obj.IPGroups[lr.SrcGroup]; !ok {
 				return fmt.Errorf("line rule %q references unknown src_group %q", lr.Name, lr.SrcGroup)
@@ -90,7 +100,7 @@ type ACLRule struct {
 	DstCIDR   string `json:"dst_cidr,omitempty"`
 	Proto     string `json:"proto,omitempty"` // tcp | udp | icmp | any
 	DstPort   int    `json:"dst_port,omitempty"`
-	Action    string `json:"action"` // accept | drop | reject
+	Action    string `json:"action"`               // accept | drop | reject
 	ExpiresAt string `json:"expires_at,omitempty"` // Optional RFC3339 expiry (N05)
 }
 

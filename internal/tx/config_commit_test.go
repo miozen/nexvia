@@ -50,6 +50,40 @@ func assertConfigVersion(t *testing.T, art store.ArtifactStore, db *store.Config
 	}
 }
 
+func TestRuntimeConfigFollowsAppliedTrialAndRollback(t *testing.T) {
+	art, db, old, next := configFixture(t)
+	tc := NewTrialCoordinator(art)
+	check := func(want domain.BaseConfig) {
+		t.Helper()
+		if err := tc.WithRuntimeConfig(db, nil, func(actual domain.BaseConfig) error {
+			if !equalConfig(actual, want) {
+				t.Fatalf("runtime received wrong configuration: %+v", actual.LANs)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(old)
+	if _, err := tc.BeginTrialWithVersion("runtime", "10.10.20.1", 1, time.Minute, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := tc.WithRuntimeConfig(db, nil, func(domain.BaseConfig) error { t.Fatal("unapplied trial used by runtime"); return nil }); err == nil {
+		t.Fatal("runtime accepted unapplied trial")
+	}
+	if err := tc.ApplyTrial("runtime", func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	check(next)
+	if err := tc.WithRuntimeConfig(db, &old, func(domain.BaseConfig) error { t.Fatal("stale runtime probe applied to trial"); return nil }); err == nil {
+		t.Fatal("runtime accepted stale probe")
+	}
+	if restored, _, err := ReconcileTrialWithApply(art, "runtime", func(domain.BaseConfig) error { return nil }); err != nil || !restored {
+		t.Fatalf("watchdog recovery: restored=%v err=%v", restored, err)
+	}
+	check(old)
+}
+
 func TestConfigCommitT5LastGoodRenameAndBootRecovery(t *testing.T) {
 	art, db, old, next := configFixture(t)
 	tc := NewTrialCoordinator(art)

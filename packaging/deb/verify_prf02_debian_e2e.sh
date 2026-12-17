@@ -101,7 +101,7 @@ dnsdist --check-config /etc/dnsdist/dnsdist.conf >/dev/null
 echo "=== [4/5] Verify N01/N02/N03/L01 networkd & PPPoE artifacts ==="
 assert_grep 'Priority=12001' /etc/systemd/network/20-nexvia-br_lan1.network "N01 router default fallback"
 assert_grep 'Priority=12003' /etc/systemd/network/20-nexvia-br_lan1.network "N01 router backup fallback"
-assert_grep 'Priority=1000' /etc/systemd/network/20-nexvia-br_lan1.network "L01 strict rule priority 1000"
+assert_grep 'Priority=1001' /etc/systemd/network/20-nexvia-br_lan1.network "L01 strict rule priority 1001"
 assert_grep 'Bridge=br_lan1' /etc/systemd/network/15-nexvia-port-eth_mgmt0.network "N02 unified port bridge"
 assert_grep 'VLAN=eth_mgmt0.20' /etc/systemd/network/15-nexvia-port-eth_mgmt0.network "N02 unified port VLAN"
 assert_grep '^Name=nxppp201$' /etc/systemd/network/26-nexvia-ppp-wan1.network "N03 PPPoE IPv6-PD unit"

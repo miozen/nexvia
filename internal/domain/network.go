@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -207,6 +208,11 @@ func (c BaseConfig) Validate() error {
 		lanByName[l.Name] = true
 		if !ifaceNameRe.MatchString(l.BridgeName) {
 			return fmt.Errorf("invalid LAN bridge %q", l.BridgeName)
+		}
+		if l.IPv6SubnetID != "" && l.IPv6SubnetID != "auto" {
+			if _, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(l.IPv6SubnetID), "0x"), 16, 63); err != nil {
+				return fmt.Errorf("LAN %q has invalid IPv6 subnet ID", l.Name)
+			}
 		}
 		p, err := netip.ParsePrefix(l.CIDR)
 		if err != nil {

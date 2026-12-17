@@ -25,10 +25,7 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 	for _, l := range cfg.LANs {
 		lanBridgeByName[l.Name] = l.BridgeName
 	}
-	wanTableByName := map[string]int{}
-	for _, w := range cfg.WANs {
-		wanTableByName[w.Name] = w.RouteTable
-	}
+	lines := lineEntries(cfg)
 
 	wanOrder := orderedWANs(cfg)
 	pdUplink := preferredPDUplink(wanOrder)
@@ -121,7 +118,9 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		if l.EnableIPv6RA {
 			b.WriteString("IPv6SendRA=yes\nIPv6AcceptRA=no\n")
 			if pdUplink != "" {
-				b.WriteString("DHCPPrefixDelegation=yes\n")
+				// The live PD controller enables delegation after verifying the
+				// selected provider's lease. Boot and configuration recovery start closed.
+				b.WriteString("DHCPPrefixDelegation=no\n")
 			}
 			subID := l.IPv6SubnetID
 			if subID == "" {
@@ -130,48 +129,16 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 			if pdUplink != "" {
 				fmt.Fprintf(&b, "\n[DHCPPrefixDelegation]\nUplinkInterface=%s\nSubnetId=%s\nAssign=yes\n", pdUplink, subID)
 			}
-			b.WriteString("\n[IPv6SendRA]\nEmitDNS=yes\n")
+			b.WriteString("\n[IPv6SendRA]\nEmitDNS=yes\nDNS=_link_local\n")
+			if pdUplink != "" {
+				b.WriteString("RouterLifetimeSec=0\n")
+			}
 		}
 
-		// L01: Custom line routing rules (POL-03) MUST precede primary/backup WAN fallback!
-		// A strict blackhole immediately follows the selected lookup.
-		rulePrio := lineRuleBase
-		for _, lr := range cfg.Policy.LineRules {
-			tbl, ok := wanTableByName[lr.TargetWAN]
-			if !ok {
-				continue
-			}
-			srcs := expandLineCIDRs(lr.SrcCIDR, lr.SrcGroup, cfg.Objects)
-			dsts := expandLineCIDRs(lr.DstCIDR, lr.DstGroup, cfg.Objects)
-			for _, s := range srcs {
-				for _, d := range dsts {
-					if s == "" && d == "" {
-						continue
-					}
-					if s != "" && d != "" && (strings.Contains(s, ":") != strings.Contains(d, ":")) {
-						continue
-					}
-					fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nIncomingInterface=%s\n", l.BridgeName)
-					if s != "" {
-						fmt.Fprintf(&b, "From=%s\n", s)
-					}
-					if d != "" {
-						fmt.Fprintf(&b, "To=%s\n", d)
-					}
-					fmt.Fprintf(&b, "Table=%d\nPriority=%d\n", tbl, rulePrio)
-					if lr.Strict {
-						fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nIncomingInterface=%s\n", l.BridgeName)
-						if s != "" {
-							fmt.Fprintf(&b, "From=%s\n", s)
-						}
-						if d != "" {
-							fmt.Fprintf(&b, "To=%s\n", d)
-						}
-						fmt.Fprintf(&b, "Type=blackhole\nPriority=%d\n", rulePrio+1)
-					}
-					rulePrio += 2
-				}
-			}
+		// Line selectors precede the common default and reserve a distinct
+		// priority for dynamic health decisions.
+		for _, entry := range lines {
+			writeLineSelection(&b, l.BridgeName, entry, pdUplink != "")
 		}
 
 		if cfg.Policy.EnableLevel1CNv4 || cfg.Policy.EnableLevel1CNv6 {
@@ -396,6 +363,10 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 	b.WriteString("    set dom_direct_v6 {\n        type ipv6_addr\n        flags timeout\n        timeout 300s\n    }\n\n")
 	b.WriteString("    set cn_ip_v4 {\n        type ipv4_addr\n        flags interval\n    }\n\n")
 	b.WriteString("    set cn_ip_v6 {\n        type ipv6_addr\n        flags interval\n    }\n\n")
+	if preferredPDUplink(orderedWANs(cfg)) != "" {
+		b.WriteString("    set pd_forward_sources {\n        type ifname . ifname . ipv6_addr\n        flags interval,timeout\n    }\n\n")
+		b.WriteString("    set pd_output_sources {\n        type ifname . ipv6_addr\n        flags timeout\n    }\n\n")
+	}
 	if cfg.Security.ConnLimitPerIP > 0 {
 		b.WriteString("    set connlimit_v4 {\n        type ipv4_addr\n        flags dynamic\n    }\n\n")
 	}
@@ -458,12 +429,11 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 
 	b.WriteString("    chain forward_guard {\n")
 	b.WriteString("        type filter hook forward priority 0; policy accept;\n")
-	if pdUplink := preferredPDUplink(orderedWANs(cfg)); pdUplink != "" {
-		for _, l := range cfg.LANs {
-			for _, w := range cfg.WANs {
-				if iface := wanSessionInterface(w); iface != pdUplink {
-					fmt.Fprintf(&b, "        iifname %q oifname %q meta nfproto ipv6 drop\n", l.BridgeName, iface)
-				}
+	if preferredPDUplink(orderedWANs(cfg)) != "" {
+		for _, w := range cfg.WANs {
+			fmt.Fprintf(&b, "        oifname %q meta nfproto ipv6 jump pd_source_guard\n", wanSessionInterface(w))
+			if w.Mode == domain.WANModePPPoE {
+				fmt.Fprintf(&b, "        oifname %q meta nfproto ipv6 jump pd_source_guard\n", w.Interface)
 			}
 		}
 	}
@@ -566,6 +536,17 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 		}
 	}
 	b.WriteString("    }\n\n")
+	if preferredPDUplink(orderedWANs(cfg)) != "" {
+		b.WriteString("    chain pd_source_guard {\n        iifname . oifname . ip6 saddr @pd_forward_sources return\n        drop\n    }\n\n")
+		b.WriteString("    chain pd_output_guard {\n        type filter hook output priority 0; policy accept;\n")
+		for _, w := range cfg.WANs {
+			fmt.Fprintf(&b, "        oifname %q meta nfproto ipv6 jump pd_local_source_guard\n", wanSessionInterface(w))
+			if w.Mode == domain.WANModePPPoE {
+				fmt.Fprintf(&b, "        oifname %q meta nfproto ipv6 jump pd_local_source_guard\n", w.Interface)
+			}
+		}
+		b.WriteString("    }\n\n    chain pd_local_source_guard {\n        ip6 saddr { ::, fe80::/10 } ip6 daddr { fe80::/10, ff00::/8 } return\n        oifname . ip6 saddr @pd_output_sources return\n        drop\n    }\n\n")
+	}
 
 	emergDirect := EffectiveEmergencyDirect(cfg.Policy, nowUTC)
 	if !emergDirect && cfg.Policy.EnableLevel1CNv4 && v4Deliverable {

@@ -11,6 +11,6 @@ sudo bash /var/tmp/nexvia-wan-probe/smoke.sh ppp --disposable-debian-kvm
 sudo bash /var/tmp/nexvia-wan-probe/smoke.sh pd --disposable-debian-kvm
 ```
 
-`ppp` 建立两个不同的模拟接入端，使用真实 pppd、CHAP、网络命名空间、HTTP 流量及 nftables 丢包注入，观察正常与严格来源流量的实际出口和恢复。
+`ppp` 建立两个不同的模拟接入端，使用真实 pppd、CHAP、网络命名空间、HTTP 流量及 nftables 丢包注入，观察正常、严格及授权回退来源流量的实际出口和恢复。随后开启双 PPPoE IPv6-PD，验证实际 IPv6CP、PD 和 LAN 原生 IPv6 流量。
 
-`pd` 使用仅限来宾内部的 DHCPv6 协议测试对端和真实 networkd、radvd、RA/SLAAC 客户端及 ICMPv6 数据面，验证单前缀通断及双栈独立性。末尾的双 PD 探针用于暴露尚未完成的不同运营商前缀主备切换。退出码 2 表示未实现备用前缀下发，不能作为阶段验收通过依据。
+`pd` 使用仅限来宾内部的 DHCPv6 协议测试对端和真实 networkd、radvd、RA/SLAAC 客户端及 ICMPv6 数据面，验证单前缀通断及双栈独立性。随后验证两个不同运营商 PD 的单活切换。通过真实 HTTP 响应与上游观测的源地址验证零 NAT66，检查客户端旧前缀弃用，并以错误源地址的上游零报文计数检验门禁。最后验证控制服务重启恢复与主线稳定回切。脚本任一检查失败均退出非零。

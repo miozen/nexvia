@@ -225,6 +225,10 @@ func (a ArtifactStore) LoadVerifiedCandidate() (ArtifactEnvelope, error) {
 	return loadVerifiedEnvelope(a.CandidatePath())
 }
 
+func (a ArtifactStore) LoadVerifiedApplied() (ArtifactEnvelope, error) {
+	return loadVerifiedEnvelope(a.AppliedPath())
+}
+
 func loadVerifiedEnvelope(path string) (ArtifactEnvelope, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {

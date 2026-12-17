@@ -3,8 +3,9 @@ import ipaddress, os, socket, struct, subprocess, sys
 if (os.geteuid() != 0 or not socket.gethostname().startswith("nexvia-base03-")
     or subprocess.check_output(["systemd-detect-virt", "--vm"], text=True).strip() not in ("kvm", "qemu")):
     sys.exit("Use only inside the disposable Debian WAN fixture")
-backup = sys.argv[1:] == ["backup"]
-iface="wansrv2" if backup else "wansrv"
+
+backup = len(sys.argv)>1 and sys.argv[1] == "backup"
+iface=sys.argv[2] if len(sys.argv)>2 else ("wansrv2" if backup else "wansrv")
 idx=socket.if_nametoindex(iface)
 sock=socket.socket(socket.AF_INET6,socket.SOCK_DGRAM)
 sock.setsockopt(socket.SOL_SOCKET,socket.SO_BINDTODEVICE,iface.encode()+b"\0")

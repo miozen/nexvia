@@ -213,13 +213,17 @@ func main() {
 	}
 
 	wanHealth := adapter.NewWANHealthMonitor(applier.Runner)
+	pdController := adapter.NewPDController(applier.Runner, paths.RuntimeNetworkdDir, filepath.Join(*stateDir, "pd-runtime.json"))
 	if *applySystem {
 		go func() {
 			ticker := time.NewTicker(time.Second)
 			defer ticker.Stop()
 			for range ticker.C {
-				cur, err := cfgStore.CurrentConfig()
-				if err != nil {
+				var cur domain.BaseConfig
+				if err := trialCoord.WithRuntimeConfig(cfgStore, nil, func(cfg domain.BaseConfig) error {
+					cur = cfg
+					return nil
+				}); err != nil {
 					continue
 				}
 				probeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -228,12 +232,15 @@ func main() {
 				if !writeMu.TryLock() {
 					continue
 				}
-				if actual, err := cfgStore.CurrentConfig(); err == nil && actual.Version == cur.Version &&
-					!trialCoord.IsTrialPending() && tx.RequireNoConfigRecovery(artStore) == nil {
-					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-					wanHealth.SetPolicyError(adapter.ApplyWANHealthRules(ctx, applier.Runner, cur, status))
-					cancel()
-				}
+				_ = trialCoord.WithRuntimeConfig(cfgStore, &cur, func(cfg domain.BaseConfig) error {
+					ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+					defer cancel()
+					v4Err := adapter.ApplyWANHealthRules(ctx, applier.Runner, cfg, status)
+					pdErr := pdController.Reconcile(ctx, cfg, status)
+					lineErr := adapter.ApplyLineHealthRules(ctx, applier.Runner, cfg, status, pdController.Snapshot().ActiveWAN)
+					wanHealth.SetPolicyError(errors.Join(v4Err, pdErr, lineErr))
+					return nil
+				})
 				writeMu.Unlock()
 			}
 		}()
@@ -279,6 +286,7 @@ func main() {
 				return map[string]any{
 					"runtime":          rt,
 					"wan_health":       wanHealth.Snapshot(),
+					"pd_runtime":       pdController.Snapshot(),
 					"wan_policy_error": wanHealth.PolicyError(),
 					"boundaries":       artStore.BoundaryState(),
 				}, nil

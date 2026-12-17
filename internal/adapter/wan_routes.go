@@ -73,6 +73,9 @@ func writeWANPD(b *strings.Builder, w domain.WANConfig) {
 }
 
 func writeWANFallback(b *strings.Builder, wans []domain.WANConfig, pdUplink string) {
+	// Non-strict selectors fall through the proxy-mark policy before the
+	// common WAN fallback, including when proxy is disabled.
+	fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=both\nType=nop\nPriority=%d\n", proxyRulePriority)
 	// Connected and more-specific routes (including modem management) live
 	// in main. Do not use an unrelated main-table default as fallback.
 	fmt.Fprint(b, "\n[RoutingPolicyRule]\nFamily=ipv4\nTable=main\nSuppressPrefixLength=0\nPriority=11000\n")
@@ -84,25 +87,20 @@ func writeWANFallback(b *strings.Builder, wans []domain.WANConfig, pdUplink stri
 		fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv4\nTable=%d\nPriority=%d\n", w.RouteTable, p+1)
 	}
 	fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv4\nType=unreachable\nPriority=%d\n", wanFallbackBase+2*len(wans))
-	// Forward only through the currently assigned PD provider. Routing an
-	// address delegated by one upstream through a different upstream is unsafe.
-	for _, w := range wans {
-		if pdUplink != "" && wanSessionInterface(w) == pdUplink {
-			fmt.Fprint(b, "\n[RoutingPolicyRule]\nFamily=ipv6\nTable=main\nSuppressPrefixLength=0\nPriority=11000\n")
-			fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv6\nType=nop\nPriority=%d\n", wanFallbackBase)
-			fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv6\nTable=%d\nPriority=%d\n", w.RouteTable, wanFallbackBase+1)
-			fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv6\nType=unreachable\nPriority=%d\n", wanFallbackBase+2)
-			break
-		}
+	// IPv6 defaults are installed by the PD controller only after validating
+	// the active provider and LAN source prefixes. The terminal rule prevents
+	// a stale or unrelated main-table default during boot or a handoff.
+	if pdUplink != "" {
+		fmt.Fprint(b, "\n[RoutingPolicyRule]\nFamily=ipv6\nTable=main\nSuppressPrefixLength=0\nPriority=11000\n")
+		fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv6\nType=unreachable\nPriority=%d\n", wanFallbackBase+2)
 	}
 }
 
 // ApplyWANHealthRules changes the ordered fallback without deleting any WAN
-// route owned by networkd. IPv6 may only use the provider of its delegated
-// prefix. A failed provider is skipped even if it still advertises a default.
+// route owned by networkd. IPv6 is coordinated separately with PD ownership.
 func ApplyWANHealthRules(ctx context.Context, runner CommandRunner, cfg domain.BaseConfig, statuses []WANHealthStatus) error {
 	order := orderedWANs(cfg)
-	v4, v6 := make(map[int]int), make(map[int]int)
+	v4 := make(map[int]int)
 	for _, st := range statuses {
 		if st.State != "UNHEALTHY" {
 			continue
@@ -114,12 +112,11 @@ func ApplyWANHealthRules(ctx context.Context, runner CommandRunner, cfg domain.B
 			if st.Family == 4 {
 				p := wanFallbackBase + 2*i
 				v4[p] = p + 2
-			} else if st.Family == 6 && wanSessionInterface(wan) == preferredPDUplink(order) {
-				v6[wanFallbackBase] = wanFallbackBase + 2
 			}
 		}
 	}
-	return errors.Join(reconcileWANRules(ctx, runner, "-4", v4), reconcileWANRules(ctx, runner, "-6", v6))
+	// Remove only our earlier IPv6 skip rules when upgrading a running WIP.
+	return errors.Join(reconcileWANRules(ctx, runner, "-4", v4), reconcileWANRules(ctx, runner, "-6", map[int]int{}))
 }
 
 func reconcileWANRules(ctx context.Context, runner CommandRunner, family string, want map[int]int) error {

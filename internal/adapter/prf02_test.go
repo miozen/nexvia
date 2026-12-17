@@ -88,8 +88,8 @@ func TestN01RouterDefaultRouteAndL01StrictPriority(t *testing.T) {
 		!strings.Contains(lan1, "Family=ipv4\nTable=201\nPriority=12001") {
 		t.Fatalf("default WAN must follow main specific routes: %s", lan1)
 	}
-	strictIdx := strings.Index(lan1, "Table=202\nPriority=1000")
-	bhIdx := strings.Index(lan1, "Type=blackhole\nPriority=1001")
+	strictIdx := strings.Index(lan1, "Table=202\nPriority=1001")
+	bhIdx := strings.Index(lan1, "Type=blackhole\nPriority=1002")
 	defIdx := strings.Index(lan1, "Table=201\nPriority=12001")
 	if strictIdx < 0 || bhIdx < 0 || defIdx < 0 || !(strictIdx < bhIdx && bhIdx < defIdx) {
 		t.Fatalf("L01 violation: strict rule must precede default WAN:\n%s", lan1)

@@ -39,31 +39,33 @@ func (OSRunner) LookPath(file string) (string, error) {
 
 // SystemPaths defines the real Debian 13 target paths managed by Nexvia.
 type SystemPaths struct {
-	NetworkdDir    string // /etc/systemd/network
-	NftablesDir    string // /etc/nftables.d
-	UnboundDir     string // /etc/unbound/unbound.conf.d
-	DnsmasqDir     string // /etc/dnsmasq.d
-	DnsdistDir     string // /etc/dnsdist
-	PPPPeersDir    string // /etc/ppp/peers
-	PPPDir         string // /etc/ppp
-	ChronyDir      string // /etc/chrony/conf.d
-	SysctlDir      string // /etc/sysctl.d
-	APIDefaultFile string // /etc/default/nexvia-api (optional; syncs explicit LAN IP)
+	NetworkdDir        string // /etc/systemd/network
+	RuntimeNetworkdDir string // /run/systemd/network (PD runtime drop-ins)
+	NftablesDir        string // /etc/nftables.d
+	UnboundDir         string // /etc/unbound/unbound.conf.d
+	DnsmasqDir         string // /etc/dnsmasq.d
+	DnsdistDir         string // /etc/dnsdist
+	PPPPeersDir        string // /etc/ppp/peers
+	PPPDir             string // /etc/ppp
+	ChronyDir          string // /etc/chrony/conf.d
+	SysctlDir          string // /etc/sysctl.d
+	APIDefaultFile     string // /etc/default/nexvia-api (optional; syncs explicit LAN IP)
 }
 
 // DefaultDebianPaths returns standard Debian 13 (trixie) managed config locations.
 func DefaultDebianPaths() SystemPaths {
 	return SystemPaths{
-		NetworkdDir:    "/etc/systemd/network",
-		NftablesDir:    "/etc/nftables.d",
-		UnboundDir:     "/etc/unbound/unbound.conf.d",
-		DnsmasqDir:     "/etc/dnsmasq.d",
-		DnsdistDir:     "/etc/dnsdist",
-		PPPPeersDir:    "/etc/ppp/peers",
-		PPPDir:         "/etc/ppp",
-		ChronyDir:      "/etc/chrony/conf.d",
-		SysctlDir:      "/etc/sysctl.d",
-		APIDefaultFile: "/etc/default/nexvia-api",
+		NetworkdDir:        "/etc/systemd/network",
+		RuntimeNetworkdDir: "/run/systemd/network",
+		NftablesDir:        "/etc/nftables.d",
+		UnboundDir:         "/etc/unbound/unbound.conf.d",
+		DnsmasqDir:         "/etc/dnsmasq.d",
+		DnsdistDir:         "/etc/dnsdist",
+		PPPPeersDir:        "/etc/ppp/peers",
+		PPPDir:             "/etc/ppp",
+		ChronyDir:          "/etc/chrony/conf.d",
+		SysctlDir:          "/etc/sysctl.d",
+		APIDefaultFile:     "/etc/default/nexvia-api",
 	}
 }
 
@@ -166,6 +168,9 @@ func (a *SystemApplier) Recover(ctx context.Context, cfg domain.BaseConfig) (App
 func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recovering bool) (ApplyReport, error) {
 	if err := cfg.Validate(); err != nil {
 		return ApplyReport{}, fmt.Errorf("config validation failed: %w", err)
+	}
+	if len(lineEntries(cfg)) > (proxyRulePriority-lineRuleBase)/3 {
+		return ApplyReport{}, errors.New("expanded WAN line rules exceed the available policy priority range")
 	}
 	runner := a.Runner
 	if runner == nil {
@@ -535,6 +540,27 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 			return rep, fmt.Errorf("nft apply failed: %w: %s", err, strings.TrimSpace(string(out)))
 		}
 		rep.CommandsRun = append(rep.CommandsRun, "nft -f "+nftPath)
+	}
+	// The newly loaded base policy closes PD forwarding. Remove volatile
+	// selection overrides when applying a different network or recovering an
+	// interrupted transaction so they cannot override the candidate topology.
+	if a.Paths.RuntimeNetworkdDir != "" && (networkChanged || recovering) {
+		cleared, err := resetPDNetworkOverrides(a.Paths.RuntimeNetworkdDir)
+		if err != nil {
+			restoreSnaps()
+			return rep, fmt.Errorf("reset PD runtime overrides: %w", err)
+		}
+		networkChanged = networkChanged || cleared
+		if err := reconcilePDRoute(ctx, runner, 0); err != nil {
+			restoreSnaps()
+			return rep, err
+		}
+		for _, family := range []string{"-4", "-6"} {
+			if err := reconcileLineHealth(ctx, runner, family, nil); err != nil {
+				restoreSnaps()
+				return rep, err
+			}
+		}
 	}
 
 	hasSystemd := isSystemdRunning()
