@@ -212,18 +212,29 @@ func main() {
 		}()
 	}
 
-	// L01: Per-WAN debounced health probe monitor
 	wanHealth := adapter.NewWANHealthMonitor(applier.Runner)
 	if *applySystem {
 		go func() {
-			ticker := time.NewTicker(15 * time.Second)
+			ticker := time.NewTicker(time.Second)
 			defer ticker.Stop()
 			for range ticker.C {
-				if cur, err := cfgStore.CurrentConfig(); err == nil && len(cur.WANs) > 0 {
-					probeCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-					wanHealth.ProbeOnce(probeCtx, cur.WANs)
+				cur, err := cfgStore.CurrentConfig()
+				if err != nil {
+					continue
+				}
+				probeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				status := wanHealth.ProbeDue(probeCtx, cur.WANs)
+				cancel()
+				if !writeMu.TryLock() {
+					continue
+				}
+				if actual, err := cfgStore.CurrentConfig(); err == nil && actual.Version == cur.Version &&
+					!trialCoord.IsTrialPending() && tx.RequireNoConfigRecovery(artStore) == nil {
+					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+					wanHealth.SetPolicyError(adapter.ApplyWANHealthRules(ctx, applier.Runner, cur, status))
 					cancel()
 				}
+				writeMu.Unlock()
 			}
 		}()
 	}
@@ -266,9 +277,10 @@ func main() {
 			"get_runtime_state": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				rt := adapter.ReadRuntimeState(ctx, applier.Runner)
 				return map[string]any{
-					"runtime":    rt,
-					"wan_health": wanHealth.Snapshot(),
-					"boundaries": artStore.BoundaryState(),
+					"runtime":          rt,
+					"wan_health":       wanHealth.Snapshot(),
+					"wan_policy_error": wanHealth.PolicyError(),
+					"boundaries":       artStore.BoundaryState(),
 				}, nil
 			},
 			"locate_interface": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

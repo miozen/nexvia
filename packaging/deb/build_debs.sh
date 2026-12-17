@@ -216,6 +216,32 @@ RestartSec=2
 WantedBy=multi-user.target
 EOF
 
+mkdir -p "$BASE_STAGE/etc/ppp/ip-up.d" "$BASE_STAGE/etc/ppp/ip-down.d"
+cat <<'EOF' > "$BASE_STAGE/etc/ppp/ip-up.d/20-nexvia-wan"
+#!/bin/sh
+set -eu
+case "${PPP_IPPARAM:-}" in nexvia-wan-*) table=${PPP_IPPARAM#nexvia-wan-} ;; *) exit 0 ;; esac
+case "$table" in ''|*[!0-9]*) exit 1 ;; esac
+[ "$table" -le 2147483647 ] || exit 1
+case "$table" in 0|100|252|253|254|255) exit 1 ;; esac
+[ "${PPP_IFACE:-}" = "nxppp$table" ] || exit 1
+exec /usr/sbin/ip -4 route replace default dev "$PPP_IFACE" proto static table "$table"
+EOF
+cat <<'EOF' > "$BASE_STAGE/etc/ppp/ip-down.d/20-nexvia-wan"
+#!/bin/sh
+set -eu
+case "${PPP_IPPARAM:-}" in nexvia-wan-*) table=${PPP_IPPARAM#nexvia-wan-} ;; *) exit 0 ;; esac
+case "$table" in ''|*[!0-9]*) exit 1 ;; esac
+[ "$table" -le 2147483647 ] || exit 1
+case "$table" in 0|100|252|253|254|255) exit 1 ;; esac
+[ "${PPP_IFACE:-}" = "nxppp$table" ] || exit 1
+# The kernel may already have removed the device route when the session went down.
+if [ -n "$(/usr/sbin/ip -4 route show table "$table" default dev "$PPP_IFACE" proto static 2>/dev/null)" ]; then
+  exec /usr/sbin/ip -4 route del default dev "$PPP_IFACE" proto static table "$table"
+fi
+EOF
+chmod 0755 "$BASE_STAGE/etc/ppp/ip-up.d/20-nexvia-wan" "$BASE_STAGE/etc/ppp/ip-down.d/20-nexvia-wan"
+
 cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/nexvia-pppoe@.service"
 [Unit]
 Description=Nexvia PPPoE WAN Dialer (%i)

@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/netip"
+	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,127 +56,217 @@ func readIPv6Prefixes(ctx context.Context, runner CommandRunner) []IPv6PrefixSta
 	return res
 }
 
-// WANHealthStatus reports per-WAN debounced IPv4/IPv6 probe status (L01).
+// WANHealthStatus reports a single address family's probe and qualified link state.
 type WANHealthStatus struct {
 	WANName       string `json:"wan_name"`
 	Interface     string `json:"interface"`
+	Family        int    `json:"family"`
 	ProbeTarget   string `json:"probe_target"`
 	IntervalSec   int    `json:"interval_sec"`
 	Healthy       bool   `json:"healthy"`
-	State         string `json:"state"` // HEALTHY | DEGRADED | UNHEALTHY | UNKNOWN (AUD-P1-002)
+	State         string `json:"state"`
 	ConsecFail    int    `json:"consec_fail"`
 	ConsecSuccess int    `json:"consec_success"`
 	LastCheckUTC  string `json:"last_check_utc,omitempty"`
 	LastError     string `json:"last_error,omitempty"`
+	lastProbe     time.Time
+	recoveringAt  time.Time
+	probeConfig   wanProbeConfig
 }
 
-// WANHealthMonitor executes debounced per-WAN health probes bound to each WAN interface (L01).
-// Thresholds: 3 consecutive failures -> DOWN; 2 consecutive successes -> UP (anti-flap debounce).
+// Use only health-relevant settings in the probe identity.
+type wanProbeConfig struct {
+	table                                   int
+	mode                                    domain.WANMode
+	target, gateway, address, user, service string
+}
+
+const wanRecoveryHold = 60 * time.Second
+
+type healthKey struct {
+	wan    string
+	family int
+}
+
+// WANHealthMonitor qualifies failures after three probes and recovery after two.
 type WANHealthMonitor struct {
-	mu       sync.Mutex
-	runner   CommandRunner
-	statuses map[string]*WANHealthStatus
+	mu          sync.Mutex
+	runner      CommandRunner
+	statuses    map[healthKey]*WANHealthStatus
+	policyError string
+	now         func() time.Time
 }
 
 func NewWANHealthMonitor(runner CommandRunner) *WANHealthMonitor {
 	if runner == nil {
 		runner = OSRunner{}
 	}
-	return &WANHealthMonitor{
-		runner:   runner,
-		statuses: map[string]*WANHealthStatus{},
-	}
+	return &WANHealthMonitor{runner: runner, statuses: map[healthKey]*WANHealthStatus{}, now: time.Now}
 }
 
-// ProbeOnce runs a single debounced probe cycle for all configured WANs.
 func (m *WANHealthMonitor) ProbeOnce(ctx context.Context, wans []domain.WANConfig) []WANHealthStatus {
+	return m.probe(ctx, wans, false)
+}
+
+func (m *WANHealthMonitor) ProbeDue(ctx context.Context, wans []domain.WANConfig) []WANHealthStatus {
+	return m.probe(ctx, wans, true)
+}
+
+func (m *WANHealthMonitor) probe(ctx context.Context, wans []domain.WANConfig, respectInterval bool) []WANHealthStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-
-	now := time.Now().UTC().Format(time.RFC3339)
-	out := make([]WANHealthStatus, 0, len(wans))
+	want := make(map[healthKey]*WANHealthStatus, len(wans)*2)
 	for _, w := range wans {
-		target := w.HealthProbeTarget
-		if target == "" {
-			target = w.Gateway
-		}
-		st, ok := m.statuses[w.Name]
-		if !ok {
-			initHealthy := target != ""
-			initState := "UNKNOWN"
-			if initHealthy {
-				initState = "HEALTHY"
+		for _, family := range []int{4, 6} {
+			if family == 6 && !w.EnableIPv6PD {
+				continue
 			}
-			st = &WANHealthStatus{
-				WANName:     w.Name,
-				Interface:   w.Interface,
-				ProbeTarget: target,
-				IntervalSec: w.HealthIntervalSec,
-				Healthy:     initHealthy,
-				State:       initState,
+			k := healthKey{w.Name, family}
+			st := m.statuses[k]
+			probe := wanProbeConfig{w.RouteTable, w.Mode, w.HealthProbeTarget, w.Gateway, w.StaticCIDR, w.PPPoEUser, w.PPPoEService}
+			if st == nil || st.Interface != wanSessionInterface(w) || st.probeConfig != probe {
+				st = &WANHealthStatus{WANName: w.Name, Interface: wanSessionInterface(w), Family: family, State: "UNKNOWN", probeConfig: probe}
 			}
-			m.statuses[w.Name] = st
-		}
-		probeIface := w.Interface
-		if w.Mode == domain.WANModePPPoE {
-			probeIface = "ppp0"
-		}
-		st.Interface = probeIface
-		st.ProbeTarget = target
-		st.IntervalSec = w.HealthIntervalSec
-		st.LastCheckUTC = now
 
-		if target == "" {
-			st.State = "UNKNOWN"
-			st.LastError = "no_probe_target"
-			out = append(out, *st)
-			continue
-		}
-		pingBin := "ping"
-		args := []string{"-c", "1", "-W", "2", "-I", probeIface, target}
-		if addr, err := netip.ParseAddr(target); err == nil && addr.Is6() {
-			args = []string{"-6", "-c", "1", "-W", "2", "-I", probeIface, target}
-		}
-		if _, err := m.runner.LookPath(pingBin); err != nil {
-			st.State = "UNKNOWN"
-			st.LastError = "ping_not_installed"
-			out = append(out, *st)
-			continue
-		}
-		_, err := m.runner.Run(ctx, pingBin, args...)
-		if err != nil {
-			st.ConsecFail++
-			st.ConsecSuccess = 0
-			st.LastError = err.Error()
-			if st.ConsecFail >= 3 {
-				st.Healthy = false
-				st.State = "UNHEALTHY"
+			want[k] = st
+			st.IntervalSec = w.HealthIntervalSec
+			if st.IntervalSec == 0 {
+				st.IntervalSec = 10
+			}
+			now := m.now()
+			if respectInterval && now.Sub(st.lastProbe) < time.Duration(st.IntervalSec)*time.Second {
+				continue
+			}
+			if ctx.Err() != nil {
+				continue
+			}
+			st.lastProbe, st.LastCheckUTC = now, now.UTC().Format(time.RFC3339)
+			target := m.probeTarget(ctx, w, family)
+			if st.ProbeTarget != target && st.ProbeTarget != "" {
+				st.State, st.Healthy, st.ConsecSuccess, st.ConsecFail = "UNKNOWN", false, 0, 0
+				st.recoveringAt = time.Time{}
+			}
+			st.ProbeTarget = target
+			if target == "" {
+				if st.State != "UNHEALTHY" {
+					st.State, st.Healthy = "UNKNOWN", false
+				}
+				st.ConsecSuccess, st.ConsecFail, st.LastError = 0, 0, "no_probe_target"
+				st.recoveringAt = time.Time{}
+				continue
+			}
+			if _, err := m.runner.LookPath("ping"); err != nil {
+				if st.State != "UNHEALTHY" {
+					st.State, st.Healthy = "UNKNOWN", false
+				}
+				st.ConsecSuccess, st.ConsecFail, st.LastError = 0, 0, "ping_not_installed"
+				st.recoveringAt = time.Time{}
+				continue
+			}
+			if _, err := m.runner.Run(ctx, "ping", "-"+strconv.Itoa(family), "-n", "-c", "1", "-W", "2", "-I", st.Interface, target); err != nil {
+				if ctx.Err() != nil {
+					continue
+				}
+				st.ConsecFail++
+				st.ConsecSuccess = 0
+				st.recoveringAt = time.Time{}
+				st.LastError = err.Error()
+				if st.ConsecFail >= 3 || st.State == "UNHEALTHY" {
+					st.State, st.Healthy = "UNHEALTHY", false
+				} else {
+					st.State = "DEGRADED"
+				}
 			} else {
-				st.State = "DEGRADED"
-			}
-		} else {
-			st.ConsecSuccess++
-			st.ConsecFail = 0
-			st.LastError = ""
-			if st.ConsecSuccess >= 2 {
-				st.Healthy = true
-				st.State = "HEALTHY"
-			} else if !st.Healthy {
-				st.State = "DEGRADED"
+				st.ConsecSuccess++
+				st.ConsecFail = 0
+				st.LastError = ""
+				if st.State == "UNHEALTHY" && st.recoveringAt.IsZero() {
+					st.recoveringAt = now
+				}
+				if st.ConsecSuccess >= 2 && (st.State != "UNHEALTHY" || now.Sub(st.recoveringAt) >= wanRecoveryHold) {
+					st.State, st.Healthy = "HEALTHY", true
+				} else if st.State != "UNHEALTHY" {
+					st.State = "DEGRADED"
+				}
 			}
 		}
-		out = append(out, *st)
 	}
-	return out
+	m.statuses = want
+	return m.snapshotLocked()
 }
 
-// Snapshot returns the latest per-WAN health statuses.
+func (m *WANHealthMonitor) probeTarget(ctx context.Context, w domain.WANConfig, family int) string {
+	for _, candidate := range []string{w.HealthProbeTarget, w.Gateway} {
+		if addr, err := netip.ParseAddr(candidate); err == nil && addr.Is4() == (family == 4) {
+			return candidate
+		}
+	}
+	var routes []struct {
+		Gateway string `json:"gateway"`
+	}
+	out, err := m.runner.Run(ctx, "ip", "-"+strconv.Itoa(family), "-j", "route", "show", "table", strconv.Itoa(w.RouteTable), "default", "dev", wanSessionInterface(w))
+	if err == nil && json.Unmarshal(out, &routes) == nil {
+		for _, route := range routes {
+			if addr, err := netip.ParseAddr(route.Gateway); err == nil {
+				return addr.String()
+			}
+		}
+	}
+	if family == 4 && w.Mode == domain.WANModePPPoE {
+		var links []struct {
+			Addresses []struct {
+				Peer string `json:"peer"`
+			} `json:"addr_info"`
+		}
+		out, err := m.runner.Run(ctx, "ip", "-4", "-j", "addr", "show", "dev", wanSessionInterface(w))
+		if err == nil && json.Unmarshal(out, &links) == nil {
+			for _, link := range links {
+				for _, addr := range link.Addresses {
+					peer, _, _ := strings.Cut(addr.Peer, "/")
+					if parsed, err := netip.ParseAddr(peer); err == nil {
+						return parsed.String()
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (m *WANHealthMonitor) SetPolicyError(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.policyError = ""
+	if err != nil {
+		m.policyError = err.Error()
+	}
+}
+
+func (m *WANHealthMonitor) PolicyError() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.policyError
+}
+
 func (m *WANHealthMonitor) Snapshot() []WANHealthStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.snapshotLocked()
+}
+
+func (m *WANHealthMonitor) snapshotLocked() []WANHealthStatus {
 	out := make([]WANHealthStatus, 0, len(m.statuses))
-	for _, s := range m.statuses {
-		out = append(out, *s)
+	for _, st := range m.statuses {
+		report := *st
+		// Never expose a configuration snapshot, even to local callers.
+		report.probeConfig = wanProbeConfig{}
+		out = append(out, report)
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].WANName == out[j].WANName {
+			return out[i].Family < out[j].Family
+		}
+		return out[i].WANName < out[j].WANName
+	})
 	return out
 }

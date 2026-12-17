@@ -30,20 +30,8 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		wanTableByName[w.Name] = w.RouteTable
 	}
 
-	// Determine primary & backup WAN tables (N01 / L01)
-	primaryTable := 0
-	var backupTables []int
-	if len(cfg.WANs) > 0 {
-		primaryTable = cfg.WANs[0].RouteTable
-		if t, ok := wanTableByName[cfg.Policy.DefaultWAN]; ok {
-			primaryTable = t
-		}
-		for _, bw := range cfg.Policy.BackupWANs {
-			if bt, ok := wanTableByName[bw]; ok && bt != primaryTable {
-				backupTables = append(backupTables, bt)
-			}
-		}
-	}
+	wanOrder := orderedWANs(cfg)
+	pdUplink := preferredPDUplink(wanOrder)
 
 	// Group static routes & static neighbors by interface
 	routesByIface := map[string][]domain.StaticRoute{}
@@ -131,18 +119,23 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 			fmt.Fprintf(&b, "Address=%s\n", extra)
 		}
 		if l.EnableIPv6RA {
-			b.WriteString("IPv6SendRA=yes\nDHCPPrefixDelegation=yes\n")
+			b.WriteString("IPv6SendRA=yes\nIPv6AcceptRA=no\n")
+			if pdUplink != "" {
+				b.WriteString("DHCPPrefixDelegation=yes\n")
+			}
 			subID := l.IPv6SubnetID
 			if subID == "" {
 				subID = "auto"
 			}
-			fmt.Fprintf(&b, "\n[DHCPPrefixDelegation]\nSubnetId=%s\nAssign=yes\n", subID)
+			if pdUplink != "" {
+				fmt.Fprintf(&b, "\n[DHCPPrefixDelegation]\nUplinkInterface=%s\nSubnetId=%s\nAssign=yes\n", pdUplink, subID)
+			}
 			b.WriteString("\n[IPv6SendRA]\nEmitDNS=yes\n")
 		}
 
 		// L01: Custom line routing rules (POL-03) MUST precede primary/backup WAN fallback!
-		// Priorities 90..99 (strict blackhole immediately follows its rule at prio+1).
-		rulePrio := 90
+		// A strict blackhole immediately follows the selected lookup.
+		rulePrio := lineRuleBase
 		for _, lr := range cfg.Policy.LineRules {
 			tbl, ok := wanTableByName[lr.TargetWAN]
 			if !ok {
@@ -182,15 +175,13 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		}
 
 		if cfg.Policy.EnableLevel1CNv4 || cfg.Policy.EnableLevel1CNv6 {
-			fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nFirewallMark=0x%x\nTable=%d\nPriority=100\n", contract.DefaultProxyFWMark, contract.DefaultProxyRouteTable)
+			fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nFirewallMark=0x%x\nTable=%d\nPriority=%d\nFamily=both\n", contract.DefaultProxyFWMark, contract.DefaultProxyRouteTable, proxyRulePriority)
 		}
 
-		// Primary & backup WAN policy routing fallback (POL-02: Priority 103, 104+)
-		if primaryTable > 0 {
-			fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nIncomingInterface=%s\nTable=%d\nPriority=103\n", l.BridgeName, primaryTable)
-			for idx, bt := range backupTables {
-				fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nIncomingInterface=%s\nTable=%d\nPriority=%d\n", l.BridgeName, bt, 104+idx)
-			}
+		// Install the common policy once per configuration. The rules are
+		// global so router-originated traffic and forwarded traffic agree.
+		if l.BridgeName == cfg.LANs[0].BridgeName && len(wanOrder) > 0 {
+			writeWANFallback(&b, wanOrder, pdUplink)
 		}
 
 		for _, sr := range routesByIface[l.BridgeName] {
@@ -225,8 +216,6 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 	}
 
 	// 3. WAN interfaces (NET-02 / NET-04 / N01 / N03)
-	hasPPPoEIPv6PD := false
-	pppoePDHint := "::/56"
 	for _, w := range cfg.WANs {
 		var b strings.Builder
 		fmt.Fprintf(&b, "[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\n", w.Interface)
@@ -242,12 +231,9 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 			}
 			fmt.Fprintf(&b, "\n[DHCPv4]\nRouteTable=%d\nUseDNS=no\n", w.RouteTable)
 			if w.EnableIPv6PD {
-				hint := w.IPv6PDHint
-				if hint == "" {
-					hint = "::/56"
-				}
-				fmt.Fprintf(&b, "\n[DHCPv6]\nWithoutRA=solicit\nPrefixDelegationHint=%s\nUseDNS=no\n", hint)
+				writeWANPD(&b, w)
 			}
+
 		case domain.WANModeStatic:
 			fmt.Fprintf(&b, "Address=%s\n", w.StaticCIDR)
 			if w.ModemMgmtCIDR != "" {
@@ -264,21 +250,21 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 			if w.ModemMgmtCIDR != "" {
 				fmt.Fprintf(&b, "Address=%s\n", w.ModemMgmtCIDR)
 			}
+			var ppp strings.Builder
+			fmt.Fprintf(&ppp, "[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nKeepConfiguration=yes\n", wanSessionInterface(w))
 			if w.EnableIPv6PD {
-				hasPPPoEIPv6PD = true
-				if w.IPv6PDHint != "" {
-					pppoePDHint = w.IPv6PDHint
-				}
+				ppp.WriteString("DHCP=ipv6\nIPv6AcceptRA=yes\n")
 			}
-		}
-		// N01: Ensure router-originated traffic (DNS/NTP/updates) has a default outbound path
-		// AFTER main table (32766) so local & LAN connected return routes in main are preserved.
-		if w.RouteTable == primaryTable && (w.Mode == domain.WANModeDHCP || w.Mode == domain.WANModeStatic) {
-			fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nTable=%d\nPriority=32767\n", primaryTable)
-			for idx, bt := range backupTables {
-				fmt.Fprintf(&b, "\n[RoutingPolicyRule]\nTable=%d\nPriority=%d\n", bt, 32768+idx)
+			writeBoundWANLookup(&ppp, w)
+			if w.EnableIPv6PD {
+				writeWANPD(&ppp, w)
 			}
+			files[fmt.Sprintf("26-nexvia-ppp-%s.network", w.Name)] = ppp.String()
 		}
+		if w.Mode != domain.WANModePPPoE {
+			writeBoundWANLookup(&b, w)
+		}
+
 		if w.MTU > 0 && w.Mode != domain.WANModePPPoE {
 			fmt.Fprintf(&b, "\n[Link]\nMTUBytes=%d\n", w.MTU)
 		}
@@ -289,14 +275,6 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 			fmt.Fprintf(&b, "\n[Neighbor]\nAddress=%s\nLinkLayerAddress=%s\n", sn.IP, sn.MAC)
 		}
 		files[fmt.Sprintf("25-nexvia-wan-%s.network", w.Name)] = b.String()
-	}
-
-	// N03: PPPoE derived interface IPv6-PD solicitation when any PPPoE WAN enables IPv6-PD
-	if hasPPPoEIPv6PD {
-		files["26-nexvia-ppp-ipv6pd.network"] = fmt.Sprintf(
-			"[Match]\nName=ppp*\n\n[Network]\nDHCP=ipv6\nIPv6AcceptRA=yes\n\n[DHCPv6]\nWithoutRA=solicit\nPrefixDelegationHint=%s\nUseDNS=no\n",
-			pppoePDHint,
-		)
 	}
 
 	// L03: Base-side px_in handoff table 100 default routes when Level-1 split is enabled
@@ -370,8 +348,8 @@ func RenderPPPoE(cfg domain.BaseConfig) PPPoEArtifacts {
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "# Managed by Nexvia WAN %s\n", w.Name)
-		b.WriteString("plugin rp-pppoe.so\n")
-		fmt.Fprintf(&b, "nic-%s\n", w.Interface)
+		b.WriteString("plugin pppoe.so\n")
+		fmt.Fprintf(&b, "nic-%s\nifname %s\nipparam nexvia-wan-%d\n", w.Interface, wanSessionInterface(w), w.RouteTable)
 		fmt.Fprintf(&b, "user %q\n", user)
 		if w.PPPoEService != "" {
 			fmt.Fprintf(&b, "rp_pppoe_service %q\n", w.PPPoEService)
@@ -380,7 +358,7 @@ func RenderPPPoE(cfg domain.BaseConfig) PPPoEArtifacts {
 		if w.EnableIPv6PD {
 			b.WriteString("+ipv6\nipv6cp-use-ipaddr\n")
 		}
-		b.WriteString("noauth\ndefaultroute\nreplacedefaultroute\nnoipdefault\npersist\nmaxfail 0\nholdoff 5\n")
+		b.WriteString("noauth\nnodefaultroute\nnodefaultroute6\nnoipdefault\npersist\nmaxfail 0\nholdoff 5\n")
 		res.Peers[fmt.Sprintf("nexvia-%s", w.Name)] = b.String()
 
 		if w.PPPoEUser != "" && w.PPPoEPass != "" {
@@ -464,17 +442,31 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 		}
 	}
 	for _, w := range cfg.WANs {
+		if w.EnableIPv6PD && w.Mode != domain.WANModeStatic {
+			iface := wanSessionInterface(w)
+			fmt.Fprintf(&b, "        iifname %q ip6 saddr fe80::/10 icmpv6 type nd-router-advert accept\n", iface)
+			fmt.Fprintf(&b, "        iifname %q ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept\n", iface)
+		}
 		fmt.Fprintf(&b, "        iifname %q icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert, packet-too-big, time-exceeded, parameter-problem } accept\n", w.Interface)
 		fmt.Fprintf(&b, "        iifname %q drop\n", w.Interface)
 		if w.Mode == domain.WANModePPPoE {
-			b.WriteString("        iifname \"ppp*\" icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert, packet-too-big, time-exceeded, parameter-problem } accept\n")
-			b.WriteString("        iifname \"ppp*\" drop\n")
+			fmt.Fprintf(&b, "        iifname %q icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, packet-too-big, time-exceeded, parameter-problem } accept\n", wanSessionInterface(w))
+			fmt.Fprintf(&b, "        iifname %q drop\n", wanSessionInterface(w))
 		}
 	}
 	b.WriteString("    }\n\n")
 
 	b.WriteString("    chain forward_guard {\n")
 	b.WriteString("        type filter hook forward priority 0; policy accept;\n")
+	if pdUplink := preferredPDUplink(orderedWANs(cfg)); pdUplink != "" {
+		for _, l := range cfg.LANs {
+			for _, w := range cfg.WANs {
+				if iface := wanSessionInterface(w); iface != pdUplink {
+					fmt.Fprintf(&b, "        iifname %q oifname %q meta nfproto ipv6 drop\n", l.BridgeName, iface)
+				}
+			}
+		}
+	}
 
 	// SEC-06 quick WAN & per-client domain restrictions (before established,related to cut existing flows)
 	for idx, ar := range cfg.Security.AccessRestrictions {
@@ -490,7 +482,7 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 				for _, w := range cfg.WANs {
 					fmt.Fprintf(&b, "        %s saddr %s oifname %q drop\n", fam, ar.ClientIP, w.Interface)
 					if w.Mode == domain.WANModePPPoE {
-						fmt.Fprintf(&b, "        %s saddr %s oifname \"ppp*\" drop\n", fam, ar.ClientIP)
+						fmt.Fprintf(&b, "        %s saddr %s oifname %q drop\n", fam, ar.ClientIP, wanSessionInterface(w))
 					}
 				}
 			}
@@ -519,7 +511,7 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 		for _, w := range cfg.WANs {
 			fmt.Fprintf(&b, "        oifname %q meta l4proto { tcp, udp } th dport 53 drop\n", w.Interface)
 			if w.Mode == domain.WANModePPPoE {
-				b.WriteString("        oifname \"ppp*\" meta l4proto { tcp, udp } th dport 53 drop\n")
+				fmt.Fprintf(&b, "        oifname %q meta l4proto { tcp, udp } th dport 53 drop\n", wanSessionInterface(w))
 			}
 		}
 	}
@@ -544,7 +536,7 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 			if hasW && w.Interface != "" {
 				fmt.Fprintf(&b, "        iifname %q %s daddr %s %s dport %d ct mark set 0x40 accept\n", w.Interface, fam, pf.IntIP, proto, pf.IntPort)
 				if w.Mode == domain.WANModePPPoE {
-					fmt.Fprintf(&b, "        iifname \"ppp*\" %s daddr %s %s dport %d ct mark set 0x40 accept\n", fam, pf.IntIP, proto, pf.IntPort)
+					fmt.Fprintf(&b, "        iifname %q %s daddr %s %s dport %d ct mark set 0x40 accept\n", wanSessionInterface(w), fam, pf.IntIP, proto, pf.IntPort)
 				}
 			} else {
 				fmt.Fprintf(&b, "        %s daddr %s %s dport %d ct mark set 0x40 accept\n", fam, pf.IntIP, proto, pf.IntPort)
@@ -564,13 +556,13 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 	for _, w := range cfg.WANs {
 		if w.Mode == domain.WANModePPPoE && w.MSSClamp > 0 {
 			fmt.Fprintf(&b, "        oifname %q tcp flags syn tcp option maxseg size set %d\n", w.Interface, w.MSSClamp)
-			fmt.Fprintf(&b, "        oifname \"ppp*\" tcp flags syn tcp option maxseg size set %d\n", w.MSSClamp)
+			fmt.Fprintf(&b, "        oifname %q tcp flags syn tcp option maxseg size set %d\n", wanSessionInterface(w), w.MSSClamp)
 		}
 		fmt.Fprintf(&b, "        iifname %q ct mark set 0x40\n", w.Interface)
 		fmt.Fprintf(&b, "        iifname %q drop\n", w.Interface)
 		if w.Mode == domain.WANModePPPoE {
-			b.WriteString("        iifname \"ppp*\" ct mark set 0x40\n")
-			b.WriteString("        iifname \"ppp*\" drop\n")
+			fmt.Fprintf(&b, "        iifname %q ct mark set 0x40\n", wanSessionInterface(w))
+			fmt.Fprintf(&b, "        iifname %q drop\n", wanSessionInterface(w))
 		}
 	}
 	b.WriteString("    }\n\n")
@@ -703,7 +695,7 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 			if iif != "" {
 				fmt.Fprintf(&b, "        iifname %q %s dport %d dnat ip to %s:%d\n", iif, proto, pf.ExtPort, pf.IntIP, pf.IntPort)
 				if hasW && w.Mode == domain.WANModePPPoE {
-					fmt.Fprintf(&b, "        iifname \"ppp*\" %s dport %d dnat ip to %s:%d\n", proto, pf.ExtPort, pf.IntIP, pf.IntPort)
+					fmt.Fprintf(&b, "        iifname %q %s dport %d dnat ip to %s:%d\n", wanSessionInterface(w), proto, pf.ExtPort, pf.IntIP, pf.IntPort)
 				}
 			}
 			// N06: Paired LAN-side Hairpin DNAT when HairpinNAT=true
@@ -772,7 +764,7 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 		}
 		emitNAT(oif)
 		if hasW && w.Mode == domain.WANModePPPoE {
-			emitNAT("ppp*")
+			emitNAT(wanSessionInterface(w))
 		}
 	}
 	// N06: Auto IPv4 NAT covers BOTH primary CIDR and ExtraCIDRs (IPv4 only; zero NAT66)
@@ -783,7 +775,7 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 					if p, err := netip.ParsePrefix(cidr); err == nil && p.Addr().Is4() {
 						fmt.Fprintf(&b, "        oifname %q ip saddr %s masquerade\n", w.Interface, cidr)
 						if w.Mode == domain.WANModePPPoE {
-							fmt.Fprintf(&b, "        oifname \"ppp*\" ip saddr %s masquerade\n", cidr)
+							fmt.Fprintf(&b, "        oifname %q ip saddr %s masquerade\n", wanSessionInterface(w), cidr)
 						}
 					}
 				}

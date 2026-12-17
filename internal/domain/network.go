@@ -109,16 +109,16 @@ type SystemSettings struct {
 
 // BaseConfig is the authoritative root configuration aggregate.
 type BaseConfig struct {
-	Version      int64           `json:"version"`
-	System       SystemSettings  `json:"system,omitempty"`
-	WANs         []WANConfig     `json:"wans"`
-	LANs         []LANConfig     `json:"lans"`
-	VLANs        []VLANConfig    `json:"vlans,omitempty"`
-	StaticRoutes []StaticRoute   `json:"static_routes,omitempty"`
-	Objects      ObjectCatalog   `json:"objects"`
-	Policy       PolicyConfig    `json:"policy"`
-	Security     SecurityConfig  `json:"security"`
-	DNS          BaseDNSConfig   `json:"dns"`
+	Version      int64          `json:"version"`
+	System       SystemSettings `json:"system,omitempty"`
+	WANs         []WANConfig    `json:"wans"`
+	LANs         []LANConfig    `json:"lans"`
+	VLANs        []VLANConfig   `json:"vlans,omitempty"`
+	StaticRoutes []StaticRoute  `json:"static_routes,omitempty"`
+	Objects      ObjectCatalog  `json:"objects"`
+	Policy       PolicyConfig   `json:"policy"`
+	Security     SecurityConfig `json:"security"`
+	DNS          BaseDNSConfig  `json:"dns"`
 }
 
 // Validate enforces structural, subnet-conflict, anti-lockout, and reference invariants.
@@ -129,6 +129,7 @@ func (c BaseConfig) Validate() error {
 	hasMgmt := false
 	seenPrefixes := make([]netip.Prefix, 0, len(c.LANs)+len(c.WANs))
 	wanByName := map[string]bool{}
+	wanTables := map[int]string{}
 	wanIfaces := map[string]string{}
 	lanByName := map[string]bool{}
 	lanMemberOwner := map[string]string{}
@@ -141,6 +142,9 @@ func (c BaseConfig) Validate() error {
 			return fmt.Errorf("interface conflict: %q assigned to both WAN %q and WAN %q", w.Interface, prevW, w.Name)
 		}
 		wanIfaces[w.Interface] = w.Name
+		if !ifaceNameRe.MatchString(w.Name) || wanByName[w.Name] {
+			return fmt.Errorf("invalid or duplicate WAN name %q", w.Name)
+		}
 		wanByName[w.Name] = true
 		if w.Mode != WANModeDHCP && w.Mode != WANModePPPoE && w.Mode != WANModeStatic {
 			return fmt.Errorf("invalid WAN mode %q", w.Mode)
@@ -168,8 +172,18 @@ func (c BaseConfig) Validate() error {
 		if w.PPPoEUser != "" && !isSafeToken(w.PPPoEUser) {
 			return fmt.Errorf("unsafe PPPoE username in WAN %q", w.Name)
 		}
-		if w.RouteTable <= 0 {
-			return fmt.Errorf("WAN %q route_table must be > 0", w.Name)
+		if w.RouteTable <= 0 || w.RouteTable > 2147483647 || w.RouteTable == 100 || (w.RouteTable >= 252 && w.RouteTable <= 255) {
+			return fmt.Errorf("WAN %q has invalid or reserved route_table %d", w.Name, w.RouteTable)
+		}
+		if prev, exists := wanTables[w.RouteTable]; exists {
+			return fmt.Errorf("WAN %q shares route_table %d with %q", w.Name, w.RouteTable, prev)
+		}
+		wanTables[w.RouteTable] = w.Name
+		if w.IPv6PDHint != "" {
+			prefix, err := netip.ParsePrefix(w.IPv6PDHint)
+			if err != nil || !prefix.Addr().Is6() || prefix.Bits() > 64 || prefix != prefix.Masked() {
+				return fmt.Errorf("WAN %q has invalid IPv6 PD hint", w.Name)
+			}
 		}
 		if w.HealthProbeTarget != "" {
 			if _, err := netip.ParseAddr(w.HealthProbeTarget); err != nil {
@@ -178,6 +192,14 @@ func (c BaseConfig) Validate() error {
 		}
 		if w.HealthIntervalSec != 0 && w.HealthIntervalSec < 3 {
 			return fmt.Errorf("WAN %q health_interval_sec %d must be >= 3", w.Name, w.HealthIntervalSec)
+		}
+	}
+
+	for _, w := range c.WANs {
+		if w.Mode == WANModePPPoE {
+			if name := fmt.Sprintf("nxppp%d", w.RouteTable); wanIfaces[name] != "" {
+				return fmt.Errorf("PPPoE interface %q of WAN %q conflicts with a WAN port", name, w.Name)
+			}
 		}
 	}
 

@@ -2,6 +2,9 @@
 
 ## 当前接力（2026-12-17）
 
+- 用户已确认基础制品与事务恢复成果，授权从 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 连续执行至 `BASE-08：SSH、本地维护、备份及恢复`，各任务验收后按顺序合入及同步。起始 dev 已核实为 `5f5d91281badcfeeb102a7a00c709c77ccc3c52c`，当前任务分支为 `feature/base-03-wan`。
+- WAN 定向候选已做实际拨号接口命名、IPv4 健康选路、PD 归属及防止不兼容 IPv6 出站的调整。定向 Go race 与正式基础 DEB 构建已通过。当前仍在真实 Debian 双拨与 PD 实测，候选尚未合入。已用无外网 Debian 13.8 通过正式 DEB 安装、DHCP WAN、LAN 和真实 IPv4 NAT 回归。初次 PPPoE 因 cloud 内核不带 /dev/ppp 未建立会话，现以一次性标准 Debian 内核来宾重试。初次 PD 接入端配置未加载，另行复验。
+
 - 由 Codex 执行 `BASE-01：基础功能收口、可选组件隔离、独立基础制品`，分支 `feature/base-01-router-foundation`，起点为远端 dev `57878c38e520a263e6f592795124d9de0e1fb757`。正式基础制品及独立运行冒烟已通过，本检查点不预记远端合入结果。
 - 基础制品验证：CI 同构的三个 Go 核心二进制与 Vite SPA，通过 `NEXVIA_BASE_VER=0.23.0-base01 NEXVIA_PREBUILT_BIN_DIR=<核心二进制目录> bash packaging/deb/build_debs.sh <输出目录> base` 生成唯一基础 DEB，退出 0，SHA256 `957448e481532318b885af80664f280f1887b5b5c7e9196d45af3f5ae640f74d`。`dpkg-deb -f/-c` 确认无可选运行依赖与二进制。前端 typecheck/build、API 与配置渲染/一级分流等定向 Go race 和文档门禁通过。
 - 隔离 KVM Debian 13.8（`6.12.121+deb13-cloud-amd64`）：唯一实例、只读基础盘、独立 overlay、无宿主端口映射、SSH 校验主机身份。39 个依赖包经 Debian 签名索引与 SHA256 验证，离线 `apt-get install` 退出 0。七项基础服务 active。首次初始化及 HTTPS 通过；四项危险 HTTP 请求和两个可选同源路径返回 403，控制端 UDS 也拒绝对应请求。LAN 10.10.10.182/24 获得实际 DHCP 租约，解析 nexvia.home.arpa 为 10.10.10.1，WAN 通过 DHCP 获得 10.90.0.100/24，LAN 经 NAT 请求隔离 WAN 服务得到 200，WAN 服务观测源地址为 10.90.0.100。来宾正常关机。
@@ -12,7 +15,7 @@
 - 新版本证据绑定洁净源码提交 `01dac0edb4241900cd9ffc9f20873fb367dcdcd4`。Go `go test -race -count=1 -v ./internal/tx` 和 API、控制端、救援、适配器、存储、IP 库定向测试退出 0。正式基础构建目标退出 0，基础 DEB SHA256 为 `cce77d20d96c2f7c41e5b5b70319a47f1438517dca811ab19cb65fdafc234e3a`。真实来宾运行 Debian 13.8、内核 `6.12.121+deb13-cloud-amd64`。离线安装与基础路由回归退出 0。
 - 事务测试通过正式控制端 UDS 和独立 LAN 客户端读回实际 IP、DNS 与 HTTPS。普通提交推进至第 2 代，试生效期间 SQLite/last-good 保持第 2 代，拒绝普通提交和错代确认。正常确认到第 3 代。真实 watchdog 超时和主动取消回到第 3 代。SQLite 写入触发器故障及真实 Linux 服务启动故障均返回失败并恢复原代。T5 的非空目录拒绝 last-good rename 时，SQLite 保持第 3 代，保留双标记与管理可用性。排障并重启服务后 last-good 重建为第 3 代，双标记清除。真实进程 SIGKILL 后重新启动，收敛到第 3 代，失败候选 DNS 不可解析，LAN 管理可用。
 - 已登记 [来宾事务探针](../packaging/deb/verify_base_config_debian.py)，运行形态为在新建、隔离、已初始化为第 1 代的 Debian KVM 来宾内，通过 root UDS 执行探针（入口 `sudo python3 verify_base_config_debian.py --disposable-debian-kvm`）。验证包含普通应用、试生效、真 SQLite 故障、真 last-good 文件故障、真 Linux 服务故障、服务重启和进程终止。未测试物理断电、完整异机备份恢复、OBJ-08 实际库存基线或长期运行。
-- 建议用户确认后再进入 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换`。当前硬件、正式 ISO、生产均仍受原独立授权边界。
+- 当前硬件、正式 ISO、生产仍受原独立授权边界。
 - 历史 `FIX-00：整改治理及真实集成环境` 候选 `2be7c5f6e9240780c72ba4563f9400f2bf8ec2e9` 独立复核为 REVIEW_FAILED，保留原分支且未合入。其 Debian 隔离试验经验可按需复用。
 - 第二轮报告以 `57878c38e520a263e6f592795124d9de0e1fb757` 为基线，原始问题完整关闭为 0/18。早期回归结果与后续独立裁决分别保留。基线与状态见 [整改追踪](AUD_REV_REMEDIATION_TRACKER.md)。
 

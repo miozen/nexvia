@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/miozen/nexvia/internal/domain"
 )
@@ -31,7 +32,7 @@ func basePRF02Config() domain.BaseConfig {
 			},
 			{
 				Name: "lan2", BridgeName: "br_lan2", Members: []string{"eth2"},
-				CIDR: "10.20.20.1/24",
+				CIDR:        "10.20.20.1/24",
 				DHCPEnabled: false, DHCPStart: "10.20.20.100", DHCPEnd: "10.20.20.199",
 				IsManagement: false,
 			},
@@ -82,16 +83,16 @@ func TestN01RouterDefaultRouteAndL01StrictPriority(t *testing.T) {
 		t.Fatalf("basePRF02Config should be valid: %v", err)
 	}
 	files := RenderNetworkd(cfg)
-	wan1 := files["25-nexvia-wan-wan1.network"]
-	if !strings.Contains(wan1, "Table=201\nPriority=32767") {
-		t.Fatalf("N01 violation: primary WAN missing router-originated fallback rule (Priority=32767):\n%s", wan1)
-	}
 	lan1 := files["20-nexvia-br_lan1.network"]
-	strictIdx := strings.Index(lan1, "Table=202\nPriority=90")
-	bhIdx := strings.Index(lan1, "Type=blackhole\nPriority=91")
-	defIdx := strings.Index(lan1, "Table=201\nPriority=103")
+	if !strings.Contains(lan1, "Table=main\nSuppressPrefixLength=0\nPriority=11000") ||
+		!strings.Contains(lan1, "Family=ipv4\nTable=201\nPriority=12001") {
+		t.Fatalf("default WAN must follow main specific routes: %s", lan1)
+	}
+	strictIdx := strings.Index(lan1, "Table=202\nPriority=1000")
+	bhIdx := strings.Index(lan1, "Type=blackhole\nPriority=1001")
+	defIdx := strings.Index(lan1, "Table=201\nPriority=12001")
 	if strictIdx < 0 || bhIdx < 0 || defIdx < 0 || !(strictIdx < bhIdx && bhIdx < defIdx) {
-		t.Fatalf("L01 violation: strict rule (90/91) must precede default WAN (103):\n%s", lan1)
+		t.Fatalf("L01 violation: strict rule must precede default WAN:\n%s", lan1)
 	}
 }
 
@@ -141,8 +142,8 @@ func TestN03PPPoEIPv6PDAndLifetimeParsing(t *testing.T) {
 		t.Fatalf("N03 violation: PPPoE peer missing +ipv6:\n%s", ppp.Peers["nexvia-wan1"])
 	}
 	files := RenderNetworkd(cfg)
-	if !strings.Contains(files["26-nexvia-ppp-ipv6pd.network"], "Name=ppp*") || !strings.Contains(files["26-nexvia-ppp-ipv6pd.network"], "PrefixDelegationHint=::/56") {
-		t.Fatalf("N03 violation: missing 26-nexvia-ppp-ipv6pd.network:\n%v", files["26-nexvia-ppp-ipv6pd.network"])
+	if !strings.Contains(files["26-nexvia-ppp-wan1.network"], "Name=nxppp201") || !strings.Contains(files["26-nexvia-ppp-wan1.network"], "PrefixDelegationHint=::/56") {
+		t.Fatalf("N03 violation: missing 26-nexvia-ppp-wan1.network:\n%v", files["26-nexvia-ppp-wan1.network"])
 	}
 }
 
@@ -202,9 +203,9 @@ func TestN06HairpinDNATSNATExtraCIDRsAndPPPoENAT(t *testing.T) {
 	if !strings.Contains(nft, `oifname "eth3" ip saddr 10.10.11.1/24 masquerade`) {
 		t.Fatalf("N06 violation: ExtraCIDR missing from auto IPv4 NAT:\n%s", nft)
 	}
-	// PPPoE custom NAT exempt rule matches ppp*
-	if !strings.Contains(nft, `oifname "ppp*" ip saddr 10.10.10.0/24 return`) {
-		t.Fatalf("N06 violation: PPPoE custom NAT rule missing ppp* match:\n%s", nft)
+	// PPPoE custom NAT exempt rule is scoped to the named session
+	if !strings.Contains(nft, `oifname "nxppp201" ip saddr 10.10.10.0/24 return`) {
+		t.Fatalf("N06 violation: PPPoE custom NAT rule missing bound PPPoE session match:\n%s", nft)
 	}
 }
 
@@ -275,11 +276,13 @@ func TestA05StalePPPoECleanupAndL01HealthDebounce(t *testing.T) {
 	// L01 debounce: 3 consecutive failures -> unhealthy; 2 consecutive successes -> healthy
 	pr := &probeRunner{fail: true}
 	mon := NewWANHealthMonitor(pr)
+	now := time.Now()
+	mon.now = func() time.Time { return now }
 	wans := []domain.WANConfig{{Name: "wan1", Interface: "eth0", HealthProbeTarget: "1.1.1.1", HealthIntervalSec: 10}}
 	for i := 0; i < 2; i++ {
 		st := mon.ProbeOnce(context.Background(), wans)
-		if !st[0].Healthy {
-			t.Fatalf("should stay healthy before 3 consecutive failures")
+		if st[0].State != "DEGRADED" || st[0].Healthy {
+			t.Fatalf("startup must not claim a healthy line before a successful probe")
 		}
 	}
 	if st := mon.ProbeOnce(context.Background(), wans); st[0].Healthy {
@@ -289,7 +292,13 @@ func TestA05StalePPPoECleanupAndL01HealthDebounce(t *testing.T) {
 	if st := mon.ProbeOnce(context.Background(), wans); st[0].Healthy {
 		t.Fatalf("should stay unhealthy after only 1 recovery success")
 	}
-	if st := mon.ProbeOnce(context.Background(), wans); !st[0].Healthy {
-		t.Fatalf("L01 violation: should recover to healthy after 2 consecutive successes")
+	now = now.Add(time.Second)
+	if st := mon.ProbeOnce(context.Background(), wans); st[0].Healthy {
+		t.Fatalf("should stay on backup inside the recovery hold")
 	}
+	now = now.Add(wanRecoveryHold)
+	if st := mon.ProbeOnce(context.Background(), wans); !st[0].Healthy {
+		t.Fatalf("should recover after successful probes sustain the hold")
+	}
+
 }

@@ -109,7 +109,7 @@ func TestR1BMinBaseRoutingRenderers(t *testing.T) {
 	}
 
 	ppp := RenderPPPoE(cfg)
-	if !strings.Contains(ppp.Peers["nexvia-wan1"], "plugin rp-pppoe.so") || !strings.Contains(ppp.ChapSecrets, `"ispuser" * "isppass" *`) {
+	if !strings.Contains(ppp.Peers["nexvia-wan1"], "plugin pppoe.so") || !strings.Contains(ppp.ChapSecrets, `"ispuser" * "isppass" *`) {
 		t.Fatalf("missing PPPoE peer or chap-secrets: %+v", ppp)
 	}
 
@@ -126,7 +126,7 @@ func TestR1BMinBaseRoutingRenderers(t *testing.T) {
 	}
 
 	nft := RenderNftables(cfg)
-	if !strings.Contains(nft, `oifname "enp3s0" ip saddr 10.10.10.0/24 return`) || !strings.Contains(nft, `oifname "ppp*" ip saddr 10.10.10.1/24 masquerade`) {
+	if !strings.Contains(nft, `oifname "enp3s0" ip saddr 10.10.10.0/24 return`) || !strings.Contains(nft, `oifname "nxppp201" ip saddr 10.10.10.1/24 masquerade`) {
 		t.Fatalf("nftables missing custom NAT exempt or ppp masquerade:\n%s", nft)
 	}
 }
