@@ -7,9 +7,12 @@
 - 隔离 KVM Debian 13.8（`6.12.121+deb13-cloud-amd64`）：唯一实例、只读基础盘、独立 overlay、无宿主端口映射、SSH 校验主机身份。39 个依赖包经 Debian 签名索引与 SHA256 验证，离线 `apt-get install` 退出 0。七项基础服务 active。首次初始化及 HTTPS 通过；四项危险 HTTP 请求和两个可选同源路径返回 403，控制端 UDS 也拒绝对应请求。LAN 10.10.10.182/24 获得实际 DHCP 租约，解析 nexvia.home.arpa 为 10.10.10.1，WAN 通过 DHCP 获得 10.90.0.100/24，LAN 经 NAT 请求隔离 WAN 服务得到 200，WAN 服务观测源地址为 10.90.0.100。来宾正常关机。
 - 首次安包曾暴露 nftables 未启动和 DNS 依赖沿用 Debian 初始监听。已调整首装顺序并从新 overlay 重测。未声称验收真实 PPPoE/PD、多 WAN、扩展服务、长稳或物理机。
 - `BASE-01：基础功能收口、可选组件隔离、独立基础制品` 已快进合入并原子推送。任务分支及远端 dev 均核对为 `e17050f038224f99ef2ecce83de22abdd96d129f`。
-- 正在 `feature/base-02-config-recovery` 执行 `BASE-02：配置事务、试生效、持久化及失败回退`。从已同步 dev 创建，事务候选仍为 WIP，未合入。基线 T5 按历史候选中非空目录的确定性故障注入在真实 SQLite 重现，原 `go test -race -tags audit_repro -run '^TestT5IndependentConfirmationWriteFailure$' -v ./tests/audit_repro` 退出 1，错误为 `persist last_good failed`，SQLite 2、last-good 1、pending=true。
+- 在 `feature/base-02-config-recovery` 完成 `BASE-02：配置事务、试生效、持久化及失败回退` 的自验。分支从已同步 dev 创建。基线 T5 按历史候选中非空目录的确定性故障注入在真实 SQLite 重现，原 `go test -race -tags audit_repro -run '^TestT5IndependentConfirmationWriteFailure$' -v ./tests/audit_repro` 退出 1，错误为 `persist last_good failed`，SQLite 2、last-good 1、pending=true。
 - 新路径用 SQLite 作为持久提交点；last-good 与 Linux 的变更受 `config-commit.json` 保护。普通提交、试生效确认、备份还原共用持久恢复逻辑。恢复在 Linux、SQLite、last-good 收敛后清理标记。若底层失败，修改请求明确返回 `config_recovery_required`，原地排除故障后用本机控制台运行 `sudo nexvia-rescue -mode boot-reconcile -apply-system`，或通过已有认证的维护回退处理；不要手动删日志和标记。手动应急模式仍由显式退出后再恢复。无历史配置的首次安装可在排除故障后从本地入口重试同一份初始化配置。
-- 事务和 API/适配器/存储/IP 列表的定向 race 已有通过记录。第一轮正式候选的 Debian 测试通过基本提交、试生效确认、实际 watchdog、主动取消及 SQLite 写入失败恢复，并暴露连续配置下无关服务重启触发的 systemd 启动限流。修正后的最终离线 Debian 验收正在重跑。
+- 新版本证据绑定洁净源码提交 `01dac0edb4241900cd9ffc9f20873fb367dcdcd4`。Go `go test -race -count=1 -v ./internal/tx` 和 API、控制端、救援、适配器、存储、IP 库定向测试退出 0。正式基础构建目标退出 0，基础 DEB SHA256 为 `cce77d20d96c2f7c41e5b5b70319a47f1438517dca811ab19cb65fdafc234e3a`。真实来宾运行 Debian 13.8、内核 `6.12.121+deb13-cloud-amd64`。离线安装与基础路由回归退出 0。
+- 事务测试通过正式控制端 UDS 和独立 LAN 客户端读回实际 IP、DNS 与 HTTPS。普通提交推进至第 2 代，试生效期间 SQLite/last-good 保持第 2 代，拒绝普通提交和错代确认。正常确认到第 3 代。真实 watchdog 超时和主动取消回到第 3 代。SQLite 写入触发器故障及真实 Linux 服务启动故障均返回失败并恢复原代。T5 的非空目录拒绝 last-good rename 时，SQLite 保持第 3 代，保留双标记与管理可用性。排障并重启服务后 last-good 重建为第 3 代，双标记清除。真实进程 SIGKILL 后重新启动，收敛到第 3 代，失败候选 DNS 不可解析，LAN 管理可用。
+- 已登记 [来宾事务探针](../packaging/deb/verify_base_config_debian.py)，运行形态为在新建、隔离、已初始化为第 1 代的 Debian KVM 来宾内，通过 root UDS 执行探针（入口 `sudo python3 verify_base_config_debian.py --disposable-debian-kvm`）。验证包含普通应用、试生效、真 SQLite 故障、真 last-good 文件故障、真 Linux 服务故障、服务重启和进程终止。未测试物理断电、完整异机备份恢复、OBJ-08 实际库存基线或长期运行。
+- 建议用户确认后再进入 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换`。当前硬件、正式 ISO、生产均仍受原独立授权边界。
 - 历史 `FIX-00：整改治理及真实集成环境` 候选 `2be7c5f6e9240780c72ba4563f9400f2bf8ec2e9` 独立复核为 REVIEW_FAILED，保留原分支且未合入。其 Debian 隔离试验经验可按需复用。
 - 第二轮报告以 `57878c38e520a263e6f592795124d9de0e1fb757` 为基线，原始问题完整关闭为 0/18。早期回归结果与后续独立裁决分别保留。基线与状态见 [整改追踪](AUD_REV_REMEDIATION_TRACKER.md)。
 

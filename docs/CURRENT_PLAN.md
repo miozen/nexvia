@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-已完成 `BASE-01：基础功能收口、可选组件隔离、独立基础制品` 的实际自验。当前在 `feature/base-02-config-recovery` 实施与验证 `BASE-02：配置事务、试生效、持久化及失败回退`。本轮授权范围到此为止。治理依据见 [BASE-D01 至 BASE-D10](DECISIONS.md) 和 [验收契约](IMPLEMENTATION_ACCEPTANCE_CONTRACT.md)。
+已完成 `BASE-01：基础功能收口、可选组件隔离、独立基础制品` 的实际自验。已完成 `BASE-02：配置事务、试生效、持久化及失败回退` 的定向与离线 Debian 自验。等待用户评价和下轮授权。本轮授权范围到此为止。治理依据见 [BASE-D01 至 BASE-D10](DECISIONS.md) 和 [验收契约](IMPLEMENTATION_ACCEPTANCE_CONTRACT.md)。
 
 ## 当前产品开发主线
 
@@ -13,7 +13,7 @@
 | 基础开发任务 | 当前状态 |
 |---|---|
 | BASE-01：基础功能收口、可选组件隔离、独立基础制品 | 正式基础 DEB 与隔离 Debian 基础冒烟通过 |
-| BASE-02：配置事务、试生效、持久化及失败回退 | 进行中，原 T5 已复现，事务候选待完整 Debian 证据 |
+| BASE-02：配置事务、试生效、持久化及失败回退 | 原 T5 已复现并经离线 Debian 回归，配置故障和重启恢复自验通过 |
 | BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换 | 登记，待授权 |
 | BASE-04：LAN、DHCP、网桥及 VLAN 稳定性 | 登记，待授权 |
 | BASE-05：一级分流、对象、防火墙及 NAT | 登记，待授权 |
