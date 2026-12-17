@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-版本：2026-12-17（**已完成 `D98/D99` 决策固化、`APP-R01` 真实宿主机应用执行闭环（关闭 `GAP-APP-01`，`debian:trixie` 真实 `dpkg` E2E 通过）、`APP-R02` 软件中心完整前端交互（关闭 `GAP-APP-02`）、`NP-00`～`NP-05` `NexProxy` 全量业务迁移与双版本独立 DEB/前端升级闭环（关闭 `GAP-NP-01`，`debian:trixie` 双版本升级与旧包替换 E2E 通过）及 `INST-R` 整盘 ext4 保留块统计口径修正 + UEFI OVMF 启动验证，汇总于 [PRE_CODEX_CROSS_AUDIT_DOSSIER_2026_12_17.md](reviews/PRE_CODEX_CROSS_AUDIT_DOSSIER_2026_12_17.md)；当前停在独立全系统交叉审查关口等待 Codex 审查；未启动 N3710 `L5`、未操作 J4125、未重建下一版 ISO、未合入 `main`**）
+版本：2026-12-17（**已完成 `D98`～`D100` 决策固化、`APP-R01`/`R02`、`NP-00`～`05`、`INST-R`、`UPG-REV`（独立系统在线/离线签名升级与 `debian:trixie` 三版本实测）、`OPS-REV`（`OPS-02`～`09` 核查与六层线路检测/脱敏诊断包补齐）及 `INT-REV`（真实浏览器回归与 3 项集成缺陷修复 + EFI/swap 磁盘口径完善），汇总于 [PRE_CODEX_CROSS_AUDIT_DOSSIER_2026_12_17.md](reviews/PRE_CODEX_CROSS_AUDIT_DOSSIER_2026_12_17.md)；现正式停在 Codex 独立全系统交叉审查关口；未启动 N3710 `L5`、未操作 J4125、未重建 RC2 ISO、未合入 `main`**）
 
 > **权威入口**：
 > - 应用扩展架构、契约与四轨道规划：[APP_ARCHITECTURE.md](APP_ARCHITECTURE.md) | [APP_DEVELOPMENT_CONTRACT.md](APP_DEVELOPMENT_CONTRACT.md) | [APP_IMPLEMENTATION_PLAN.md](APP_IMPLEMENTATION_PLAN.md)
