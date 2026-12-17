@@ -463,18 +463,19 @@ func (c BaseConfig) SanitizedForRole(role string) BaseConfig {
 	if len(c.WANs) > 0 {
 		out.WANs = make([]WANConfig, len(c.WANs))
 		copy(out.WANs, c.WANs)
-		if role == "readonly" {
-			for i := range out.WANs {
-				if out.WANs[i].PPPoEPass != "" {
-					out.WANs[i].PPPoEPass = RedactedSecretMarker
-				}
+		// AUD-P1-010: Mask long-term WAN PPPoE passwords for ALL roles in normal config read views
+		// (readonly, operator, and superadmin); existing secret is preserved on write via RestoreRedactedSecrets.
+		for i := range out.WANs {
+			if out.WANs[i].PPPoEPass != "" {
+				out.WANs[i].PPPoEPass = RedactedSecretMarker
 			}
 		}
 	}
 	return out
 }
 
-// RestoreRedactedSecrets preserves existing PPPoEPass when a caller echoes RedactedSecretMarker back (A08).
+// RestoreRedactedSecrets preserves existing PPPoEPass when a caller echoes RedactedSecretMarker back (A08/AUD-P1-010),
+// and clears the stored secret when explicit "__CLEAR__" is submitted.
 func RestoreRedactedSecrets(prev, next BaseConfig) BaseConfig {
 	prevPass := map[string]string{}
 	for _, w := range prev.WANs {
@@ -483,6 +484,8 @@ func RestoreRedactedSecrets(prev, next BaseConfig) BaseConfig {
 	for i := range next.WANs {
 		if next.WANs[i].PPPoEPass == RedactedSecretMarker {
 			next.WANs[i].PPPoEPass = prevPass[next.WANs[i].Name]
+		} else if next.WANs[i].PPPoEPass == "__CLEAR__" {
+			next.WANs[i].PPPoEPass = ""
 		}
 	}
 	return next

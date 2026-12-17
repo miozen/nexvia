@@ -698,7 +698,7 @@ func (s *Server) handleRuntimeStatus(w http.ResponseWriter, r *http.Request, ses
 }
 
 func sanitizeBaseConfigPayload(raw json.RawMessage, role auth.Role) json.RawMessage {
-	if role != auth.RoleReadOnly || len(raw) == 0 || string(raw) == "null" {
+	if len(raw) == 0 || string(raw) == "null" {
 		return raw
 	}
 	var env map[string]json.RawMessage
@@ -713,6 +713,7 @@ func sanitizeBaseConfigPayload(raw json.RawMessage, role auth.Role) json.RawMess
 	if err := json.Unmarshal(cfgRaw, &cfg); err != nil {
 		return raw
 	}
+	// AUD-P1-010: Project & mask long-term secrets for ALL roles (readonly, operator, superadmin).
 	redacted := cfg.SanitizedForRole(string(role))
 	if b, err := json.Marshal(redacted); err == nil {
 		env["config"] = b
@@ -1092,10 +1093,11 @@ func (s *Server) proxyCtlGet(action string) func(http.ResponseWriter, *http.Requ
 			return
 		}
 		if !resp.OK {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": resp.Error})
+			cleanErr, _ := ops.RedactSensitiveText(resp.Error)
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": cleanErr})
 			return
 		}
-		writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+		writeJSON(w, http.StatusOK, sanitizeJSONSecrets(resp.Data))
 	}
 }
 
@@ -1181,10 +1183,50 @@ func (s *Server) proxyOmniaGet(action string) func(http.ResponseWriter, *http.Re
 			return
 		}
 		if !resp.OK {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": resp.Error})
+			cleanErr, _ := ops.RedactSensitiveText(resp.Error)
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": cleanErr})
 			return
 		}
-		writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+		writeJSON(w, http.StatusOK, sanitizeJSONSecrets(resp.Data))
+	}
+}
+
+// sanitizeJSONSecrets recursively masks sensitive secret/token/password/uuid/private_key keys
+// in proxied Omnia/NexProxy API responses (AUD-P1-010).
+func sanitizeJSONSecrets(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || string(raw) == "null" {
+		return raw
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return raw
+	}
+	scrubValue(v)
+	if out, err := json.Marshal(v); err == nil {
+		return out
+	}
+	return raw
+}
+
+func scrubValue(v any) {
+	switch cur := v.(type) {
+	case map[string]any:
+		for k, val := range cur {
+			lk := strings.ToLower(k)
+			if lk == "password" || lk == "passwd" || lk == "secret" || lk == "uuid" ||
+				lk == "telegram_bot_token" || lk == "private_key" || lk == "psk" ||
+				lk == "api_token" || lk == "passphrase" || lk == "auth_str" {
+				if s, ok := val.(string); ok && s != "" {
+					cur[k] = "***CONFIGURED***"
+					continue
+				}
+			}
+			scrubValue(val)
+		}
+	case []any:
+		for _, item := range cur {
+			scrubValue(item)
+		}
 	}
 }
 

@@ -1281,13 +1281,17 @@ func main() {
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
-				if p.Eval.CurrentNexViaVersion == "" {
-					p.Eval.CurrentNexViaVersion = "0.12.0-prf5"
+				// AUD-P0-001: Never trust client-supplied SignatureCryptValid/CurrentArch/CurrentNexViaVersion
+				// on direct metadata registration; official_online or signed packages must go through HostDriver.InstallOrUpgrade.
+				serverEval := appplatform.TrustEvalInput{
+					IntegrityValid:          true,
+					SignatureCryptValid:     false,
+					CurrentNexViaVersion:    productUpgrader.CurrentVersion,
+					CurrentArch:             appplatform.CurrentPlatformArch,
+					AdminRiskConfirmed:      p.Eval.AdminRiskConfirmed,
+					AllowAuthorizedRollback: p.Eval.AllowAuthorizedRollback,
 				}
-				if p.Eval.CurrentArch == "" {
-					p.Eval.CurrentArch = appplatform.CurrentPlatformArch
-				}
-				decision := appPlatform.Trust.EvaluateTrust(&p.Manifest, p.Eval)
+				decision := appPlatform.Trust.EvaluateTrust(&p.Manifest, serverEval)
 				if !decision.Allowed {
 					return nil, fmt.Errorf("%s", decision.Reason)
 				}

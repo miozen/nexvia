@@ -166,14 +166,29 @@
         <el-tab-pane v-if="isSuperAdmin" label="Debian 维护 SSH" name="maint">
           <div class="nx-notice-bar">
             <span>ⓘ</span>
-            <div>独立于 Web 管理员账号，默认关闭、仅允许公钥认证；禁用时自动停止 SSH 服务并锁定维护账号。</div>
+            <div>独立于 Web 管理员账号，默认关闭、禁止 root 直接登录且仅允许管理 LAN 访问；支持独立开启 SSH 公钥认证与密码认证（修改前强制执行 sshd -t 预检并在失败时回退）。</div>
           </div>
-          <el-form label-width="170px" size="small" style="max-width: 620px">
+          <el-form label-width="180px" size="small" style="max-width: 680px">
             <el-form-item label="启用 Debian 维护 SSH"><el-switch v-model="maintForm.enabled" /></el-form-item>
             <el-form-item label="维护账号名称"><el-input v-model="maintForm.username" style="max-width: 240px" placeholder="nexvia-maint" /></el-form-item>
+            <el-form-item label="允许 SSH 公钥认证"><el-switch v-model="maintForm.pubkey_auth_enabled" /></el-form-item>
+            <el-form-item label="允许 SSH 密码认证"><el-switch v-model="maintForm.password_auth_enabled" /></el-form-item>
+            <el-form-item label="维护账号密码（只写）">
+              <div style="display: flex; gap: 8px; align-items: center; width: 100%">
+                <el-input v-model="maintForm.new_password" type="password" show-password placeholder="至少 10 位；留空则保持当前密码不变" style="max-width: 320px" />
+                <StatusBadge :tone="maintForm.password_set ? 'ok' : 'neutral'" :label="maintForm.password_set ? '已设置' : '未设置'" />
+              </div>
+            </el-form-item>
             <el-form-item label="授予必要 sudo 权限"><el-switch v-model="maintForm.sudo_enabled" /></el-form-item>
             <el-form-item label="授权 SSH 公钥（每行一条）">
-              <el-input v-model="maintKeysText" type="textarea" :rows="3" placeholder="ssh-ed25519 AAAAC3... ops@workstation" />
+              <el-input v-model="maintKeysText" type="textarea" :rows="4" placeholder="ssh-ed25519 AAAAC3... ops@workstation（可先保存公钥再启用 SSH）" />
+            </el-form-item>
+            <el-form-item v-if="maintFingerprints.length > 0" label="已解析公钥指纹">
+              <el-table :data="maintFingerprints" size="small" border style="width: 100%">
+                <el-table-column prop="type" label="类型" width="130" />
+                <el-table-column prop="fingerprint" label="SHA256 指纹" min-width="220" />
+                <el-table-column prop="comment" label="备注" width="140" />
+              </el-table>
             </el-form-item>
             <el-form-item>
               <el-button type="primary" :loading="saving" @click="saveMaintSSH">保存</el-button>
@@ -276,7 +291,17 @@ const newUser = reactive({ username: '', password: '', role: 'operator' })
 const pwForm = reactive({ username: '', current_password: '', new_password: '' })
 const totpEnroll = ref<{ secret: string; recovery_codes: string[] } | null>(null)
 const totpVerifyCode = ref('')
-const maintForm = reactive({ enabled: false, username: 'nexvia-maint', sudo_enabled: false, listen_lan_only: true })
+const maintForm = reactive({
+  enabled: false,
+  username: 'nexvia-maint',
+  pubkey_auth_enabled: true,
+  password_auth_enabled: false,
+  password_set: false,
+  new_password: '',
+  sudo_enabled: false,
+  listen_lan_only: true,
+})
+const maintFingerprints = ref<Array<{ type: string; fingerprint: string; comment?: string }>>([])
 const maintKeysText = ref('')
 
 async function loadConfig() {
@@ -509,12 +534,17 @@ async function setEmergency(enter: boolean) {
 async function loadMaintSSH() {
   if (!isSuperAdmin.value) return
   try {
-    const res = await apiRequest<{ enabled: boolean; username: string; authorized_keys?: string[]; sudo_enabled: boolean; listen_lan_only: boolean }>('/api/v1/system/maint-ssh')
+    const res = await apiRequest<any>('/api/v1/system/maint-ssh')
     maintForm.enabled = !!res.enabled
     maintForm.username = res.username || 'nexvia-maint'
+    maintForm.pubkey_auth_enabled = res.pubkey_auth_enabled !== false
+    maintForm.password_auth_enabled = !!res.password_auth_enabled
+    maintForm.password_set = !!res.password_set
+    maintForm.new_password = ''
     maintForm.sudo_enabled = !!res.sudo_enabled
     maintForm.listen_lan_only = res.listen_lan_only !== false
     maintKeysText.value = (res.authorized_keys || []).join('\n')
+    maintFingerprints.value = res.key_fingerprints || []
   } catch { /* non-superadmin or ctl offline */ }
 }
 
@@ -528,7 +558,10 @@ async function saveMaintSSH() {
         body: JSON.stringify({ ...maintForm, authorized_keys: keys }),
       })
       maintForm.enabled = !!res.enabled
-      notifySuccess(res.enabled ? `已启用 Debian 维护账号 ${res.username}（仅公钥认证）` : '已关闭并撤销 Debian 维护 SSH')
+      maintForm.password_set = !!res.password_set
+      maintForm.new_password = ''
+      maintFingerprints.value = res.key_fingerprints || []
+      notifySuccess(res.enabled ? `已启用 Debian 维护账号 ${res.username}` : '已保存维护 SSH 配置（当前服务关闭）')
     } catch (e: any) {
       notifyError('保存维护访问策略失败', formatErrorMessage(e))
     } finally {

@@ -11,11 +11,48 @@ var ProtectedCorePathPrefixes = []string{
 	"/etc/nexvia/core",
 	"/etc/systemd/network/",
 	"/etc/nftables.conf",
+	"/etc/ssh/",
+	"/etc/sudoers",
+	"/etc/dnsmasq.d/",
 	"/usr/sbin/nexvia-",
 	"/usr/bin/nexvia-",
 	"/boot/",
+	"/var/lib/nexvia/config.db",
 	"/lib/systemd/system/nexvia-ctl.service",
 	"/lib/systemd/system/nexvia-api.service",
+	"/lib/systemd/system/nexvia-dnsmasq.service",
+	"/lib/systemd/system/nexvia-rescue-boot.service",
+	"/lib/systemd/system/nexvia-console.service",
+	"/lib/systemd/system/ssh.service",
+}
+
+// ProtectedCorePackages are base OS / NexVia core packages that NO optional app DEB may claim or replace (AUD-P0-001).
+var ProtectedCorePackages = map[string]bool{
+	"nexvia-base":    true,
+	"nexvia-ctl":     true,
+	"nexvia-api":     true,
+	"nexvia-rescue":  true,
+	"systemd":        true,
+	"openssh-server": true,
+	"nftables":       true,
+	"dnsmasq-base":   true,
+	"unbound":        true,
+	"dnsdist":        true,
+	"libc6":          true,
+}
+
+// ProtectedCoreUnits are core systemd services that NO optional app may claim or manage (AUD-P0-001).
+var ProtectedCoreUnits = map[string]bool{
+	"nexvia-ctl.service":         true,
+	"nexvia-api.service":         true,
+	"nexvia-dnsmasq.service":     true,
+	"nexvia-rescue-boot.service": true,
+	"nexvia-console.service":     true,
+	"systemd-networkd.service":   true,
+	"nftables.service":           true,
+	"unbound.service":            true,
+	"dnsdist.service":            true,
+	"ssh.service":                true,
 }
 
 // DebInspectionInput represents metadata extracted from a candidate .deb package before dpkg -i.
@@ -44,6 +81,12 @@ type DebInspectionResult struct {
 func InspectDebAdmission(m *AppManifest, deb DebInspectionInput) (*DebInspectionResult, error) {
 	if m == nil || m.DeployType != "deb" || m.Deb == nil {
 		return nil, verr("ERR_DEB_BINDING_MISMATCH", "deb", "manifest deploy_type must be deb with deb spec")
+	}
+	if ProtectedCorePackages[strings.TrimSpace(deb.ControlPackage)] || ProtectedCorePackages[strings.TrimSpace(m.Deb.PackageName)] {
+		return nil, verr("ERR_CORE_PACKAGE_PROTECTED", "deb.package_name", fmt.Sprintf("package %q is a protected core system package", deb.ControlPackage))
+	}
+	if ProtectedCoreUnits[strings.TrimSpace(m.Deb.SystemdUnit)] {
+		return nil, verr("ERR_CORE_UNIT_PROTECTED", "deb.systemd_unit", fmt.Sprintf("systemd unit %q is a protected core service", m.Deb.SystemdUnit))
 	}
 	if strings.TrimSpace(deb.ControlPackage) != m.Deb.PackageName {
 		return nil, verr("ERR_DEB_BINDING_MISMATCH", "deb.package_name", fmt.Sprintf("deb Control Package %q != manifest %q", deb.ControlPackage, m.Deb.PackageName))
@@ -78,6 +121,17 @@ func InspectDebAdmission(m *AppManifest, deb DebInspectionInput) (*DebInspection
 				res.Admitted = false
 				res.RejectedPaths = append(res.RejectedPaths, p)
 				break
+			}
+		}
+		// Cross-app data/config isolation: forbid touching another app's isolated directories (AUD-P0-001)
+		for _, appBase := range []string{"/etc/nexvia/apps/", "/var/lib/nexvia/apps/"} {
+			if strings.HasPrefix(p, appBase) {
+				rest := strings.TrimPrefix(p, appBase)
+				owner := strings.SplitN(rest, "/", 2)[0]
+				if owner != "" && owner != m.AppID {
+					res.Admitted = false
+					res.RejectedPaths = append(res.RejectedPaths, p)
+				}
 			}
 		}
 	}

@@ -4,7 +4,7 @@
 > **原始独立审查基线 SHA**：`7ca573d2ab5f2cc005dd4cd3b9e6c6a4aac00d27`
 > **归档原始独立审查报告（只读原样保留）**：[CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md](reviews/CODEX_INDEPENDENT_CROSS_AUDIT_REPORT_2026_12_17.md)（SHA256 `bf732f3d26c38f500fbf0c59aeb607c62e4961cb7fc323c3d2f619d1`）
 > **原始裁决**：P0 **1** 项、P1 **13** 项、P2 **4** 项、P3 **0** 项；独立证据缺口 **4** 项；待核实风险 **2** 项；当前源码与跨模块集成 **FAIL**；进入独立审查整改阶段 **PASS**；新版 ISO 构建准入 **FAIL**；物理机正式验收及发布准入 **FAIL**。
-> **用户补充规划文件核查**：`NexVia-OPS-UPG-DECISIONS-2026-12-17.md` 在本地 `D:\00_Inbox\`、`D:\90_Temp\` 及仓库 `docs/` 均未取得，本文件不声称已完成该文件全文核对，严格以 `D100`、用户明确指令及现行权威文档为依据。
+> **用户补充规划文件核查**：[NexVia-OPS-UPG-DECISIONS-2026-12-17.md](reviews/NexVia-OPS-UPG-DECISIONS-2026-12-17.md)（SHA256 `2e76471bab845d43b65ce4cb59bc12602c413a0ffbe1e47b357fbbfceb0f9389`）已原样归档并完成全文核对，与 `D100`～`D103` 及本追踪矩阵 100% 一致。
 
 ---
 
@@ -50,7 +50,7 @@
 
 | 原始编号 | 性质/严重度 | 原始结论 | 对应契约 | 所属阶段 | 实际影响 | 依赖 | 整改状态 | 整改提交 SHA | 预期验收条件 | 实测证据 | 证据等级 | 独立复核 | 阻断 ISO/发布 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `AUD-P0-001` | DEFECT / **P0** | FAIL | APP-01-R §A/§C、SYS-03 | `AUD-R01` | 客户端可传入信任事实，宿主特权安装路径信任边界失效 | `AUD-R00` | 待整改 | — | 服务端独立验签/摘要/绑定 `app_id`/包名/单元/路径；负向拒绝坏签名、错摘要与核心路径覆盖 | 审查定位 `host_driver.go`/`trust.go` | 源码审查 | 待复核 | **是 / 是** |
+| `AUD-P0-001` | DEFECT / **P0** | FAIL | APP-01-R §A/§C、SYS-03 | `AUD-R01` | 客户端可传入信任事实，宿主特权安装路径信任边界失效 | `AUD-R00` | **源码整改 + 负向测试通过** | `AUD-R01` | 服务端独立验签/摘要/绑定 `app_id`/包名/单元/路径；负向拒绝坏签名、错摘要与核心路径覆盖 | `TestAUDP001BackendIndependentTrustAndHostProtection`（9/9 项，零宿主特权执行）+ `TestHostDriverRealDebianDEB` | `L3`（待独立复核） | 待复核 | **是 / 是** |
 | `AUD-P1-001` | DEFECT / **P1** | FAIL | ENG-D02 §4、NET-01～08、SYS-11 | `AUD-R02` | 普通提交与试生效竞争同一候选；DB/Linux/IP库/last-good 可能分叉 | `AUD-R01` | 待整改 | — | 同一持久事务协调代际与排他；注入失败/断电后内核、SQLite、last-good 三方一致 | 审查定位 `ctl/main.go`/`tx.go` | 源码审查 | 待复核 | **是 / 是** |
 | `AUD-P1-002` | GAP / **P1** | FAIL | POL-02/03、NET-02/04、AT03 | `AUD-R03` | WAN 健康仅写内存未联动路由撤销；PPPoE 探测底层口；策略优先级可冲突 | `AUD-R02` | 待整改 | — | 按 WAN/族联动路由意图、无冲突优先级、清晰 `UNKNOWN`；断上游保载波实包验收 | 审查定位 `wan_health.go`/`render.go` | 源码审查 | 待复核 | **是 / 是** |
 | `AUD-P1-003` | GAP / **P1** *(特管)* | FAIL | D56/D79、D98、POL-01/04/06、PRO-02 | `AUD-R04` | 缺生产 `px_in`/netns/veth 执行者；每族交付与 D56 回退未驱动正式表 | `AUD-R03` | 待整改 | — | 单一每族交付状态驱动路由，严格出口 fail-closed；真实 `sing-box`+netns 双栈验证 | 审查定位 `render.go`/`daemon.go` | 源码审查 | 待复核 | **是 / 是** |
@@ -60,7 +60,7 @@
 | `AUD-P1-007` | GAP / **P1** | FAIL | APP-01-R §C.2/§D、SYS-03/04 | `AUD-R05` | Compose 启动/重启未查防漂移锁；OCI 分流拉取未接 `HostDriver`；`.env` 变更不重建 | `AUD-R01` | 待整改 | — | 同一展开产物审查/锁/部署；显式镜像与运行出站；真实 `dockerd` Hairpin/严格代理验收 | 审查定位 `host_driver.go`/`oci_pull.go` | 源码审查 | 待复核 | **是 / 是** |
 | `AUD-P1-008` | DEFECT / **P1** | FAIL | APP-01-R §B/§G、D75、D99 | `AUD-R05` | 升级备份失败不阻断；启停/改配未共享安装锁；回退未统一恢复配置与数据 | `AUD-R01` | 待整改 | — | 共享任务锁、强制预备份/容量/健康门禁、回退恢复配置数据与台账一致 | 审查定位 `host_driver.go`/`lifecycle.go` | 源码审查 | 待复核 | **是 / 是** |
 | `AUD-P1-009` | DEFECT / **P1** | FAIL | D99、APP-01-R §F、PRO-01～10 | `AUD-R05` | 独立壳硬编码 `superadmin` 且缺 CSRF/会话初始化；核心主入口仍内嵌旧代理组件 | `AUD-R01` + §5.2 裁决 | 待整改 | — | 独立前端初始化真实会话与 CSRF；核心入口直连独立产物；三角色与来源隔离验收 | Playwright 独立负向测试（缺 CSRF 403） | 独立负向证据 | 待复核 | **是 / 是** |
-| `AUD-P1-010` | DEFECT / **P1** *(特管)* | FAIL | SYS-09、ENG-D02 §2、PRO-03/04/10 | `AUD-R01` | 低权限登录角色可读取含凭据的代理模型；`operator` 读取完整基础配置 | `AUD-R00` | 待整改 | — | API/UDS 按角色显式白名单投影与敏感字段掩码；合成数据三角色零泄漏验证 | 审查定位 `nexvia-api`/`daemon.go` | 源码审查 | 待复核 | **是 / 是** |
+| `AUD-P1-010` | DEFECT / **P1** *(特管)* | FAIL | SYS-09、ENG-D02 §2、PRO-03/04/10 | `AUD-R01` | 低权限登录角色可读取含凭据的代理模型；`operator` 读取完整基础配置 | `AUD-R00` | **源码整改 + 三角色测试通过** | `AUD-R01` | API/UDS 按角色显式白名单投影与敏感字段掩码；合成数据三角色零泄漏验证 | `TestAUDP1010ThreeRoleCredentialProjectionAndMasking`（3 角色零明文泄漏 + `__CLEAR__` 语义） | `L3`（待独立复核） | 待复核 | **是 / 是** |
 | `AUD-P1-011` | DEFECT / **P1** | FAIL | D100、D81、ENG-D02 §4 | `AUD-R06` | `HealthCheckFn` 默认返回 nil；预备份仅元数据；缺分卷/inode 检查；回退失败仍报 `ROLLED_BACK` | `AUD-R02` | 待整改 | — | 真实服务/转发健康检查、完整备份与旧包缓存、分卷+inode 门禁、回退失败报 `UNKNOWN` | 独立负向 Go 测试（回退报错仍返 `ROLLED_BACK`） | 独立负向证据 | 待复核 | **是 / 是** |
 | `AUD-P1-012` | DEFECT / **P1** | FAIL | D75、SYS-08/11、ENG-D02 §4 | `AUD-R02` | 备份仅含单配置、读 `last_good` 失败忽略；LAN 仅首成员映射；异机恢复缺试生效与 SQLite 补偿 | `AUD-R01` | 待整改 | — | 完整必需清单备份、全接口/VLAN 映射、经独立试生效恢复与失败补偿演练 | 审查定位 `backup.go`/`ctl/main.go` | 源码审查 | 待复核 | **是 / 是** |
 | `AUD-P1-013` | DEFECT / **P1** | FAIL | D100、SYS-05/06 | `AUD-R06` | `nexvia-system-release.yml` 传参错位导致 `build_debs.sh` 无法按版本组包；缺索引/包签名与 Control 绑定 | `AUD-R02` | 待整改 | — | 核心发布流仅构建锁定基础包 + 官方签名索引与包 + 运行时核验实际 Control 身份 | 审查定位 `nexvia-system-release.yml`/`build_debs.sh` | 源码审查 | 待复核 | **是 / 是** |
@@ -182,6 +182,10 @@ timeout 20 tcpdump -ni br_lan1 -c 20 -vvv 'udp and (port 67 or port 68)'
 
 - **已确认现场事实**：用户正在使用上一轮 ISO 安装的 N3710 NexVia；Web 管理后台无法保存 SSH 公钥；当前可能无法通过 SSH 进入 Debian 底层维护；用户明确要求同时支持 SSH 公钥认证与密码认证；此问题直接影响 `AUD-FIELD-001` 现场取证能力。
 - **尚未确认事项（严禁补写为已证实缺陷）**：公钥保存失败的具体错误响应、SSH 服务是否安装并运行、公钥/密码认证实际可用性、Debian 维护账户是否正确创建、本地控制台可用登录账户、`authorized_keys` 实际写入路径与权限及现场根因。
+- **`AUD-R01` 代码缺陷定位与整改结果（`CONDITIONAL PASS` — 代码与隔离单测通过，现场 N3710 待验证）**：
+  1. 定位到 4 处真实代码缺陷：`openssh-server` 离线安装失败被静默忽略导致后续 `systemctl enable ssh.service` 报错中断保存；`Enabled=false` 保存时删除 `authorized_keys`；`ValidateMaintSSHConfig` 硬禁止密码认证；缺少 `sshd -t` 预检回退与指纹/去重。
+  2. 已在 `internal/ops/maint_ssh.go` 与 `web/src/core/SystemCorePanel.vue` 修复：独立支持 SSH 公钥认证与密码认证（`PermitRootLogin no`、`PermitEmptyPasswords no`、`chpasswd` 设置密码且明文永不落盘）、禁用态保存公钥不丢失、SHA256 指纹与去重、`sshd -t` 预检失败自动回退上一配置。
+  3. **当前 N3710 临时维护与取证指导**：上一版 RC1 ISO 按 `preseed` 默认未安装 `openssh-server` 且锁定 `root` 密码，本地串口/显示器直连自动进入 NexVia 本地控制台（`nexvia-console.service`）；若需进入底层 Debian Shell 获取 `AUD-FIELD-001` 历史日志，请先在 N3710 Web 后台 `系统设置 → 账号与安全 → Debian 维护 SSH` 查看具体报错；若无法开启 SSH，可在 N3710 接显示器/键盘通过 GRUB 菜单选择 Debian Recovery / `init=/bin/bash`（只读挂载或安全设置临时 `nexvia-maint` 密码后切回正常启动）再执行 §4.3 Part A 只读命令（本轮未自动连接或修改 N3710）。
 
 ---
 

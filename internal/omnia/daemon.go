@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -365,7 +366,46 @@ func (d *Daemon) handleSingBoxControl(ctx context.Context, peer ipc.PeerCred, re
 }
 
 func (d *Daemon) handleSubscriptionsList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	return map[string]any{"subscriptions": d.Store.LoadExtra().Subscriptions}, nil
+	subs := d.Store.LoadExtra().Subscriptions
+	proj := make([]SubscriptionRecord, len(subs))
+	for i, s := range subs {
+		proj[i] = s
+		proj[i].URL = redactSubURL(s.URL)
+	}
+	return map[string]any{"subscriptions": proj}, nil
+}
+
+func redactSubURL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	// Strip user:pass@ and sensitive query parameter values (token/key/password/secret/uuid)
+	if idx := strings.Index(raw, "://"); idx >= 0 {
+		scheme := raw[:idx+3]
+		rest := raw[idx+3:]
+		if at := strings.Index(rest, "@"); at >= 0 {
+			slash := strings.Index(rest, "/")
+			if slash < 0 || at < slash {
+				rest = "***REDACTED***@" + rest[at+1:]
+			}
+		}
+		if q := strings.Index(rest, "?"); q >= 0 {
+			base := rest[:q]
+			parts := strings.Split(rest[q+1:], "&")
+			for i, p := range parts {
+				kv := strings.SplitN(p, "=", 2)
+				if len(kv) == 2 {
+					lk := strings.ToLower(kv[0])
+					if strings.Contains(lk, "token") || strings.Contains(lk, "key") || strings.Contains(lk, "pass") || strings.Contains(lk, "secret") || strings.Contains(lk, "auth") || strings.Contains(lk, "uuid") {
+						parts[i] = kv[0] + "=***CONFIGURED***"
+					}
+				}
+			}
+			return scheme + base + "?" + strings.Join(parts, "&")
+		}
+		return scheme + rest
+	}
+	return raw
 }
 
 func (d *Daemon) handleSubscriptionSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -386,6 +426,9 @@ func (d *Daemon) handleSubscriptionSave(ctx context.Context, peer ipc.PeerCred, 
 	updated := false
 	for i := range ex.Subscriptions {
 		if ex.Subscriptions[i].ID == sub.ID {
+			if strings.Contains(sub.URL, "***CONFIGURED***") || strings.Contains(sub.URL, "***REDACTED***") {
+				sub.URL = ex.Subscriptions[i].URL
+			}
 			ex.Subscriptions[i] = sub
 			updated = true
 			break
@@ -510,7 +553,11 @@ func (d *Daemon) handleDNSSave(ctx context.Context, peer ipc.PeerCred, req ipc.R
 }
 
 func (d *Daemon) handleNotifyGet(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	return d.Store.LoadExtra().Notify, nil
+	cfg := d.Store.LoadExtra().Notify
+	if cfg.TelegramBotToken != "" {
+		cfg.TelegramBotToken = "***CONFIGURED***"
+	}
+	return cfg, nil
 }
 
 func (d *Daemon) handleNotifySave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -519,11 +566,20 @@ func (d *Daemon) handleNotifySave(ctx context.Context, peer ipc.PeerCred, req ip
 		return nil, err
 	}
 	ex := d.Store.LoadExtra()
+	if cfg.TelegramBotToken == "***CONFIGURED***" {
+		cfg.TelegramBotToken = ex.Notify.TelegramBotToken
+	} else if cfg.TelegramBotToken == "__CLEAR__" {
+		cfg.TelegramBotToken = ""
+	}
 	ex.Notify = cfg
 	if err := d.Store.SaveExtra(ex); err != nil {
 		return nil, err
 	}
-	return ex.Notify, nil
+	masked := ex.Notify
+	if masked.TelegramBotToken != "" {
+		masked.TelegramBotToken = "***CONFIGURED***"
+	}
+	return masked, nil
 }
 
 func (d *Daemon) handleNotifyTest(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

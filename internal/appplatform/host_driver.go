@@ -43,12 +43,13 @@ func (OSCommandRunner) Run(ctx context.Context, name string, args ...string) (st
 // HostDriver executes real host-level lifecycle operations for arbitrary contract-compliant app_id.
 // Closes GAP-APP-01 (APP-R01).
 type HostDriver struct {
-	PM           *PlatformManager
-	Runner       HostCommandRunner
-	ConfigRoot   string // default: /etc/nexvia/apps
-	DataRoot     string // default: /var/lib/nexvia/apps
-	RollbackRoot string // default: <stateDir>/app-rollback
-	BackupRoot   string // default: <stateDir>/app-backups
+	PM                   *PlatformManager
+	Runner               HostCommandRunner
+	ConfigRoot           string // default: /etc/nexvia/apps
+	DataRoot             string // default: /var/lib/nexvia/apps
+	RollbackRoot         string // default: <stateDir>/app-rollback
+	BackupRoot           string // default: <stateDir>/app-backups
+	CurrentNexViaVersion string // default: 0.20.0 (server-owned; NEVER client-supplied)
 }
 
 func NewHostDriver(pm *PlatformManager) *HostDriver {
@@ -89,10 +90,13 @@ type HostInstallRequest struct {
 	Eval           TrustEvalInput       `json:"eval"`
 
 	// DEB artifact sources (one of: DebBase64, DebFilePath, DebURL)
-	DebBase64   string `json:"deb_base64,omitempty"`
-	DebFilePath string `json:"deb_file_path,omitempty"`
-	DebURL      string `json:"deb_url,omitempty"`
-	ExpectedSHA string `json:"expected_sha256,omitempty"`
+	DebBase64          string `json:"deb_base64,omitempty"`
+	DebFilePath        string `json:"deb_file_path,omitempty"`
+	DebURL             string `json:"deb_url,omitempty"`
+	ExpectedSHA        string `json:"expected_sha256,omitempty"`
+	Minisig            string `json:"minisig,omitempty"`
+	AdminRiskConfirmed bool   `json:"admin_risk_confirmed,omitempty"`
+	ConfirmedSHA256    string `json:"confirmed_sha256,omitempty"` // Binds admin risk confirmation to exact artifact digest (AUD-P0-001)
 
 	// Compose artifact sources
 	ComposeYAML      string            `json:"compose_yaml,omitempty"`
@@ -148,17 +152,134 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 	if err := ValidateManifest(&m); err != nil {
 		return HostInstallResult{}, err
 	}
-
-	eval := req.Eval
-	if eval.CurrentNexViaVersion == "" {
-		eval.CurrentNexViaVersion = "0.20.0"
+	// AUD-P0-001: Hard-block reserved core app_ids, core packages, and core systemd units BEFORE any host action.
+	if m.AppID == "nexvia-base" || m.AppID == "nexvia" || m.AppID == "system" || m.AppID == "core" {
+		return HostInstallResult{}, verr("ERR_CORE_APPID_PROTECTED", "app_id", fmt.Sprintf("app_id %q is reserved for NexVia core system", m.AppID))
 	}
-	if eval.CurrentArch == "" {
-		eval.CurrentArch = CurrentPlatformArch
+	if m.DeployType == "deb" && m.Deb != nil {
+		if ProtectedCorePackages[strings.TrimSpace(m.Deb.PackageName)] {
+			return HostInstallResult{}, verr("ERR_CORE_PACKAGE_PROTECTED", "deb.package_name", fmt.Sprintf("package %q is a protected core system package", m.Deb.PackageName))
+		}
+		if ProtectedCoreUnits[strings.TrimSpace(m.Deb.SystemdUnit)] {
+			return HostInstallResult{}, verr("ERR_CORE_UNIT_PROTECTED", "deb.systemd_unit", fmt.Sprintf("systemd unit %q is a protected core service", m.Deb.SystemdUnit))
+		}
 	}
 
-	// 2. Evaluate 6-tier Trust & Capability boundary
-	decision := d.PM.Trust.EvaluateTrust(&m, eval)
+	// AUD-P0-001: Backend independently stages artifact, computes SHA256, verifies minisign signature,
+	// and inspects dpkg-deb metadata. Client-supplied Eval.IntegrityValid / SignatureCryptValid /
+	// CurrentArch / CurrentNexViaVersion / MissingDeps are COMPLETELY IGNORED.
+	curVer := d.CurrentNexViaVersion
+	if curVer == "" {
+		curVer = "0.20.0"
+	}
+	adminConfirmed := req.AdminRiskConfirmed || req.Eval.AdminRiskConfirmed
+
+	var stagedDebPath string
+	var stagedDebBytes []byte
+	var stagedDebSHA string
+	var preInspectedDeb *DebInspectionResult
+	defer func() {
+		if stagedDebPath != "" {
+			_ = os.Remove(stagedDebPath)
+		}
+	}()
+
+	serverEval := TrustEvalInput{
+		IntegrityValid:           false,
+		SignatureCryptValid:      false,
+		CurrentNexViaVersion:     curVer,
+		CurrentArch:              CurrentPlatformArch,
+		AdminRiskConfirmed:       adminConfirmed,
+		AllowAuthorizedRollback:  req.Eval.AllowAuthorizedRollback,
+		AllowDevTestNexProxyAuth: req.Eval.AllowDevTestNexProxyAuth,
+	}
+
+	if m.DeployType == "deb" {
+		rawDeb, err := d.acquireDebBytes(ctx, req)
+		if err != nil {
+			return HostInstallResult{}, err
+		}
+		sum := sha256.Sum256(rawDeb)
+		stagedDebSHA = hex.EncodeToString(sum[:])
+
+		// Bind digest against manifest & optional expected_sha256 & optional confirmed_sha256
+		expected := strings.TrimSpace(req.ExpectedSHA)
+		manifestSHA := ""
+		if len(m.Artifacts.Files) > 0 {
+			cand := strings.TrimSpace(m.Artifacts.Files[0].SHA256)
+			if cand != "" && cand != "0000000000000000000000000000000000000000000000000000000000000000" {
+				manifestSHA = cand
+			}
+		}
+		digestOK := true
+		if expected != "" && !strings.EqualFold(expected, stagedDebSHA) {
+			digestOK = false
+		}
+		if manifestSHA != "" && !strings.EqualFold(manifestSHA, stagedDebSHA) {
+			digestOK = false
+		}
+		if req.ConfirmedSHA256 != "" && !strings.EqualFold(strings.TrimSpace(req.ConfirmedSHA256), stagedDebSHA) {
+			return HostInstallResult{}, verr("ERR_CONFIRM_DIGEST_MISMATCH", "confirmed_sha256", "admin risk confirmation digest does not match actual artifact sha256")
+		}
+		serverEval.IntegrityValid = digestOK
+
+		// Cryptographically verify minisign signature on exact staged bytes
+		if m.Artifacts.Signature.Scheme == "minisign" {
+			if strings.TrimSpace(req.Minisig) != "" {
+				if k, ok := d.PM.Trust.GetKey(m.Artifacts.Signature.KeyID); ok && !k.Revoked {
+					if vErr := VerifyMinisign(rawDeb, req.Minisig, k.PublicKey); vErr == nil {
+						serverEval.SignatureCryptValid = true
+					}
+				}
+			}
+		}
+
+		// Stage immutable temp file (0600) for dpkg-deb inspection and subsequent dpkg -i (anti-TOCTOU)
+		tmpFile, err := os.CreateTemp("", fmt.Sprintf("nexvia-staged-%s-*.deb", m.AppID))
+		if err != nil {
+			return HostInstallResult{}, err
+		}
+		stagedDebPath = tmpFile.Name()
+		if err := tmpFile.Chmod(0o600); err != nil {
+			_ = tmpFile.Close()
+			return HostInstallResult{}, err
+		}
+		if _, err := tmpFile.Write(rawDeb); err != nil {
+			_ = tmpFile.Close()
+			return HostInstallResult{}, err
+		}
+		if err := tmpFile.Close(); err != nil {
+			return HostInstallResult{}, err
+		}
+		stagedDebBytes = rawDeb
+
+		// Fail-closed dpkg-deb metadata & path inspection BEFORE Trust admission or any dpkg -i!
+		rep, admErr := d.inspectStagedDebFailClosed(ctx, &m, stagedDebPath)
+		if admErr != nil {
+			return HostInstallResult{}, admErr
+		}
+		preInspectedDeb = rep
+	} else if m.DeployType == "docker_compose" {
+		if strings.TrimSpace(composeYAML) == "" {
+			return HostInstallResult{}, verr("ERR_COMPOSE_EMPTY", "compose_yaml", "compose_yaml is required for compose deployment")
+		}
+		cSum := sha256.Sum256([]byte(composeYAML))
+		cSHA := hex.EncodeToString(cSum[:])
+		if req.ConfirmedSHA256 != "" && !strings.EqualFold(strings.TrimSpace(req.ConfirmedSHA256), cSHA) {
+			return HostInstallResult{}, verr("ERR_CONFIRM_DIGEST_MISMATCH", "confirmed_sha256", "admin risk confirmation digest does not match actual compose_yaml sha256")
+		}
+		serverEval.IntegrityValid = true
+		if m.Artifacts.Signature.Scheme == "minisign" && strings.TrimSpace(req.Minisig) != "" {
+			if k, ok := d.PM.Trust.GetKey(m.Artifacts.Signature.KeyID); ok && !k.Revoked {
+				if vErr := VerifyMinisign([]byte(composeYAML), req.Minisig, k.PublicKey); vErr == nil {
+					serverEval.SignatureCryptValid = true
+				}
+			}
+		}
+	}
+
+	// 2. Evaluate 6-tier Trust & Capability boundary using SERVER-DERIVED facts ONLY
+	decision := d.PM.Trust.EvaluateTrust(&m, serverEval)
 	if !decision.Allowed {
 		return HostInstallResult{}, fmt.Errorf("%s", decision.Reason)
 	}
@@ -213,7 +334,8 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 
 	switch m.DeployType {
 	case "deb":
-		opErr = d.executeDEBInstall(ctx, &m, req, startAfter, &res)
+		res.DebRiskReport = preInspectedDeb
+		opErr = d.executeStagedDEBInstall(ctx, &m, stagedDebPath, stagedDebBytes, stagedDebSHA, startAfter, &res)
 	case "docker_compose":
 		opErr = d.executeComposeInstall(ctx, &m, req, composeYAML, composeEnv, startAfter, &res)
 	default:
@@ -245,105 +367,76 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 	return res, nil
 }
 
-func (d *HostDriver) executeDEBInstall(ctx context.Context, m *AppManifest, req HostInstallRequest, startAfter bool, res *HostInstallResult) error {
-	// Honest R03 security boundary disclosure
-	res.SecurityNotice = "DEB maintainer scripts run with root privileges and are NOT a security sandbox; static inspection provides risk visibility only."
-
-	// Acquire .deb bytes on disk
-	debPath := req.DebFilePath
-	var tmpDeb string
-	defer func() {
-		if tmpDeb != "" {
-			_ = os.Remove(tmpDeb)
-		}
-	}()
-
+func (d *HostDriver) acquireDebBytes(ctx context.Context, req HostInstallRequest) ([]byte, error) {
 	if req.DebBase64 != "" {
 		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.DebBase64))
 		if err != nil {
-			return fmt.Errorf("decode deb_base64: %w", err)
+			return nil, fmt.Errorf("decode deb_base64: %w", err)
 		}
-		tmpFile, err := os.CreateTemp("", fmt.Sprintf("nexvia-deb-%s-*.deb", m.AppID))
+		return raw, nil
+	}
+	if req.DebFilePath != "" {
+		raw, err := os.ReadFile(req.DebFilePath)
 		if err != nil {
-			return err
+			return nil, fmt.Errorf("read deb_file_path: %w", err)
 		}
-		tmpDeb = tmpFile.Name()
-		if _, err := tmpFile.Write(raw); err != nil {
-			_ = tmpFile.Close()
-			return err
-		}
-		_ = tmpFile.Close()
-		debPath = tmpDeb
-	} else if debPath == "" && req.DebURL != "" {
+		return raw, nil
+	}
+	if req.DebURL != "" {
 		raw, err := d.downloadWithOutboundPolicy(ctx, req.DebURL, req.OutboundMode, req.ProxyURL)
 		if err != nil {
-			return fmt.Errorf("download deb: %w", err)
+			return nil, fmt.Errorf("download deb: %w", err)
 		}
-		tmpFile, err := os.CreateTemp("", fmt.Sprintf("nexvia-deb-%s-*.deb", m.AppID))
-		if err != nil {
-			return err
-		}
-		tmpDeb = tmpFile.Name()
-		if _, err := tmpFile.Write(raw); err != nil {
-			_ = tmpFile.Close()
-			return err
-		}
-		_ = tmpFile.Close()
-		debPath = tmpDeb
+		return raw, nil
 	}
+	return nil, verr("ERR_DEB_MISSING", "deb_file_path", "DEB installation requires deb_base64, deb_file_path, or deb_url")
+}
 
-	if debPath == "" {
-		return verr("ERR_DEB_MISSING", "deb_file_path", "DEB installation requires deb_base64, deb_file_path, or deb_url")
-	}
-
-	// Verify SHA256 integrity
-	rawDeb, err := os.ReadFile(debPath)
+// inspectStagedDebFailClosed enforces fail-closed dpkg-deb metadata & path inspection (AUD-P0-001).
+// Any metadata extraction failure rejects the installation BEFORE dpkg -i.
+func (d *HostDriver) inspectStagedDebFailClosed(ctx context.Context, m *AppManifest, debPath string) (*DebInspectionResult, error) {
+	contentsOut, err := d.Runner.Run(ctx, "dpkg-deb", "--contents", debPath)
 	if err != nil {
-		return fmt.Errorf("read deb artifact: %w", err)
+		return nil, verr("ERR_DEB_INSPECT_FAILED", "deb", fmt.Sprintf("dpkg-deb --contents failed (fail-closed): %v (%s)", err, truncateLog(contentsOut)))
 	}
-	sum := sha256.Sum256(rawDeb)
-	gotSHA := hex.EncodeToString(sum[:])
-	expected := strings.TrimSpace(req.ExpectedSHA)
-	if expected == "" && len(m.Artifacts.Files) > 0 {
-		cand := strings.TrimSpace(m.Artifacts.Files[0].SHA256)
-		if cand != "" && cand != "0000000000000000000000000000000000000000000000000000000000000000" {
-			expected = cand
+	ctrlOut, err := d.Runner.Run(ctx, "dpkg-deb", "-f", debPath, "Package", "Version", "Architecture")
+	if err != nil {
+		return nil, verr("ERR_DEB_INSPECT_FAILED", "deb", fmt.Sprintf("dpkg-deb -f control failed (fail-closed): %v (%s)", err, truncateLog(ctrlOut)))
+	}
+	var pkgName, ctrlVer, ctrlArch string
+	for _, ln := range strings.Split(ctrlOut, "\n") {
+		if strings.HasPrefix(ln, "Package:") {
+			pkgName = strings.TrimSpace(strings.TrimPrefix(ln, "Package:"))
+		} else if strings.HasPrefix(ln, "Version:") {
+			ctrlVer = strings.TrimSpace(strings.TrimPrefix(ln, "Version:"))
+		} else if strings.HasPrefix(ln, "Architecture:") {
+			ctrlArch = strings.TrimSpace(strings.TrimPrefix(ln, "Architecture:"))
 		}
 	}
-	if expected != "" && !strings.EqualFold(expected, gotSHA) {
-		return verr("ERR_DIGEST_MISMATCH", "sha256", fmt.Sprintf("deb sha256 mismatch: expected %s, got %s", expected, gotSHA))
+	if pkgName == "" || ctrlVer == "" || ctrlArch == "" {
+		return nil, verr("ERR_DEB_INSPECT_FAILED", "deb", "incomplete dpkg-deb control metadata (Package/Version/Architecture required)")
 	}
+	files := parseDpkgContentsPaths(contentsOut)
+	return InspectDebAdmission(m, DebInspectionInput{
+		ControlPackage: pkgName,
+		ControlVersion: ctrlVer,
+		ControlArch:    ctrlArch,
+		FilePaths:      files,
+	})
+}
 
-	// Run dpkg-deb metadata & static risk inspection when dpkg-deb is available
-	if out, err := d.Runner.Run(ctx, "dpkg-deb", "--contents", debPath); err == nil {
-		files := parseDpkgContentsPaths(out)
-		pkgName := ""
-		if m.Deb != nil {
-			pkgName = m.Deb.PackageName
-		}
-		ctrlVer := m.Version
-		ctrlArch := CurrentPlatformArch
-		if ctrlOut, cErr := d.Runner.Run(ctx, "dpkg-deb", "-f", debPath, "Package", "Version", "Architecture"); cErr == nil {
-			for _, ln := range strings.Split(ctrlOut, "\n") {
-				if strings.HasPrefix(ln, "Package:") {
-					pkgName = strings.TrimSpace(strings.TrimPrefix(ln, "Package:"))
-				} else if strings.HasPrefix(ln, "Version:") {
-					ctrlVer = strings.TrimSpace(strings.TrimPrefix(ln, "Version:"))
-				} else if strings.HasPrefix(ln, "Architecture:") {
-					ctrlArch = strings.TrimSpace(strings.TrimPrefix(ln, "Architecture:"))
-				}
-			}
-		}
-		rep, admErr := InspectDebAdmission(m, DebInspectionInput{
-			ControlPackage: pkgName,
-			ControlVersion: ctrlVer,
-			ControlArch:    ctrlArch,
-			FilePaths:      files,
-		})
-		res.DebRiskReport = rep
-		if admErr != nil {
-			return admErr
-		}
+func (d *HostDriver) executeStagedDEBInstall(ctx context.Context, m *AppManifest, debPath string, rawDeb []byte, expectedSHA string, startAfter bool, res *HostInstallResult) error {
+	// Honest R03 security boundary disclosure
+	res.SecurityNotice = "DEB maintainer scripts run with root privileges and are NOT a security sandbox; static inspection provides risk visibility only."
+
+	// Anti-TOCTOU re-verification of staged file digest immediately prior to dpkg -i (AUD-P0-001)
+	checkRaw, err := os.ReadFile(debPath)
+	if err != nil {
+		return fmt.Errorf("re-read staged deb: %w", err)
+	}
+	reSum := sha256.Sum256(checkRaw)
+	if !strings.EqualFold(hex.EncodeToString(reSum[:]), expectedSHA) {
+		return verr("ERR_ARTIFACT_DRIFT", "deb", "staged deb digest changed between verification and execution (anti-TOCTOU rejected)")
 	}
 
 	// Preserve a copy in rollback cache so rollback can reinstall this exact .deb
@@ -351,7 +444,7 @@ func (d *HostDriver) executeDEBInstall(ctx context.Context, m *AppManifest, req 
 	_ = os.MkdirAll(rbDir, 0o750)
 	_ = store.AtomicWriteFile(filepath.Join(rbDir, fmt.Sprintf("%s_%s.deb", m.AppID, m.Version)), rawDeb, 0o644)
 
-	// Execute real dpkg -i
+	// Execute real dpkg -i on the verified immutable staged file
 	out, err := d.Runner.Run(ctx, "dpkg", "-i", "--force-confold", debPath)
 	res.CommandLog = append(res.CommandLog, fmt.Sprintf("dpkg -i --force-confold %s => %s", filepath.Base(debPath), truncateLog(out)))
 	if err != nil {
@@ -939,8 +1032,14 @@ func parseDpkgContentsPaths(out string) []string {
 	var paths []string
 	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) >= 6 {
-			p := strings.TrimPrefix(fields[5], ".")
+		var rawPath string
+		if len(fields) >= 6 && strings.HasPrefix(fields[5], ".") {
+			rawPath = fields[5]
+		} else if len(fields) >= 5 && strings.HasPrefix(fields[4], ".") {
+			rawPath = fields[4]
+		}
+		if rawPath != "" {
+			p := strings.TrimPrefix(rawPath, ".")
 			if p != "" {
 				paths = append(paths, p)
 			}
