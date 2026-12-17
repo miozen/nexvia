@@ -222,10 +222,12 @@ func (s *Server) Handler() http.Handler {
 			http.ServeFile(w, r, target)
 			return
 		}
-		idx := filepath.Join(webRoot, "index.html")
-		if _, err := os.Stat(idx); err == nil {
-			http.ServeFile(w, r, idx)
-			return
+		for _, fallback := range []string{"index.html", "nexproxy.html"} {
+			idx := filepath.Join(webRoot, fallback)
+			if _, err := os.Stat(idx); err == nil {
+				http.ServeFile(w, r, idx)
+				return
+			}
 		}
 		http.NotFound(w, r)
 	}))

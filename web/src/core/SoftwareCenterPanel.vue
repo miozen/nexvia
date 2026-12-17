@@ -508,9 +508,10 @@ async function loadAll() {
       apiRequest<any>('/api/v1/apps/compose/templates'),
     ])
     apps.value = aRes.apps || []
-    publishers.value = pRes.keys || []
+    publishers.value = pRes.publishers || pRes.keys || []
     tasks.value = (tRes.tasks || []).slice().reverse()
-    composeTemplates.value = tplRes.templates || []
+    const rawTpls = tplRes.templates
+    composeTemplates.value = Array.isArray(rawTpls) ? rawTpls : Object.values(rawTpls || {})
   } catch (e: any) {
     loadErr.value = formatErrorMessage(e)
   } finally {
@@ -726,10 +727,13 @@ function applyComposeTemplate(id: string) {
   if (!tpl) return
   composeForm.app_id = tpl.app_id
   composeForm.display_name = tpl.display_name
-  composeForm.compose_yaml = tpl.compose_yaml || ''
+  composeForm.compose_yaml = tpl.template_yaml || tpl.compose_yaml || ''
   composeForm.web_port = tpl.default_port || 0
   composeForm.runtime_outbound = tpl.default_runtime_outbound || 'direct_wan'
   composeForm.updater_outbound = tpl.default_updater_outbound || 'strict_proxy'
+  if (tpl.default_env && typeof tpl.default_env === 'object') {
+    composeForm.envText = Object.entries(tpl.default_env).map(([k, v]) => `${k}=${v}`).join('\n')
+  }
 }
 
 async function validateComposeYAML() {
@@ -789,7 +793,7 @@ async function addPublisherKey() {
     await apiRequest('/api/v1/apps/publishers/manage', {
       method: 'POST',
       body: JSON.stringify({
-        action: 'add',
+        action: 'import',
         key: { ...pubForm, scheme: 'minisign', official: false },
       }),
     })

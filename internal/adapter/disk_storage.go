@@ -30,7 +30,9 @@ type DiskSummary struct {
 	FilesystemUsedBytes        uint64       `json:"filesystem_used_bytes"`
 	FilesystemAvailBytes       uint64       `json:"filesystem_avail_bytes"`
 	FilesystemReservedBytes    uint64       `json:"filesystem_reserved_bytes"` // ext4/fs root-reserved blocks (total - used - avail)
-	UnallocatedBytes           uint64       `json:"unallocated_bytes"`         // PhysicalBytes - FilesystemTotalBytes (swap/EFI/unpartitioned)
+	EFIBytes                   uint64       `json:"efi_bytes,omitempty"`       // /boot/efi allocated partition bytes (counted inside FilesystemTotalBytes)
+	SwapBytes                  uint64       `json:"swap_bytes,omitempty"`      // Active swap partition bytes on this disk (excluded from UnallocatedBytes)
+	UnallocatedBytes           uint64       `json:"unallocated_bytes"`         // PhysicalBytes - FilesystemTotalBytes - SwapBytes
 	UnallocatedOrReservedBytes uint64       `json:"unallocated_or_reserved_bytes"`
 	UsedPercent                float64      `json:"used_percent"`            // Backward-compatible alias for FilesystemUsedPercent
 	FilesystemUsedPercent      float64      `json:"filesystem_used_percent"` // FilesystemUsedBytes / FilesystemTotalBytes * 100
@@ -215,6 +217,9 @@ func ComputeDiskStorageReport(
 		ds.FilesystemUsedBytes += used
 		ds.FilesystemAvailBytes += avail
 		ds.FilesystemReservedBytes += fsReserved
+		if m.MountPoint == "/boot/efi" {
+			ds.EFIBytes += total
+		}
 		ds.Mounts = append(ds.Mounts, MountUsage{
 			MountPoint:    m.MountPoint,
 			Device:        m.Source,
@@ -236,8 +241,9 @@ func ComputeDiskStorageReport(
 			}
 			return ds.Mounts[i].MountPoint < ds.Mounts[j].MountPoint
 		})
-		if ds.PhysicalBytes > ds.FilesystemTotalBytes {
-			ds.UnallocatedBytes = ds.PhysicalBytes - ds.FilesystemTotalBytes
+		allocated := ds.FilesystemTotalBytes + ds.SwapBytes
+		if ds.PhysicalBytes > allocated {
+			ds.UnallocatedBytes = ds.PhysicalBytes - allocated
 			ds.UnallocatedOrReservedBytes = ds.UnallocatedBytes
 		}
 		if ds.FilesystemTotalBytes > 0 {
@@ -293,5 +299,32 @@ func ReadDiskStorageReport() DiskStorageReport {
 			Note: "仅读取到根挂载点信息",
 		}
 	}
-	return ComputeDiskStorageReport(string(raw), statfsBytes, readSysBlockBytes)
+	rep := ComputeDiskStorageReport(string(raw), statfsBytes, readSysBlockBytes)
+	// INT-05: subtract active swap partitions on system disk so swap is never misclassified as unallocated space.
+	if swRaw, err := os.ReadFile("/proc/swaps"); err == nil && rep.SystemDisk.DiskName != "" {
+		var swapBytes uint64
+		for i, line := range strings.Split(string(swRaw), "\n") {
+			if i == 0 || strings.TrimSpace(line) == "" {
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) >= 3 && fields[1] == "partition" && baseBlockDevice(fields[0]) == rep.SystemDisk.DiskName {
+				if kb, err := strconv.ParseUint(fields[2], 10, 64); err == nil {
+					swapBytes += kb * 1024
+				}
+			}
+		}
+		if swapBytes > 0 {
+			rep.SystemDisk.SwapBytes = swapBytes
+			alloc := rep.SystemDisk.FilesystemTotalBytes + swapBytes
+			if rep.SystemDisk.PhysicalBytes > alloc {
+				rep.SystemDisk.UnallocatedBytes = rep.SystemDisk.PhysicalBytes - alloc
+				rep.SystemDisk.UnallocatedOrReservedBytes = rep.SystemDisk.UnallocatedBytes
+			} else {
+				rep.SystemDisk.UnallocatedBytes = 0
+				rep.SystemDisk.UnallocatedOrReservedBytes = 0
+			}
+		}
+	}
+	return rep
 }
