@@ -744,6 +744,9 @@ func sanitizeBaseConfigPayload(raw json.RawMessage, role auth.Role) json.RawMess
 }
 
 func ctlErrorHTTPStatus(errMsg string) int {
+	if strings.Contains(errMsg, "config_recovery_required") {
+		return http.StatusServiceUnavailable
+	}
 	if strings.Contains(errMsg, "conflict") || strings.Contains(errMsg, "high_risk_requires_trial") {
 		return http.StatusConflict
 	}

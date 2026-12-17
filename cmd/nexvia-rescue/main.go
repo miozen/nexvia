@@ -26,6 +26,7 @@ import (
 	"github.com/miozen/nexvia/internal/backup"
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/domain"
+	"github.com/miozen/nexvia/internal/iplist"
 	"github.com/miozen/nexvia/internal/store"
 	"github.com/miozen/nexvia/internal/tx"
 )
@@ -68,6 +69,7 @@ func main() {
 	execute := flag.Bool("execute", false, "Explicitly authorize mutating operations (otherwise runs in read-only preview mode)")
 	dryRun := flag.Bool("dry-run", false, "Force preview-only output without modifying files or system state")
 	mode := flag.String("mode", "status", "Mode: status | decrypt-verify | watch-trial | boot-reconcile | emergency-restore | emergency-enter | emergency-exit | bind-mgmt-port | console")
+	trialID := flag.String("trial-id", "", "Trial ID for a one-shot watchdog")
 	waitMs := flag.Int("wait-ms", 120000, "Monotonic wait duration in ms for watch-trial mode")
 	bindIface := flag.String("iface", "", "Physical NIC name to bind to management bridge br_lan1 (for bind-mgmt-port)")
 	wanIface := flag.String("wan-iface", "", "Optional physical NIC name to bind to WAN1 (default DHCP, for bind-mgmt-port)")
@@ -94,8 +96,16 @@ func main() {
 		if *renderDir == "" && !*applySystem {
 			return nil
 		}
-		_, err := applier.Apply(context.Background(), cfg)
-		return err
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		if _, err := applier.Recover(ctx, cfg); err != nil {
+			return err
+		}
+		lists := iplist.Manager{Dir: filepath.Join(filepath.Dir(art.Dir), "iplist")}
+		if snap, err := lists.ActiveSnapshot(); err == nil {
+			return adapter.ApplyIPListNft(ctx, applier, paths.NftablesDir, snap)
+		}
+		return nil
 	}
 
 	switch *mode {
@@ -161,7 +171,7 @@ func main() {
 			fmt.Println("watch-trial skipped after wait: manual_emergency=true (preserved)")
 			return
 		}
-		restored, env, err := tx.ReconcileWithApply(art, applyFn)
+		restored, env, err := tx.ReconcileTrialWithApply(art, *trialID, applyFn)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "watch-trial rollback failed: %v\n", err)
 			os.Exit(1)
@@ -185,6 +195,10 @@ func main() {
 		fmt.Printf("boot-reconcile completed: restored=%v version=%d apply_system=%v\n", restored, env.Version, *applySystem)
 
 	case "emergency-restore":
+		if tx.ConfigRecoveryPending(art) {
+			fmt.Fprintln(os.Stderr, "config recovery pending: resolve the journal through boot-reconcile before using last-good")
+			os.Exit(1)
+		}
 		env, err := art.LoadVerifiedLastGood()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "emergency-restore failed: %v\n", err)
@@ -228,18 +242,18 @@ func main() {
 		}
 		mgmtIP := pfx.Addr().String()
 		plan := map[string]any{
-			"mode":          "bind-mgmt-port",
-			"execute":       doExecute,
-			"iface":         *bindIface,
-			"wan_iface":     *wanIface,
-			"wan_mode":      *wanMode,
-			"bridge":        "br_lan1",
-			"lan_cidr":      *lanCIDR,
-			"https_listen":  mgmtIP + ":443",
-			"isolation":     "nftables input_guard allows TCP 443 + DHCP/DNS ONLY on br_lan1 and lo; drops all WAN/other interfaces",
-			"networkd_dir":  paths.NetworkdDir,
-			"nftables_dir":  paths.NftablesDir,
-			"api_defaults":  paths.APIDefaultFile,
+			"mode":         "bind-mgmt-port",
+			"execute":      doExecute,
+			"iface":        *bindIface,
+			"wan_iface":    *wanIface,
+			"wan_mode":     *wanMode,
+			"bridge":       "br_lan1",
+			"lan_cidr":     *lanCIDR,
+			"https_listen": mgmtIP + ":443",
+			"isolation":    "nftables input_guard allows TCP 443 + DHCP/DNS ONLY on br_lan1 and lo; drops all WAN/other interfaces",
+			"networkd_dir": paths.NetworkdDir,
+			"nftables_dir": paths.NftablesDir,
+			"api_defaults": paths.APIDefaultFile,
 		}
 		if !doExecute {
 			b, _ := json.MarshalIndent(plan, "", "  ")
@@ -367,7 +381,7 @@ table inet nexvia_base {
 		filepath.Join(paths.NetworkdDir, "20-nexvia-br_lan1.network"): bridgeNet,
 		filepath.Join(paths.NetworkdDir, "99-nexvia-unused.network"):  "[Match]\nType=ether\n\n[Link]\nUnmanaged=yes\nRequiredForOnline=no\n",
 		filepath.Join(paths.NftablesDir, "nexvia_base.nft"):           bootstrapNft,
-		paths.APIDefaultFile:                                          apiDef,
+		paths.APIDefaultFile: apiDef,
 	}
 	for _, li := range lanIfaces {
 		files[filepath.Join(paths.NetworkdDir, fmt.Sprintf("15-nexvia-br_lan1-%s.network", li))] = fmt.Sprintf("[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nBridge=br_lan1\n", li)

@@ -24,52 +24,25 @@ func sampleCfg(ver int64, cidr string) domain.BaseConfig {
 	}
 }
 
-// TestA02ConfirmAtomicOrderAndSHA256Guard verifies A02:
-// 1. ConfirmAtomic rejects mismatched candidate_sha256.
-// 2. ConfirmAtomic invokes commitFn INSIDE flock BEFORE deleting trial_unconfirmed.json.
-func TestA02ConfirmAtomicOrderAndSHA256Guard(t *testing.T) {
-	dir := t.TempDir()
-	arts := store.ArtifactStore{Dir: dir}
-	if _, err := arts.SaveLastGood(sampleCfg(1, "10.10.10.1/24")); err != nil {
-		t.Fatal(err)
-	}
+// TestA02ConfirmSHA256Guard verifies that a trial cannot commit a substituted candidate.
+func TestA02ConfirmSHA256Guard(t *testing.T) {
+	arts, db, _, cand := configFixture(t)
 	tc := NewTrialCoordinator(arts)
-	cand := sampleCfg(2, "10.20.30.1/24")
-
 	candSHA, err := tc.BeginTrialWithVersion("t-atomic", "10.20.30.1:443", 1, 120*time.Second, cand)
 	if err != nil {
-		t.Fatalf("BeginTrialWithVersion: %v", err)
+		t.Fatal(err)
 	}
-
-	if _, err := tc.ConfirmAtomic("t-atomic", "10.20.30.1:443", "deadbeef", true, func(domain.BaseConfig) error { return nil }); err == nil {
-		t.Fatalf("expected error on candidate_sha256 mismatch")
+	if _, err := tc.ConfirmConfig(db, "t-atomic", "10.20.30.1:443", "deadbeef", "wrong", 1, true, nil); err == nil {
+		t.Fatal("expected error on candidate_sha256 mismatch")
 	}
-	if _, err := os.Stat(arts.TrialMarkerPath()); err != nil {
-		t.Fatalf("trial marker should still exist after rejected confirm: %v", err)
+	if !tc.IsTrialPending() {
+		t.Fatal("trial marker should still exist after rejected confirm")
 	}
-
-	markerSeenDuringCommit := false
-	committed, err := tc.ConfirmAtomic("t-atomic", "10.20.30.1:443", candSHA, true, func(c domain.BaseConfig) error {
-		if _, statErr := os.Stat(arts.TrialMarkerPath()); statErr == nil {
-			markerSeenDuringCommit = true
-		}
-		if c.LANs[0].CIDR != "10.20.30.1/24" {
-			t.Fatalf("commitFn received wrong candidate CIDR: %s", c.LANs[0].CIDR)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("ConfirmAtomic failed: %v", err)
+	committed, err := tc.ConfirmConfig(db, "t-atomic", "10.20.30.1:443", candSHA, "ok", 1, true, nil)
+	if err != nil || committed.Config.LANs[0].CIDR != cand.LANs[0].CIDR {
+		t.Fatalf("wrong config committed: %v", err)
 	}
-	if !markerSeenDuringCommit {
-		t.Fatalf("A02 violation: trial marker was deleted BEFORE commitFn ran")
-	}
-	if committed.LANs[0].CIDR != "10.20.30.1/24" {
-		t.Fatalf("unexpected committed config CIDR: %s", committed.LANs[0].CIDR)
-	}
-	if _, err := os.Stat(arts.TrialMarkerPath()); !os.IsNotExist(err) {
-		t.Fatalf("trial marker should be removed after ConfirmAtomic succeeds")
-	}
+	assertConfigVersion(t, arts, db, 2)
 }
 
 // TestA02ReconcileWithApplyRestoresLastGood verifies A02/A06:

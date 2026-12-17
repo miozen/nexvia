@@ -6,7 +6,10 @@
 - 基础制品验证：CI 同构的三个 Go 核心二进制与 Vite SPA，通过 `NEXVIA_BASE_VER=0.23.0-base01 NEXVIA_PREBUILT_BIN_DIR=<核心二进制目录> bash packaging/deb/build_debs.sh <输出目录> base` 生成唯一基础 DEB，退出 0，SHA256 `957448e481532318b885af80664f280f1887b5b5c7e9196d45af3f5ae640f74d`。`dpkg-deb -f/-c` 确认无可选运行依赖与二进制。前端 typecheck/build、API 与配置渲染/一级分流等定向 Go race 和文档门禁通过。
 - 隔离 KVM Debian 13.8（`6.12.121+deb13-cloud-amd64`）：唯一实例、只读基础盘、独立 overlay、无宿主端口映射、SSH 校验主机身份。39 个依赖包经 Debian 签名索引与 SHA256 验证，离线 `apt-get install` 退出 0。七项基础服务 active。首次初始化及 HTTPS 通过；四项危险 HTTP 请求和两个可选同源路径返回 403，控制端 UDS 也拒绝对应请求。LAN 10.10.10.182/24 获得实际 DHCP 租约，解析 nexvia.home.arpa 为 10.10.10.1，WAN 通过 DHCP 获得 10.90.0.100/24，LAN 经 NAT 请求隔离 WAN 服务得到 200，WAN 服务观测源地址为 10.90.0.100。来宾正常关机。
 - 首次安包曾暴露 nftables 未启动和 DNS 依赖沿用 Debian 初始监听。已调整首装顺序并从新 overlay 重测。未声称验收真实 PPPoE/PD、多 WAN、扩展服务、长稳或物理机。
-- `BASE-02：配置事务、试生效、持久化及失败回退` 已获授权，随后从合入的 dev 基线创建 `feature/base-02-config-recovery`。后续任务仅登记。
+- `BASE-01：基础功能收口、可选组件隔离、独立基础制品` 已快进合入并原子推送。任务分支及远端 dev 均核对为 `e17050f038224f99ef2ecce83de22abdd96d129f`。
+- 正在 `feature/base-02-config-recovery` 执行 `BASE-02：配置事务、试生效、持久化及失败回退`。从已同步 dev 创建，事务候选仍为 WIP，未合入。基线 T5 按历史候选中非空目录的确定性故障注入在真实 SQLite 重现，原 `go test -race -tags audit_repro -run '^TestT5IndependentConfirmationWriteFailure$' -v ./tests/audit_repro` 退出 1，错误为 `persist last_good failed`，SQLite 2、last-good 1、pending=true。
+- 新路径用 SQLite 作为持久提交点；last-good 与 Linux 的变更受 `config-commit.json` 保护。普通提交、试生效确认、备份还原共用持久恢复逻辑。恢复在 Linux、SQLite、last-good 收敛后清理标记。若底层失败，修改请求明确返回 `config_recovery_required`，原地排除故障后用本机控制台运行 `sudo nexvia-rescue -mode boot-reconcile -apply-system`，或通过已有认证的维护回退处理；不要手动删日志和标记。手动应急模式仍由显式退出后再恢复。无历史配置的首次安装可在排除故障后从本地入口重试同一份初始化配置。
+- 事务和 API/适配器/存储/IP 列表的定向 race 已有通过记录。第一轮正式候选的 Debian 测试通过基本提交、试生效确认、实际 watchdog、主动取消及 SQLite 写入失败恢复，并暴露连续配置下无关服务重启触发的 systemd 启动限流。修正后的最终离线 Debian 验收正在重跑。
 - 历史 `FIX-00：整改治理及真实集成环境` 候选 `2be7c5f6e9240780c72ba4563f9400f2bf8ec2e9` 独立复核为 REVIEW_FAILED，保留原分支且未合入。其 Debian 隔离试验经验可按需复用。
 - 第二轮报告以 `57878c38e520a263e6f592795124d9de0e1fb757` 为基线，原始问题完整关闭为 0/18。早期回归结果与后续独立裁决分别保留。基线与状态见 [整改追踪](AUD_REV_REMEDIATION_TRACKER.md)。
 

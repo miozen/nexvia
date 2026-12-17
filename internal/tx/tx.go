@@ -117,6 +117,9 @@ func (tc *TrialCoordinator) BeginTrialWithVersion(trialID, expectedEntry string,
 	defer tc.mu.Unlock()
 	var candSHA string
 	err := withTrialLock(tc.artifacts.Dir, func() error {
+		if err := RequireNoConfigRecovery(tc.artifacts); err != nil {
+			return err
+		}
 		tc.syncActiveWithDiskLocked()
 		if tc.active != nil {
 			return errors.New("another trial-apply is already pending")
@@ -144,24 +147,12 @@ func (tc *TrialCoordinator) BeginTrialWithVersion(trialID, expectedEntry string,
 		if err := store.AtomicWriteFile(tc.artifacts.TrialMarkerPath(), mb, 0o600); err != nil {
 			return err
 		}
-		if _, err := tc.artifacts.SaveApplied(candidate); err != nil {
-			_ = os.Remove(tc.artifacts.TrialMarkerPath())
-			return err
-		}
 		tc.active = &m
 		tc.armedAt = time.Now() // CLOCK_MONOTONIC
 		tc.timeout = timeout
 		return nil
 	})
 	return candSHA, err
-}
-
-// Confirm requires matching trialID, authenticated new entry, and unexpired monotonic window.
-func (tc *TrialCoordinator) Confirm(trialID, authEntry string, authenticated bool, cfg domain.BaseConfig) error {
-	_, err := tc.ConfirmAtomic(trialID, authEntry, "", authenticated, func(c domain.BaseConfig) error {
-		return nil
-	})
-	return err
 }
 
 // IsTrialPending returns true if an unconfirmed trial marker currently exists (AUD-P1-001 mutual exclusion).
@@ -172,29 +163,17 @@ func (tc *TrialCoordinator) IsTrialPending() bool {
 	if tc.active != nil {
 		return true
 	}
-	_, err := os.Stat(tc.artifacts.TrialMarkerPath())
-	return err == nil
+	_, err := os.Lstat(tc.artifacts.TrialMarkerPath())
+	return !os.IsNotExist(err)
 }
 
-// ConfirmAtomic arbitrates confirmation under cross-process flock using the disk-verified candidate,
-// invoking commitFn (e.g. SQLite commit) BEFORE clearing trial_unconfirmed.json (A02).
-func (tc *TrialCoordinator) ConfirmAtomic(trialID, authEntry, expectedSHA string, authenticated bool, commitFn func(domain.BaseConfig) error) (domain.BaseConfig, error) {
-	return tc.ConfirmAtomicVersioned(trialID, authEntry, expectedSHA, authenticated, func(cfg domain.BaseConfig) (int64, error) {
-		if commitFn == nil {
-			return cfg.Version, nil
-		}
-		return cfg.Version, commitFn(cfg)
-	})
-}
-
-// ConfirmAtomicVersioned commits the verified candidate, stamps the exact committed SQLite version
-// onto candEnv.Config BEFORE persisting last_good.json (eliminating AUD-P1-001 version-label divergence),
-// and clears the trial marker atomically under cross-process flock.
-func (tc *TrialCoordinator) ConfirmAtomicVersioned(trialID, authEntry, expectedSHA string, authenticated bool, commitFn func(domain.BaseConfig) (int64, error)) (domain.BaseConfig, error) {
+func (tc *TrialCoordinator) withVerifiedTrial(trialID, authEntry, expectedSHA string, authenticated bool, commit func(TrialMarker, domain.BaseConfig) error) error {
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
-	var committed domain.BaseConfig
-	err := withTrialLock(tc.artifacts.Dir, func() error {
+	return withTrialLock(tc.artifacts.Dir, func() error {
+		if err := RequireNoConfigRecovery(tc.artifacts); err != nil {
+			return err
+		}
 		tc.syncActiveWithDiskLocked()
 		if tc.active == nil || tc.active.TrialID != trialID {
 			return errors.New("no matching pending trial (may have already timed out and rolled back)")
@@ -208,49 +187,33 @@ func (tc *TrialCoordinator) ConfirmAtomicVersioned(trialID, authEntry, expectedS
 		if expectedSHA != "" && tc.active.CandidateSHA256 != "" && expectedSHA != tc.active.CandidateSHA256 {
 			return errors.New("candidate sha256 mismatch")
 		}
-		candRaw, err := os.ReadFile(tc.artifacts.CandidatePath())
+		candEnv, err := tc.artifacts.LoadVerifiedCandidate()
 		if err != nil {
 			return fmt.Errorf("read verified candidate: %w", err)
-		}
-		var candEnv store.ArtifactEnvelope
-		if err := json.Unmarshal(candRaw, &candEnv); err != nil {
-			return fmt.Errorf("parse verified candidate: %w", err)
 		}
 		if tc.active.CandidateSHA256 != "" && candEnv.SHA256 != tc.active.CandidateSHA256 {
 			return errors.New("disk candidate sha256 tampered or mismatched")
 		}
-		if commitFn != nil {
-			ver, err := commitFn(candEnv.Config)
-			if err != nil {
-				return fmt.Errorf("authoritative commit failed: %w", err)
-			}
-			if ver > 0 {
-				candEnv.Config.Version = ver
-			}
-		}
-		if _, err := tc.artifacts.SaveLastGood(candEnv.Config); err != nil {
-			return fmt.Errorf("persist last_good failed: %w", err)
-		}
-		if err := os.Remove(tc.artifacts.TrialMarkerPath()); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("clear trial marker failed: %w", err)
-		}
-		tc.active = nil
-		committed = candEnv.Config
-		return nil
+		err = commit(*tc.active, candEnv.Config)
+		tc.syncActiveWithDiskLocked()
+		return err
 	})
-	return committed, err
 }
 
 // CancelTrial aborts a pending trial when live system application or watchdog arming fails,
 // leaving last_good untouched.
-func (tc *TrialCoordinator) CancelTrial(trialID string) {
+func (tc *TrialCoordinator) CancelTrial(trialID string) error {
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
-	_ = withTrialLock(tc.artifacts.Dir, func() error {
-		if tc.active != nil && tc.active.TrialID == trialID {
-			tc.active = nil
+	return withTrialLock(tc.artifacts.Dir, func() error {
+		tc.syncActiveWithDiskLocked()
+		if tc.active == nil || tc.active.TrialID != trialID {
+			return errors.New("no matching trial to cancel")
 		}
-		_ = os.Remove(tc.artifacts.TrialMarkerPath())
+		if err := removeState(tc.artifacts.TrialMarkerPath()); err != nil {
+			return err
+		}
+		tc.active = nil
 		return nil
 	})
 }
@@ -264,8 +227,48 @@ func ReconcileUnconfirmedOnBoot(artifacts store.ArtifactStore) (restored bool, e
 // ReconcileWithApply arbitrates rollback under cross-process flock, verifies last_good.json,
 // executes applyFn (if provided) to restore real Linux system configuration BEFORE
 // clearing the trial marker, and updates applied/active state.
-func ReconcileWithApply(artifacts store.ArtifactStore, applyFn func(domain.BaseConfig) error) (restored bool, env store.ArtifactEnvelope, err error) {
+func ReconcileWithApply(artifacts store.ArtifactStore, applyFn func(domain.BaseConfig) error) (bool, store.ArtifactEnvelope, error) {
+	return ReconcileTrialWithApply(artifacts, "", applyFn)
+}
+
+// ReconcileTrialWithApply restricts timer-triggered recovery to the trial that
+// armed the timer. A delayed old watchdog must never roll back a newer trial.
+func ReconcileTrialWithApply(artifacts store.ArtifactStore, trialID string, applyFn func(domain.BaseConfig) error) (restored bool, env store.ArtifactEnvelope, err error) {
 	lockErr := withTrialLock(artifacts.Dir, func() error {
+		if trialID != "" {
+			blob, err := os.ReadFile(artifacts.TrialMarkerPath())
+			if os.IsNotExist(err) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			var marker TrialMarker
+			if err := json.Unmarshal(blob, &marker); err != nil {
+				return err
+			}
+			if marker.TrialID != trialID {
+				return nil
+			}
+		}
+		if _, flagErr := os.Lstat(filepath.Join(artifacts.Dir, "manual_emergency.flag")); !os.IsNotExist(flagErr) {
+			return errors.Join(ErrConfigRecoveryRequired, errors.New("manual emergency mode is active or could not be read"), flagErr)
+		}
+		if pending, journalErr := readCommit(artifacts); journalErr == nil {
+			db, openErr := store.OpenConfigStore(filepath.Join(filepath.Dir(artifacts.Dir), "config.db"))
+			if openErr != nil {
+				return errors.Join(ErrConfigRecoveryRequired, openErr)
+			}
+			defer db.Close()
+			env, err = settleCommit(artifacts, db, pending, applyFn)
+			restored = err == nil
+			if err != nil {
+				return errors.Join(ErrConfigRecoveryRequired, err)
+			}
+			return nil
+		} else if !os.IsNotExist(journalErr) {
+			return errors.Join(ErrConfigRecoveryRequired, journalErr)
+		}
 		if _, statErr := os.Stat(artifacts.TrialMarkerPath()); os.IsNotExist(statErr) {
 			return nil
 		}
@@ -288,7 +291,7 @@ func ReconcileWithApply(artifacts store.ArtifactStore, applyFn func(domain.BaseC
 		if wErr := store.AtomicWriteFile(artifacts.ActivePath(), b, 0o600); wErr != nil {
 			return wErr
 		}
-		if rErr := os.Remove(artifacts.TrialMarkerPath()); rErr != nil && !os.IsNotExist(rErr) {
+		if rErr := removeState(artifacts.TrialMarkerPath()); rErr != nil {
 			return rErr
 		}
 		restored = true

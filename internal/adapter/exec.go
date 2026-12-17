@@ -39,13 +39,13 @@ func (OSRunner) LookPath(file string) (string, error) {
 
 // SystemPaths defines the real Debian 13 target paths managed by Nexvia.
 type SystemPaths struct {
-	NetworkdDir string // /etc/systemd/network
-	NftablesDir string // /etc/nftables.d
-	UnboundDir  string // /etc/unbound/unbound.conf.d
-	DnsmasqDir  string // /etc/dnsmasq.d
-	DnsdistDir  string // /etc/dnsdist
-	PPPPeersDir string // /etc/ppp/peers
-	PPPDir      string // /etc/ppp
+	NetworkdDir    string // /etc/systemd/network
+	NftablesDir    string // /etc/nftables.d
+	UnboundDir     string // /etc/unbound/unbound.conf.d
+	DnsmasqDir     string // /etc/dnsmasq.d
+	DnsdistDir     string // /etc/dnsdist
+	PPPPeersDir    string // /etc/ppp/peers
+	PPPDir         string // /etc/ppp
 	ChronyDir      string // /etc/chrony/conf.d
 	SysctlDir      string // /etc/sysctl.d
 	APIDefaultFile string // /etc/default/nexvia-api (optional; syncs explicit LAN IP)
@@ -69,9 +69,9 @@ func DefaultDebianPaths() SystemPaths {
 
 // ApplyReport captures the real execution outcome of applying a BaseConfig to Linux.
 type ApplyReport struct {
-	FilesWritten []string `json:"files_written"`
-	CommandsRun  []string `json:"commands_run"`
-	PreflightOK  bool     `json:"preflight_ok"`
+	FilesWritten  []string `json:"files_written"`
+	CommandsRun   []string `json:"commands_run"`
+	PreflightOK   bool     `json:"preflight_ok"`
 	AppliedLive   bool     `json:"applied_live"`
 	RolledBack    bool     `json:"rolled_back"`
 	RollbackError string   `json:"rollback_error,omitempty"`
@@ -154,6 +154,16 @@ type fileSnapshot struct {
 // and reloads Linux subsystems when ApplySystem is enabled. Any failure restores
 // the exact previous file snapshot and attempts to re-apply it.
 func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (ApplyReport, error) {
+	return a.apply(ctx, cfg, false)
+}
+
+// Recover reapplies live state even when an interrupted operation restored the
+// files without subsequently restoring the running services.
+func (a *SystemApplier) Recover(ctx context.Context, cfg domain.BaseConfig) (ApplyReport, error) {
+	return a.apply(ctx, cfg, true)
+}
+
+func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recovering bool) (ApplyReport, error) {
 	if err := cfg.Validate(); err != nil {
 		return ApplyReport{}, fmt.Errorf("config validation failed: %w", err)
 	}
@@ -229,9 +239,10 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 	targets[sysPath] = RenderSysctl(cfg)
 
 	// A07: Track stale chrony file for deletion when NTPServers is cleared
-	var staleChronyPath string
+	var staleChronyPath, chronyConfigPath string
 	if a.Paths.ChronyDir != "" {
 		if chrPath, err := safeJoin(a.Paths.ChronyDir, "nexvia.conf"); err == nil {
+			chronyConfigPath = chrPath
 			if len(cfg.System.NTPServers) > 0 {
 				var cb strings.Builder
 				cb.WriteString("# Managed by Nexvia (SYS-01 chrony NTP)\n")
@@ -429,6 +440,20 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 		}
 	}
 
+	changed := make(map[string]bool)
+	networkChanged := false
+	networkDir, _ := filepath.Abs(a.Paths.NetworkdDir)
+	for _, snapshot := range snaps {
+		desired, kept := targets[snapshot.path]
+		if (snapshot.existed && kept && string(snapshot.content) == desired) || (!snapshot.existed && !kept) {
+			continue
+		}
+		changed[snapshot.path] = true
+		if filepath.Dir(snapshot.path) == networkDir {
+			networkChanged = true
+		}
+	}
+
 	restoreSnaps := func() {
 		var rbErrs []string
 		for _, s := range snaps {
@@ -513,36 +538,68 @@ func (a *SystemApplier) Apply(ctx context.Context, cfg domain.BaseConfig) (Apply
 	}
 
 	hasSystemd := isSystemdRunning()
+	startInactive := func(unit string) error {
+		if recovering {
+			// Clear a previous bounded start failure for this recovery attempt.
+			// Automatic service restart limits remain configured by systemd.
+			_, _ = runner.Run(ctx, "systemctl", "reset-failed", unit)
+		}
+		if out, err := runner.Run(ctx, "systemctl", "start", unit); err != nil {
+			return fmt.Errorf("start %s failed: %w: %s", unit, err, strings.TrimSpace(string(out)))
+		}
+		rep.CommandsRun = append(rep.CommandsRun, "systemctl start "+unit)
+		return nil
+	}
 	if _, err := runner.LookPath("networkctl"); err == nil {
-		if hasSystemd || isSystemdUnitActive(ctx, runner, "systemd-networkd.service") {
+		const networkd = "systemd-networkd.service"
+		active := isSystemdUnitActive(ctx, runner, networkd)
+		if hasSystemd && !active {
+			if recovering {
+				_, _ = runner.Run(ctx, "systemctl", "reset-failed", "systemd-networkd.socket")
+			}
+			if err := startInactive(networkd); err != nil {
+				restoreSnaps()
+				return rep, err
+			}
+		} else if active && (networkChanged || recovering) {
 			if out, err := runner.Run(ctx, "networkctl", "reload"); err != nil {
 				restoreSnaps()
 				return rep, fmt.Errorf("networkctl reload failed: %w: %s", err, strings.TrimSpace(string(out)))
 			}
 			rep.CommandsRun = append(rep.CommandsRun, "networkctl reload")
-			// On live systemd hosts, restart systemd-networkd so ports transitioning from
-			// 99-nexvia-unused.network (Unmanaged=yes) activate immediately without blocking on offline WAN carrier.
-			if hasSystemd {
-				if _, err := runner.LookPath("systemctl"); err == nil {
-					_, _ = runner.Run(ctx, "systemctl", "restart", "systemd-networkd.service")
+			// A port leaving Unmanaged=yes needs a fresh networkd activation.
+			if hasSystemd && networkChanged {
+				if out, err := runner.Run(ctx, "systemctl", "restart", networkd); err != nil {
+					restoreSnaps()
+					return rep, fmt.Errorf("restart %s failed: %w: %s", networkd, err, strings.TrimSpace(string(out)))
 				}
+				rep.CommandsRun = append(rep.CommandsRun, "systemctl restart "+networkd)
 			}
 		}
 	}
 
-	// A04 / L4-Full: Restart unbound/dnsdist/nexvia-dnsmasq on main config apply (unbound-control reload & dnsmasq HUP do not reload main config!).
-	for _, unit := range []string{"unbound.service", "dnsdist.service", "nexvia-dnsmasq.service", "chrony.service"} {
-		if hasSystemd || isSystemdUnitActive(ctx, runner, unit) {
-			action := "reload-or-restart"
-			if unit == "nexvia-dnsmasq.service" || unit == "unbound.service" || unit == "dnsdist.service" {
-				action = "restart"
-			}
-			if out, err := runner.Run(ctx, "systemctl", action, unit); err != nil {
+	for _, service := range []struct{ unit, config, action string }{
+		{"unbound.service", ubPath, "restart"},
+		{"dnsdist.service", ddPath, "restart"},
+		{"nexvia-dnsmasq.service", dmPath, "restart"},
+		{"chrony.service", chronyConfigPath, "reload-or-restart"},
+	} {
+		active := isSystemdUnitActive(ctx, runner, service.unit)
+		if hasSystemd && !active {
+			if err := startInactive(service.unit); err != nil {
 				restoreSnaps()
-				return rep, fmt.Errorf("%s %s failed: %w: %s", action, unit, err, strings.TrimSpace(string(out)))
+				return rep, err
 			}
-			rep.CommandsRun = append(rep.CommandsRun, "systemctl "+action+" "+unit)
+			continue
 		}
+		if !active || (!recovering && !changed[service.config]) {
+			continue
+		}
+		if out, err := runner.Run(ctx, "systemctl", service.action, service.unit); err != nil {
+			restoreSnaps()
+			return rep, fmt.Errorf("%s %s failed: %w: %s", service.action, service.unit, err, strings.TrimSpace(string(out)))
+		}
+		rep.CommandsRun = append(rep.CommandsRun, "systemctl "+service.action+" "+service.unit)
 	}
 
 	// A05: Differential PPPoE lifecycle: stop/disable removed or renamed WANs, restart active WANs when credentials/peer changed.
@@ -879,17 +936,17 @@ type NetDevCounter struct {
 
 // HostResources holds real Linux CPU, load, memory, and disk headroom (OVW-07).
 type HostResources struct {
-	CPUCores       int             `json:"cpu_cores"`
-	LoadAvg        string          `json:"load_avg"`
-	MemTotalMiB    uint64          `json:"mem_total_mib"`
-	MemAvailMiB    uint64          `json:"mem_avail_mib"`
-	RootTotalMiB   uint64          `json:"root_total_mib"`
-	RootFreeMiB    uint64             `json:"root_free_mib"`
-	VarFreeMiB     uint64             `json:"var_free_mib"`
-	DiskStorage    *DiskStorageReport `json:"disk_storage,omitempty"`
-	Traffic        []NetDevCounter    `json:"traffic"`
-	KernelRelease  string          `json:"kernel_release"`
-	OSPrettyName   string          `json:"os_pretty_name"`
+	CPUCores      int                `json:"cpu_cores"`
+	LoadAvg       string             `json:"load_avg"`
+	MemTotalMiB   uint64             `json:"mem_total_mib"`
+	MemAvailMiB   uint64             `json:"mem_avail_mib"`
+	RootTotalMiB  uint64             `json:"root_total_mib"`
+	RootFreeMiB   uint64             `json:"root_free_mib"`
+	VarFreeMiB    uint64             `json:"var_free_mib"`
+	DiskStorage   *DiskStorageReport `json:"disk_storage,omitempty"`
+	Traffic       []NetDevCounter    `json:"traffic"`
+	KernelRelease string             `json:"kernel_release"`
+	OSPrettyName  string             `json:"os_pretty_name"`
 }
 
 // ReadHostResources reads live Linux resource telemetry without fabricating values.
@@ -943,17 +1000,17 @@ type NICDriverInfo struct {
 
 // HardwareInfo captures read-only host hardware details (SYS-02).
 type HardwareInfo struct {
-	Arch          string          `json:"arch"`
-	CPUModel      string          `json:"cpu_model"`
-	CPUCores      int             `json:"cpu_cores"`
-	MemTotalMiB   uint64          `json:"mem_total_mib"`
-	RootTotalMiB  uint64          `json:"root_total_mib"`
+	Arch          string             `json:"arch"`
+	CPUModel      string             `json:"cpu_model"`
+	CPUCores      int                `json:"cpu_cores"`
+	MemTotalMiB   uint64             `json:"mem_total_mib"`
+	RootTotalMiB  uint64             `json:"root_total_mib"`
 	RootFreeMiB   uint64             `json:"root_free_mib"`
 	DiskStorage   *DiskStorageReport `json:"disk_storage,omitempty"`
 	BootMode      string             `json:"boot_mode"` // UEFI | BIOS/Legacy
-	KernelRelease string          `json:"kernel_release"`
-	OSPrettyName  string          `json:"os_pretty_name"`
-	NICs          []NICDriverInfo `json:"nics"`
+	KernelRelease string             `json:"kernel_release"`
+	OSPrettyName  string             `json:"os_pretty_name"`
+	NICs          []NICDriverInfo    `json:"nics"`
 }
 
 func ReadHardwareInfo() HardwareInfo {

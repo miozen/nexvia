@@ -81,6 +81,25 @@ func main() {
 	trialCoord := tx.NewTrialCoordinator(artStore)
 	var writeMu sync.Mutex
 
+	applyBaseWith := func(ctx context.Context, cfg domain.BaseConfig, apply func(context.Context, domain.BaseConfig) (adapter.ApplyReport, error)) (adapter.ApplyReport, error) {
+		rep, err := apply(ctx, cfg)
+		if err == nil {
+			if snap, snapErr := ipListMgr.ActiveSnapshot(); snapErr == nil {
+				err = adapter.ApplyIPListNft(ctx, applier, paths.NftablesDir, snap)
+			}
+		}
+		return rep, err
+	}
+	applyBase := func(ctx context.Context, cfg domain.BaseConfig) (adapter.ApplyReport, error) {
+		return applyBaseWith(ctx, cfg, applier.Apply)
+	}
+	recoverBase := func(cfg domain.BaseConfig) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		_, err := applyBaseWith(ctx, cfg, applier.Recover)
+		return err
+	}
+
 	// Unified boot reconcile (A06): respect manual_emergency.flag; on BOTH trial-reconcile
 	// and clean boot, ensure last-good AND active OBJ-08 CN IP set are applied consistently.
 	manualEmergPath := filepath.Join(artStore.Dir, "manual_emergency.flag")
@@ -89,15 +108,12 @@ func main() {
 	} else {
 		reapplyIPList := func() {
 			if snap, err := ipListMgr.ActiveSnapshot(); err == nil {
-				if err := applyIPListNft(context.Background(), applier, paths.NftablesDir, snap); err != nil {
+				if err := adapter.ApplyIPListNft(context.Background(), applier, paths.NftablesDir, snap); err != nil {
 					log.Printf("WARN boot reapply OBJ-08 iplist failed (apply_system=%v): %v", *applySystem, err)
 				}
 			}
 		}
-		if restored, env, err := tx.ReconcileWithApply(artStore, func(cfg domain.BaseConfig) error {
-			_, applyErr := applier.Apply(context.Background(), cfg)
-			return applyErr
-		}); err != nil {
+		if restored, env, err := tx.ReconcileWithApply(artStore, recoverBase); err != nil {
 			log.Printf("WARN boot reconcile: %v", err)
 		} else if restored {
 			log.Printf("boot reconciled unconfirmed trial -> restored & applied verified last-good v%d", env.Version)
@@ -157,7 +173,7 @@ func main() {
 				ipListMgr.MarkAutoRun(nowUTC)
 				bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 				res, uErr := ipListMgr.UpdateAll(bgCtx, ipListFetcher, func(snap iplist.Snapshot) error {
-					return applyIPListNft(bgCtx, applier, paths.NftablesDir, snap)
+					return adapter.ApplyIPListNft(bgCtx, applier, paths.NftablesDir, snap)
 				})
 				cancel()
 				if uErr != nil {
@@ -232,17 +248,19 @@ func main() {
 				cfg, err := cfgStore.CurrentConfig()
 				if errors.Is(err, store.ErrNotFound) {
 					return map[string]any{
-						"configured": false,
-						"boundaries": artStore.BoundaryState(),
+						"configured":              false,
+						"boundaries":              artStore.BoundaryState(),
+						"config_recovery_pending": tx.ConfigRecoveryPending(artStore),
 					}, nil
 				}
 				if err != nil {
 					return nil, err
 				}
 				return map[string]any{
-					"configured": true,
-					"config":     cfg,
-					"boundaries": artStore.BoundaryState(),
+					"configured":              true,
+					"config":                  cfg,
+					"boundaries":              artStore.BoundaryState(),
+					"config_recovery_pending": tx.ConfigRecoveryPending(artStore),
 				}, nil
 			},
 			"get_runtime_state": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -325,7 +343,7 @@ func main() {
 				}
 				// V02: Serialize validation -> kernel nft activation -> catalog switch; failure preserves old active version!
 				meta, err := ipListMgr.ImportWithActivate(p.Raw, p.Source, p.Outbound, func(snap iplist.Snapshot) error {
-					return applyIPListNft(ctx, applier, paths.NftablesDir, snap)
+					return adapter.ApplyIPListNft(ctx, applier, paths.NftablesDir, snap)
 				})
 				if err != nil {
 					return nil, err
@@ -340,7 +358,7 @@ func main() {
 					return nil, err
 				}
 				meta, err := ipListMgr.RollbackWithActivate(p.VersionID, func(snap iplist.Snapshot) error {
-					return applyIPListNft(ctx, applier, paths.NftablesDir, snap)
+					return adapter.ApplyIPListNft(ctx, applier, paths.NftablesDir, snap)
 				})
 				if err != nil {
 					return nil, err
@@ -399,7 +417,7 @@ func main() {
 					_ = json.Unmarshal(req.Payload, &p)
 				}
 				activateFn := func(snap iplist.Snapshot) error {
-					return applyIPListNft(ctx, applier, paths.NftablesDir, snap)
+					return adapter.ApplyIPListNft(ctx, applier, paths.NftablesDir, snap)
 				}
 				if strings.TrimSpace(p.ID) == "" {
 					return ipListMgr.UpdateAll(ctx, ipListFetcher, activateFn)
@@ -416,7 +434,7 @@ func main() {
 					return nil, err
 				}
 				return ipListMgr.ImportLibraryRaw(p.ID, p.Raw, p.Source, func(snap iplist.Snapshot) error {
-					return applyIPListNft(ctx, applier, paths.NftablesDir, snap)
+					return adapter.ApplyIPListNft(ctx, applier, paths.NftablesDir, snap)
 				})
 			},
 			"iplist_library_rollback": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -428,7 +446,7 @@ func main() {
 					return nil, err
 				}
 				meta, err := ipListMgr.RollbackLibrary(p.ID, p.VersionID, func(snap iplist.Snapshot) error {
-					return applyIPListNft(ctx, applier, paths.NftablesDir, snap)
+					return adapter.ApplyIPListNft(ctx, applier, paths.NftablesDir, snap)
 				})
 				if err != nil {
 					return nil, err
@@ -443,16 +461,26 @@ func main() {
 				return ipListMgr.UpdateSchedule(p)
 			},
 			"maintenance_rollback": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-				env, err := artStore.LoadVerifiedLastGood()
+				writeMu.Lock()
+				defer writeMu.Unlock()
+				restored, env, err := tx.ReconcileWithApply(artStore, recoverBase)
 				if err != nil {
 					return nil, err
 				}
-				rep, err := applier.Apply(ctx, env.Config)
+				if restored {
+					return map[string]any{"restored_version": env.Version, "sha256": env.SHA256}, nil
+				}
+				env, err = artStore.LoadVerifiedLastGood()
 				if err != nil {
 					return nil, err
 				}
-				_, _ = artStore.SaveApplied(env.Config)
-				_ = os.Remove(artStore.TrialMarkerPath())
+				rep, err := applyBase(ctx, env.Config)
+				if err != nil {
+					return nil, err
+				}
+				if _, err := artStore.SaveApplied(env.Config); err != nil {
+					return nil, err
+				}
 				return map[string]any{"restored_version": env.Version, "sha256": env.SHA256, "apply_report": rep}, nil
 			},
 			"maintenance_emergency": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -883,28 +911,20 @@ func main() {
 				if err := restoredCfg.Validate(); err != nil {
 					return nil, err
 				}
-				prevCfg, hasPrev := cfgStore.CurrentConfig()
-				applyRep, err := applier.Apply(ctx, restoredCfg)
+				prevCfg, prevErr := cfgStore.CurrentConfig()
+				if prevErr != nil && !errors.Is(prevErr, store.ErrNotFound) {
+					return nil, prevErr
+				}
+				var applyRep adapter.ApplyReport
+				env, err := trialCoord.CommitConfig(cfgStore, prevCfg.Version, req.OpID, restoredCfg, func(cfg domain.BaseConfig) error {
+					var err error
+					applyRep, err = applyBase(ctx, cfg)
+					return err
+				}, recoverBase)
 				if err != nil {
 					return nil, err
 				}
-				curVer := int64(0)
-				if hasPrev == nil {
-					curVer = prevCfg.Version
-				}
-				ver, err := cfgStore.CommitConfig(curVer, req.OpID, restoredCfg)
-				if err != nil {
-					// AUD-P1-012: Compensate Linux state if SQLite commit fails
-					if hasPrev == nil {
-						_, _ = applier.Apply(ctx, prevCfg)
-					}
-					return nil, fmt.Errorf("backup_restore commit failed (Linux compensated): %w", err)
-				}
-				restoredCfg.Version = ver
-				if _, lgErr := artStore.SaveLastGood(restoredCfg); lgErr != nil {
-					return nil, fmt.Errorf("backup_restore committed v%d but SaveLastGood failed: %w", ver, lgErr)
-				}
-				return map[string]any{"restored": true, "version": ver, "rebound_nics": rebound, "apply_report": applyRep}, nil
+				return map[string]any{"restored": true, "version": env.Version, "rebound_nics": rebound, "apply_report": applyRep}, nil
 			},
 			"metrics_history": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
@@ -1519,6 +1539,12 @@ func main() {
 					return nil, err
 				}
 				if alreadyApplied {
+					if err := tx.RequireNoConfigRecovery(artStore); err != nil {
+						return nil, err
+					}
+					if trialCoord.IsTrialPending() {
+						return nil, errors.New("conflict: active trial pending confirmation")
+					}
 					return map[string]any{"version": curVer, "idempotent_replay": true, "boundaries": artStore.BoundaryState()}, nil
 				}
 				prevCfg, prevErr := cfgStore.CurrentConfig()
@@ -1549,44 +1575,17 @@ func main() {
 						return nil, errors.New("level1_iplist_required: active OBJ-08 library has 0 IPv6 CIDRs")
 					}
 				}
-				// AUD-P1-001: Block ordinary commits while a trial is pending confirmation
-				if trialCoord.IsTrialPending() {
-					return nil, errors.New("conflict: active trial pending confirmation; confirm or cancel trial before committing")
-				}
-				// 1. Stage candidate first (never touch last_good before real apply succeeds).
-				if _, err := artStore.SaveCandidate(p.Config); err != nil {
-					return nil, err
-				}
-				// 2. Real Linux preflight + atomic write + live apply (auto-rolls back on error).
-				applyRep, err := applier.Apply(ctx, p.Config)
+				var applyRep adapter.ApplyReport
+				env, err := trialCoord.CommitConfig(cfgStore, p.ExpectedVersion, req.OpID, p.Config, func(cfg domain.BaseConfig) error {
+					var err error
+					applyRep, err = applyBase(ctx, cfg)
+					return err
+				}, recoverBase)
 				if err != nil {
 					return nil, err
-				}
-				// L02: Re-populate same-table cn_ip_v4/v6 sets into table inet nexvia_base immediately after base nft reload
-				if snap, sErr := ipListMgr.ActiveSnapshot(); sErr == nil {
-					if ipErr := applyIPListNft(ctx, applier, paths.NftablesDir, snap); ipErr != nil {
-						if prevErr == nil {
-							_, _ = applier.Apply(ctx, prevCfg)
-						}
-						return nil, fmt.Errorf("reapply OBJ-08 sets into nexvia_base failed (Linux compensated): %w", ipErr)
-					}
-				}
-				// 3. Commit authoritative version to SQLite WAL (compensate Linux on failure).
-				ver, err := cfgStore.CommitConfig(p.ExpectedVersion, req.OpID, p.Config)
-				if err != nil {
-					if prevErr == nil {
-						_, _ = applier.Apply(ctx, prevCfg)
-					}
-					return nil, fmt.Errorf("commit config failed (Linux compensated): %w", err)
-				}
-				p.Config.Version = ver
-				// 4. Promote to verified + last-good recovery point ONLY after apply + commit succeed.
-				env, err := artStore.SaveLastGood(p.Config)
-				if err != nil {
-					return nil, fmt.Errorf("committed v%d but SaveLastGood failed: %w", ver, err)
 				}
 				return map[string]any{
-					"version":         ver,
+					"version":         env.Version,
 					"artifact_sha256": env.SHA256,
 					"apply_report":    applyRep,
 					"boundaries":      artStore.BoundaryState(),
@@ -1609,18 +1608,18 @@ func main() {
 				if p.TrialID == "" || p.ExpectedEntry == "" {
 					return nil, errors.New("trial_id and expected_entry are required")
 				}
-				prevCfg, prevErr := cfgStore.CurrentConfig()
-				if prevErr == nil {
-					p.Config = domain.RestoreRedactedSecrets(prevCfg, p.Config)
-					if err := domain.ValidateObjectReferenceRetention(prevCfg, p.Config); err != nil {
-						return nil, err
-					}
-					if p.ExpectedVersion > 0 {
-						if _, _, err := cfgStore.CheckVersionAndIdempotency(p.ExpectedVersion, req.OpID); err != nil {
-							return nil, err
-						}
-					}
+				prevCfg, err := cfgStore.CurrentConfig()
+				if err != nil {
+					return nil, fmt.Errorf("trial requires a confirmed base configuration: %w", err)
 				}
+				p.Config = domain.RestoreRedactedSecrets(prevCfg, p.Config)
+				if err := domain.ValidateObjectReferenceRetention(prevCfg, p.Config); err != nil {
+					return nil, err
+				}
+				if p.ExpectedVersion != 0 && p.ExpectedVersion != prevCfg.Version {
+					return nil, store.ErrVersionConflict
+				}
+				p.ExpectedVersion = prevCfg.Version
 				if err := p.Config.Validate(); err != nil {
 					return nil, err
 				}
@@ -1629,42 +1628,33 @@ func main() {
 					timeoutSec = 120
 				}
 				timeout := time.Duration(timeoutSec) * time.Second
-				// 1. Persist candidate & trial_unconfirmed.json under cross-process flock BEFORE modifying Linux state.
+				if p.Config.Policy.EnableLevel1CNv4 || p.Config.Policy.EnableLevel1CNv6 {
+					snap, sErr := ipListMgr.ActiveSnapshot()
+					if sErr != nil || (p.Config.Policy.EnableLevel1CNv4 && len(snap.IPv4) == 0) || (p.Config.Policy.EnableLevel1CNv6 && len(snap.IPv6) == 0) {
+						return nil, errors.New("level1_iplist_required: cannot begin trial enabling Level-1 CN split without active OBJ-08 IP library")
+					}
+				}
 				candSHA, err := trialCoord.BeginTrialWithVersion(p.TrialID, p.ExpectedEntry, p.ExpectedVersion, timeout, p.Config)
 				if err != nil {
 					return nil, err
 				}
-				// 2. A02: Arm independent rollback watchdog BEFORE applying candidate to Linux!
-				// If watchdog cannot be armed, abort immediately without touching Linux.
 				watchdogMode, wErr := armWatchdog(*rescueBin, artStore.Dir, *renderDir, *applySystem, p.TrialID, timeoutSec)
 				if wErr != nil {
-					trialCoord.CancelTrial(p.TrialID)
-					return nil, fmt.Errorf("watchdog_arm_failed (aborted before Linux apply): %w", wErr)
+					return nil, errors.Join(fmt.Errorf("watchdog_arm_failed (aborted before Linux apply): %w", wErr), trialCoord.CancelTrial(p.TrialID))
 				}
-				// 3. Apply candidate to Linux + OBJ-08 IP sets; on failure abort trial and keep last_good intact (AUD-P1-001).
-				if p.Config.Policy.EnableLevel1CNv4 || p.Config.Policy.EnableLevel1CNv6 {
-					snap, sErr := ipListMgr.ActiveSnapshot()
-					if sErr != nil || (p.Config.Policy.EnableLevel1CNv4 && len(snap.IPv4) == 0) || (p.Config.Policy.EnableLevel1CNv6 && len(snap.IPv6) == 0) {
+				var applyRep adapter.ApplyReport
+				if err := trialCoord.ApplyTrial(p.TrialID, func() error {
+					var applyErr error
+					applyRep, applyErr = applyBase(ctx, p.Config)
+					return applyErr
+				}); err != nil {
+					_, _, rollbackErr := tx.ReconcileWithApply(artStore, recoverBase)
+					if rollbackErr == nil {
 						stopWatchdog(p.TrialID)
-						trialCoord.CancelTrial(p.TrialID)
-						return nil, errors.New("level1_iplist_required: cannot begin trial enabling Level-1 CN split without active OBJ-08 IP library")
+					} else {
+						rollbackErr = errors.Join(tx.ErrConfigRecoveryRequired, rollbackErr)
 					}
-				}
-				applyRep, err := applier.Apply(ctx, p.Config)
-				if err != nil {
-					stopWatchdog(p.TrialID)
-					trialCoord.CancelTrial(p.TrialID)
-					return nil, fmt.Errorf("trial apply failed (last_good preserved): %w", err)
-				}
-				if snap, sErr := ipListMgr.ActiveSnapshot(); sErr == nil {
-					if ipErr := applyIPListNft(ctx, applier, paths.NftablesDir, snap); ipErr != nil {
-						if prevErr == nil {
-							_, _ = applier.Apply(ctx, prevCfg)
-						}
-						stopWatchdog(p.TrialID)
-						trialCoord.CancelTrial(p.TrialID)
-						return nil, fmt.Errorf("trial OBJ-08 set reload failed (rolled back): %w", ipErr)
-					}
+					return nil, errors.Join(fmt.Errorf("trial apply failed: %w", err), rollbackErr)
 				}
 				return map[string]any{
 					"status":           tx.StatusTrialPending,
@@ -1690,21 +1680,7 @@ func main() {
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
-				// A02: Arbitrate confirmation under cross-process flock using the disk-verified candidate
-				// and commit SQLite BEFORE clearing trial_unconfirmed.json.
-				var committedVer int64
-				_, err := trialCoord.ConfirmAtomicVersioned(p.TrialID, p.AuthEntry, p.CandidateSHA256, p.Authenticated, func(candCfg domain.BaseConfig) (int64, error) {
-					expVer := p.ExpectedVersion
-					if cur, cErr := cfgStore.CurrentConfig(); cErr == nil && expVer == 0 {
-						expVer = cur.Version
-					}
-					v, cErr := cfgStore.CommitConfig(expVer, req.OpID, candCfg)
-					if cErr != nil {
-						return 0, cErr
-					}
-					committedVer = v
-					return v, nil
-				})
+				env, err := trialCoord.ConfirmConfig(cfgStore, p.TrialID, p.AuthEntry, p.CandidateSHA256, req.OpID, p.ExpectedVersion, p.Authenticated, recoverBase)
 				if err != nil {
 					return nil, err
 				}
@@ -1712,7 +1688,7 @@ func main() {
 				return map[string]any{
 					"status":     tx.StatusCommitted,
 					"trial_id":   p.TrialID,
-					"version":    committedVer,
+					"version":    env.Version,
 					"boundaries": artStore.BoundaryState(),
 				}, nil
 			},
@@ -1755,40 +1731,6 @@ func resolvePaths(renderDir string) adapter.SystemPaths {
 	}
 }
 
-func applyIPListNft(ctx context.Context, applier *adapter.SystemApplier, nftDir string, snap iplist.Snapshot) error {
-	if nftDir == "" {
-		return errors.New("nftables directory not configured")
-	}
-	nftContent := iplist.RenderNftablesSets(snap)
-	target := filepath.Join(nftDir, "nexvia_cn_ip.nft")
-	if !applier.ApplySystem {
-		return store.AtomicWriteFile(target, []byte(nftContent), 0o644)
-	}
-	if _, err := applier.Runner.LookPath("nft"); err != nil {
-		return fmt.Errorf("required binary nft missing: %w", err)
-	}
-	// V02: Stage & preflight nft -c -f BEFORE overwriting target file on disk
-	stageDir, err := os.MkdirTemp("", "nexvia-iplist-stage-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(stageDir)
-	staged := filepath.Join(stageDir, "nexvia_cn_ip.nft")
-	if err := os.WriteFile(staged, []byte(nftContent), 0o644); err != nil {
-		return err
-	}
-	if out, err := applier.Runner.Run(ctx, "nft", "-c", "-f", staged); err != nil {
-		return fmt.Errorf("nft preflight failed: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	if err := store.AtomicWriteFile(target, []byte(nftContent), 0o644); err != nil {
-		return err
-	}
-	if out, err := applier.Runner.Run(ctx, "nft", "-f", target); err != nil {
-		return fmt.Errorf("nft apply failed: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
-}
-
 // armWatchdog launches an independent rollback supervisor BEFORE Linux apply (A02).
 // Returns error if rescueBin is missing or fails to launch so trial-apply aborts safely.
 func armWatchdog(rescueBin, artDir, renderDir string, applySystem bool, trialID string, timeoutSec int) (string, error) {
@@ -1798,6 +1740,7 @@ func armWatchdog(rescueBin, artDir, renderDir string, applySystem bool, trialID 
 	rescueArgs := []string{
 		"-artifact-dir", artDir,
 		"-mode", "watch-trial",
+		"-trial-id", trialID,
 		"-execute",
 		"-wait-ms", strconv.Itoa(timeoutSec * 1000),
 	}
@@ -1819,6 +1762,7 @@ func armWatchdog(rescueBin, artDir, renderDir string, applySystem bool, trialID 
 				rescueBin,
 				"-artifact-dir", artDir,
 				"-mode", "watch-trial",
+				"-trial-id", trialID,
 				"-execute",
 				"-wait-ms", "0",
 			}

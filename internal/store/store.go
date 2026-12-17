@@ -84,12 +84,14 @@ type ArtifactStore struct {
 	Dir string
 }
 
-func (a ArtifactStore) CandidatePath() string   { return filepath.Join(a.Dir, "candidate.json") }
-func (a ArtifactStore) AppliedPath() string     { return filepath.Join(a.Dir, "applied.json") }
-func (a ArtifactStore) VerifiedPath() string    { return filepath.Join(a.Dir, "verified.json") }
-func (a ArtifactStore) LastGoodPath() string    { return filepath.Join(a.Dir, "last_good.json") }
-func (a ArtifactStore) ActivePath() string      { return filepath.Join(a.Dir, "active.json") }
-func (a ArtifactStore) TrialMarkerPath() string { return filepath.Join(a.Dir, "trial_unconfirmed.json") }
+func (a ArtifactStore) CandidatePath() string { return filepath.Join(a.Dir, "candidate.json") }
+func (a ArtifactStore) AppliedPath() string   { return filepath.Join(a.Dir, "applied.json") }
+func (a ArtifactStore) VerifiedPath() string  { return filepath.Join(a.Dir, "verified.json") }
+func (a ArtifactStore) LastGoodPath() string  { return filepath.Join(a.Dir, "last_good.json") }
+func (a ArtifactStore) ActivePath() string    { return filepath.Join(a.Dir, "active.json") }
+func (a ArtifactStore) TrialMarkerPath() string {
+	return filepath.Join(a.Dir, "trial_unconfirmed.json")
+}
 
 // SaveCandidate stages a candidate configuration without touching applied or last-good recovery points.
 func (a ArtifactStore) SaveCandidate(cfg domain.BaseConfig) (ArtifactEnvelope, error) {
@@ -216,7 +218,15 @@ func (a ArtifactStore) SaveLastGood(cfg domain.BaseConfig) (ArtifactEnvelope, er
 }
 
 func (a ArtifactStore) LoadVerifiedLastGood() (ArtifactEnvelope, error) {
-	b, err := os.ReadFile(a.LastGoodPath())
+	return loadVerifiedEnvelope(a.LastGoodPath())
+}
+
+func (a ArtifactStore) LoadVerifiedCandidate() (ArtifactEnvelope, error) {
+	return loadVerifiedEnvelope(a.CandidatePath())
+}
+
+func loadVerifiedEnvelope(path string) (ArtifactEnvelope, error) {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return ArtifactEnvelope{}, err
 	}
@@ -229,7 +239,7 @@ func (a ArtifactStore) LoadVerifiedLastGood() (ArtifactEnvelope, error) {
 		return ArtifactEnvelope{}, err
 	}
 	if actual != env.SHA256 {
-		return ArtifactEnvelope{}, fmt.Errorf("last_good integrity mismatch: got %s, expected %s", actual, env.SHA256)
+		return ArtifactEnvelope{}, fmt.Errorf("artifact integrity mismatch in %s: got %s, expected %s", filepath.Base(path), actual, env.SHA256)
 	}
 	return env, nil
 }

@@ -103,3 +103,56 @@ func TestSystemApplierApplyAndRollbackOnFailure(t *testing.T) {
 		t.Fatalf("expected real hostname and interfaces, got %+v", rt)
 	}
 }
+
+type activeServiceRunner struct{ fakeRunner }
+
+func (r *activeServiceRunner) LookPath(file string) (string, error) {
+	if file == "networkctl" || file == "systemctl" {
+		return "/usr/bin/" + file, nil
+	}
+	return r.fakeRunner.LookPath(file)
+}
+
+func (r *activeServiceRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	output, err := r.fakeRunner.Run(ctx, name, args...)
+	if err == nil && name == "systemctl" && len(args) > 0 && args[0] == "is-active" {
+		return []byte("active"), nil
+	}
+	return output, err
+}
+
+func TestSystemApplierRestartsOnlyChangedServicesOnOrdinaryEdit(t *testing.T) {
+	root := t.TempDir()
+	applier := &SystemApplier{
+		Paths: SystemPaths{
+			NetworkdDir: filepath.Join(root, "networkd"),
+			NftablesDir: filepath.Join(root, "nftables"),
+			UnboundDir:  filepath.Join(root, "unbound"),
+			DnsmasqDir:  filepath.Join(root, "dnsmasq"),
+			DnsdistDir:  filepath.Join(root, "dnsdist"),
+			SysctlDir:   filepath.Join(root, "sysctl"),
+		},
+		Runner:      &activeServiceRunner{},
+		ApplySystem: true,
+	}
+	ctx := context.Background()
+	cfg := sampleCfg("10.10.10.1/24")
+	if _, err := applier.Apply(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.DNS.LocalRecords = []domain.LocalDNSRecord{{Name: "example.lan", Value: "192.0.2.3"}}
+	rep, err := applier.Apply(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := strings.Join(rep.CommandsRun, "\n")
+	if !strings.Contains(commands, "systemctl restart nexvia-dnsmasq.service") ||
+		strings.Contains(commands, "restart unbound.service") || strings.Contains(commands, "restart dnsdist.service") ||
+		strings.Contains(commands, "networkctl reload") {
+		t.Fatalf("DNS record edit affected unrelated services:\n%s", commands)
+	}
+	rep, err = applier.Recover(ctx, cfg)
+	if err != nil || !strings.Contains(strings.Join(rep.CommandsRun, "\n"), "restart nexvia-dnsmasq.service") {
+		t.Fatalf("recovery must reapply live DNS even if configs already match: %v, %v", rep.CommandsRun, err)
+	}
+}

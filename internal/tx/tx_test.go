@@ -45,10 +45,10 @@ func TestTrialCoordinatorAuthAndBootReconcile(t *testing.T) {
 	}
 
 	// Unauthenticated or wrong-entry confirmation MUST be rejected
-	if err := tc.Confirm("tr-1", "10.20.10.1", true, cand); err == nil {
+	if _, err := tc.ConfirmConfig(nil, "tr-1", "10.20.10.1", "", "", 0, true, nil); err == nil {
 		t.Fatal("expected old-entry confirmation to be rejected")
 	}
-	if err := tc.Confirm("tr-1", "10.20.10.2", false, cand); err == nil {
+	if _, err := tc.ConfirmConfig(nil, "tr-1", "10.20.10.2", "", "", 0, false, nil); err == nil {
 		t.Fatal("expected unauthenticated confirmation to be rejected")
 	}
 
