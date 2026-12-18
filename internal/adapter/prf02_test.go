@@ -150,13 +150,13 @@ func TestN03PPPoEIPv6PDAndLifetimeParsing(t *testing.T) {
 func TestN04StrictDHCPEnabledAndMultiPool(t *testing.T) {
 	cfg := basePRF02Config()
 	dm := RenderDnsmasq(cfg)
-	if !strings.Contains(dm, "dhcp-range=set:lan1,10.10.10.100,10.10.10.199,12h") {
+	if !strings.Contains(dm, "dhcp-range=set:lan1,10.10.10.100,10.10.10.149,12h") {
 		t.Fatalf("N04: missing lan1 primary pool:\n%s", dm)
 	}
 	if !strings.Contains(dm, "dhcp-range=set:lan1,10.10.11.50,10.10.11.99,6h") {
 		t.Fatalf("N04: missing lan1 secondary pool:\n%s", dm)
 	}
-	if !strings.Contains(dm, "dhcp-host=10.10.10.150,ignore") || !strings.Contains(dm, "dhcp-host=aa:bb:cc:dd:ee:01,ignore") {
+	if !strings.Contains(dm, "dhcp-range=set:lan1,10.10.10.151,10.10.10.199,12h") || !strings.Contains(dm, "dhcp-mac=set:deny_lan1,aa:bb:cc:dd:ee:01") {
 		t.Fatalf("N04: missing exclusion or MAC deny:\n%s", dm)
 	}
 	// lan2 has DHCPEnabled=false -> MUST NOT emit dhcp-range even though DHCPStart/DHCPEnd are saved

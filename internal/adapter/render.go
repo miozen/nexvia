@@ -8,6 +8,7 @@ package adapter
 import (
 	"fmt"
 	"net/netip"
+	"sort"
 	"strings"
 	"time"
 
@@ -48,9 +49,6 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 	type physPortPlan struct {
 		nativeBridge string
 		vlanSubIfs   []string
-		pvid         int
-		accessVIDs   []int
-		trunkVIDs    []int
 	}
 	physPlans := map[string]*physPortPlan{}
 	getPlan := func(iface string) *physPortPlan {
@@ -61,38 +59,30 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		physPlans[iface] = p
 		return p
 	}
-	bridgeHasVLANFilter := map[string]bool{}
-
-	// 1. 802.1Q VLAN netdevs & port plans (NET-06 / N02)
+	// A native VLAN is represented by the physical port itself. Tagged
+	// VLANs are terminated on Linux VLAN devices before joining their LAN.
+	nativeVID := map[string]int{}
+	for _, v := range cfg.VLANs {
+		if v.Mode == "access" {
+			nativeVID[v.ParentIface] = v.VID
+		}
+		if v.PVID != 0 {
+			nativeVID[v.ParentIface] = v.PVID
+		}
+	}
 	for _, v := range cfg.VLANs {
 		pp := getPlan(v.ParentIface)
+		if nativeVID[v.ParentIface] == v.VID {
+			pp.nativeBridge = lanBridgeByName[v.LANName]
+			continue
+		}
 		vlanIf := fmt.Sprintf("%s.%d", v.ParentIface, v.VID)
 		pp.vlanSubIfs = append(pp.vlanSubIfs, vlanIf)
-		if v.Mode == "access" {
-			pvid := v.PVID
-			if pvid == 0 {
-				pvid = v.VID
-			}
-			pp.pvid = pvid
-			pp.accessVIDs = append(pp.accessVIDs, v.VID)
-			if br := lanBridgeByName[v.LANName]; br != "" {
-				bridgeHasVLANFilter[br] = true
-			}
-		} else {
-			if v.PVID > 0 {
-				pp.pvid = v.PVID
-			}
-			pp.trunkVIDs = append(pp.trunkVIDs, v.VID)
-		}
 		files[fmt.Sprintf("12-nexvia-vlan-%s-%d.netdev", v.ParentIface, v.VID)] = fmt.Sprintf(
-			"[NetDev]\nName=%s\nKind=vlan\n\n[VLAN]\nId=%d\n",
-			vlanIf, v.VID,
-		)
+			"[NetDev]\nName=%s\nKind=vlan\n\n[VLAN]\nId=%d\n", vlanIf, v.VID)
 		if br := lanBridgeByName[v.LANName]; br != "" {
 			files[fmt.Sprintf("16-nexvia-vlan-%s-%d.network", v.ParentIface, v.VID)] = fmt.Sprintf(
-				"[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nBridge=%s\n",
-				vlanIf, br,
-			)
+				"[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nBridge=%s\n", vlanIf, br)
 		}
 	}
 
@@ -105,9 +95,7 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 
 		var nd strings.Builder
 		fmt.Fprintf(&nd, "[NetDev]\nName=%s\nKind=bridge\n", l.BridgeName)
-		if bridgeHasVLANFilter[l.BridgeName] {
-			nd.WriteString("\n[Bridge]\nVLANFiltering=yes\n")
-		}
+		nd.WriteString("\n[Bridge]\nVLANFiltering=no\n")
 		files[fmt.Sprintf("10-nexvia-%s.netdev", l.BridgeName)] = nd.String()
 
 		var b strings.Builder
@@ -168,15 +156,7 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		for _, vif := range pp.vlanSubIfs {
 			fmt.Fprintf(&pb, "VLAN=%s\n", vif)
 		}
-		if pp.pvid > 0 || len(pp.accessVIDs) > 0 || len(pp.trunkVIDs) > 0 {
-			pb.WriteString("\n[BridgeVLAN]\n")
-			if pp.pvid > 0 {
-				fmt.Fprintf(&pb, "PVID=%d\nEgressUntagged=%d\n", pp.pvid, pp.pvid)
-			}
-			for _, vid := range pp.trunkVIDs {
-				fmt.Fprintf(&pb, "VLAN=%d\n", vid)
-			}
-		}
+
 		files[fmt.Sprintf("15-nexvia-port-%s.network", iface)] = pb.String()
 	}
 
@@ -916,11 +896,46 @@ func RenderDnsdist(cfg domain.BaseConfig) string {
 	return b.String()
 }
 
-// RenderDnsmasq generates a LAN-bound dnsmasq config with .lan & home.arpa zero-leak,
-// DNS-06 rebind protection, N05 scoped SEC-06 domain restrictions, DNS-04 resolve policies,
-// DNS-05 local A/AAAA/CNAME records (including D45 default management record),
-// N04 strict DHCPEnabled per-LAN multi-pool/exclusions/MAC lists/custom options,
-// and --nftset forwarding to dnsdist.
+// Split the configured pool around explicit exclusions. dnsmasq continues
+// to own allocation, conflict detection and lease persistence.
+func writeDHCPRange(b *strings.Builder, tag, start, end, lease string, exclusions []string) {
+	first, err1 := netip.ParseAddr(start)
+	last, err2 := netip.ParseAddr(end)
+	if err1 != nil || err2 != nil || !first.Is4() || !last.Is4() || first.Compare(last) > 0 {
+		return
+	}
+	var excluded []netip.Addr
+	for _, raw := range exclusions {
+		if addr, err := netip.ParseAddr(raw); err == nil && addr.Is4() && addr.Compare(first) >= 0 && addr.Compare(last) <= 0 {
+			excluded = append(excluded, addr)
+		}
+	}
+	sort.Slice(excluded, func(i, j int) bool { return excluded[i].Compare(excluded[j]) < 0 })
+	wrote := false
+	cursor := first
+	for _, addr := range excluded {
+		if !cursor.IsValid() {
+			break
+		}
+		if addr.Compare(cursor) < 0 {
+			continue
+		}
+		if addr.Compare(cursor) > 0 {
+			fmt.Fprintf(b, "dhcp-range=set:%s,%s,%s,%s\n", tag, cursor, addr.Prev(), lease)
+			wrote = true
+		}
+		cursor = addr.Next()
+	}
+	if cursor.IsValid() && cursor.Compare(last) <= 0 {
+		fmt.Fprintf(b, "dhcp-range=set:%s,%s,%s,%s\n", tag, cursor, last, lease)
+		wrote = true
+	}
+	if !wrote {
+		fmt.Fprintf(b, "dhcp-range=set:%s,%s,static,%s\n", tag, first, lease)
+	}
+}
+
+// RenderDnsmasq generates LAN-bound DNS and per-LAN DHCP configuration.
 func RenderDnsmasq(cfg domain.BaseConfig) string {
 	var b strings.Builder
 	// AUD-FIELD-001 defensive hardening: use bind-dynamic + dhcp-authoritative + explicit leasefile
@@ -987,42 +1002,40 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 		}
 		fmt.Fprintf(&b, "interface=%s\n", l.BridgeName)
 		if l.DHCPStart != "" && l.DHCPEnd != "" {
-			fmt.Fprintf(&b, "dhcp-range=set:%s,%s,%s,%s\n", l.Name, l.DHCPStart, l.DHCPEnd, lease)
+			writeDHCPRange(&b, l.Name, l.DHCPStart, l.DHCPEnd, lease, l.DHCPExclusions)
 		}
 		for _, pool := range l.DHCPPools {
 			pl := pool.LeaseTime
 			if pl == "" {
 				pl = lease
 			}
-			fmt.Fprintf(&b, "dhcp-range=set:%s,%s,%s,%s\n", l.Name, pool.Start, pool.End, pl)
+			writeDHCPRange(&b, l.Name, pool.Start, pool.End, pl, l.DHCPExclusions)
 		}
-		if pfx, err := netip.ParsePrefix(l.CIDR); err == nil {
-			lanIP := pfx.Addr().String()
-			fmt.Fprintf(&b, "dhcp-option=tag:%s,option:router,%s\n", l.Name, lanIP)
-			fmt.Fprintf(&b, "dhcp-option=tag:%s,option:dns-server,%s\n", l.Name, lanIP)
-		}
+		// dnsmasq chooses its address in the offered subnet for the default
+		// router and DNS options. A LAN-wide override to the primary address
+		// would strand clients using an additional IPv4 subnet.
 		for _, opt := range l.DHCPOptions {
 			if o := strings.TrimSpace(opt); o != "" {
 				fmt.Fprintf(&b, "dhcp-option=tag:%s,%s\n", l.Name, o)
 			}
 		}
-		for _, ex := range l.DHCPExclusions {
-			fmt.Fprintf(&b, "dhcp-host=%s,ignore\n", ex)
-		}
 		for _, denyMAC := range l.DHCPMacDeny {
-			fmt.Fprintf(&b, "dhcp-host=%s,ignore\n", denyMAC)
+			fmt.Fprintf(&b, "dhcp-mac=set:deny_%s,%s\n", l.Name, denyMAC)
+		}
+		if len(l.DHCPMacDeny) > 0 {
+			fmt.Fprintf(&b, "dhcp-ignore=tag:%s,tag:deny_%s\n", l.BridgeName, l.Name)
 		}
 		if len(l.DHCPMacAllow) > 0 {
 			for _, allowMAC := range l.DHCPMacAllow {
-				fmt.Fprintf(&b, "dhcp-host=%s,set:allow_%s\n", allowMAC, l.Name)
+				fmt.Fprintf(&b, "dhcp-mac=set:allow_%s,%s\n", l.Name, allowMAC)
 			}
-			fmt.Fprintf(&b, "dhcp-ignore=tag:%s,tag:!allow_%s\n", l.Name, l.Name)
+			fmt.Fprintf(&b, "dhcp-ignore=tag:%s,tag:!allow_%s\n", l.BridgeName, l.Name)
 		}
 		for _, sl := range l.StaticLeases {
 			if sl.Hostname != "" {
-				fmt.Fprintf(&b, "dhcp-host=%s,%s,%s\n", sl.MAC, sl.IP, sl.Hostname)
+				fmt.Fprintf(&b, "dhcp-host=tag:%s,%s,%s,%s\n", l.BridgeName, sl.MAC, sl.IP, sl.Hostname)
 			} else {
-				fmt.Fprintf(&b, "dhcp-host=%s,%s\n", sl.MAC, sl.IP)
+				fmt.Fprintf(&b, "dhcp-host=tag:%s,%s,%s\n", l.BridgeName, sl.MAC, sl.IP)
 			}
 		}
 	}

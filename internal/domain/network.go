@@ -204,11 +204,16 @@ func (c BaseConfig) Validate() error {
 		}
 	}
 
+	lanBridges := map[string]bool{}
 	for _, l := range c.LANs {
+		if lanByName[l.Name] || !isSafeToken(l.Name) || strings.ContainsAny(l.Name, ",# \t") {
+			return fmt.Errorf("invalid or duplicate LAN name %q", l.Name)
+		}
 		lanByName[l.Name] = true
-		if !ifaceNameRe.MatchString(l.BridgeName) {
+		if !ifaceNameRe.MatchString(l.BridgeName) || lanBridges[l.BridgeName] || wanIfaces[l.BridgeName] != "" {
 			return fmt.Errorf("invalid LAN bridge %q", l.BridgeName)
 		}
+		lanBridges[l.BridgeName] = true
 		if l.IPv6SubnetID != "" && l.IPv6SubnetID != "auto" {
 			if _, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(l.IPv6SubnetID), "0x"), 16, 63); err != nil {
 				return fmt.Errorf("LAN %q has invalid IPv6 subnet ID", l.Name)
@@ -249,6 +254,17 @@ func (c BaseConfig) Validate() error {
 			}
 			return false
 		}
+		validPool := func(start, end netip.Addr) bool {
+			if !start.Is4() || !end.Is4() || start.Compare(end) > 0 {
+				return false
+			}
+			for _, sub := range lanSubnets {
+				if sub.Contains(start) && sub.Contains(end) {
+					return true
+				}
+			}
+			return false
+		}
 		for _, m := range l.Members {
 			if !ifaceNameRe.MatchString(m) {
 				return fmt.Errorf("invalid LAN %q member interface %q", l.Name, m)
@@ -268,7 +284,7 @@ func (c BaseConfig) Validate() error {
 			if err1 != nil || err2 != nil {
 				return fmt.Errorf("invalid DHCP range %q - %q in LAN %q", l.DHCPStart, l.DHCPEnd, l.Name)
 			}
-			if !inLANSubnets(sAddr) || !inLANSubnets(eAddr) {
+			if !validPool(sAddr, eAddr) {
 				return fmt.Errorf("DHCP range %s-%s outside LAN %q subnet %s", sAddr, eAddr, l.Name, masked)
 			}
 		}
@@ -276,12 +292,12 @@ func (c BaseConfig) Validate() error {
 		for _, pool := range l.DHCPPools {
 			sAddr, err1 := netip.ParseAddr(pool.Start)
 			eAddr, err2 := netip.ParseAddr(pool.End)
-			if err1 != nil || err2 != nil || !inLANSubnets(sAddr) || !inLANSubnets(eAddr) {
+			if err1 != nil || err2 != nil || !validPool(sAddr, eAddr) {
 				return fmt.Errorf("invalid DHCP pool %q-%q in LAN %q", pool.Start, pool.End, l.Name)
 			}
 		}
 		for _, ex := range l.DHCPExclusions {
-			if _, err := netip.ParseAddr(ex); err != nil {
+			if addr, err := netip.ParseAddr(ex); err != nil || !addr.Is4() || !inLANSubnets(addr) {
 				return fmt.Errorf("invalid DHCP exclusion IP %q in LAN %q", ex, l.Name)
 			}
 		}
@@ -329,6 +345,9 @@ func (c BaseConfig) Validate() error {
 		if v.Mode == "access" && effPVID == 0 {
 			effPVID = v.VID
 		}
+		if v.Mode == "access" && effPVID != v.VID {
+			return fmt.Errorf("access VLAN %s.%d must use its VID as PVID", v.ParentIface, v.VID)
+		}
 		if effPVID != 0 {
 			if effPVID < 1 || effPVID > 4094 {
 				return fmt.Errorf("invalid VLAN PVID %d on %s", effPVID, v.ParentIface)
@@ -343,6 +362,24 @@ func (c BaseConfig) Validate() error {
 			return fmt.Errorf("duplicate VLAN %s", key)
 		}
 		seenVLAN[key] = true
+	}
+	for parent, vid := range parentPVID {
+		found := false
+		for _, v := range c.VLANs {
+			if v.ParentIface != parent || v.VID != vid {
+				continue
+			}
+			if v.LANName == "" {
+				return fmt.Errorf("native VLAN %s.%d requires a LAN", parent, vid)
+			}
+			if memberLAN := lanMemberOwner[parent]; memberLAN != "" && memberLAN != v.LANName {
+				return fmt.Errorf("native VLAN %s.%d conflicts with LAN %q", parent, vid, memberLAN)
+			}
+			found = true
+		}
+		if !found {
+			return fmt.Errorf("PVID %d on %s has no VLAN mapping", vid, parent)
+		}
 	}
 
 	// L01: Validate policy WAN references when WANs are configured

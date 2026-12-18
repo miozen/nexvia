@@ -125,6 +125,15 @@ func RenderNftablesAtomicWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Del
 	b.WriteString("table inet nexvia_base\n")
 	b.WriteString("flush table inet nexvia_base\n\n")
 	b.WriteString(RenderNftablesWithHandoff(cfg, v4Deliverable, v6Deliverable))
+	// A logical LAN bridge contains only untagged traffic. Configured tagged
+	// VLANs are demultiplexed by the VLAN device before the bridge hook;
+	// residual tags must not cross into a native LAN (including hybrid ports).
+	b.WriteString("\ntable bridge nexvia_lan_l2\nflush table bridge nexvia_lan_l2\n")
+	b.WriteString("table bridge nexvia_lan_l2 {\n    chain ingress_guard {\n        type filter hook prerouting priority -300; policy accept;\n")
+	for _, lan := range cfg.LANs {
+		fmt.Fprintf(&b, "        meta ibrname %q ether type { 0x8100, 0x88a8 } drop\n", lan.BridgeName)
+	}
+	b.WriteString("    }\n}\n")
 	return b.String()
 }
 
@@ -150,6 +159,56 @@ type fileSnapshot struct {
 	existed bool
 	content []byte
 	mode    os.FileMode
+}
+
+// networkd reloads removed configuration files but deliberately retains
+// their kernel netdevs. Delete only our removed bridge/VLAN definitions.
+func removeManagedNetdev(ctx context.Context, runner CommandRunner, content string) error {
+	var name, kind, section string
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			section = line
+			continue
+		}
+		if section != "[NetDev]" {
+			continue
+		}
+		if key, value, ok := strings.Cut(line, "="); ok {
+			switch key {
+			case "Name":
+				name = value
+			case "Kind":
+				kind = value
+			}
+		}
+	}
+	if name == "" || filepath.Base(name) != name || strings.ContainsAny(name, "*?[] \t\r\n") || (kind != "bridge" && kind != "vlan") {
+		return errors.New("invalid managed netdev definition")
+	}
+	if _, err := os.Stat(filepath.Join("/sys/class/net", name)); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	out, err := runner.Run(ctx, "networkctl", "--json=short", "status", name)
+	if err != nil {
+		return fmt.Errorf("inspect removed netdev %s: %w", name, err)
+	}
+	var link struct {
+		Name string
+		Kind string
+	}
+	if err := json.Unmarshal(out, &link); err != nil {
+		return err
+	}
+	if link.Name != name || link.Kind != kind {
+		return fmt.Errorf("removed netdev %s does not match managed kind %s", name, kind)
+	}
+	if out, err := runner.Run(ctx, "networkctl", "delete", name); err != nil {
+		return fmt.Errorf("delete removed netdev %s: %w: %s", name, err, out)
+	}
+	return nil
 }
 
 // Apply validates cfg, runs pre-flight checks, atomically writes managed files,
@@ -473,6 +532,16 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 			}
 		}
 		if a.ApplySystem {
+			for _, s := range snaps {
+				if s.existed || filepath.Dir(s.path) != networkDir || !strings.HasSuffix(s.path, ".netdev") {
+					continue
+				}
+				if content, ok := targets[s.path]; ok {
+					if err := removeManagedNetdev(ctx, runner, content); err != nil {
+						rbErrs = append(rbErrs, err.Error())
+					}
+				}
+			}
 			if _, err := os.Stat(sysPath); err == nil {
 				if _, err := runner.LookPath("sysctl"); err == nil {
 					_, _ = runner.Run(ctx, "sysctl", "-p", sysPath)
@@ -601,6 +670,18 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 				}
 				rep.CommandsRun = append(rep.CommandsRun, "systemctl restart "+networkd)
 			}
+		}
+	}
+	for _, s := range snaps {
+		if !s.existed || filepath.Dir(s.path) != networkDir || !strings.HasSuffix(s.path, ".netdev") {
+			continue
+		}
+		if _, keep := targets[s.path]; keep {
+			continue
+		}
+		if err := removeManagedNetdev(ctx, runner, string(s.content)); err != nil {
+			restoreSnaps()
+			return rep, err
 		}
 	}
 

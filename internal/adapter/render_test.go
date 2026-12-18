@@ -114,7 +114,7 @@ func TestR1BMinBaseRoutingRenderers(t *testing.T) {
 	}
 
 	dm := RenderDnsmasq(cfg)
-	for _, want := range []string{"dhcp-range=set:lan1,10.10.10.100,10.10.10.199,12h", "dhcp-host=aa:bb:cc:dd:ee:01,10.10.10.50,nas", "cname=gw.lan,router.lan"} {
+	for _, want := range []string{"dhcp-range=set:lan1,10.10.10.100,10.10.10.199,12h", "dhcp-host=tag:br_lan1,aa:bb:cc:dd:ee:01,10.10.10.50,nas", "cname=gw.lan,router.lan"} {
 		if !strings.Contains(dm, want) {
 			t.Fatalf("dnsmasq missing %q:\n%s", want, dm)
 		}

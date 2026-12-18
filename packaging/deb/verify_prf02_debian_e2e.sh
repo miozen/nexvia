@@ -89,7 +89,7 @@ DRP_LINE="$(grep -n 'ip saddr 10.10.10.0/24 ip daddr 198.51.100.0/24 drop' /tmp/
 [ -n "$ACC_LINE" ] && [ -n "$DRP_LINE" ] && [ "$ACC_LINE" -lt "$DRP_LINE" ] || { echo "FAIL: N05 kernel ACL order broken (acc=$ACC_LINE drp=$DRP_LINE)" >&2; exit 1; }
 
 dnsmasq --test --conf-file=/etc/dnsmasq.d/nexvia.conf
-assert_grep 'dhcp-range=set:lan1,10.10.10.100,10.10.10.199,12h' /etc/dnsmasq.d/nexvia.conf "N04 lan1 DHCP enabled"
+assert_grep 'dhcp-range=set:lan1,10.10.10.100,10.10.10.149,12h' /etc/dnsmasq.d/nexvia.conf "N04 lan1 DHCP enabled"
 assert_not_grep '10.20.20.100' /etc/dnsmasq.d/nexvia.conf "N04 lan2 DHCP disabled"
 assert_not_grep 'server=/games.example/' /etc/dnsmasq.d/nexvia.conf "N05 no global domain block leak"
 assert_grep 'address=/nexvia.home.arpa/10.10.10.1' /etc/dnsmasq.d/nexvia.conf "N07 default home.arpa record"
