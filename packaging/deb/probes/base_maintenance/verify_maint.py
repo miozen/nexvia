@@ -88,6 +88,11 @@ high=ipc('backup_create',{'passphrase':passphrase})
 trial_security(True,'base08-security-isolated')
 ipc('backup_restore',{'name':high['name'],'passphrase':passphrase},'base08-high-web',expected=False)
 assert config()['security']['cross_lan_isolated']
+# A Web/API process runs as nexvia, and cannot request the root-only override.
+request=json.dumps({'action':'backup_restore','payload':{'name':high['name'],'passphrase':passphrase,'local_recovery':True},'op_id':'base08-unprivileged-local'})+'\n'
+response=subprocess.check_output(['runuser','-u','nexvia','--','python3','-c','import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect("/run/nexvia/ctl.sock"); s.sendall(sys.stdin.buffer.read()); print(s.makefile().readline())'],input=request,text=True)
+assert not json.loads(response)['ok']
+assert config()['security']['cross_lan_isolated']
 secret_file=fixture/'backup-pass';secret_file.write_text(passphrase);secret_file.chmod(0o600)
 cmd('nexvia-rescue','-mode','restore-backup','-execute','-backup-file',high['name'],'-passphrase-file',str(secret_file))
 assert not config()['security']['cross_lan_isolated']
@@ -109,11 +114,20 @@ def web_request(path,method='GET',password=None):
     if password is not None:
         request.write_text(json.dumps({'username':'labadmin','password':password}));args+=['-H','Content-Type: application/json','--data-binary','@'+str(request)]
     return cmd(*args,'https://10.10.10.1'+path).strip()
+def await_web():
+    deadline=time.monotonic()+35
+    while time.monotonic()<deadline:
+        try:
+            if web_request('/api/v1/health')=='200':return
+        except subprocess.CalledProcessError:pass
+        time.sleep(1)
+    raise AssertionError(('API not ready',cmd('systemctl','status','nexvia-api','--no-pager'),cmd('journalctl','-u','nexvia-api','-n','25','--no-pager')))
+await_web()
 assert web_request('/api/v1/auth/login','POST',initial_password)=='200'
 new_password=secrets.token_hex(24);secret_file.write_text(new_password)
 cmd('systemctl','stop','nexvia-api')
 cmd('nexvia-rescue','-mode','reset-web-account','-execute','-username','labadmin','-passphrase-file',str(secret_file))
-cmd('systemctl','start','nexvia-api');time.sleep(2)
+cmd('systemctl','start','nexvia-api');await_web()
 assert web_request('/api/v1/auth/me')=='401'
 assert web_request('/api/v1/auth/login','POST',initial_password)=='401'
 assert web_request('/api/v1/auth/login','POST',new_password)=='200'
