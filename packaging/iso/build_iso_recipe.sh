@@ -44,25 +44,25 @@ cat <<'EOF' > "$WORK_DIR/grub.cfg.new"
 set default=0
 set timeout=5
 
-menuentry 'NexVia 离线安装（简体中文 · 交互选择系统盘）' {
+menuentry 'NexVia 离线安装（中文）' {
     set background_color=black
     linux    /install.amd/vmlinuz vga=788 locale=zh_CN.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
     initrd   /install.amd/initrd.gz
 }
 
-menuentry 'NexVia Offline Installer (English Fallback / Interactive Disk Selection)' {
+menuentry 'NexVia Offline Install (English)' {
     set background_color=black
     linux    /install.amd/vmlinuz vga=788 locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
     initrd   /install.amd/initrd.gz
 }
 
-menuentry 'NexVia 离线安装（串口控制台 ttyS0 / Serial Console）' {
+menuentry 'NexVia 串口安装（ttyS0）' {
     set background_color=black
     linux    /install.amd/vmlinuz console=ttyS0,115200n8 DEBIAN_FRONTEND=text locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
     initrd   /install.amd/initrd.gz
 }
 
-menuentry 'NexVia 救援模式（Debian Rescue Mode）' {
+menuentry 'NexVia 救援模式' {
     set background_color=black
     linux    /install.amd/vmlinuz vga=788 rescue/enable=true --- quiet
     initrd   /install.amd/initrd.gz
@@ -82,20 +82,20 @@ chmod u+w "$WORK_DIR/txt.cfg"
 cat <<'EOF' > "$WORK_DIR/txt.cfg.new"
 default nexvia
 label nexvia
-	menu label ^NexVia Debian 13 Offline Installer (zh_CN / Interactive Disk Selection)
+	menu label ^NexVia Offline Install (Chinese)
 	menu default
 	kernel /install.amd/vmlinuz
 	append vga=788 initrd=/install.amd/initrd.gz locale=zh_CN.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
 label nexvia-en
-	menu label NexVia Debian 13 Offline Installer (^English Fallback)
+	menu label NexVia Offline Install (^English)
 	kernel /install.amd/vmlinuz
 	append vga=788 initrd=/install.amd/initrd.gz locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
 label nexvia-serial
-	menu label NexVia Debian 13 Offline Installer (^Serial Console ttyS0)
+	menu label NexVia Serial Install (^ttyS0)
 	kernel /install.amd/vmlinuz
 	append console=ttyS0,115200n8 DEBIAN_FRONTEND=text initrd=/install.amd/initrd.gz locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
 label nexvia-rescue
-	menu label NexVia ^Rescue Mode (Debian Rescue)
+	menu label NexVia ^Rescue Mode
 	kernel /install.amd/vmlinuz
 	append vga=788 initrd=/install.amd/initrd.gz rescue/enable=true --- quiet
 EOF
