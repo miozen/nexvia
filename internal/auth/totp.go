@@ -182,6 +182,33 @@ func (m *Manager) ChangePassword(username, newPassword string) error {
 	return nil
 }
 
+// ResetLocalCredentials is for the trusted local rescue process while the API
+// is stopped. Password and second factor are replaced together, and sessions
+// are revoked in the same durable transaction.
+func (m *Manager) ResetLocalCredentials(username, password string) error {
+	if len(password) < 10 {
+		return ErrWeakPassword
+	}
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return err
+	}
+	hash := hashPassword(password, salt)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.users[username]
+	if !ok || u.Disabled {
+		return ErrUnauthorized
+	}
+	if err := m.updateUserAndRevokeLocked(username, `UPDATE users SET salt_hex=?, hash_hex=?, totp_secret='', recovery_codes_json='[]', totp_confirmed=0 WHERE username=?`, hexEncode(salt), hexEncode(hash), username); err != nil {
+		return err
+	}
+	u.salt, u.hash = salt, hash
+	u.totpSecret, u.recoveryCodes, u.TOTPEnabled = "", nil, false
+	m.recordAuditLocked(username, u.Role, "local_credential_reset", "OK", "sessions_revoked")
+	return nil
+}
+
 // SetupTOTP enrolls a user in RFC 6238 TOTP and returns the Base32 secret and offline recovery codes (A08).
 func (m *Manager) SetupTOTP(username string) (string, []string, error) {
 	sec, codes, err := GenerateTOTPSecret()

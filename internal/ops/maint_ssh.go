@@ -3,8 +3,6 @@ package ops
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,10 +10,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/miozen/nexvia/internal/store"
+	"golang.org/x/crypto/ssh"
 )
 
 const DefaultMaintUser = "nexvia-maint"
@@ -59,7 +59,7 @@ type MaintSSHPaths struct {
 func DefaultMaintSSHPaths() MaintSSHPaths {
 	return MaintSSHPaths{
 		StateFile:     "/var/lib/nexvia/maint_ssh.json",
-		SSHDropInFile: "/etc/ssh/sshd_config.d/90-nexvia-maint.conf",
+		SSHDropInFile: "/etc/ssh/sshd_config.d/00-nexvia-maint.conf",
 		SudoersFile:   "/etc/sudoers.d/90-nexvia-maint",
 		HomeBaseDir:   "/home",
 	}
@@ -95,16 +95,12 @@ func ParseSSHPublicKey(raw string) (SSHKeySummary, error) {
 	if !allowedKeyTypes[keyType] {
 		return SSHKeySummary{}, fmt.Errorf("unsupported SSH public key type %q", keyType)
 	}
-	blob, err := base64.StdEncoding.DecodeString(fields[1])
-	if err != nil || len(blob) < 16 {
-		return SSHKeySummary{}, fmt.Errorf("invalid base64 SSH public key payload for type %q", keyType)
+	key, comment, options, rest, err := ssh.ParseAuthorizedKey([]byte(k))
+	if err != nil || len(options) != 0 || len(bytes.TrimSpace(rest)) != 0 || key.Type() != keyType {
+		return SSHKeySummary{}, fmt.Errorf("invalid OpenSSH public key for type %q", keyType)
 	}
-	sum := sha256.Sum256(blob)
-	fp := "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
-	comment := ""
-	if len(fields) >= 3 {
-		comment = strings.Join(fields[2:], " ")
-	}
+	fp := ssh.FingerprintSHA256(key)
+
 	return SSHKeySummary{
 		Type:        keyType,
 		Fingerprint: fp,
@@ -146,10 +142,11 @@ func ValidateMaintSSHConfig(cfg *MaintSSHConfig) error {
 	cfg.AuthorizedKeys = cleaned
 	cfg.KeyFingerprints = summaries
 
-	if cfg.NewPassword != "" && len(cfg.NewPassword) < 10 {
-		return errors.New("maintenance account password must be at least 10 characters")
+	if cfg.NewPassword != "" && (len(cfg.NewPassword) < 10 || strings.ContainsAny(cfg.NewPassword, "\r\n\x00")) {
+		return errors.New("maintenance account password must be at least 10 characters and contain no line breaks or NUL")
 	}
 
+	cfg.ListenLANOnly = true
 	if cfg.Enabled {
 		hasPubkey := cfg.PubkeyAuthEnabled && len(cfg.AuthorizedKeys) > 0
 		hasPassword := cfg.PasswordAuthEnabled && (cfg.PasswordSet || cfg.NewPassword != "")
@@ -193,7 +190,7 @@ func LoadMaintSSHConfig(paths MaintSSHPaths) MaintSSHConfig {
 
 // RenderSSHDDropIn generates the hardened OpenSSH drop-in config (AUD-FIELD-002).
 // Always enforces PermitRootLogin no and PermitEmptyPasswords no.
-func RenderSSHDDropIn(cfg MaintSSHConfig) string {
+func RenderSSHDDropIn(cfg MaintSSHConfig, authorizedKeys string) string {
 	pwAuth := "no"
 	if cfg.PasswordAuthEnabled {
 		pwAuth = "yes"
@@ -209,9 +206,11 @@ func RenderSSHDDropIn(cfg MaintSSHConfig) string {
 			"PasswordAuthentication %s\n"+
 			"KbdInteractiveAuthentication no\n"+
 			"PubkeyAuthentication %s\n"+
+			"AuthorizedKeysFile %s\n"+
 			"AllowUsers %s\n",
 		pwAuth,
 		pkAuth,
+		authorizedKeys,
 		cfg.Username,
 	)
 }
@@ -219,11 +218,15 @@ func RenderSSHDDropIn(cfg MaintSSHConfig) string {
 // ApplyMaintSSH persists and (when applySystem=true) enforces the independent Debian
 // maintenance account, dual pubkey/password SSH config with `sshd -t` preflight & rollback,
 // atomic authorized_keys persistence (preserved even when SSH is toggled off), and optional sudoers.
-func ApplyMaintSSH(ctx context.Context, paths MaintSSHPaths, cfg MaintSSHConfig, applySystem bool) (MaintSSHConfig, error) {
+func ApplyMaintSSH(ctx context.Context, paths MaintSSHPaths, cfg MaintSSHConfig, applySystem bool) (result MaintSSHConfig, retErr error) {
 	prev := LoadMaintSSHConfig(paths)
-	if !cfg.PasswordSet && prev.PasswordSet {
-		cfg.PasswordSet = true
+	if cfg.Username == "" {
+		cfg.Username = DefaultMaintUser
 	}
+	if _, err := os.Stat(paths.StateFile); err == nil && cfg.Username != prev.Username {
+		return MaintSSHConfig{}, errors.New("maintenance account name is fixed after its initial configuration")
+	}
+	cfg.PasswordSet = prev.Username == cfg.Username && prev.PasswordSet
 	if err := ValidateMaintSSHConfig(&cfg); err != nil {
 		return MaintSSHConfig{}, err
 	}
@@ -234,87 +237,146 @@ func ApplyMaintSSH(ctx context.Context, paths MaintSSHPaths, cfg MaintSSHConfig,
 	}
 	cfg.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 
-	// Always ensure maintenance user home & authorized_keys are written atomically when keys exist
-	// (fixes AUD-FIELD-002 bug where saving keys while SSH was disabled wiped authorized_keys).
+	if applySystem {
+		// A Linux account that was not created for NexVia must never be adopted.
+		if out, err := exec.CommandContext(ctx, "getent", "passwd", cfg.Username).Output(); err == nil {
+			fields := strings.Split(strings.TrimSpace(string(out)), ":")
+			if len(fields) != 7 {
+				return MaintSSHConfig{}, errors.New("invalid maintenance account record")
+			}
+			uid, uidErr := strconv.Atoi(fields[2])
+			_, priorErr := os.Stat(paths.StateFile)
+			owned := fields[4] == "NexVia maintenance account" || (priorErr == nil && prev.Username == cfg.Username)
+			if uidErr != nil || uid < 1000 || fields[5] != filepath.Join(paths.HomeBaseDir, cfg.Username) || !owned {
+				return MaintSSHConfig{}, errors.New("refusing to adopt an existing non-maintenance Linux account")
+			}
+		}
+	}
+
+	// Write and check the native OpenSSH configuration before modifying account credentials.
+	previousDrop, hadDrop := readFileIfExists(paths.SSHDropInFile)
+	legacyPath := filepath.Join(filepath.Dir(paths.SSHDropInFile), "90-nexvia-maint.conf")
+	legacyDrop, hadLegacy := readFileIfExists(legacyPath)
+	hadLegacy = legacyPath != paths.SSHDropInFile && hadLegacy && bytes.Contains(legacyDrop, []byte("Managed by NexVia SYS-09"))
+	keyPath := filepath.Join(filepath.Dir(paths.SSHDropInFile), "nexvia-maint.keys")
+	previousKeys, hadKeys := readFileIfExists(keyPath)
+	previousSudo, hadSudo := readFileIfExists(paths.SudoersFile)
+	previousState, hadState := readFileIfExists(paths.StateFile)
+	var oldShadow string
+	var passwordChanged, resourcesChanged, serviceChanged bool
+	var oldServiceActive, oldSocketActive, oldServiceEnabled, oldSocketEnabled bool
+	if applySystem {
+		if raw, err := exec.CommandContext(ctx, "getent", "shadow", cfg.Username).Output(); err == nil {
+			fields := strings.Split(strings.TrimSpace(string(raw)), ":")
+			if len(fields) >= 2 {
+				oldShadow = fields[1]
+			}
+		}
+		oldServiceActive = exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", "ssh.service").Run() == nil
+		oldSocketActive = exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", "ssh.socket").Run() == nil
+		oldServiceEnabled = exec.CommandContext(ctx, "systemctl", "is-enabled", "--quiet", "ssh.service").Run() == nil
+		oldSocketEnabled = exec.CommandContext(ctx, "systemctl", "is-enabled", "--quiet", "ssh.socket").Run() == nil
+	}
+	defer func() {
+		if retErr == nil {
+			return
+		}
+		retErr = errors.Join(retErr, restoreMaintFile(paths.SSHDropInFile, previousDrop, hadDrop, 0o644))
+		if hadLegacy {
+			retErr = errors.Join(retErr, restoreMaintFile(legacyPath, legacyDrop, true, 0o644))
+		}
+		if resourcesChanged {
+			retErr = errors.Join(retErr, restoreMaintFile(keyPath, previousKeys, hadKeys, 0o644), restoreMaintFile(paths.SudoersFile, previousSudo, hadSudo, 0o440), restoreMaintFile(paths.StateFile, previousState, hadState, 0o600))
+		}
+		if applySystem && (passwordChanged || serviceChanged) {
+			rollbackCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if passwordChanged {
+				if oldShadow == "" {
+					oldShadow = "!"
+				}
+				chCmd := exec.CommandContext(rollbackCtx, "chpasswd", "-e")
+				chCmd.Stdin = strings.NewReader(cfg.Username + ":" + oldShadow + "\n")
+				retErr = errors.Join(retErr, chCmd.Run())
+			}
+			if serviceChanged {
+				for _, unit := range []struct {
+					name            string
+					active, enabled bool
+				}{{"ssh.service", oldServiceActive, oldServiceEnabled}, {"ssh.socket", oldSocketActive, oldSocketEnabled}} {
+					enable := "disable"
+					if unit.enabled {
+						enable = "enable"
+					}
+					retErr = errors.Join(retErr, exec.CommandContext(rollbackCtx, "systemctl", enable, unit.name).Run())
+					action := "stop"
+					if unit.active {
+						action = "reload-or-restart"
+					}
+					retErr = errors.Join(retErr, exec.CommandContext(rollbackCtx, "systemctl", action, unit.name).Run())
+				}
+			}
+		}
+	}()
+
+	if cfg.Enabled {
+		if err := os.MkdirAll(filepath.Dir(paths.SSHDropInFile), 0o755); err != nil {
+			return MaintSSHConfig{}, err
+		}
+		if err := store.AtomicWriteFile(paths.SSHDropInFile, []byte(RenderSSHDDropIn(cfg, keyPath)), 0o644); err != nil {
+			return MaintSSHConfig{}, err
+		}
+		if hadLegacy {
+			if err := os.Remove(legacyPath); err != nil {
+				return MaintSSHConfig{}, err
+			}
+		}
+		if applySystem {
+			if err := ensureMaintSSHD(ctx); err != nil {
+				return MaintSSHConfig{}, err
+			}
+			if err := checkMaintSSHD(ctx, cfg); err != nil {
+				return MaintSSHConfig{}, err
+			}
+		}
+	}
 	if applySystem {
 		if err := exec.CommandContext(ctx, "id", cfg.Username).Run(); err != nil {
-			if out, err := exec.CommandContext(ctx, "useradd", "-m", "-s", "/bin/bash", cfg.Username).CombinedOutput(); err != nil {
+			if out, err := exec.CommandContext(ctx, "useradd", "-m", "-c", "NexVia maintenance account", "-s", "/bin/bash", cfg.Username).CombinedOutput(); err != nil {
 				return MaintSSHConfig{}, fmt.Errorf("create maintenance user %s: %w: %s", cfg.Username, err, strings.TrimSpace(string(out)))
 			}
 		}
 		if newPass != "" {
+			passwordChanged = true
 			chCmd := exec.CommandContext(ctx, "chpasswd")
 			chCmd.Stdin = bytes.NewBufferString(fmt.Sprintf("%s:%s\n", cfg.Username, newPass))
 			if out, err := chCmd.CombinedOutput(); err != nil {
 				return MaintSSHConfig{}, fmt.Errorf("set maintenance password for %s: %w: %s", cfg.Username, err, strings.TrimSpace(string(out)))
 			}
 		} else if cfg.Enabled && !cfg.PasswordAuthEnabled && !cfg.PasswordSet {
-			// Unlock account expiry (-e "") and shadow lock (-p '*') for pubkey-only login
-			_ = exec.CommandContext(ctx, "usermod", "-p", "*", "-e", "", "-s", "/bin/bash", cfg.Username).Run()
+			passwordChanged = true
+			if out, err := exec.CommandContext(ctx, "usermod", "-p", "*", cfg.Username).CombinedOutput(); err != nil {
+				return MaintSSHConfig{}, fmt.Errorf("prepare maintenance account: %w: %s", err, out)
+			}
 		}
 	}
 
-	sshDir := filepath.Join(paths.HomeBaseDir, cfg.Username, ".ssh")
-	if err := os.MkdirAll(sshDir, 0o700); err != nil {
-		return MaintSSHConfig{}, fmt.Errorf("create .ssh dir: %w", err)
-	}
-	_ = os.Chmod(sshDir, 0o700)
-	akPath := filepath.Join(sshDir, "authorized_keys")
+	// Public keys are owned exclusively by the privileged management service.
+	// The maintenance shell cannot change its own authorized key list or redirect
+	// privileged writes through a user-owned home directory.
+	resourcesChanged = true
 	if len(cfg.AuthorizedKeys) > 0 {
-		akBody := strings.Join(cfg.AuthorizedKeys, "\n") + "\n"
-		if err := store.AtomicWriteFile(akPath, []byte(akBody), 0o600); err != nil {
-			return MaintSSHConfig{}, fmt.Errorf("write authorized_keys: %w", err)
+		if err := os.MkdirAll(filepath.Dir(keyPath), 0o755); err != nil {
+			return MaintSSHConfig{}, err
 		}
-	} else {
-		_ = os.Remove(akPath)
-	}
-	if applySystem {
-		if out, err := exec.CommandContext(ctx, "chown", "-R", cfg.Username+":"+cfg.Username, sshDir).CombinedOutput(); err != nil {
-			return MaintSSHConfig{}, fmt.Errorf("chown %s: %w: %s", sshDir, err, strings.TrimSpace(string(out)))
+		if err := store.AtomicWriteFile(keyPath, []byte(strings.Join(cfg.AuthorizedKeys, "\n")+"\n"), 0o644); err != nil {
+			return MaintSSHConfig{}, err
 		}
+	} else if err := os.Remove(keyPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return MaintSSHConfig{}, err
 	}
 
 	if cfg.Enabled {
-		if applySystem {
-			// Ensure openssh-server is installed; report clear error instead of silently ignoring!
-			if _, err := exec.LookPath("sshd"); err != nil {
-				if _, statErr := os.Stat("/etc/apt/sources.list.d/nexvia-offline.list"); statErr == nil {
-					if out, aptErr := exec.CommandContext(ctx, "apt-get", "-o", "Dir::Etc::sourcelist=/etc/apt/sources.list.d/nexvia-offline.list", "-o", "Dir::Etc::sourceparts=-", "install", "-y", "--no-install-recommends", "openssh-server").CombinedOutput(); aptErr != nil {
-						return MaintSSHConfig{}, fmt.Errorf("openssh-server offline install failed: %w: %s", aptErr, strings.TrimSpace(string(out)))
-					}
-				}
-				if _, err := exec.LookPath("sshd"); err != nil {
-					return MaintSSHConfig{}, errors.New("openssh-server (sshd) is not installed on host; please install openssh-server before enabling SSH")
-				}
-			}
-			_ = exec.CommandContext(ctx, "usermod", "-e", "", "-s", "/bin/bash", cfg.Username).Run()
-		}
-
-		// Save previous drop-in for atomic rollback if `sshd -t` fails
-		prevDropIn, hadPrevDropIn := readFileIfExists(paths.SSHDropInFile)
-		sshdConf := RenderSSHDDropIn(cfg)
-		if err := os.MkdirAll(filepath.Dir(paths.SSHDropInFile), 0o755); err != nil {
-			return MaintSSHConfig{}, err
-		}
-		if err := store.AtomicWriteFile(paths.SSHDropInFile, []byte(sshdConf), 0o644); err != nil {
-			return MaintSSHConfig{}, err
-		}
-
-		if applySystem {
-			_ = os.MkdirAll("/run/sshd", 0o755)
-			ensureSSHHostKeys(ctx)
-			// Mandatory `sshd -t` preflight check with automatic rollback on failure (AUD-FIELD-002)
-			if sshdBin, err := exec.LookPath("sshd"); err == nil {
-				if out, err := exec.CommandContext(ctx, sshdBin, "-t").CombinedOutput(); err != nil {
-					if hadPrevDropIn {
-						_ = store.AtomicWriteFile(paths.SSHDropInFile, prevDropIn, 0o644)
-					} else {
-						_ = os.Remove(paths.SSHDropInFile)
-					}
-					return MaintSSHConfig{}, fmt.Errorf("sshd -t validation failed (rolled back previous config): %w: %s", err, strings.TrimSpace(string(out)))
-				}
-			}
-		}
 
 		if cfg.SudoEnabled {
 			if err := os.MkdirAll(filepath.Dir(paths.SudoersFile), 0o750); err != nil {
@@ -338,11 +400,14 @@ func ApplyMaintSSH(ctx context.Context, paths MaintSSHPaths, cfg MaintSSHConfig,
 
 		if applySystem {
 			if _, err := os.Stat("/run/systemd/system"); err == nil {
+				serviceChanged = true
 				_ = exec.CommandContext(ctx, "systemctl", "disable", "--now", "ssh.socket").Run()
 				if out, err := exec.CommandContext(ctx, "systemctl", "enable", "--now", "ssh.service").CombinedOutput(); err != nil {
 					return MaintSSHConfig{}, fmt.Errorf("enable ssh.service: %w: %s", err, strings.TrimSpace(string(out)))
 				}
-				_ = exec.CommandContext(ctx, "systemctl", "reload-or-restart", "ssh.service").Run()
+				if out, err := exec.CommandContext(ctx, "systemctl", "reload-or-restart", "ssh.service").CombinedOutput(); err != nil {
+					return MaintSSHConfig{}, fmt.Errorf("reload SSH: %w: %s", err, out)
+				}
 			}
 			cfg.ServiceStatus = probeSSHServiceStatus(ctx)
 		}
@@ -350,11 +415,17 @@ func ApplyMaintSSH(ctx context.Context, paths MaintSSHPaths, cfg MaintSSHConfig,
 		// Disable SSH service and remove sshd drop-in / sudoers, while PRESERVING saved keys in state & authorized_keys
 		if applySystem {
 			if _, err := os.Stat("/run/systemd/system"); err == nil {
-				_ = exec.CommandContext(ctx, "systemctl", "disable", "--now", "ssh.service", "ssh.socket").Run()
+				serviceChanged = true
+				if out, err := exec.CommandContext(ctx, "systemctl", "disable", "--now", "ssh.service", "ssh.socket").CombinedOutput(); err != nil {
+					return MaintSSHConfig{}, fmt.Errorf("disable SSH: %w: %s", err, out)
+				}
 			}
 		}
 		_ = os.Remove(paths.SudoersFile)
 		_ = os.Remove(paths.SSHDropInFile)
+		if hadLegacy {
+			_ = os.Remove(legacyPath)
+		}
 		cfg.ServiceStatus = "inactive"
 	}
 
@@ -366,6 +437,59 @@ func ApplyMaintSSH(ctx context.Context, paths MaintSSHPaths, cfg MaintSSHConfig,
 		return MaintSSHConfig{}, err
 	}
 	return cfg, nil
+}
+
+func ensureMaintSSHD(ctx context.Context) error {
+	if _, err := exec.LookPath("sshd"); err != nil {
+		if _, statErr := os.Stat("/etc/apt/sources.list.d/nexvia-offline.list"); statErr == nil {
+			if out, aptErr := exec.CommandContext(ctx, "apt-get", "-o", "Dir::Etc::sourcelist=/etc/apt/sources.list.d/nexvia-offline.list", "-o", "Dir::Etc::sourceparts=-", "install", "-y", "--no-install-recommends", "openssh-server").CombinedOutput(); aptErr != nil {
+				return fmt.Errorf("openssh-server offline install failed: %w: %s", aptErr, out)
+			}
+		}
+		if _, err := exec.LookPath("sshd"); err != nil {
+			return errors.New("openssh-server (sshd) is not installed")
+		}
+	}
+	if err := os.MkdirAll("/run/sshd", 0o755); err != nil {
+		return err
+	}
+	ensureSSHHostKeys(ctx)
+	return nil
+}
+
+func checkMaintSSHD(ctx context.Context, cfg MaintSSHConfig) error {
+	if out, err := exec.CommandContext(ctx, "sshd", "-t").CombinedOutput(); err != nil {
+		return fmt.Errorf("sshd -t validation failed: %w: %s", err, out)
+	}
+	out, err := exec.CommandContext(ctx, "sshd", "-T", "-C", "user="+cfg.Username+",host=localhost,addr=127.0.0.1").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("read effective SSH configuration: %w: %s", err, out)
+	}
+	for key, enabled := range map[string]bool{"passwordauthentication": cfg.PasswordAuthEnabled, "pubkeyauthentication": cfg.PubkeyAuthEnabled} {
+		value := "no"
+		if enabled {
+			value = "yes"
+		}
+		if !strings.Contains(string(out), key+" "+value+"\n") {
+			return fmt.Errorf("effective sshd configuration conflicts with %s", key)
+		}
+	}
+	for _, expected := range []string{"permitrootlogin no", "kbdinteractiveauthentication no", "allowusers " + cfg.Username} {
+		if !strings.Contains(string(out), expected+"\n") {
+			return fmt.Errorf("effective sshd setting differs: %s", expected)
+		}
+	}
+	return nil
+}
+
+func restoreMaintFile(path string, content []byte, existed bool, mode os.FileMode) error {
+	if existed {
+		return store.AtomicWriteFile(path, content, mode)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func readFileIfExists(p string) ([]byte, bool) {

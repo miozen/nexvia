@@ -245,7 +245,7 @@ async function verifyBackup(name: string) {
 async function restoreBackup(name: string) {
   const ok = await confirmDanger({
     title: `恢复备份「${name}」`,
-    message: `确认使用当前输入的 age 口令将系统基础配置恢复为备份「${name}」吗？恢复前将自动校验完整性与异机网卡映射。`,
+    message: `确认使用当前输入的 age 口令将系统基础配置恢复为备份「${name}」吗？恢复前将校验配置和备份完整性。涉及管理网络或安全边界的恢复，请从可信本地维护入口执行。`,
     confirmText: '确认恢复备份',
   })
   if (!ok) return
@@ -255,7 +255,7 @@ async function restoreBackup(name: string) {
       const res = await apiRequest<any>('/api/v1/system/backups/restore', { method: 'POST', body: JSON.stringify({ name, passphrase: backupPass.value }) })
       notifySuccess(`备份 ${name} 已成功恢复`, res.detail || '基础配置已恢复')
     } catch (e: any) {
-      notifyError('恢复备份失败', `${formatErrorMessage(e)}（原运行配置未受影响）`)
+      notifyError('恢复备份失败', formatErrorMessage(e))
     } finally {
       busy.value = false
     }

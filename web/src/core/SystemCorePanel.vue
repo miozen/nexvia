@@ -172,7 +172,7 @@
           </div>
           <el-form label-width="180px" size="small" style="max-width: 680px">
             <el-form-item label="启用 Debian 维护 SSH"><el-switch v-model="maintForm.enabled" /></el-form-item>
-            <el-form-item label="维护账号名称"><el-input v-model="maintForm.username" style="max-width: 240px" placeholder="nexvia-maint" /></el-form-item>
+            <el-form-item label="维护账号名称"><el-input v-model="maintForm.username" :disabled="maintAccountConfigured" style="max-width: 240px" placeholder="nexvia-maint" /></el-form-item>
             <el-form-item label="允许 SSH 公钥认证"><el-switch v-model="maintForm.pubkey_auth_enabled" /></el-form-item>
             <el-form-item label="允许 SSH 密码认证"><el-switch v-model="maintForm.password_auth_enabled" /></el-form-item>
             <el-form-item label="维护账号密码（只写）">
@@ -294,6 +294,7 @@ const pwForm = reactive({ username: '', current_password: '', new_password: '' }
 const totpEnroll = ref<{ secret: string; recovery_codes: string[] } | null>(null)
 const totpVerifyCode = ref('')
 const totpPassword = ref('')
+const maintAccountConfigured = ref(false)
 const maintForm = reactive({
   enabled: false,
   username: 'nexvia-maint',
@@ -553,6 +554,7 @@ async function loadMaintSSH() {
     const res = await apiRequest<any>('/api/v1/system/maint-ssh')
     maintForm.enabled = !!res.enabled
     maintForm.username = res.username || 'nexvia-maint'
+    maintAccountConfigured.value = !!res.updated_at
     maintForm.pubkey_auth_enabled = res.pubkey_auth_enabled !== false
     maintForm.password_auth_enabled = !!res.password_auth_enabled
     maintForm.password_set = !!res.password_set
@@ -574,6 +576,7 @@ async function saveMaintSSH() {
         body: JSON.stringify({ ...maintForm, authorized_keys: keys }),
       })
       maintForm.enabled = !!res.enabled
+      maintAccountConfigured.value = !!res.updated_at
       maintForm.password_set = !!res.password_set
       maintForm.new_password = ''
       maintFingerprints.value = res.key_fingerprints || []

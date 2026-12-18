@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"filippo.io/age"
+	"github.com/miozen/nexvia/internal/domain"
+	"github.com/miozen/nexvia/internal/store"
 )
 
 const (
@@ -37,6 +39,46 @@ type Manifest struct {
 	SourceHostname     string            `json:"source_hostname"`
 	NICRoles           map[string]string `json:"nic_roles"` // logical role -> source NIC (e.g. wan1 -> eth0)
 	OptionalComponents []string          `json:"optional_components_excluded"`
+}
+
+// LoadBaseConfig verifies the manifest, configuration, and the matching
+// verified recovery artifact when present in the archive.
+func LoadBaseConfig(manifest Manifest, dir string) (domain.BaseConfig, error) {
+	var cfg domain.BaseConfig
+	if manifest.Scope != "base" || manifest.SchemaVersion != 1 {
+		return cfg, errors.New("unsupported base backup scope or schema")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "base_config.json"))
+	if err != nil {
+		return cfg, fmt.Errorf("backup missing base_config.json: %w", err)
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return cfg, err
+	}
+	if err := cfg.Validate(); err != nil {
+		return cfg, err
+	}
+	art := store.ArtifactStore{Dir: dir}
+	if _, err := os.Stat(art.LastGoodPath()); err == nil {
+		env, err := art.LoadVerifiedLastGood()
+		if err != nil {
+			return cfg, err
+		}
+		actual, err := json.Marshal(cfg)
+		if err != nil {
+			return cfg, err
+		}
+		verified, err := json.Marshal(env.Config)
+		if err != nil {
+			return cfg, err
+		}
+		if !bytes.Equal(actual, verified) || cfg.Version != env.Version {
+			return cfg, errors.New("backup base configuration and last-good differ")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return cfg, err
+	}
+	return cfg, nil
 }
 
 // CreateEncryptedArchive packs files (relative path -> content) into a gzip tar
@@ -311,13 +353,7 @@ func (s RetentionStore) SaveWithRetention(name string, encrypted []byte) (string
 		return "", err
 	}
 	finalPath := filepath.Join(s.Dir, name)
-	tmpPath := finalPath + ".tmp"
-	if err := os.WriteFile(tmpPath, encrypted, 0o600); err != nil {
-		_ = os.Remove(tmpPath)
-		return "", err
-	}
-	if err := os.Rename(tmpPath, finalPath); err != nil {
-		_ = os.Remove(tmpPath)
+	if err := store.AtomicWriteFile(finalPath, encrypted, 0o600); err != nil {
 		return "", err
 	}
 

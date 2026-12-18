@@ -7,6 +7,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -535,6 +536,8 @@ func main() {
 				return ops.LoadMaintSSHConfig(paths), nil
 			},
 			"maint_ssh_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				writeMu.Lock()
+				defer writeMu.Unlock()
 				var cfg ops.MaintSSHConfig
 				if err := json.Unmarshal(req.Payload, &cfg); err != nil {
 					return nil, err
@@ -788,6 +791,14 @@ func main() {
 				return map[string]any{"backups": out, "max_retention": backup.MaxRetentionCopies}, nil
 			},
 			"backup_create": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				writeMu.Lock()
+				defer writeMu.Unlock()
+				if trialCoord.IsTrialPending() {
+					return nil, errors.New("conflict: active trial pending")
+				}
+				if err := tx.RequireNoConfigRecovery(artStore); err != nil {
+					return nil, err
+				}
 				var p struct {
 					Passphrase string `json:"passphrase"`
 				}
@@ -795,19 +806,31 @@ func main() {
 					return nil, err
 				}
 				files := map[string][]byte{}
-				if _, statErr := os.Stat(artStore.LastGoodPath()); statErr == nil {
-					lg, err := os.ReadFile(artStore.LastGoodPath())
-					if err != nil {
-						return nil, fmt.Errorf("backup_create failed reading existing last_good.json: %w", err)
-					}
-					files["last_good.json"] = lg
-				}
 				cfg, err := cfgStore.CurrentConfig()
 				if err != nil {
 					return nil, fmt.Errorf("backup_create requires valid committed base config: %w", err)
 				}
-				b, _ := json.MarshalIndent(cfg, "", "  ")
+				verified, err := artStore.LoadVerifiedLastGood()
+				if err != nil {
+					return nil, fmt.Errorf("backup_create requires verified last-good: %w", err)
+				}
+				b, err := json.MarshalIndent(cfg, "", "  ")
+				if err != nil {
+					return nil, err
+				}
+				verifiedConfig, err := json.MarshalIndent(verified.Config, "", "  ")
+				if err != nil {
+					return nil, err
+				}
+				if verified.Version != cfg.Version || !bytes.Equal(b, verifiedConfig) {
+					return nil, errors.New("backup_create: SQLite and verified last-good differ")
+				}
 				files["base_config.json"] = b
+				lg, err := json.MarshalIndent(verified, "", "  ")
+				if err != nil {
+					return nil, err
+				}
+				files["last_good.json"] = lg
 				host, _ := os.Hostname()
 				nicRoles := map[string]string{}
 				for _, w := range cfg.WANs {
@@ -834,7 +857,7 @@ func main() {
 				if err != nil {
 					return nil, err
 				}
-				name := fmt.Sprintf("nexvia-base-%s.tar.gz.age", time.Now().UTC().Format("20060102T150405Z"))
+				name := fmt.Sprintf("nexvia-base-%s.tar.gz.age", time.Now().UTC().Format("20060102T150405.000000000Z"))
 				savedPath, err := backupRet.SaveWithRetention(name, enc)
 				if err != nil {
 					return nil, err
@@ -869,6 +892,9 @@ func main() {
 				if err != nil {
 					return nil, err
 				}
+				if _, err := backup.LoadBaseConfig(man, stage); err != nil {
+					return nil, err
+				}
 				return map[string]any{"verified": true, "manifest": man, "file_count": len(extracted)}, nil
 			},
 			"backup_restore": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -878,12 +904,16 @@ func main() {
 					return nil, errors.New("conflict: active trial pending confirmation; confirm or rollback trial before restoring backup")
 				}
 				var p struct {
-					Name       string            `json:"name"`
-					Passphrase string            `json:"passphrase"`
-					NICMap     map[string]string `json:"nic_map,omitempty"`
+					Name          string            `json:"name"`
+					Passphrase    string            `json:"passphrase"`
+					NICMap        map[string]string `json:"nic_map,omitempty"`
+					LocalRecovery bool              `json:"local_recovery,omitempty"`
 				}
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
+				}
+				if p.LocalRecovery && peer.UID != 0 {
+					return nil, errors.New("local recovery requires root peer")
 				}
 				if p.Name == "" || strings.ContainsAny(p.Name, "/\\") || strings.Contains(p.Name, "..") {
 					return nil, errors.New("invalid backup name")
@@ -917,12 +947,8 @@ func main() {
 						return nil, err
 					}
 				}
-				rawCfg, err := os.ReadFile(filepath.Join(stage, "base_config.json"))
+				restoredCfg, err := backup.LoadBaseConfig(man, stage)
 				if err != nil {
-					return nil, fmt.Errorf("backup missing base_config.json: %w", err)
-				}
-				var restoredCfg domain.BaseConfig
-				if err := json.Unmarshal(rawCfg, &restoredCfg); err != nil {
 					return nil, err
 				}
 				if len(p.NICMap) > 0 {
@@ -938,6 +964,22 @@ func main() {
 							}
 						}
 					}
+					for i := range restoredCfg.VLANs {
+						if mapped := p.NICMap[restoredCfg.VLANs[i].ParentIface]; mapped != "" {
+							restoredCfg.VLANs[i].ParentIface = mapped
+						}
+					}
+					for i := range restoredCfg.StaticRoutes {
+						if mapped := p.NICMap[restoredCfg.StaticRoutes[i].Interface]; mapped != "" {
+							restoredCfg.StaticRoutes[i].Interface = mapped
+						}
+					}
+					for i := range restoredCfg.Security.StaticNeighbors {
+						if mapped := p.NICMap[restoredCfg.Security.StaticNeighbors[i].Interface]; mapped != "" {
+							restoredCfg.Security.StaticNeighbors[i].Interface = mapped
+						}
+					}
+
 				}
 				if err := restoredCfg.Validate(); err != nil {
 					return nil, err
@@ -945,6 +987,17 @@ func main() {
 				prevCfg, prevErr := cfgStore.CurrentConfig()
 				if prevErr != nil && !errors.Is(prevErr, store.ErrNotFound) {
 					return nil, prevErr
+				}
+				if prevErr == nil && !p.LocalRecovery {
+					if high, reason := domain.TouchesManagementScope(prevCfg, restoredCfg); high {
+						return nil, fmt.Errorf("high_risk_requires_trial: backup changes management scope (%s); use trusted local recovery", reason)
+					}
+				}
+				if restoredCfg.Policy.EnableLevel1CNv4 || restoredCfg.Policy.EnableLevel1CNv6 {
+					snap, err := ipListMgr.ActiveSnapshot()
+					if err != nil || (restoredCfg.Policy.EnableLevel1CNv4 && len(snap.IPv4) == 0) || (restoredCfg.Policy.EnableLevel1CNv6 && len(snap.IPv6) == 0) {
+						return nil, errors.New("level1_iplist_required: backup requires a valid active OBJ-08 library")
+					}
 				}
 				var applyRep adapter.ApplyReport
 				env, err := trialCoord.CommitConfig(cfgStore, prevCfg.Version, req.OpID, restoredCfg, func(cfg domain.BaseConfig) error {

@@ -1,6 +1,6 @@
 # Nexvia — CURRENT_PLAN
 
-已完成 `BASE-01：基础功能收口、可选组件隔离、独立基础制品` 的实际自验。已完成 `BASE-02：配置事务、试生效、持久化及失败回退` 的定向与离线 Debian 自验。用户已确认前两项成果，并授权连续推进 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 至 `BASE-08：SSH、本地维护、备份及恢复`。已通过 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 的隔离 Debian 定向验收，已通过 `BASE-04：LAN、DHCP、网桥及 VLAN 稳定性` 隔离 Debian 定向验收，已通过 `BASE-05：一级分流、对象、防火墙及 NAT` 的隔离 Debian 定向验收，已通过 `BASE-06：基础 DNS、上游切换及线路诊断` 的隔离 Debian 定向验收，已通过 `BASE-07：Web 日常使用、基础权限及凭据安全` 的隔离 Debian 定向验收，下一任务为 `BASE-08：SSH、本地维护、备份及恢复`。本轮授权范围到此为止。治理依据见 [BASE-D01 至 BASE-D10](DECISIONS.md) 和 [验收契约](IMPLEMENTATION_ACCEPTANCE_CONTRACT.md)。
+已完成 `BASE-01：基础功能收口、可选组件隔离、独立基础制品` 的实际自验。已完成 `BASE-02：配置事务、试生效、持久化及失败回退` 的定向与离线 Debian 自验。用户已确认前两项成果，并授权连续推进 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 至 `BASE-08：SSH、本地维护、备份及恢复`。已通过 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 的隔离 Debian 定向验收，已通过 `BASE-04：LAN、DHCP、网桥及 VLAN 稳定性` 隔离 Debian 定向验收，已通过 `BASE-05：一级分流、对象、防火墙及 NAT` 的隔离 Debian 定向验收，已通过 `BASE-06：基础 DNS、上游切换及线路诊断` 的隔离 Debian 定向验收，已通过 `BASE-07：Web 日常使用、基础权限及凭据安全` 的隔离 Debian 定向验收，正在执行 `BASE-08：SSH、本地维护、备份及恢复`。本轮授权范围到此为止。治理依据见 [BASE-D01 至 BASE-D10](DECISIONS.md) 和 [验收契约](IMPLEMENTATION_ACCEPTANCE_CONTRACT.md)。
 
 ## 当前产品开发主线
 
@@ -19,7 +19,7 @@
 | BASE-05：一级分流、对象、防火墙及 NAT | 隔离 Debian 定向验收通过：ACL、NAT、DNAT 绕过修复、回流、OBJ-08 内核集合及无代理直连回退 |
 | BASE-06：基础 DNS、上游切换及线路诊断 | 隔离 Debian 定向验收通过：有序主备及回切、本地双栈解析、无泄漏、DoT 验证、严格拒绝明文、线路诊断 |
 | BASE-07：Web 日常使用、基础权限及凭据安全 | 隔离 Debian HTTPS 定向验收通过：角色、CSRF、凭据、会话、TOTP、恢复码和 API 重启；浏览器逐页待验证 |
-| BASE-08：SSH、本地维护、备份及恢复 | 下一任务，已授权 |
+| BASE-08：SSH、本地维护、备份及恢复 | WIP：SSH 密钥及密码实测缺陷修复，备份恢复候选待实际复验 |
 | BASE-09：基础系统集成、安装制品及隔离长稳 | 登记，待授权 |
 | BASE-10：N3710 实机测试及长稳 | 登记，待独立实机授权 |
 

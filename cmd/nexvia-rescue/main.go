@@ -1,7 +1,8 @@
 // Command nexvia-rescue is Nexvia's standalone 120s rollback supervisor,
 // local trusted management port binder (A01), and offline local console rescue
-// binary (SYS-11 / A06). It has ZERO dependency on nexvia-api, SQLite, Web UI,
-// Docker, Omnia, or internet connectivity.
+// binary (SYS-11 / A06). Watchdog and emergency rendering remain independent
+// of the Web API, Docker, Omnia, and Internet access. Explicit local account
+// recovery uses its SQLite database; encrypted backup restore uses nexvia-ctl.
 //
 // Execution safety contract (A06):
 //   - Read-only diagnosis: status, decrypt-verify (never mutate system)
@@ -23,9 +24,11 @@ import (
 	"time"
 
 	"github.com/miozen/nexvia/internal/adapter"
+	"github.com/miozen/nexvia/internal/auth"
 	"github.com/miozen/nexvia/internal/backup"
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/domain"
+	"github.com/miozen/nexvia/internal/ipc"
 	"github.com/miozen/nexvia/internal/iplist"
 	"github.com/miozen/nexvia/internal/store"
 	"github.com/miozen/nexvia/internal/tx"
@@ -68,7 +71,7 @@ func main() {
 	applySystem := flag.Bool("apply-system", false, "Re-apply restored configs to live Linux subsystems")
 	execute := flag.Bool("execute", false, "Explicitly authorize mutating operations (otherwise runs in read-only preview mode)")
 	dryRun := flag.Bool("dry-run", false, "Force preview-only output without modifying files or system state")
-	mode := flag.String("mode", "status", "Mode: status | decrypt-verify | watch-trial | boot-reconcile | emergency-restore | emergency-enter | emergency-exit | bind-mgmt-port | console")
+	mode := flag.String("mode", "status", "Mode: status | decrypt-verify | restore-backup | reset-web-account | watch-trial | boot-reconcile | emergency-restore | emergency-enter | emergency-exit | bind-mgmt-port | console")
 	trialID := flag.String("trial-id", "", "Trial ID for a one-shot watchdog")
 	waitMs := flag.Int("wait-ms", 120000, "Monotonic wait duration in ms for watch-trial mode")
 	bindIface := flag.String("iface", "", "Physical NIC name to bind to management bridge br_lan1 (for bind-mgmt-port)")
@@ -76,7 +79,9 @@ func main() {
 	wanMode := flag.String("wan-mode", "dhcp", "WAN1 initial mode: dhcp (default) | none")
 	lanCIDR := flag.String("lan-cidr", "10.10.10.1/24", "Management LAN CIDR (for bind-mgmt-port)")
 	backupFile := flag.String("backup-file", "", "Path to .age encrypted backup file (for decrypt-verify)")
-	passFile := flag.String("passphrase-file", "", "Path to file containing backup passphrase (for decrypt-verify)")
+	passFile := flag.String("passphrase-file", "", "Path to protected file containing passphrase or replacement password")
+	username := flag.String("username", "", "Existing enabled Web account for local credential reset")
+	nicMapFile := flag.String("nic-map-file", "", "Optional JSON source-interface to destination-interface mapping for local backup restore")
 	stagingDir := flag.String("staging-dir", "", "Safe staging directory for decrypt-verify extraction")
 	showVersion := flag.Bool("version", false, "Print version")
 	flag.Parse()
@@ -271,6 +276,76 @@ func main() {
 		// D82: Trusted local console helper (no public default password, no root shell).
 		runLocalConsole(paths, art, *artDir, *applySystem)
 
+	case "restore-backup":
+		if !doExecute || os.Geteuid() != 0 || *backupFile == "" || *passFile == "" {
+			fmt.Fprintln(os.Stderr, "restore-backup requires trusted root, -execute, -backup-file and -passphrase-file")
+			os.Exit(2)
+		}
+		pass, err := readProtectedSecret(*passFile)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		nicMap := map[string]string{}
+		if *nicMapFile != "" {
+			data, err := os.ReadFile(*nicMapFile)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			if err := json.Unmarshal(data, &nicMap); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+		}
+		name := filepath.Base(*backupFile)
+		if *backupFile != name && filepath.Clean(*backupFile) != filepath.Join("/var/lib/nexvia/backups", name) {
+			fmt.Fprintln(os.Stderr, "restore-backup requires an archive in /var/lib/nexvia/backups")
+			os.Exit(2)
+		}
+		payload, _ := json.Marshal(map[string]any{"name": name, "passphrase": pass, "nic_map": nicMap, "local_recovery": true})
+		reply, err := ipc.Call("/run/nexvia/ctl.sock", ipc.Request{Action: "backup_restore", OpID: fmt.Sprintf("local-restore-%d", time.Now().UnixNano()), Payload: payload}, 60*time.Second)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if !reply.OK {
+			fmt.Fprintln(os.Stderr, reply.Error)
+			os.Exit(1)
+		}
+		fmt.Println(string(reply.Data))
+
+	case "reset-web-account":
+		if !doExecute || os.Geteuid() != 0 || *username == "" || *passFile == "" {
+			fmt.Fprintln(os.Stderr, "reset-web-account requires trusted root, -execute, -username and -passphrase-file")
+			os.Exit(2)
+		}
+		if status, _ := exec.Command("systemctl", "is-active", "nexvia-api.service").Output(); strings.TrimSpace(string(status)) != "inactive" {
+			fmt.Fprintln(os.Stderr, "stop nexvia-api.service before resetting local credentials")
+			os.Exit(1)
+		}
+		pass, err := readProtectedSecret(*passFile)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		dbPath := "/var/lib/nexvia-api/auth.db"
+		if _, err := os.Stat(dbPath); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		manager, err := auth.OpenPersistentManager(dbPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		defer manager.Close()
+		if err := manager.ResetLocalCredentials(*username, pass); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("Local Web credential reset succeeded; start nexvia-api.service and enroll TOTP again.")
+
 	case "decrypt-verify":
 		// Strictly read-only verification (A06)
 		if *backupFile == "" || *passFile == "" || *stagingDir == "" {
@@ -310,6 +385,21 @@ func main() {
 		fmt.Fprintf(os.Stderr, "unknown mode %q\n", *mode)
 		os.Exit(2)
 	}
+}
+
+func readProtectedSecret(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("secret file must be regular and private (0600)")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(data), "\r\n"), nil
 }
 
 func applyBindPorts(paths adapter.SystemPaths, lanIface, wanIface, wanMode, lanCIDR, mgmtIP string, applySystem bool) error {

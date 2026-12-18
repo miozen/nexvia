@@ -44,7 +44,7 @@ func TestMaintSSHEnableAndRevoke(t *testing.T) {
 	applied, err := ApplyMaintSSH(context.Background(), paths, MaintSSHConfig{
 		Enabled:        true,
 		Username:       DefaultMaintUser,
-		AuthorizedKeys: []string{"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey ops@workstation"},
+		AuthorizedKeys: []string{"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ops@workstation"},
 		SudoEnabled:    true,
 		ListenLANOnly:  true,
 	}, false)
@@ -61,7 +61,7 @@ func TestMaintSSHEnableAndRevoke(t *testing.T) {
 	if _, err := os.Stat(paths.SudoersFile); err != nil {
 		t.Fatalf("expected sudoers file to exist: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(paths.HomeBaseDir, DefaultMaintUser, ".ssh", "authorized_keys")); err != nil {
+	if _, err := os.Stat(filepath.Join(filepath.Dir(paths.SSHDropInFile), "nexvia-maint.keys")); err != nil {
 		t.Fatalf("expected authorized_keys to exist: %v", err)
 	}
 
@@ -82,7 +82,7 @@ func TestMaintSSHEnableAndRevoke(t *testing.T) {
 	if _, err := os.Stat(paths.SudoersFile); !os.IsNotExist(err) {
 		t.Fatalf("expected sudoers removed on revoke")
 	}
-	if _, err := os.Stat(filepath.Join(paths.HomeBaseDir, DefaultMaintUser, ".ssh", "authorized_keys")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(filepath.Dir(paths.SSHDropInFile), "nexvia-maint.keys")); !os.IsNotExist(err) {
 		t.Fatalf("expected authorized_keys removed on revoke")
 	}
 }
@@ -118,7 +118,7 @@ func TestMaintSSHDualAuthFingerprintsAndNoPlaintextStorage(t *testing.T) {
 	if len(savedOff.AuthorizedKeys) != 1 || len(savedOff.KeyFingerprints) != 1 || !strings.HasPrefix(savedOff.KeyFingerprints[0].Fingerprint, "SHA256:") {
 		t.Fatalf("expected 1 deduplicated key with SHA256 fingerprint, got %+v", savedOff)
 	}
-	if _, err := os.Stat(filepath.Join(paths.HomeBaseDir, DefaultMaintUser, ".ssh", "authorized_keys")); err != nil {
+	if _, err := os.Stat(filepath.Join(filepath.Dir(paths.SSHDropInFile), "nexvia-maint.keys")); err != nil {
 		t.Fatalf("expected authorized_keys preserved when saving keys with enabled=false: %v", err)
 	}
 

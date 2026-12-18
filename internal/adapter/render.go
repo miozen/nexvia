@@ -381,6 +381,17 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 	b.WriteString("        type filter hook input priority 0; policy accept;\n")
 	b.WriteString("        iifname \"lo\" accept\n")
 	b.WriteString("        ct state established,related accept\n")
+	var managementBridges []string
+	for _, lan := range cfg.LANs {
+		if lan.IsManagement {
+			managementBridges = append(managementBridges, fmt.Sprintf("%q", lan.BridgeName))
+		}
+	}
+	if len(managementBridges) > 0 {
+		fmt.Fprintf(&b, "        iifname != { %s } tcp dport 22 drop\n", strings.Join(managementBridges, ", "))
+	} else {
+		b.WriteString("        tcp dport 22 drop\n")
+	}
 	for _, acl := range cfg.Security.ACLRules {
 		if acl.Direction == "input" && !isRuleExpired(acl.ExpiresAt) {
 			writeACLRule(&b, acl, cfg.Objects)
