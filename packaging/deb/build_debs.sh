@@ -317,6 +317,7 @@ Requires=nexvia-ctl.service
 Type=simple
 User=nexvia
 Group=nexvia
+UMask=0077
 EnvironmentFile=-/etc/default/nexvia-api
 ExecStart=/usr/local/sbin/nexvia-api -listen ${NEXVIA_API_LISTEN} -ctl-socket /run/nexvia/ctl.sock -state-dir /var/lib/nexvia-api -web-dir /usr/share/nexvia/web -tls-auto $NEXVIA_API_EXTRA_ARGS
 NoNewPrivileges=yes

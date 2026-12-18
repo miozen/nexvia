@@ -57,6 +57,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/auth/logout", s.requireAuth(true, nil, s.handleLogout))
 	mux.HandleFunc("/api/v1/auth/me", s.requireAuth(false, nil, s.handleMe))
 	mux.HandleFunc("/api/v1/auth/sessions", s.requireAuth(false, nil, s.handleSessions))
+	mux.HandleFunc("/api/v1/auth/sessions/revoke", s.requireAuth(true, nil, s.handleSessionRevoke))
 	mux.HandleFunc("/api/v1/auth/totp/setup", s.requireAuth(true, nil, s.handleTOTPSetup))
 	mux.HandleFunc("/api/v1/auth/totp/verify", s.requireAuth(true, nil, s.handleTOTPVerify))
 	mux.HandleFunc("/api/v1/overview", s.requireAuth(false, nil, s.handleOverview))
@@ -575,6 +576,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		TOTPCode string `json:"totp_code"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
@@ -584,8 +586,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	sess, err := s.Auth.Login(host, body.Username, body.Password)
+	sess, err := s.Auth.Login(host, body.Username, body.Password, body.TOTPCode)
 	if err != nil {
+		if errors.Is(err, auth.ErrTOTPRequired) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "totp_required"})
+			return
+		}
 		if errors.Is(err, auth.ErrRateLimited) {
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
 			return
@@ -609,7 +615,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
-	s.Auth.RevokeSession(sess.ID)
+	if err := s.Auth.RevokeSession(sess.ID); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "session_revoke_failed"})
+		return
+	}
 	s.Auth.RecordAudit(sess.Username, sess.Role, "logout", "OK", "session_revoked")
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -909,7 +918,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request, sess *au
 	}
 	all := s.Auth.ListSessions()
 	if sess.Role != auth.RoleSuperAdmin {
-		filtered := make([]auth.Session, 0)
+		filtered := make([]auth.SessionSummary, 0)
 		for _, item := range all {
 			if item.Username == sess.Username {
 				filtered = append(filtered, item)
@@ -918,6 +927,33 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request, sess *au
 		all = filtered
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": all})
+}
+
+func (s *Server) handleSessionRevoke(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		return
+	}
+	var body struct {
+		Reference string `json:"reference"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Reference == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_session_reference"})
+		return
+	}
+	if err := s.Auth.RevokeSessionReference(sess, body.Reference); err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, auth.ErrForbidden) {
+			status = http.StatusForbidden
+		}
+		if errors.Is(err, auth.ErrUnauthorized) {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, map[string]string{"error": "session_revoke_failed"})
+		return
+	}
+	s.Auth.RecordAudit(sess.Username, sess.Role, "revoke_session", "OK", "session_revoked")
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleUserPassword(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
@@ -942,11 +978,9 @@ func (s *Server) handleUserPassword(w http.ResponseWriter, r *http.Request, sess
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden_role"})
 		return
 	}
-	if target == sess.Username {
-		if err := s.Auth.VerifyPassword(sess.Username, body.CurrentPassword); err != nil {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_current_password"})
-			return
-		}
+	if err := s.Auth.VerifyPassword(sess.Username, body.CurrentPassword); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_current_password"})
+		return
 	}
 	if err := s.Auth.ChangePassword(target, body.NewPassword); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -986,12 +1020,20 @@ func (s *Server) handleTOTPSetup(w http.ResponseWriter, r *http.Request, sess *a
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
 		return
 	}
+	var body struct {
+		CurrentPassword string `json:"current_password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || s.Auth.VerifyPassword(sess.Username, body.CurrentPassword) != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_current_password"})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	sec, codes, err := s.Auth.SetupTOTP(sess.Username)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	s.Auth.RecordAudit(sess.Username, sess.Role, "totp_setup", "OK", "enrolled")
+	s.Auth.RecordAudit(sess.Username, sess.Role, "totp_setup", "OK", "pending_confirmation")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"username":       sess.Username,
 		"secret":         sec,
@@ -1012,13 +1054,13 @@ func (s *Server) handleTOTPVerify(w http.ResponseWriter, r *http.Request, sess *
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
 		return
 	}
-	if !s.Auth.VerifyUserTOTP(sess.Username, body.Code, time.Now()) {
+	if !s.Auth.ConfirmTOTP(sess.Username, body.Code, time.Now()) {
 		s.Auth.RecordAudit(sess.Username, sess.Role, "totp_verify", "FAILED", "invalid_code")
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_totp_code"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_totp_code"})
 		return
 	}
 	s.Auth.RecordAudit(sess.Username, sess.Role, "totp_verify", "OK", "verified")
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "verified": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "verified": true, "sessions_revoked": true})
 }
 
 func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {

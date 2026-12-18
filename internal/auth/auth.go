@@ -26,12 +26,13 @@ const (
 )
 
 var (
-	ErrUnauthorized     = errors.New("unauthorized")
-	ErrForbidden        = errors.New("forbidden")
-	ErrLastSuperAdmin   = errors.New("cannot delete or demote the last superadmin")
-	ErrRateLimited      = errors.New("too many failed login attempts")
-	ErrInvalidRole      = errors.New("invalid role; only superadmin, operator, readonly are allowed")
-	ErrWeakPassword     = errors.New("password must be at least 10 characters")
+	ErrUnauthorized   = errors.New("unauthorized")
+	ErrForbidden      = errors.New("forbidden")
+	ErrLastSuperAdmin = errors.New("cannot delete or demote the last superadmin")
+	ErrRateLimited    = errors.New("too many failed login attempts")
+	ErrInvalidRole    = errors.New("invalid role; only superadmin, operator, readonly are allowed")
+	ErrTOTPRequired   = errors.New("totp_required")
+	ErrWeakPassword   = errors.New("password must be at least 10 characters")
 )
 
 const SessionIdleTimeout = 30 * time.Minute
@@ -57,12 +58,12 @@ type Session struct {
 }
 
 type AuditEntry struct {
-	TimeUTC  string `json:"time_utc"`
-	Actor    string `json:"actor"`
-	Role     Role   `json:"role"`
-	Action   string `json:"action"`
-	Result   string `json:"result"`
-	Detail   string `json:"detail"`
+	TimeUTC string `json:"time_utc"`
+	Actor   string `json:"actor"`
+	Role    Role   `json:"role"`
+	Action  string `json:"action"`
+	Result  string `json:"result"`
+	Detail  string `json:"detail"`
 }
 
 type Manager struct {
@@ -116,11 +117,13 @@ func (m *Manager) CreateUser(username, password string, role Role) error {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, exists := m.users[username]; exists {
+		return fmt.Errorf("user %q already exists", username)
+	}
 	if m.db != nil {
 		now := time.Now().UTC().Format(time.RFC3339)
 		if _, err := m.db.Exec(
-			`INSERT INTO users (username, role, salt_hex, hash_hex, created_utc) VALUES (?, ?, ?, ?, ?)
-			 ON CONFLICT(username) DO UPDATE SET role=excluded.role, salt_hex=excluded.salt_hex, hash_hex=excluded.hash_hex`,
+			`INSERT INTO users (username, role, salt_hex, hash_hex, created_utc) VALUES (?, ?, ?, ?, ?)`,
 			username, string(role), hex.EncodeToString(salt), hex.EncodeToString(h), now,
 		); err != nil {
 			return err
@@ -138,10 +141,10 @@ func (m *Manager) DeleteUser(target string) error {
 	if !ok {
 		return fmt.Errorf("user %q not found", target)
 	}
-	if u.Role == RoleSuperAdmin {
+	if u.Role == RoleSuperAdmin && !u.Disabled {
 		count := 0
 		for _, other := range m.users {
-			if other.Role == RoleSuperAdmin {
+			if other.Role == RoleSuperAdmin && !other.Disabled {
 				count++
 			}
 		}
@@ -149,24 +152,15 @@ func (m *Manager) DeleteUser(target string) error {
 			return ErrLastSuperAdmin
 		}
 	}
-	if m.db != nil {
-		if _, err := m.db.Exec("DELETE FROM users WHERE username = ?", target); err != nil {
-			return err
-		}
-		_, _ = m.db.Exec("DELETE FROM sessions WHERE username = ?", target)
+	if err := m.updateUserAndRevokeLocked(target, "DELETE FROM users WHERE username = ?", target); err != nil {
+		return err
 	}
 	delete(m.users, target)
-	// Revoke active sessions for deleted user
-	for sid, sess := range m.sessions {
-		if sess.Username == target {
-			delete(m.sessions, sid)
-		}
-	}
 	return nil
 }
 
 // Login authenticates username/password with per-client rate limiting.
-func (m *Manager) Login(clientKey, username, password string) (*Session, error) {
+func (m *Manager) Login(clientKey, username, password string, factor ...string) (*Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -195,23 +189,37 @@ func (m *Manager) Login(clientKey, username, password string) (*Session, error) 
 		return nil, ErrUnauthorized
 	}
 
+	if u.TOTPEnabled {
+		if len(factor) == 0 || factor[0] == "" {
+			return nil, ErrTOTPRequired
+		}
+		if !m.verifyFactorLocked(u, factor[0], now) {
+			m.failures[clientKey] = append(m.failures[clientKey], now)
+			m.recordAuditLocked(username, u.Role, "login", "FAILED", "invalid_second_factor")
+			return nil, ErrUnauthorized
+		}
+	}
+
 	sess := &Session{
 		ID:         randomHex(24),
 		Username:   u.Username,
 		Role:       u.Role,
 		CSRFToken:  randomHex(16),
-		ExpiresAt:  now.Add(8 * time.Hour),
+		ExpiresAt:  now.Add(24 * time.Hour),
 		LastSeenAt: now,
 	}
-	m.sessions[sess.ID] = sess
 	if m.db != nil {
-		_, _ = m.db.Exec(
-			"INSERT OR REPLACE INTO sessions (id, username, role, csrf_token, expires_utc) VALUES (?, ?, ?, ?, ?)",
-			sess.ID, sess.Username, string(sess.Role), sess.CSRFToken, sess.ExpiresAt.UTC().Format(time.RFC3339),
-		)
+		if _, err := m.db.Exec(
+			"INSERT INTO sessions (id, username, role, csrf_token, expires_utc, last_seen_utc) VALUES (?, ?, ?, ?, ?, ?)",
+			sess.ID, sess.Username, string(sess.Role), sess.CSRFToken, sess.ExpiresAt.UTC().Format(time.RFC3339), now.UTC().Format(time.RFC3339),
+		); err != nil {
+			return nil, err
+		}
 	}
+	m.sessions[sess.ID] = sess
 	m.recordAuditLocked(u.Username, u.Role, "login", "OK", "session_issued")
-	return sess, nil
+	copy := *sess
+	return &copy, nil
 }
 
 func (m *Manager) ValidateSession(sid string) (*Session, error) {
@@ -229,24 +237,37 @@ func (m *Manager) ValidateSession(sid string) (*Session, error) {
 		}
 		return nil, ErrUnauthorized
 	}
-	if u, exists := m.users[s.Username]; !exists || u.Disabled {
+	if u, exists := m.users[s.Username]; !exists || u.Disabled || u.Role != s.Role {
 		delete(m.sessions, sid)
 		if m.db != nil {
 			_, _ = m.db.Exec("DELETE FROM sessions WHERE id = ?", sid)
 		}
 		return nil, ErrUnauthorized
 	}
+	if m.db != nil {
+		if _, err := m.db.Exec("UPDATE sessions SET last_seen_utc = ? WHERE id = ?", now.UTC().Format(time.RFC3339), sid); err != nil {
+			return nil, err
+		}
+	}
 	s.LastSeenAt = now
-	return s, nil
+	copy := *s
+	return &copy, nil
 }
 
-func (m *Manager) RevokeSession(sid string) {
+func (m *Manager) RevokeSession(sid string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.sessions, sid)
+	return m.revokeSessionLocked(sid)
+}
+
+func (m *Manager) revokeSessionLocked(sid string) error {
 	if m.db != nil {
-		_, _ = m.db.Exec("DELETE FROM sessions WHERE id = ?", sid)
+		if _, err := m.db.Exec("DELETE FROM sessions WHERE id = ?", sid); err != nil {
+			return err
+		}
 	}
+	delete(m.sessions, sid)
+	return nil
 }
 
 func (m *Manager) ListUsers() []User {
@@ -258,7 +279,7 @@ func (m *Manager) ListUsers() []User {
 			Username:    u.Username,
 			Role:        u.Role,
 			Disabled:    u.Disabled,
-			TOTPEnabled: u.totpSecret != "",
+			TOTPEnabled: u.TOTPEnabled,
 		})
 	}
 	return out

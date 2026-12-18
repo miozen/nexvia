@@ -524,6 +524,14 @@ paths:
       responses:
         "200":
           description: Active session list
+  /api/v1/auth/sessions/revoke:
+    post:
+      summary: Revoke an authorized active session using its public reference (requires CSRF)
+      responses:
+        "200":
+          description: Session revoked
+        "403":
+          description: Forbidden
   /api/v1/auth/totp/setup:
     post:
       summary: Enroll RFC 6238 TOTP and generate offline recovery codes (A08)

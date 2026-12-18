@@ -141,9 +141,10 @@
           </el-form>
           <el-divider content-position="left">离线 TOTP 两步验证与恢复码</el-divider>
           <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap">
-            <el-button size="small" type="primary" plain :loading="saving" @click="setupTOTP">生成/重置 TOTP 密钥</el-button>
-            <el-input v-model="totpVerifyCode" size="small" style="width: 190px" placeholder="6 位验证码或恢复码" />
-            <el-button size="small" :loading="saving" @click="verifyTOTP">验证</el-button>
+            <el-input v-model="totpPassword" size="small" style="width: 190px" type="password" show-password placeholder="当前密码" />
+            <el-button size="small" type="primary" plain :loading="saving" @click="setupTOTP">生成 TOTP 密钥</el-button>
+            <el-input v-model="totpVerifyCode" size="small" style="width: 190px" placeholder="首次验证的 6 位验证码" />
+            <el-button size="small" :loading="saving" @click="verifyTOTP">确认启用</el-button>
           </div>
           <div v-if="totpEnroll" class="nx-notice-bar">
             <span>ⓘ</span>
@@ -160,6 +161,7 @@
             <el-table-column prop="role" label="角色" width="120" />
             <el-table-column label="最近活跃" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.last_seen_at) }}</span></template></el-table-column>
             <el-table-column label="过期时间" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.expires_at) }}</span></template></el-table-column>
+            <el-table-column label="操作" width="110"><template #default="{ row }"><el-button size="small" link type="danger" @click="revokeSession(row.reference)">撤销会话</el-button></template></el-table-column>
           </el-table>
         </el-tab-pane>
 
@@ -291,6 +293,7 @@ const newUser = reactive({ username: '', password: '', role: 'operator' })
 const pwForm = reactive({ username: '', current_password: '', new_password: '' })
 const totpEnroll = ref<{ secret: string; recovery_codes: string[] } | null>(null)
 const totpVerifyCode = ref('')
+const totpPassword = ref('')
 const maintForm = reactive({
   enabled: false,
   username: 'nexvia-maint',
@@ -414,11 +417,22 @@ async function changePassword() {
   })
 }
 
+async function revokeSession(reference: string) {
+  try {
+    await apiRequest('/api/v1/auth/sessions/revoke', { method: 'POST', body: JSON.stringify({ reference }) })
+    await loadUsers()
+    notifySuccess('会话已撤销')
+  } catch (e: any) {
+    notifyError('撤销会话失败', formatErrorMessage(e))
+  }
+}
+
 async function setupTOTP() {
   await submitLock.run('totp-setup', async () => {
     saving.value = true
     try {
-      totpEnroll.value = await apiRequest<{ secret: string; recovery_codes: string[] }>('/api/v1/auth/totp/setup', { method: 'POST', body: '{}' })
+      totpEnroll.value = await apiRequest<{ secret: string; recovery_codes: string[] }>('/api/v1/auth/totp/setup', { method: 'POST', body: JSON.stringify({ current_password: totpPassword.value }) })
+      totpPassword.value = ''
       await loadUsers()
       notifySuccess('已生成 TOTP 密钥与一次性离线恢复码', '请妥善离线保存')
     } catch (e: any) {
@@ -435,7 +449,9 @@ async function verifyTOTP() {
     try {
       await apiRequest('/api/v1/auth/totp/verify', { method: 'POST', body: JSON.stringify({ code: totpVerifyCode.value }) })
       totpVerifyCode.value = ''
-      notifySuccess('TOTP / 离线恢复码验证通过')
+      totpEnroll.value = null
+      notifySuccess('两步验证已启用，请重新登录')
+      window.location.reload()
     } catch (e: any) {
       notifyError('验证码校验失败', formatErrorMessage(e))
     } finally {

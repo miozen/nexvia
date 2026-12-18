@@ -47,13 +47,16 @@ export function translateApiError(raw: string, status = 0): string {
   const s = (raw || '').trim()
   const lower = s.toLowerCase()
   if (!s && status === 0) return '无法连接到设备管理服务，请检查网络或管理口连接后重试'
+  if (lower.includes('totp_required')) return '该账号已启用两步验证，请填写验证码或一次性恢复码'
+  if (lower.includes('invalid_totp_code')) return '验证码不正确或已启用两步验证'
+  if (lower.includes('invalid_current_password')) return '当前密码校验未通过'
   if (lower.includes('control_plane_unavailable')) return '系统控制服务暂不可用，请稍后重试或检查系统服务状态'
   if (
     lower.includes('invalid_credentials') ||
     lower.includes('invalid credentials') ||
     lower.includes('invalid username or password')
   ) {
-    return '用户名或密码错误，请核对后重试'
+    return '用户名、密码或两步验证码错误，请核对后重试'
   }
   if (lower.includes('reauth') || lower.includes('current password') || lower.includes('wrong password')) {
     return '当前登录密码校验未通过，请重新输入'

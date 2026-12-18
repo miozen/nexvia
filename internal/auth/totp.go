@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base32"
@@ -68,7 +69,7 @@ func GenerateTOTPSecret() (string, []string, error) {
 	secret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(buf)
 	codes := make([]string, 4)
 	for i := range codes {
-		codes[i] = strings.ToUpper(randomHex(5))
+		codes[i] = strings.ToUpper(randomHex(16))
 	}
 	return secret, codes, nil
 }
@@ -131,6 +132,9 @@ func (m *Manager) SetUserDisabled(username string, disabled bool) error {
 	if !ok {
 		return fmt.Errorf("user %q not found", username)
 	}
+	if u.Disabled == disabled {
+		return nil
+	}
 	if disabled && u.Role == RoleSuperAdmin {
 		enabledAdmins := 0
 		for _, other := range m.users {
@@ -142,19 +146,14 @@ func (m *Manager) SetUserDisabled(username string, disabled bool) error {
 			return ErrLastSuperAdmin
 		}
 	}
-	if m.db != nil {
-		flag := 0
-		if disabled {
-			flag = 1
-		}
-		if _, err := m.db.Exec(`UPDATE users SET disabled = ? WHERE username = ?`, flag, username); err != nil {
-			return err
-		}
+	flag := 0
+	if disabled {
+		flag = 1
+	}
+	if err := m.updateUserAndRevokeLocked(username, `UPDATE users SET disabled = ? WHERE username = ?`, flag, username); err != nil {
+		return err
 	}
 	u.Disabled = disabled
-	if disabled {
-		m.revokeUserSessionsLocked(username)
-	}
 	return nil
 }
 
@@ -175,17 +174,11 @@ func (m *Manager) ChangePassword(username, newPassword string) error {
 	if !ok {
 		return fmt.Errorf("user %q not found", username)
 	}
-	if m.db != nil {
-		if _, err := m.db.Exec(
-			`UPDATE users SET salt_hex=?, hash_hex=? WHERE username=?`,
-			hexEncode(salt), hexEncode(h), username,
-		); err != nil {
-			return err
-		}
+	if err := m.updateUserAndRevokeLocked(username, `UPDATE users SET salt_hex=?, hash_hex=? WHERE username=?`, hexEncode(salt), hexEncode(h), username); err != nil {
+		return err
 	}
 	u.salt = salt
 	u.hash = h
-	m.revokeUserSessionsLocked(username)
 	return nil
 }
 
@@ -201,70 +194,149 @@ func (m *Manager) SetupTOTP(username string) (string, []string, error) {
 	if !ok {
 		return "", nil, errors.New("user not found")
 	}
+	if u.Disabled || u.TOTPEnabled {
+		return "", nil, errors.New("TOTP already enabled or user disabled")
+	}
+	hashes := make([]string, len(codes))
+	for i, code := range codes {
+		hashes[i] = recoveryHash(code)
+	}
 	if m.db != nil {
-		recBytes, _ := json.Marshal(codes)
-		if _, err := m.db.Exec(`UPDATE users SET totp_secret = ?, recovery_codes_json = ? WHERE username = ?`, sec, string(recBytes), username); err != nil {
+		recBytes, _ := json.Marshal(hashes)
+		if _, err := m.db.Exec(`UPDATE users SET totp_secret=?, recovery_codes_json=?, totp_confirmed=0 WHERE username=?`, sec, string(recBytes), username); err != nil {
 			return "", nil, err
 		}
 	}
 	u.totpSecret = sec
-	u.TOTPEnabled = true
-	u.recoveryCodes = codes
+	u.recoveryCodes = hashes
 	return sec, codes, nil
 }
 
-// VerifyUserTOTP validates either a 6-digit TOTP code or a single-use offline recovery code (A08).
+func recoveryHash(code string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ToUpper(strings.TrimSpace(code)))))
+}
+
+// VerifyUserTOTP confirms a pending enrollment using its authenticator code.
+// Confirmed accounts may also verify and consume one-time recovery codes.
 func (m *Manager) VerifyUserTOTP(username, code string, now time.Time) bool {
+	return m.verifyOrConfirmTOTP(username, code, now, false)
+}
+
+func (m *Manager) ConfirmTOTP(username, code string, now time.Time) bool {
+	return m.verifyOrConfirmTOTP(username, code, now, true)
+}
+
+func (m *Manager) verifyOrConfirmTOTP(username, code string, now time.Time, confirmationOnly bool) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	u, ok := m.users[username]
-	if !ok || u.totpSecret == "" {
+	if !ok || u.Disabled || u.totpSecret == "" {
 		return false
 	}
+	if u.TOTPEnabled {
+		if confirmationOnly {
+			return false
+		}
+		return m.verifyFactorLocked(u, code, now)
+	}
+	if !VerifyTOTPCode(u.totpSecret, code, now) {
+		return false
+	}
+	if err := m.updateUserAndRevokeLocked(username, `UPDATE users SET totp_confirmed=1 WHERE username=?`, username); err != nil {
+		return false
+	}
+	u.TOTPEnabled = true
+	return true
+}
+
+func (m *Manager) verifyFactorLocked(u *User, code string, now time.Time) bool {
 	if VerifyTOTPCode(u.totpSecret, code, now) {
 		return true
 	}
-	norm := strings.ToUpper(strings.TrimSpace(code))
-	for i, rc := range u.recoveryCodes {
-		if subtle.ConstantTimeCompare([]byte(rc), []byte(norm)) == 1 {
-			// Consume single-use offline recovery code
-			u.recoveryCodes = append(u.recoveryCodes[:i], u.recoveryCodes[i+1:]...)
-			if m.db != nil {
-				recBytes, _ := json.Marshal(u.recoveryCodes)
-				_, _ = m.db.Exec(`UPDATE users SET recovery_codes_json = ? WHERE username = ?`, string(recBytes), username)
-			}
-			return true
+	candidate := recoveryHash(code)
+	for i, hash := range u.recoveryCodes {
+		if subtle.ConstantTimeCompare([]byte(hash), []byte(candidate)) != 1 {
+			continue
 		}
+		remaining := append([]string(nil), u.recoveryCodes[:i]...)
+		remaining = append(remaining, u.recoveryCodes[i+1:]...)
+		if m.db != nil {
+			recBytes, _ := json.Marshal(remaining)
+			if _, err := m.db.Exec(`UPDATE users SET recovery_codes_json=? WHERE username=?`, string(recBytes), u.Username); err != nil {
+				return false
+			}
+		}
+		u.recoveryCodes = remaining
+		return true
 	}
 	return false
 }
 
-// ListSessions returns active non-expired sessions (without exposing raw session IDs) (A08).
-func (m *Manager) ListSessions() []Session {
+type SessionSummary struct {
+	Reference  string    `json:"reference"`
+	Username   string    `json:"username"`
+	Role       Role      `json:"role"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+}
+
+func sessionReference(sid string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(sid)))
+}
+
+// ListSessions returns only public session metadata, never authentication secrets.
+func (m *Manager) ListSessions() []SessionSummary {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now().UTC()
-	out := []Session{}
+	out := []SessionSummary{}
 	for _, s := range m.sessions {
-		if now.Before(s.ExpiresAt) {
-			out = append(out, *s)
+		if now.Before(s.ExpiresAt) && now.Sub(s.LastSeenAt) <= SessionIdleTimeout {
+			out = append(out, SessionSummary{Reference: sessionReference(s.ID), Username: s.Username, Role: s.Role, ExpiresAt: s.ExpiresAt, LastSeenAt: s.LastSeenAt})
 		}
 	}
 	return out
 }
 
-func (m *Manager) revokeUserSessionsLocked(username string) int {
-	n := 0
+func (m *Manager) RevokeSessionReference(actor *Session, reference string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, s := range m.sessions {
+		if sessionReference(id) == reference {
+			if actor.Role != RoleSuperAdmin && actor.Username != s.Username {
+				return ErrForbidden
+			}
+			return m.revokeSessionLocked(id)
+		}
+	}
+	return ErrUnauthorized
+}
+
+// Persist the user mutation and session deletion in one transaction before
+// publishing either change in memory.
+func (m *Manager) updateUserAndRevokeLocked(username, query string, args ...any) error {
+	if m.db != nil {
+		tx, err := m.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(query, args...); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM sessions WHERE username=?", username); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
 	for id, s := range m.sessions {
 		if s.Username == username {
 			delete(m.sessions, id)
-			n++
 		}
 	}
-	if m.db != nil {
-		_, _ = m.db.Exec(`DELETE FROM sessions WHERE username = ?`, username)
-	}
-	return n
+	return nil
 }
 
 func hexEncode(b []byte) string {

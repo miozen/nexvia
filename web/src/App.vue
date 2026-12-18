@@ -43,6 +43,9 @@
           <el-form-item label="密码">
             <el-input v-model="loginForm.password" type="password" show-password placeholder="请输入密码" autocomplete="current-password" />
           </el-form-item>
+          <el-form-item label="两步验证码（已启用时填写）">
+            <el-input v-model="loginForm.totp_code" placeholder="验证码或一次性恢复码" autocomplete="one-time-code" type="password" show-password />
+          </el-form-item>
           <el-alert v-if="loginErr" :title="loginErr" type="error" :closable="false" style="margin-bottom: 14px" />
           <el-button type="primary" native-type="submit" :loading="loading" style="width: 100%; height: 38px">登录管理平台</el-button>
         </el-form>
@@ -309,7 +312,7 @@ const sidebarCollapsed = ref(false)
 const mobileNavOpen = ref(false)
 const loading = ref(false)
 const loginErr = ref('')
-const loginForm = reactive({ username: '', password: '' })
+const loginForm = reactive({ username: '', password: '', totp_code: '' })
 
 const effectiveNavGroups = computed<NavGroup[]>(() =>
   NAV_GROUPS.map((g) => {
@@ -472,6 +475,8 @@ async function doLogin() {
       method: 'POST',
       body: JSON.stringify(loginForm),
     })
+    loginForm.password = ''
+    loginForm.totp_code = ''
     session.value = s
     setCSRFToken(s.csrf_token)
     activeId.value = 'OVW'
