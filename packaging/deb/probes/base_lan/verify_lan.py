@@ -50,10 +50,12 @@ def dhcp(ns,iface,expect=None):
     # Repeated clients release the previous process and discard addresses before a new request.
     subprocess.run(['ip','netns','exec',ns,'dhclient','-r','-pf',pid,'-lf',path,iface],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=8)
     cmd('ip','-n',ns,'-4','addr','flush','dev',iface)
+    # A fresh DHCP attempt must not fall back to a prior client-side lease.
+    Path(path).unlink(missing_ok=True)
     result=subprocess.run(['timeout','25','ip','netns','exec',ns,'dhclient','-4','-1','-v','-pf',pid,'-lf',path,iface],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     print('DHCP',ns,iface,result.returncode,result.stdout[-600:])
     if expect is None:
-        assert result.returncode!=0 and not ipv4(ns,iface),(ns,iface,ipv4(ns,iface))
+        assert result.returncode!=0 and 'DHCPOFFER' not in result.stdout and not ipv4(ns,iface),(ns,iface,ipv4(ns,iface),result.stdout)
         return None
     assert result.returncode==0,(ns,iface,result.stdout)
     addresses=ipv4(ns,iface)

@@ -7,6 +7,8 @@
 
 - 2026-12-18 现行 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 定向复验（NET-02、NET-04、POL-02、POL-03）：干净候选 `eddd836` 在隔离 Debian KVM 实测 DHCP/静态 IPv4、双 PPPoE IPv6CP/PD、IPv4 主备及回切、严格与非严格出口、双 PD 重新通告与弃用、原生 IPv6 实包无 NAT66、两类服务重启及停用 PD。保留全功能及物理机验收的未验证项，详见 [HANDOFF](HANDOFF.md)。
 
+- 2026-12-18 `BASE-04：LAN、DHCP、网桥及 VLAN 稳定性` 定向复验（NET-03、NET-05、NET-06）：干净源码 `0d91b5f` 隔离 Debian 实测同桥多口、Access/Trunk/Hybrid、非授权标签拒绝、跨 LAN 隔离、真实 T1 续租、按 LAN 开关和 MAC、排除池、扩展网段网关、服务恢复及内核 VLAN 清理。保留物理环境及长稳未验证项。
+
 ---
 
 ## 1. 核心结论
