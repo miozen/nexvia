@@ -3,6 +3,10 @@
 ## 当前接力（2026-12-18）
 
 
+- 2026-12-19 WIP 新候选制品：`BASE-09：基础系统集成、安装制品及隔离长稳` 源码 `878805cb96a77641a94248bd9af5df2f59c69197`，已推送独立任务分支。基础 DEB `out/base09/test5/release/nexvia-base_0.23.0-base09-test5_amd64.deb` SHA256 `09ee81e0ab242f95ebf1045e25107d66f307e3872385cf04a8652d95db9bb0b0`，测试 ISO `out/base09/test5/nexvia-base-0.23.0-base09-test5-amd64.iso` SHA256 `052de7fa30e4b774a7dd121232ee2d629b8675bad713f45fe09e1d48149b4085`，官方 Debian 13.8 netinst + 132 依赖，repo manifest 对应同 SHA。新 test5 双引导真实安装进行中（`nexvia-base09-test5-{uefi,legacy}`，磁盘及日志 `out/base09/test5-{uefi,legacy}`）。
+- test4 原主来宾定向实测新增子项：ACL 空对象/顺序、真实 NAT 豁免源地址、端口映射及回流、WAN 绕过映射拒绝、光猫管理 HTTP、双 VLAN trunk 隔离 DHCP、dnsmasq SIGKILL 真实重启及客户端重绑、QEMU 硬件复位后原配置与 IPv4 数据面恢复，均退出 0，证据 `out/base09/final-uefi/{policy,vlan,post-reset-http}.log`。旧来宾已请求正常关机。不能把 test4 证据替代新候选受影响验收；DNSSEC 真实好/坏签名已准备独立 BIND 测试夹具，尚未执行；72 小时正式长稳尚未起算。
+
+
 - WIP 缺陷修复：`BASE-09：基础系统集成、安装制品及隔离长稳` test4 主来宾实际双 DHCP WAN 主备、严格线路失败不回落、非严格回落、回切、DNS 主备故障恢复、真实 PPPoE CHAP 与 LAN HTTP、静态 WAN、恢复 DHCP、运营商 DHCPv6-PD/RA 原生 IPv6 HTTP 源地址与上游观测一致全部通过；日志 `out/base09/final-uefi/{network,ppp,static,pd}.log`（初次 PPP 探针受测试容器 tty 限制，使用独立 /dev/ppp 内核模式提供端后真实通过，`pppd-kernel-provider.log` 记录 CHAP）。Legacy 浏览器实际试生效确认新增 LAN2。管理失联自动恢复初次失败：120 秒后救援进程已恢复 LAN 与持久入口文件，但 HTTPS 进程仍监听试生效地址；修复恢复时同步向 systemd 提交异步重启，独立短命救援进程退出不再丢失任务；一次性来宾替换修复救援程序复验实际 122.8 秒恢复并退出 0（`rollback-fixed.log`）。原 test4 在无代理时实际错误接受 POL-05 本机/安装更新 strict_proxy，来宾本机可直接访问 WAN；暂禁尚无执行适配的两个严格代理选项并于域配置验证拒绝，保留明确直连与基础一级分流既有能力。旧版曾错误存储的严格策略需要明确迁移，不能宣称已具备严格代理运行能力；测试中已显式撤销错误配置。定向 Go race、TypeScript 与 Vite 通过，下一步构建新候选 ISO 并重验受影响的安装、严格策略和管理回退。未开始正式 72 小时长稳，其他网络/故障子项待验收。
 
 
