@@ -52,4 +52,18 @@ try:ipc('iplist_import',{'raw':'0.0.0.0/0\n','source':'manual','outbound':'direc
 except AssertionError:pass
 else:raise AssertionError('forbidden default route import succeeded')
 assert '198.18.1.0/24' in cmd('nft','list','set','inet','nexvia_base','cn_ip_v4');ipc('iplist_import',{'raw':'198.18.2.0/24\n','source':'manual','outbound':'direct_wan'});ipc('iplist_rollback',{'version_id':old});assert '198.18.1.0/24' in cmd('nft','list','set','inet','nexvia_base','cn_ip_v4');print('OBJ08_ACTUAL_KERNEL_IMPORT_ROLLBACK=PASS')
+# Both destinations are on the isolated provider. The CN range was restored above.
+for address in ('198.18.1.1', '198.18.2.1'):
+    cmd('ip', '-n', 'basewan', 'addr', 'add', address+'/32', 'dev', 'lo')
+subprocess.Popen(['ip','netns','exec','basewan','python3','-u','-m','http.server','18083','--bind','0.0.0.0','--directory',str(server)],stdout=open('/var/tmp/base05-fallback.log','w'),stderr=subprocess.STDOUT)
+cfg=config()
+cfg['policy']['enable_level1_cn_v4']=True
+cfg['policy']['custom_paths']=[{'name':'explicit-proxy','dst_cidr':'198.18.2.1/32','action':'proxy_tun','enabled':True}]
+update(cfg,'base05-no-proxy-fallback')
+# Neither the optional proxy nor a proxy handoff interface is installed.
+assert 'px_in' not in cmd('ip','-br','link')
+for address in ('198.18.1.1', '198.18.2.1'):
+    assert wait_for(lambda:http('baseclient',address,18083).strip()=='LAN-SERVER')
+assert wanip+' - -' in cmd('cat','/var/tmp/base05-fallback.log')
+print('LEVEL1_NO_PROXY_DIRECT_FALLBACK=PASS')
 print('BASE05_POLICY_SMOKE=PASS')
