@@ -156,3 +156,30 @@ func TestSystemApplierRestartsOnlyChangedServicesOnOrdinaryEdit(t *testing.T) {
 		t.Fatalf("recovery must reapply live DNS even if configs already match: %v, %v", rep.CommandsRun, err)
 	}
 }
+
+func TestRecoveryQueuesManagementListenerRestartBeforeReturning(t *testing.T) {
+	root := t.TempDir()
+	paths := SystemPaths{
+		NetworkdDir:    filepath.Join(root, "networkd"),
+		NftablesDir:    filepath.Join(root, "nftables"),
+		UnboundDir:     filepath.Join(root, "unbound"),
+		DnsmasqDir:     filepath.Join(root, "dnsmasq"),
+		DnsdistDir:     filepath.Join(root, "dnsdist"),
+		SysctlDir:      filepath.Join(root, "sysctl"),
+		APIDefaultFile: filepath.Join(root, "nexvia-api"),
+	}
+	cfg := sampleCfg("10.10.10.1/24")
+	applier := NewSystemApplier(paths, false)
+	if _, err := applier.Apply(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	// Recovery can start with correct disk files but a stale live listener.
+	runner := &activeServiceRunner{}
+	applier.Runner, applier.ApplySystem = runner, true
+	if _, err := applier.Recover(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(runner.ran, "\n"), "systemctl restart --no-block nexvia-api.service") {
+		t.Fatal("recovery returned without submitting the management restart to systemd")
+	}
+}

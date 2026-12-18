@@ -1,6 +1,23 @@
 package domain
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestBaseRejectsUnavailableStrictHostAndUpdateOutbound(t *testing.T) {
+	for _, p := range []PolicyConfig{
+		{HostOutbound: "strict_proxy"},
+		{UpdateOutbound: "strict_proxy"},
+	} {
+		if err := p.Validate(ObjectCatalog{}); err == nil || !strings.Contains(err.Error(), "strict_proxy_unavailable") {
+			t.Fatalf("strict outbound accepted without enforcement: %+v, %v", p, err)
+		}
+	}
+	if err := (PolicyConfig{HostOutbound: "direct_wan", UpdateOutbound: "direct_wan"}).Validate(ObjectCatalog{}); err != nil {
+		t.Fatalf("basic direct outbound rejected: %v", err)
+	}
+}
 
 func sampleValidConfig() BaseConfig {
 	return BaseConfig{

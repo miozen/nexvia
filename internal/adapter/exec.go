@@ -758,16 +758,25 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 				rep.CommandsRun = append(rep.CommandsRun, "timedatectl set-timezone "+cfg.System.Timezone)
 			}
 		}
-		// A01 / L4-Full: Only restart nexvia-api when NEXVIA_API_LISTEN actually changed (ignore comment differences),
-		// and defer restart by 500ms so nexvia-api finishes writing the 200 OK HTTP response to the client first.
-		if a.Paths.APIDefaultFile != "" {
-			if newVal, ok := targets[a.Paths.APIDefaultFile]; ok && extractListenLine(string(prevAPIDefault)) != extractListenLine(newVal) {
-				go func(r CommandRunner) {
-					time.Sleep(500 * time.Millisecond)
-					_, _ = r.Run(context.Background(), "systemctl", "restart", "--no-block", "nexvia-api.service")
-				}(runner)
-				rep.CommandsRun = append(rep.CommandsRun, "systemctl restart --no-block nexvia-api.service (deferred 500ms)")
+	}
+	// Recovery must also reconcile the running listener when the file was
+	// already restored. The rescue process may exit immediately after apply,
+	// so queue the restart in systemd before returning. --no-block also
+	// avoids waiting on the API's boot dependency on nexvia-rescue-boot.
+	if a.Paths.APIDefaultFile != "" && (hasSystemd || isSystemdUnitActive(ctx, runner, "nexvia-api.service")) {
+		if recovering {
+			if out, err := runner.Run(ctx, "systemctl", "restart", "--no-block", "nexvia-api.service"); err != nil {
+				restoreSnaps()
+				return rep, fmt.Errorf("restart nexvia-api.service failed: %w: %s", err, strings.TrimSpace(string(out)))
 			}
+			rep.CommandsRun = append(rep.CommandsRun, "systemctl restart --no-block nexvia-api.service")
+		} else if newVal, ok := targets[a.Paths.APIDefaultFile]; ok && extractListenLine(string(prevAPIDefault)) != extractListenLine(newVal) {
+			// Let the API finish writing its response before changing listeners.
+			go func(r CommandRunner) {
+				time.Sleep(500 * time.Millisecond)
+				_, _ = r.Run(context.Background(), "systemctl", "restart", "--no-block", "nexvia-api.service")
+			}(runner)
+			rep.CommandsRun = append(rep.CommandsRun, "systemctl restart --no-block nexvia-api.service (deferred 500ms)")
 		}
 	}
 

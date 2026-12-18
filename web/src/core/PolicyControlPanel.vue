@@ -116,7 +116,7 @@
 
       <div class="nx-notice-bar warn">
         <span>ⓘ</span>
-        <div>选择「代理出站（不降级）」时，若代理服务未安装或不可用，系统会拒绝变更并保留原配置，不会悄悄回落直连。</div>
+        <div>当前基础版本尚未提供本机运行及安装更新的严格代理执行能力。严格代理选项暂不可用，服务端会拒绝该配置并保留原配置。</div>
       </div>
 
       <el-card shadow="never">
@@ -124,13 +124,13 @@
           <el-form-item label="本机默认运行出站">
             <el-select v-model="cfg.policy.host_outbound" style="width: 100%" @change="pageDirty.markDirty()">
               <el-option label="直连 WAN" value="direct_wan" />
-              <el-option label="代理出站（不降级）" value="strict_proxy" />
+              <el-option label="代理出站（不降级，暂不可用）" value="strict_proxy" disabled />
             </el-select>
           </el-form-item>
           <el-form-item label="安装与更新出站">
             <el-select v-model="cfg.policy.update_outbound" style="width: 100%" @change="pageDirty.markDirty()">
               <el-option label="直连 WAN" value="direct_wan" />
-              <el-option label="代理出站（不降级）" value="strict_proxy" />
+              <el-option label="代理出站（不降级，暂不可用）" value="strict_proxy" disabled />
             </el-select>
           </el-form-item>
         </el-form>

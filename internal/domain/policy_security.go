@@ -50,6 +50,12 @@ func (p PolicyConfig) Validate(obj ObjectCatalog) error {
 	if p.UpdateOutbound != "" && p.UpdateOutbound != "direct_wan" && p.UpdateOutbound != "strict_proxy" {
 		return fmt.Errorf("invalid update_outbound %q", p.UpdateOutbound)
 	}
+	// The base control plane does not yet enforce a strict proxy for the
+	// router's own runtime or installation/update traffic. Refuse the
+	// configuration before committing it instead of silently using WAN.
+	if p.HostOutbound == "strict_proxy" || p.UpdateOutbound == "strict_proxy" {
+		return errors.New("strict_proxy_unavailable: router runtime and installation/update strict proxy enforcement is not available in this base version")
+	}
 	for _, lr := range p.LineRules {
 		for _, raw := range []string{lr.SrcCIDR, lr.DstCIDR} {
 			if raw == "" {

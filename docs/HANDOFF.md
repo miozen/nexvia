@@ -3,6 +3,9 @@
 ## 当前接力（2026-12-18）
 
 
+- WIP 缺陷修复：`BASE-09：基础系统集成、安装制品及隔离长稳` test4 主来宾实际双 DHCP WAN 主备、严格线路失败不回落、非严格回落、回切、DNS 主备故障恢复、真实 PPPoE CHAP 与 LAN HTTP、静态 WAN、恢复 DHCP、运营商 DHCPv6-PD/RA 原生 IPv6 HTTP 源地址与上游观测一致全部通过；日志 `out/base09/final-uefi/{network,ppp,static,pd}.log`（初次 PPP 探针受测试容器 tty 限制，使用独立 /dev/ppp 内核模式提供端后真实通过，`pppd-kernel-provider.log` 记录 CHAP）。Legacy 浏览器实际试生效确认新增 LAN2。管理失联自动恢复初次失败：120 秒后救援进程已恢复 LAN 与持久入口文件，但 HTTPS 进程仍监听试生效地址；修复恢复时同步向 systemd 提交异步重启，独立短命救援进程退出不再丢失任务；一次性来宾替换修复救援程序复验实际 122.8 秒恢复并退出 0（`rollback-fixed.log`）。原 test4 在无代理时实际错误接受 POL-05 本机/安装更新 strict_proxy，来宾本机可直接访问 WAN；暂禁尚无执行适配的两个严格代理选项并于域配置验证拒绝，保留明确直连与基础一级分流既有能力。旧版曾错误存储的严格策略需要明确迁移，不能宣称已具备严格代理运行能力；测试中已显式撤销错误配置。定向 Go race、TypeScript 与 Vite 通过，下一步构建新候选 ISO 并重验受影响的安装、严格策略和管理回退。未开始正式 72 小时长稳，其他网络/故障子项待验收。
+
+
 - 同一 test4 ISO 的实际 Legacy、UEFI KVM 离线安装均退出 0，均实际拒绝后重新确认擦盘，未选第二盘 SHA256 完全一致；证据 `out/base09/final-{legacy,uefi}/install.log`。两个安装盘均启动至真实控制台并绑定 LAN1/WAN1，通过 Chromium 初始化、登录及 LAN DHCP、真实隔离 WAN HTTP，默认 SSH 端口关闭。最终 UEFI 主来宾浏览器实际完成 IP 对象新增、编辑、保存刷新持久化、取消和删除；加密备份创建、下载及解密校验；Legacy 独立来宾浏览器上传同一 age 文件并验证成功。Legacy 实际 Web 启用维护 SSH、公钥登录成功，Debian 13.8 内核 6.12.117、PID1 systemd、基础服务开机自启运行、仅 nexvia-base，无可选组件。通过该来宾可信 root 恢复入口异机恢复，WAN1 从 enp0s3 重新绑定 enp0s4，见 `out/base09/final-legacy/restore.log`；实际 LAN 客户端访问 10.92.0.1 成功。浏览器操作日志 `out/base09/final-uefi/browser/actions.log`、`out/base09/final-legacy/browser/{ssh,upload}.log`。两个最终来宾保留隔离运行（容器 `nexvia-base09-{legacy,uefi}-runtime`）。DNS 上游实际成功解析、完整网络与故障回退、72 小时长稳尚未完成，仍为 WIP。
 
 
