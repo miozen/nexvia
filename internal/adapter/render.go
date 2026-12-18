@@ -826,64 +826,46 @@ func RenderUnbound(cfg domain.BaseConfig) string {
 		b.WriteString("    auto-trust-anchor-file: \"/usr/share/dns/root.key\"\n")
 	}
 
-	// Order primary upstreams first, then backup upstreams (N07)
-	var ordered []domain.UpstreamDNS
-	hasDoT := false
-	for _, u := range cfg.DNS.Upstreams {
-		if cfg.DNS.NoPlaintextFallback && !u.DoT {
-			continue
-		}
-		if u.DoT {
-			hasDoT = true
-		}
-		if u.IsPrimary {
-			ordered = append(ordered, u)
-		}
-	}
-	for _, u := range cfg.DNS.Upstreams {
-		if cfg.DNS.NoPlaintextFallback && !u.DoT {
-			continue
-		}
-		if !u.IsPrimary {
-			ordered = append(ordered, u)
-		}
-	}
-	if hasDoT {
-		b.WriteString("    tls-cert-bundle: \"/etc/ssl/certs/ca-certificates.crt\"\n")
-	}
-
-	b.WriteString("\nforward-zone:\n    name: \".\"\n")
-	if cfg.DNS.NoPlaintextFallback || hasDoT {
-		b.WriteString("    forward-tls-upstream: yes\n")
-		b.WriteString("    forward-first: no\n")
-	}
-	for _, u := range ordered {
-		if u.DoT {
-			if u.TLSName != "" {
-				fmt.Fprintf(&b, "    forward-addr: %s@%d#%s\n", u.Address, u.Port, u.TLSName)
-			} else {
-				fmt.Fprintf(&b, "    forward-addr: %s@%d\n", u.Address, u.Port)
-			}
-		} else {
-			fmt.Fprintf(&b, "    forward-addr: %s@%d\n", u.Address, u.Port)
-		}
-	}
+	// Unbound owns recursion, cache and optional DNSSEC validation. The
+	// loopback DNS dispatcher owns ordered, authenticated upstream selection.
+	b.WriteString("    do-not-query-localhost: no\n")
+	b.WriteString("\nforward-zone:\n    name: \".\"\n    forward-addr: 127.0.0.1@5354\n    forward-first: no\n")
 	return b.String()
 }
 
-// RenderDnsdist generates Debian 13 dnsdist 2.1.4 config forwarding 127.0.0.1:5354 -> unbound 127.0.0.1:5335
-// with N07 primary/backup ordering and strict no-plaintext-fallback policy annotation.
+// RenderDnsdist delegates ordered upstream selection, health and TLS to dnsdist.
 func RenderDnsdist(cfg domain.BaseConfig) string {
 	var b strings.Builder
 	b.WriteString("-- Managed by Nexvia (DNS-01 / N07)\n")
 	b.WriteString("setSecurityPollSuffix(\"\")\n")
 	b.WriteString("setLocal(\"127.0.0.1:5354\")\n")
 	b.WriteString("setACL({\"127.0.0.0/8\", \"::1/128\"})\n")
-	b.WriteString("newServer({address=\"127.0.0.1:5335\", name=\"nexvia-unbound-primary\", order=1, checkType=\"A\", checkName=\"localhost.\", checkInterval=15})\n")
-	if cfg.DNS.NoPlaintextFallback {
-		b.WriteString("-- N07 strict mode: no_plaintext_fallback=true (encrypted DoT upstreams only via Unbound)\n")
+	b.WriteString("setServerPolicy(firstAvailable)\nsetServFailWhenNoServer(true)\n")
+	var ordered []domain.UpstreamDNS
+	for _, primary := range []bool{true, false} {
+		for _, upstream := range cfg.DNS.Upstreams {
+			if upstream.IsPrimary == primary && (!cfg.DNS.NoPlaintextFallback || upstream.DoT) {
+				ordered = append(ordered, upstream)
+			}
+		}
 	}
-	b.WriteString("setServerPolicy(firstAvailable)\n")
+	for index, upstream := range ordered {
+		address, err := netip.ParseAddr(upstream.Address)
+		if err != nil || upstream.Port < 1 || upstream.Port > 65535 {
+			continue
+		}
+		endpoint := netip.AddrPortFrom(address, uint16(upstream.Port)).String()
+		fmt.Fprintf(&b, "newServer({address=%q, name=%q, order=%d, checkName=\".\", checkType=\"SOA\", checkInterval=3, maxCheckFailures=2, rise=2", endpoint, upstream.Name, index+1)
+		if upstream.DoT {
+			b.WriteString(", tls=\"openssl\", validateCertificates=true, caStore=\"/etc/ssl/certs/ca-certificates.crt\"")
+			if upstream.TLSName != "" {
+				fmt.Fprintf(&b, ", subjectName=%q", upstream.TLSName)
+			} else {
+				fmt.Fprintf(&b, ", subjectAddr=%q", address.String())
+			}
+		}
+		b.WriteString("})\n")
+	}
 	return b.String()
 }
 
@@ -933,7 +915,7 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 	// so LAN bridge/interface link flaps or systemd-networkd reloads never detach UDP 67 sockets.
 	b.WriteString("bind-dynamic\ndhcp-authoritative\ndhcp-leasefile=/var/lib/misc/dnsmasq.leases\nno-resolv\nno-hosts\ndomain-needed\nbogus-priv\nport=53\n")
 	if cfg.DNS.IsRebindProtectionEnabled() {
-		b.WriteString("stop-dns-rebind\nrebind-localhost-ok\n")
+		b.WriteString("stop-dns-rebind\n")
 	}
 	for _, addr := range cfg.DNS.ListenAddrs {
 		fmt.Fprintf(&b, "listen-address=%s\n", addr)
@@ -955,7 +937,7 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 		if strings.EqualFold(rec.Type, "CNAME") {
 			fmt.Fprintf(&b, "cname=%s,%s\n", rec.Name, rec.Value)
 		} else {
-			fmt.Fprintf(&b, "address=/%s/%s\n", rec.Name, rec.Value)
+			fmt.Fprintf(&b, "host-record=%s,%s\n", rec.Name, rec.Value)
 		}
 	}
 
@@ -1031,7 +1013,7 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 		}
 	}
 
-	b.WriteString("server=127.0.0.1#5354\n")
+	b.WriteString("server=127.0.0.1#5335\n")
 
 	// DNS-04 / N07 resolve policies (when NoPlaintextFallback=true, block non-loopback plaintext upstreams)
 	for _, rp := range cfg.DNS.ResolvePolicies {

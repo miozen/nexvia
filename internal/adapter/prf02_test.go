@@ -212,16 +212,17 @@ func TestN06HairpinDNATSNATExtraCIDRsAndPPPoENAT(t *testing.T) {
 func TestN07DNSPrimaryOrderNoPlaintextFallbackAndHomeArpa(t *testing.T) {
 	cfg := basePRF02Config()
 	ub := RenderUnbound(cfg)
-	if !strings.Contains(ub, `tls-cert-bundle: "/etc/ssl/certs/ca-certificates.crt"`) || !strings.Contains(ub, "forward-first: no") {
-		t.Fatalf("N07 violation: Unbound missing tls-cert-bundle or forward-first: no:\n%s", ub)
+	if !strings.Contains(ub, "forward-addr: 127.0.0.1@5354") || !strings.Contains(ub, "forward-first: no") {
+		t.Fatalf("N07 violation: Unbound must use only its local dispatcher:\n%s", ub)
 	}
-	if strings.Contains(ub, "223.5.5.5") {
-		t.Fatalf("N07 violation: plaintext upstream leaked despite NoPlaintextFallback=true:\n%s", ub)
+	dd := RenderDnsdist(cfg)
+	if !strings.Contains(dd, `tls="openssl", validateCertificates=true, caStore="/etc/ssl/certs/ca-certificates.crt"`) || strings.Contains(dd, "223.5.5.5") {
+		t.Fatalf("N07 violation: dispatcher missing TLS verification or plaintext upstream leaked:\n%s", dd)
 	}
-	p1 := strings.Index(ub, "1.1.1.1@853#cloudflare-dns.com")
-	p2 := strings.Index(ub, "9.9.9.9@853#dns.quad9.net")
+	p1 := strings.Index(dd, `address="1.1.1.1:853", name="primary-dot", order=1`)
+	p2 := strings.Index(dd, `address="9.9.9.9:853", name="backup-dot", order=2`)
 	if p1 < 0 || p2 < 0 || p1 >= p2 {
-		t.Fatalf("N07 violation: primary upstream must precede backup (p1=%d p2=%d):\n%s", p1, p2, ub)
+		t.Fatalf("N07 violation: primary upstream must precede backup (p1=%d p2=%d):\n%s", p1, p2, dd)
 	}
 	dm := RenderDnsmasq(cfg)
 	if !strings.Contains(dm, "local=/home.arpa/") || !strings.Contains(dm, "address=/nexvia.home.arpa/10.10.10.1") {

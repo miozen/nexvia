@@ -159,6 +159,8 @@ bind-dynamic
 dhcp-authoritative
 dhcp-leasefile=/var/lib/misc/dnsmasq.leases
 listen-address=10.10.10.1
+no-resolv
+server=127.0.0.1#5335
 domain-needed
 bogus-priv
 stop-dns-rebind
@@ -170,8 +172,9 @@ cat <<'EOF' > "$BASE_STAGE/usr/share/nexvia/bootstrap/dnsdist.conf"
 setSecurityPollSuffix("")
 setLocal("127.0.0.1:5354")
 setACL({"127.0.0.0/8", "::1/128"})
-newServer({address="127.0.0.1:5335", name="nexvia-unbound-primary", order=1, checkType="A", checkName="localhost.", checkInterval=15})
+newServer({address="1.1.1.1:853", name="default-dot", order=1, checkName=".", checkType="SOA", checkInterval=3, maxCheckFailures=2, rise=2, tls="openssl", validateCertificates=true, caStore="/etc/ssl/certs/ca-certificates.crt", subjectName="cloudflare-dns.com"})
 setServerPolicy(firstAvailable)
+setServFailWhenNoServer(true)
 EOF
 
 cat <<'EOF' > "$BASE_STAGE/usr/share/nexvia/bootstrap/unbound-nexvia.conf"
@@ -184,6 +187,12 @@ server:
     pidfile: ""
     module-config: "iterator"
     access-control: 127.0.0.0/8 allow
+    do-not-query-localhost: no
+
+forward-zone:
+    name: "."
+    forward-addr: 127.0.0.1@5354
+    forward-first: no
 EOF
 
 mkdir -p "$BASE_STAGE/lib/systemd/system/dnsdist.service.d"
@@ -435,7 +444,7 @@ Section: net
 Priority: optional
 Architecture: amd64
 Maintainer: Nexvia Project <nexvia@local>
-Depends: nftables, dnsmasq-base, unbound, dns-root-data, dnsdist, ppp, chrony, dbus, iproute2, iputils-ping, traceroute, conntrack, ethtool, tcpdump, adduser, fbterm, fonts-wqy-microhei, fontconfig
+Depends: nftables, dnsmasq-base, unbound, dns-root-data, dnsdist, bind9-dnsutils, ppp, chrony, dbus, iproute2, iputils-ping, traceroute, conntrack, ethtool, tcpdump, adduser, fbterm, fonts-wqy-microhei, fontconfig
 Description: Nexvia Debian 13 Autonomous Router Base System
  Standalone Debian 13 (trixie) amd64 router control plane, unprivileged HTTPS
  Web gateway, and offline rescue supervisor. Contains zero optional components.

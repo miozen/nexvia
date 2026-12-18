@@ -372,7 +372,7 @@ table inet nexvia_base {
 		dhcpLine = fmt.Sprintf("dhcp-range=%s,%s,12h\ndhcp-option=option:router,%s\ndhcp-option=option:dns-server,%s\n", startIP, endIP, mgmtIP, mgmtIP)
 	}
 	bootstrapDnsmasq := fmt.Sprintf(
-		"# Managed by Nexvia bind-mgmt-port (N3710-D02)\nbind-interfaces\nno-resolv\nno-hosts\ndomain-needed\nbogus-priv\nport=53\ninterface=br_lan1\nlisten-address=%s\nserver=127.0.0.1#5354\nlocal=/home.arpa/\naddress=/nexvia.home.arpa/%s\n%sdhcp-leasefile=/var/lib/misc/dnsmasq.leases\n",
+		"# Managed by Nexvia bind-mgmt-port (N3710-D02)\nbind-interfaces\nno-resolv\nno-hosts\ndomain-needed\nbogus-priv\nport=53\ninterface=br_lan1\nlisten-address=%s\nserver=127.0.0.1#5335\nlocal=/home.arpa/\naddress=/nexvia.home.arpa/%s\n%sdhcp-leasefile=/var/lib/misc/dnsmasq.leases\n",
 		mgmtIP, mgmtIP, dhcpLine,
 	)
 

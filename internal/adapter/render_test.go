@@ -41,8 +41,8 @@ func TestRenderersPreservePoCProvenInvariants(t *testing.T) {
 	}
 
 	ub := RenderUnbound(cfg)
-	if !strings.Contains(ub, "/etc/unbound/nexvia") || !strings.Contains(ub, "forward-tls-upstream: yes") {
-		t.Fatalf("unbound config missing AppArmor dir or DoT:\n%s", ub)
+	if !strings.Contains(ub, "/etc/unbound/nexvia") || !strings.Contains(ub, "forward-addr: 127.0.0.1@5354") {
+		t.Fatalf("unbound config missing AppArmor dir or upstream dispatcher:\n%s", ub)
 	}
 
 	dm := RenderDnsmasq(cfg)
@@ -121,7 +121,7 @@ func TestR1BMinBaseRoutingRenderers(t *testing.T) {
 	}
 
 	dd := RenderDnsdist(cfg)
-	if !strings.Contains(dd, `setLocal("127.0.0.1:5354")`) || !strings.Contains(dd, `127.0.0.1:5335`) {
+	if !strings.Contains(dd, `setLocal("127.0.0.1:5354")`) || !strings.Contains(dd, `tls="openssl"`) {
 		t.Fatalf("invalid dnsdist config:\n%s", dd)
 	}
 

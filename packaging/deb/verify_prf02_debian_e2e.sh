@@ -94,8 +94,8 @@ assert_not_grep '10.20.20.100' /etc/dnsmasq.d/nexvia.conf "N04 lan2 DHCP disable
 assert_not_grep 'server=/games.example/' /etc/dnsmasq.d/nexvia.conf "N05 no global domain block leak"
 assert_grep 'address=/nexvia.home.arpa/10.10.10.1' /etc/dnsmasq.d/nexvia.conf "N07 default home.arpa record"
 
-assert_grep 'tls-cert-bundle: "/etc/ssl/certs/ca-certificates.crt"' /etc/unbound/unbound.conf.d/nexvia.conf "N07 TLS cert bundle"
-assert_not_grep '223.5.5.5' /etc/unbound/unbound.conf.d/nexvia.conf "N07 no plaintext upstream"
+assert_grep 'caStore="/etc/ssl/certs/ca-certificates.crt"' /etc/dnsdist/dnsdist.conf "N07 TLS cert bundle"
+assert_not_grep '223.5.5.5' /etc/dnsdist/dnsdist.conf "N07 no plaintext upstream"
 dnsdist --check-config /etc/dnsdist/dnsdist.conf >/dev/null
 
 echo "=== [4/5] Verify N01/N02/N03/L01 networkd & PPPoE artifacts ==="

@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 )
 
@@ -70,6 +71,9 @@ func (d BaseDNSConfig) Validate() error {
 	}
 	hasEncrypted := false
 	for _, u := range d.Upstreams {
+		if address, err := netip.ParseAddr(u.Address); err != nil || address.IsUnspecified() || address.IsMulticast() {
+			return fmt.Errorf("invalid DNS upstream address %q", u.Address)
+		}
 		if u.Port < 1 || u.Port > 65535 {
 			return fmt.Errorf("invalid DNS upstream port %d", u.Port)
 		}

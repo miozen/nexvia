@@ -86,67 +86,73 @@ type DNSLookupResult struct {
 	Type      string   `json:"type"`
 	Answers   []string `json:"answers"`
 	LatencyMs int64    `json:"latency_ms"`
-	Status    string   `json:"status"` // OK | TIMEOUT | NXDOMAIN_OR_REFUSED
+	Status    string   `json:"status"` // OK | NODATA | NXDOMAIN | REFUSED | SERVFAIL | TIMEOUT | ERROR | INVALID
 	Error     string   `json:"error,omitempty"`
 }
 
-// RunDNSLookup performs a real DNS query against a chosen resolver or system default (DIA-03 / DNS-07).
+// RunDNSLookup uses Debian's DNS client to preserve wire response codes,
+// explicit IPv6 endpoints and automatic TCP retry for truncated responses.
 func RunDNSLookup(ctx context.Context, domain, server, qtype string) DNSLookupResult {
 	res := DNSLookupResult{Domain: domain, Server: server, Type: strings.ToUpper(qtype), Answers: []string{}}
 	if res.Type == "" {
 		res.Type = "A"
 	}
-	if !safeHostRe.MatchString(domain) {
-		res.Status = "INVALID"
-		res.Error = "invalid domain name"
+	if !safeHostRe.MatchString(domain) || strings.Contains(domain, ":") || strings.HasPrefix(domain, "-") {
+		res.Status, res.Error = "INVALID", "invalid domain name"
 		return res
 	}
-	r := net.DefaultResolver
+	switch res.Type {
+	case "A", "AAAA", "CNAME", "TXT", "PTR":
+	default:
+		res.Status, res.Error = "INVALID", "unsupported DNS record type"
+		return res
+	}
+	args := []string{"+time=2", "+tries=1", "+noall", "+comments", "+answer", "-q", domain, "-t", res.Type}
 	if server != "" {
-		addr := server
-		if !strings.Contains(addr, ":") {
-			addr = net.JoinHostPort(addr, "53")
+		host, port := server, "53"
+		if _, err := netip.ParseAddr(server); err != nil {
+			if h, p, splitErr := net.SplitHostPort(server); splitErr == nil {
+				host, port = h, p
+			}
 		}
-		r = &net.Resolver{
-			PreferGo: true,
-			Dial: func(dctx context.Context, network, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(dctx, "udp", addr)
-			},
+		portNumber, portErr := strconv.Atoi(port)
+		if !safeHostRe.MatchString(host) || portErr != nil || portNumber < 1 || portNumber > 65535 {
+			res.Status, res.Error = "INVALID", "invalid DNS server endpoint"
+			return res
 		}
+		args = append(args, "@"+host, "-p", port)
 	}
 	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	start := time.Now()
-	var err error
-	switch res.Type {
-	case "CNAME":
-		var c string
-		c, err = r.LookupCNAME(qctx, domain)
-		if err == nil && c != "" {
-			res.Answers = append(res.Answers, c)
-		}
-	case "TXT":
-		res.Answers, err = r.LookupTXT(qctx, domain)
-	default:
-		var ips []net.IP
-		ips, err = r.LookupIP(qctx, map[string]string{"A": "ip4", "AAAA": "ip6"}[res.Type], domain)
-		for _, ip := range ips {
-			res.Answers = append(res.Answers, ip.String())
-		}
-	}
+	out, err := exec.CommandContext(qctx, "dig", args...).CombinedOutput()
 	res.LatencyMs = time.Since(start).Milliseconds()
-	if err != nil {
-		res.Error = err.Error()
-		var netErr net.Error
-		if errors.As(err, &netErr) && netErr.Timeout() {
-			res.Status = "TIMEOUT"
-		} else {
-			res.Status = "NXDOMAIN_OR_REFUSED"
+	for _, line := range strings.Split(string(out), "\n") {
+		if _, tail, found := strings.Cut(line, "status: "); found && strings.HasPrefix(line, ";; ->>HEADER<<-") {
+			res.Status, _, _ = strings.Cut(tail, ",")
 		}
-		return res
+		fields := strings.Fields(line)
+		if len(fields) >= 5 && !strings.HasPrefix(line, ";") && fields[2] == "IN" && fields[3] == res.Type {
+			res.Answers = append(res.Answers, strings.Join(fields[4:], " "))
+		}
 	}
-	res.Status = "OK"
+	if res.Status == "NOERROR" {
+		res.Status = "OK"
+		if len(res.Answers) == 0 {
+			res.Status = "NODATA"
+		}
+	} else if res.Status == "" {
+		res.Status = "ERROR"
+		if errors.Is(qctx.Err(), context.DeadlineExceeded) || strings.Contains(string(out), "timed out") {
+			res.Status = "TIMEOUT"
+		}
+		if err != nil {
+			res.Error = err.Error()
+		}
+		if detail := strings.TrimSpace(string(out)); detail != "" {
+			res.Error = detail
+		}
+	}
 	return res
 }
 
