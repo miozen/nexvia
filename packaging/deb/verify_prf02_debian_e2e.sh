@@ -80,7 +80,7 @@ nft list table inet nexvia_base >/tmp/nft_prf02.txt
 assert_grep 'iifname "br_lan1" tcp dport { 22, 443 } accept' /tmp/nft_prf02.txt "N05 mgmt LAN 443/22 accept"
 assert_grep 'iifname "br_lan2" tcp dport { 22, 443 } drop' /tmp/nft_prf02.txt "N05 non-mgmt LAN 443/22 drop"
 assert_grep 'ip saddr 10.10.10.88 ip daddr @blk_dom_0 drop' /tmp/nft_prf02.txt "N05 per-client domain block"
-assert_grep 'iifname "br_lan1" ip daddr 203.0.113.2 tcp dport 8443 dnat ip to 10.10.10.20:443' /tmp/nft_prf02.txt "N06 Hairpin DNAT"
+assert_grep 'iifname "br_lan1" ip daddr @wan4_202 fib daddr type local tcp dport 8443 dnat ip to 10.10.10.20:443' /tmp/nft_prf02.txt "N06 Hairpin DNAT"
 assert_grep 'oifname "eth_wan2" ip saddr 10.10.11.0/24 masquerade' /tmp/nft_prf02.txt "N06 ExtraCIDR auto NAT"
 
 # Verify exact ordered first-match ACL in live kernel nftables (accept line < drop line)

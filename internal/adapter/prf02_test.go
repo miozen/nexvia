@@ -196,7 +196,7 @@ func TestN06HairpinDNATSNATExtraCIDRsAndPPPoENAT(t *testing.T) {
 
 	nft := RenderNftables(cfg)
 	// Paired Hairpin DNAT on LAN bridge for wan2 static IP 203.0.113.2
-	if !strings.Contains(nft, `iifname "br_lan1" ip daddr 203.0.113.2 tcp dport 8443 dnat ip to 10.10.10.20:443`) {
+	if !strings.Contains(nft, `iifname "br_lan1" ip daddr @wan4_202 fib daddr type local tcp dport 8443 dnat ip to 10.10.10.20:443`) {
 		t.Fatalf("N06 violation: missing LAN-side Hairpin DNAT:\n%s", nft)
 	}
 	// ExtraCIDR covered in auto IPv4 NAT and Hairpin SNAT

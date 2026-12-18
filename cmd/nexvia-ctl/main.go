@@ -238,7 +238,8 @@ func main() {
 					v4Err := adapter.ApplyWANHealthRules(ctx, applier.Runner, cfg, status)
 					pdErr := pdController.Reconcile(ctx, cfg, status)
 					lineErr := adapter.ApplyLineHealthRules(ctx, applier.Runner, cfg, status, pdController.Snapshot().ActiveWAN)
-					wanHealth.SetPolicyError(errors.Join(v4Err, pdErr, lineErr))
+					addressErr := adapter.ApplyPortForwardAddresses(ctx, applier.Runner, cfg)
+					wanHealth.SetPolicyError(errors.Join(v4Err, pdErr, lineErr, addressErr))
 					return nil
 				})
 				writeMu.Unlock()

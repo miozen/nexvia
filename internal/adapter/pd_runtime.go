@@ -362,17 +362,21 @@ func applyPDGate(ctx context.Context, runner CommandRunner, forward, output []st
 			fmt.Fprintf(&b, "add element inet nexvia_base %s { %s }\n", name, strings.Join(elements, ", "))
 		}
 	}
-	f, err := os.CreateTemp("", "nexvia-pd-*.nft")
+	return applyNftBatch(ctx, runner, b.String())
+}
+
+func applyNftBatch(ctx context.Context, runner CommandRunner, content string) error {
+	f, err := os.CreateTemp("", "nexvia-runtime-*.nft")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	_, writeErr := f.WriteString(b.String())
+	_, writeErr := f.WriteString(content)
 	if err := errors.Join(writeErr, f.Close()); err != nil {
 		return err
 	}
 	if out, err := runner.Run(ctx, "nft", "-f", f.Name()); err != nil {
-		return fmt.Errorf("apply PD source gate: %w: %s", err, out)
+		return fmt.Errorf("apply runtime nft batch: %w: %s", err, out)
 	}
 	return nil
 }

@@ -345,6 +345,9 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 		b.WriteString("    set pd_forward_sources {\n        type ifname . ifname . ipv6_addr\n        flags interval,timeout\n    }\n\n")
 		b.WriteString("    set pd_output_sources {\n        type ifname . ipv6_addr\n        flags timeout\n    }\n\n")
 	}
+	for _, w := range portForwardWANs(cfg) {
+		fmt.Fprintf(&b, "    set %s {\n        type ipv4_addr\n        flags timeout\n    }\n\n", wanAddressSet(w))
+	}
 	if cfg.Security.ConnLimitPerIP > 0 {
 		b.WriteString("    set connlimit_v4 {\n        type ipv4_addr\n        flags dynamic\n    }\n\n")
 	}
@@ -466,29 +469,22 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 
 	b.WriteString("        ct state established,related accept\n")
 
-	// SEC-04 allow inbound port-forwarded traffic (scoped to WAN iifname) + mark ct 0x40 (zero TUN entry)
+	// Accept an IPv4 forward only once conntrack confirms destination NAT.
+	// IPv6 uses native explicit ingress permission, with no NAT66.
 	for _, pf := range cfg.Security.PortForwards {
-		if pf.IntIP == "" {
+		w, ok := wanByName[pf.WANName]
+		addr, err := netip.ParseAddr(pf.IntIP)
+		if !ok || err != nil {
 			continue
 		}
-		if addr, err := netip.ParseAddr(pf.IntIP); err == nil {
-			proto := pf.Proto
-			if proto != "udp" {
-				proto = "tcp"
-			}
-			fam := "ip"
-			if addr.Is6() {
-				fam = "ip6"
-			}
-			w, hasW := wanByName[pf.WANName]
-			if hasW && w.Interface != "" {
-				fmt.Fprintf(&b, "        iifname %q %s daddr %s %s dport %d ct mark set 0x40 accept\n", w.Interface, fam, pf.IntIP, proto, pf.IntPort)
-				if w.Mode == domain.WANModePPPoE {
-					fmt.Fprintf(&b, "        iifname %q %s daddr %s %s dport %d ct mark set 0x40 accept\n", wanSessionInterface(w), fam, pf.IntIP, proto, pf.IntPort)
-				}
-			} else {
-				fmt.Fprintf(&b, "        %s daddr %s %s dport %d ct mark set 0x40 accept\n", fam, pf.IntIP, proto, pf.IntPort)
-			}
+		proto := pf.Proto
+		if proto != "udp" {
+			proto = "tcp"
+		}
+		if addr.Is4() {
+			fmt.Fprintf(&b, "        iifname %q ct status dnat ct original ip daddr @%s ct original proto-dst %d ip daddr %s %s dport %d ct mark set 0x40 accept\n", wanSessionInterface(w), wanAddressSet(w), pf.ExtPort, addr, proto, pf.IntPort)
+		} else if pf.ExtPort == pf.IntPort {
+			fmt.Fprintf(&b, "        iifname %q ip6 daddr %s %s dport %d ct mark set 0x40 accept\n", wanSessionInterface(w), addr, proto, pf.IntPort)
 		}
 	}
 
@@ -646,31 +642,22 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 			if proto != "udp" {
 				proto = "tcp"
 			}
-			w, hasW := wanByName[pf.WANName]
-			iif := wanIface[pf.WANName]
-			if iif == "" {
-				iif = pf.WANName
+			w, ok := wanByName[pf.WANName]
+			if !ok {
+				continue
 			}
-			if iif != "" {
-				fmt.Fprintf(&b, "        iifname %q %s dport %d dnat ip to %s:%d\n", iif, proto, pf.ExtPort, pf.IntIP, pf.IntPort)
-				if hasW && w.Mode == domain.WANModePPPoE {
-					fmt.Fprintf(&b, "        iifname %q %s dport %d dnat ip to %s:%d\n", wanSessionInterface(w), proto, pf.ExtPort, pf.IntIP, pf.IntPort)
+			match := fmt.Sprintf("ip daddr @%s fib daddr type local", wanAddressSet(w))
+			if pf.WANIP != "" {
+				target, err := netip.ParseAddr(pf.WANIP)
+				if err != nil || !target.Is4() {
+					continue
 				}
+				match += fmt.Sprintf(" ip daddr %s", target)
 			}
-			// N06: Paired LAN-side Hairpin DNAT when HairpinNAT=true
+			fmt.Fprintf(&b, "        iifname %q %s %s dport %d dnat ip to %s:%d\n", wanSessionInterface(w), match, proto, pf.ExtPort, addr, pf.IntPort)
 			if pf.HairpinNAT {
-				targetIP := pf.WANIP
-				if targetIP == "" && hasW && w.Mode == domain.WANModeStatic && w.StaticCIDR != "" {
-					if wp, err := netip.ParsePrefix(w.StaticCIDR); err == nil && wp.Addr().Is4() {
-						targetIP = wp.Addr().String()
-					}
-				}
 				for _, l := range cfg.LANs {
-					if targetIP != "" {
-						fmt.Fprintf(&b, "        iifname %q ip daddr %s %s dport %d dnat ip to %s:%d\n", l.BridgeName, targetIP, proto, pf.ExtPort, pf.IntIP, pf.IntPort)
-					} else {
-						fmt.Fprintf(&b, "        iifname %q fib daddr type local %s dport %d dnat ip to %s:%d\n", l.BridgeName, proto, pf.ExtPort, pf.IntIP, pf.IntPort)
-					}
+					fmt.Fprintf(&b, "        iifname %q %s %s dport %d dnat ip to %s:%d\n", l.BridgeName, match, proto, pf.ExtPort, addr, pf.IntPort)
 				}
 			}
 		}
@@ -688,6 +675,10 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 		if err != nil || !addr.Is4() {
 			continue
 		}
+		w, ok := wanByName[pf.WANName]
+		if !ok {
+			continue
+		}
 		proto := pf.Proto
 		if proto != "udp" {
 			proto = "tcp"
@@ -695,7 +686,7 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 		for _, l := range cfg.LANs {
 			for _, cidr := range append([]string{l.CIDR}, l.ExtraCIDRs...) {
 				if p, err := netip.ParsePrefix(cidr); err == nil && p.Addr().Is4() {
-					fmt.Fprintf(&b, "        ip saddr %s ip daddr %s %s dport %d masquerade\n", cidr, pf.IntIP, proto, pf.IntPort)
+					fmt.Fprintf(&b, "        iifname %q oifname %q ct status dnat ct original ip daddr @%s ct original proto-dst %d ip saddr %s ip daddr %s %s dport %d masquerade\n", l.BridgeName, l.BridgeName, wanAddressSet(w), pf.ExtPort, cidr, pf.IntIP, proto, pf.IntPort)
 				}
 			}
 		}
