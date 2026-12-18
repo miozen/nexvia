@@ -164,6 +164,11 @@ if sys.argv[1]=="pd":
     wait_for(lambda:http6()=="ISP6-2",40)
     wait_for(lambda:state("wan1",6)=="UNHEALTHY",45)
     print("PD_CONTROL_RESTART_RECOVERY=PASS",pd_status())
+    cmd("systemctl","restart","systemd-networkd.service")
+    wait_for(lambda:pd_status().get("active_wan")=="wan2" and pd_status().get("state")=="ACTIVE",90)
+    wait_for(lambda:http6()=="ISP6-2",45)
+    wait_for(lambda:state("wan1",6)=="UNHEALTHY",45)
+    print("PD_NETWORKD_RESTART_RECOVERY=PASS",pd_status())
     cmd("ip","netns","exec","basewan","nft","delete","table","inet","fixture")
     started=time.monotonic()
     wait_for(lambda:pd_status().get("active_wan")=="wan1" and pd_status().get("state")=="ACTIVE",120)
@@ -174,6 +179,21 @@ if sys.argv[1]=="pd":
     assert not health()[1],health()
     print("DISTINCT_PD_PRIMARY_RETURN=PASS",pd_status(),client_addresses())
     print("BASE03_DUAL_PD_SMOKE=PASS")
+    # Switching to a configured static IPv4 WAN must retire PD's runtime
+    # routes while preserving real LAN NAT and preventing a foreign default.
+    cfg=config()
+    primary=cfg["wans"][0]; primary.update(mode="static",static_cidr="10.90.0.30/24",gateway="10.90.0.1",enable_ipv6_pd=False)
+    cfg["wans"]=[primary]; cfg["policy"]["backup_wans"]=[]
+    update(cfg,"base03-static-wan")
+    wait_for(lambda:pd_status().get("state")=="DISABLED",40)
+    wait_for(lambda:"10.90.0.30/24" in cmd("ip","-4","addr","show","dev","labwanfix"))
+    wait_for(lambda:cmd("ip","netns","exec","baseclient","curl","-fsS","--max-time","3","http://10.90.0.1:18080/"))
+    assert "10.90.0.30 - -" in cmd("cat","/var/tmp/base03-wan-http.log")
+    assert "proto 197" not in cmd("ip","-6","rule","show")
+    try: http6()
+    except subprocess.CalledProcessError: pass
+    else: raise AssertionError("retired PD continued through an unauthorized IPv6 default")
+    print("STATIC_IPV4_AND_PD_RETIREMENT=PASS")
     sys.exit(0)
 
 sink="198.18.100.10"; processes=[]

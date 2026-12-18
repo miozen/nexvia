@@ -65,7 +65,7 @@ func lineEntries(cfg domain.BaseConfig) []lineEntry {
 	return entries
 }
 
-func writeLineSelection(b *strings.Builder, lan string, entry lineEntry, pdEnabled bool) {
+func writeLineSelection(b *strings.Builder, lan string, entry lineEntry) {
 	writeMatch := func() {
 		fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv%d\nIncomingInterface=%s\n", entry.Family, lan)
 		if entry.Src != "" {
@@ -80,7 +80,7 @@ func writeLineSelection(b *strings.Builder, lan string, entry lineEntry, pdEnabl
 	if entry.Strict {
 		writeMatch()
 		fmt.Fprintf(b, "Type=blackhole\nPriority=%d\n", entry.Priority+2)
-	} else if entry.Family == 4 || pdEnabled {
+	} else {
 		writeMatch()
 		fmt.Fprintf(b, "GoTo=%d\nPriority=%d\n", proxyRulePriority, entry.Priority+2)
 	}
@@ -122,13 +122,14 @@ func ApplyLineHealthRules(ctx context.Context, runner CommandRunner, cfg domain.
 		failed[s.WANName][s.Family] = s.State == "UNHEALTHY"
 	}
 	entries := lineEntries(cfg)
+	pdEnabled := preferredPDUplink(orderedWANs(cfg)) != ""
 	for _, family := range []int{4, 6} {
 		want := map[lineHealthRule]bool{}
 		for _, e := range entries {
 			if e.Family != family {
 				continue
 			}
-			if family == 6 && preferredPDUplink(orderedWANs(cfg)) == "" {
+			if family == 6 && !pdEnabled {
 				continue
 			}
 			if !failed[e.WAN][family] && !(family == 6 && e.WAN != activePD) {

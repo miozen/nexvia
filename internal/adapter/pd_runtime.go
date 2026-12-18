@@ -377,6 +377,59 @@ func applyPDGate(ctx context.Context, runner CommandRunner, forward, output []st
 	return nil
 }
 
+// withdrawInactivePD retains zero-lifetime advertisements for still-enabled
+// LAN RAs when the last PD WAN is removed from the configuration.
+func (p *PDController) withdrawInactivePD(ctx context.Context, cfg domain.BaseConfig) error {
+	if err := reconcilePDRoute(ctx, p.runner, 0); err != nil {
+		return err
+	}
+	if p.runNetworkDir == "" {
+		return nil
+	}
+	history, err := p.readHistory()
+	if err != nil {
+		return err
+	}
+	if len(history.Prefixes) == 0 {
+		return nil
+	}
+	history.ActiveWAN = ""
+	now := time.Now().Unix()
+	for _, lan := range cfg.LANs {
+		if !lan.EnableIPv6RA {
+			continue
+		}
+		var deprecated []string
+		for raw, expiry := range history.Prefixes[lan.BridgeName] {
+			if expiry <= now {
+				delete(history.Prefixes[lan.BridgeName], raw)
+				continue
+			}
+			prefix, err := netip.ParsePrefix(raw)
+			if err != nil || !prefix.Addr().Is6() || prefix.Bits() != 64 {
+				return fmt.Errorf("invalid remembered PD prefix %q", raw)
+			}
+			deprecated = append(deprecated, prefix.String())
+		}
+		if len(deprecated) == 0 {
+			continue
+		}
+		sort.Strings(deprecated)
+		changed, err := writePDDropin(pdDropinPath(p.runNetworkDir, lan.BridgeName), renderPDDropin("", deprecated))
+		if err != nil {
+			return err
+		}
+		p.needsReload = p.needsReload || changed
+	}
+	if p.needsReload {
+		if out, err := p.runner.Run(ctx, "networkctl", "reload"); err != nil {
+			return fmt.Errorf("withdraw inactive PD: %w: %s", err, out)
+		}
+		p.needsReload = false
+	}
+	return p.saveHistory(history)
+}
+
 // Reconcile runs under the same configuration lock as the base applier. A
 // failed transition leaves the gate closed and is retried from live state.
 func (p *PDController) Reconcile(ctx context.Context, cfg domain.BaseConfig, statuses []WANHealthStatus) (err error) {
@@ -385,7 +438,7 @@ func (p *PDController) Reconcile(ctx context.Context, cfg domain.BaseConfig, sta
 	order := orderedWANs(cfg)
 	if preferredPDUplink(order) == "" {
 		status.State = "DISABLED"
-		return reconcilePDRoute(ctx, p.runner, 0)
+		return p.withdrawInactivePD(ctx, cfg)
 	}
 	if p.runNetworkDir == "" {
 		return errors.New("PD runtime directory is unavailable")

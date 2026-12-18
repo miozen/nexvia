@@ -130,15 +130,13 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 				fmt.Fprintf(&b, "\n[DHCPPrefixDelegation]\nUplinkInterface=%s\nSubnetId=%s\nAssign=yes\n", pdUplink, subID)
 			}
 			b.WriteString("\n[IPv6SendRA]\nEmitDNS=yes\nDNS=_link_local\n")
-			if pdUplink != "" {
-				b.WriteString("RouterLifetimeSec=0\n")
-			}
+			b.WriteString("RouterLifetimeSec=0\n")
 		}
 
 		// Line selectors precede the common default and reserve a distinct
 		// priority for dynamic health decisions.
 		for _, entry := range lines {
-			writeLineSelection(&b, l.BridgeName, entry, pdUplink != "")
+			writeLineSelection(&b, l.BridgeName, entry)
 		}
 
 		if cfg.Policy.EnableLevel1CNv4 || cfg.Policy.EnableLevel1CNv6 {
@@ -148,7 +146,7 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		// Install the common policy once per configuration. The rules are
 		// global so router-originated traffic and forwarded traffic agree.
 		if l.BridgeName == cfg.LANs[0].BridgeName && len(wanOrder) > 0 {
-			writeWANFallback(&b, wanOrder, pdUplink)
+			writeWANFallback(&b, wanOrder)
 		}
 
 		for _, sr := range routesByIface[l.BridgeName] {

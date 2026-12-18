@@ -72,7 +72,7 @@ func writeWANPD(b *strings.Builder, w domain.WANConfig) {
 	fmt.Fprintf(b, "\n[IPv6AcceptRA]\nRouteTable=%d\nUseDNS=no\n", w.RouteTable)
 }
 
-func writeWANFallback(b *strings.Builder, wans []domain.WANConfig, pdUplink string) {
+func writeWANFallback(b *strings.Builder, wans []domain.WANConfig) {
 	// Non-strict selectors fall through the proxy-mark policy before the
 	// common WAN fallback, including when proxy is disabled.
 	fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=both\nType=nop\nPriority=%d\n", proxyRulePriority)
@@ -90,10 +90,8 @@ func writeWANFallback(b *strings.Builder, wans []domain.WANConfig, pdUplink stri
 	// IPv6 defaults are installed by the PD controller only after validating
 	// the active provider and LAN source prefixes. The terminal rule prevents
 	// a stale or unrelated main-table default during boot or a handoff.
-	if pdUplink != "" {
-		fmt.Fprint(b, "\n[RoutingPolicyRule]\nFamily=ipv6\nTable=main\nSuppressPrefixLength=0\nPriority=11000\n")
-		fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv6\nType=unreachable\nPriority=%d\n", wanFallbackBase+2)
-	}
+	fmt.Fprint(b, "\n[RoutingPolicyRule]\nFamily=ipv6\nTable=main\nSuppressPrefixLength=0\nPriority=11000\n")
+	fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv6\nType=unreachable\nPriority=%d\n", wanFallbackBase+2)
 }
 
 // ApplyWANHealthRules changes the ordered fallback without deleting any WAN
