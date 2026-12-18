@@ -864,6 +864,56 @@ func main() {
 				}
 				return map[string]any{"name": name, "path": savedPath, "sha256": sha, "size_bytes": len(enc)}, nil
 			},
+			"backup_download": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Name string `json:"name"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				writeMu.Lock()
+				defer writeMu.Unlock()
+				data, err := backupRet.ReadEncrypted(p.Name)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"archive": data}, nil
+			},
+			"backup_upload": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Archive    []byte `json:"archive"`
+					Passphrase string `json:"passphrase"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if len(p.Archive) == 0 || len(p.Archive) > backup.MaxEncryptedBytes {
+					return nil, errors.New("invalid archive size")
+				}
+				tgz, err := backup.DecryptArchive(p.Archive, p.Passphrase)
+				if err != nil {
+					return nil, err
+				}
+				stage, err := os.MkdirTemp("", "nexvia-bkp-upload-*")
+				if err != nil {
+					return nil, err
+				}
+				defer os.RemoveAll(stage)
+				man, _, err := backup.SafeExtractTarGz(tgz, stage)
+				if err != nil {
+					return nil, err
+				}
+				if _, err := backup.LoadBaseConfig(man, stage); err != nil {
+					return nil, err
+				}
+				writeMu.Lock()
+				defer writeMu.Unlock()
+				name := fmt.Sprintf("nexvia-base-%s-import.tar.gz.age", time.Now().UTC().Format("20060102T150405.000000000Z"))
+				if _, err := backupRet.SaveWithRetention(name, p.Archive); err != nil {
+					return nil, err
+				}
+				return map[string]any{"name": name, "manifest": man, "verified": true}, nil
+			},
 			"backup_verify": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
 					Name       string `json:"name"`
@@ -875,7 +925,7 @@ func main() {
 				if p.Name == "" || strings.ContainsAny(p.Name, "/\\") || strings.Contains(p.Name, "..") {
 					return nil, errors.New("invalid backup name")
 				}
-				enc, err := os.ReadFile(filepath.Join(backupRet.Dir, p.Name))
+				enc, err := backupRet.ReadEncrypted(p.Name)
 				if err != nil {
 					return nil, err
 				}
@@ -918,7 +968,7 @@ func main() {
 				if p.Name == "" || strings.ContainsAny(p.Name, "/\\") || strings.Contains(p.Name, "..") {
 					return nil, errors.New("invalid backup name")
 				}
-				enc, err := os.ReadFile(filepath.Join(backupRet.Dir, p.Name))
+				enc, err := backupRet.ReadEncrypted(p.Name)
 				if err != nil {
 					return nil, err
 				}

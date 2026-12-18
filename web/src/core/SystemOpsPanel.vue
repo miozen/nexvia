@@ -65,6 +65,7 @@
         <el-form v-if="role === 'superadmin'" :inline="true" size="small" style="margin-bottom: 14px" @submit.prevent="createBackup">
           <el-form-item label="age 备份加密口令（至少 8 位）"><el-input v-model="backupPass" type="password" show-password style="width: 240px" /></el-form-item>
           <el-form-item><el-button type="primary" native-type="submit" :loading="busy">创建加密备份</el-button></el-form-item>
+          <el-form-item><input ref="backupUploadInput" type="file" accept=".age" hidden @change="uploadBackup" /><el-button :disabled="busy || backupPass.length < 8" @click="backupUploadInput?.click()">上传并校验备份</el-button></el-form-item>
         </el-form>
         <el-table :data="backups" size="small" border empty-text="尚未创建任何备份">
           <el-table-column label="备份文件"><template #default="{ row }"><span class="nx-mono">{{ row.name }}</span></template></el-table-column>
@@ -72,8 +73,9 @@
             <template #default="{ row }"><span class="nx-mono">{{ formatBackupSize(row.size_bytes) }}</span></template>
           </el-table-column>
           <el-table-column label="创建时间" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.mod_utc) }}</span></template></el-table-column>
-          <el-table-column label="操作" width="190" fixed="right" v-if="role === 'superadmin'">
+          <el-table-column label="操作" width="245" fixed="right" v-if="role === 'superadmin'">
             <template #default="{ row }">
+              <el-button size="small" link type="primary" @click="downloadBackup(row.name)">下载</el-button>
               <el-button size="small" link type="primary" @click="verifyBackup(row.name)">解密校验</el-button>
               <el-button size="small" link type="danger" @click="restoreBackup(row.name)">恢复</el-button>
             </template>
@@ -149,6 +151,7 @@ const aptInfo = ref<Record<string, any> | null>(null)
 const upgInfo = ref<Record<string, any> | null>(null)
 const backups = ref<any[]>([])
 const backupPass = ref('')
+const backupUploadInput = ref<HTMLInputElement | null>(null)
 const schedules = ref<any[]>([])
 const taskDrawerOpen = ref(false)
 const taskDraft = reactive({ name: '', idempotent: true, allow_catchup: false })
@@ -222,6 +225,42 @@ async function createBackup() {
       notifySuccess('加密备份创建成功', `${res.name}（SHA256: ${String(res.sha256 || '').slice(0, 12)}）`)
     } catch (e: any) {
       notifyError('创建加密备份失败', formatErrorMessage(e))
+    } finally {
+      busy.value = false
+    }
+  })
+}
+
+function downloadBackup(name: string) {
+  const link = document.createElement('a')
+  link.href = `/api/v1/system/backups/download?name=${encodeURIComponent(name)}`
+  link.download = name
+  link.click()
+}
+
+async function uploadBackup(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (file.size > 65 * 1024 * 1024 || !file.name.endsWith('.age')) {
+    notifyError('上传失败', '请选择不超过 65 MiB 的 age 加密备份')
+    return
+  }
+  await submitLock.run('backup-upload', async () => {
+    busy.value = true
+    try {
+      const dataURL = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(reader.error)
+        reader.readAsDataURL(file)
+      })
+      await apiRequest('/api/v1/system/backups/upload', { method: 'POST', body: JSON.stringify({ archive: dataURL.split(',')[1], passphrase: backupPass.value }) })
+      await loadBackups()
+      notifySuccess('备份已上传并通过解密校验')
+    } catch (e: any) {
+      notifyError('上传备份失败', formatErrorMessage(e))
     } finally {
       busy.value = false
     }

@@ -28,6 +28,7 @@ import (
 
 	"github.com/miozen/nexvia/internal/adapter"
 	"github.com/miozen/nexvia/internal/auth"
+	"github.com/miozen/nexvia/internal/backup"
 	"github.com/miozen/nexvia/internal/components"
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/domain"
@@ -132,6 +133,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/system/upgrade/reconcile", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("sys_upgrade_reconcile")))
 	mux.HandleFunc("/api/v1/system/backups", s.requireAuth(false, nil, s.proxyCtlGet("backup_list")))
 	mux.HandleFunc("/api/v1/system/backups/create", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("backup_create")))
+	mux.HandleFunc("/api/v1/system/backups/download", s.requireAuth(false, []auth.Role{auth.RoleSuperAdmin}, s.handleBackupDownload))
+	mux.HandleFunc("/api/v1/system/backups/upload", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.handleBackupUpload))
 	mux.HandleFunc("/api/v1/system/backups/verify", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("backup_verify")))
 	mux.HandleFunc("/api/v1/system/backups/restore", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("backup_restore")))
 	mux.HandleFunc("/api/v1/system/schedules", s.handleSchedules)
@@ -1110,6 +1113,37 @@ func (s *Server) handleUserByName(w http.ResponseWriter, r *http.Request) {
 		s.Auth.RecordAudit(sess.Username, sess.Role, "delete_user", "OK", "target="+target)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})(w, r)
+}
+
+func (s *Server) handleBackupDownload(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, 405, map[string]string{"error": "method_not_allowed"})
+		return
+	}
+	name := r.URL.Query().Get("name")
+	payload, _ := json.Marshal(map[string]string{"name": name})
+	resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: "backup_download", Payload: payload}, 15*time.Second)
+	if err != nil || !resp.OK {
+		writeJSON(w, 400, map[string]string{"error": "backup_download_failed"})
+		return
+	}
+	var result struct {
+		Archive []byte `json:"archive"`
+	}
+	if err := json.Unmarshal(resp.Data, &result); err != nil || len(result.Archive) == 0 {
+		writeJSON(w, 502, map[string]string{"error": "invalid_backup_response"})
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(result.Archive)
+	s.Auth.RecordAudit(sess.Username, sess.Role, "backup_download", "OK", "encrypted archive")
+}
+
+func (s *Server) handleBackupUpload(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	r.Body = http.MaxBytesReader(w, r.Body, 2*backup.MaxEncryptedBytes)
+	s.proxyCtl("backup_upload")(w, r, sess)
 }
 
 func (s *Server) proxyCtl(action string) func(http.ResponseWriter, *http.Request, *auth.Session) {

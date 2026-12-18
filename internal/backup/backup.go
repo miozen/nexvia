@@ -27,6 +27,7 @@ import (
 
 const (
 	MaxRetentionCopies = 7
+	MaxEncryptedBytes  = 65 * 1024 * 1024
 	MaxArchiveBytes    = 64 * 1024 * 1024 // 64 MiB safety cap for config backups
 	MaxEntryCount      = 2048
 )
@@ -337,6 +338,22 @@ func RebindHeterogeneousNICs(sourceRoles map[string]string, targetNICs []string,
 		rebound[role] = dst
 	}
 	return rebound, nil
+}
+
+// ReadEncrypted returns only a regular, bounded archive from the managed repository.
+func (s RetentionStore) ReadEncrypted(name string) ([]byte, error) {
+	if name == "" || filepath.Base(name) != name || strings.ContainsAny(name, "\\/\r\n") || strings.Contains(name, "..") || !strings.HasSuffix(name, ".age") {
+		return nil, errors.New("invalid backup name")
+	}
+	path := filepath.Join(s.Dir, name)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > MaxEncryptedBytes {
+		return nil, errors.New("invalid or oversized backup archive")
+	}
+	return os.ReadFile(path)
 }
 
 // RetentionStore keeps at most MaxRetentionCopies (7) verified backups and

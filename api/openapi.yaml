@@ -315,6 +315,18 @@ paths:
       responses:
         "200":
           description: Backup created
+  /api/v1/system/backups/download:
+    get:
+      summary: Download an encrypted base backup (superadmin)
+      responses:
+        "200":
+          description: Encrypted archive
+  /api/v1/system/backups/upload:
+    post:
+      summary: Verify and import an encrypted base backup (superadmin + CSRF)
+      responses:
+        "200":
+          description: Verified imported backup
   /api/v1/system/backups/verify:
     post:
       summary: Decrypt and safe-extract verify an age backup archive (SYS-08, superadmin + CSRF)
