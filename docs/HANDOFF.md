@@ -2,6 +2,8 @@
 
 ## 当前接力（2026-12-18）
 
+- 用户已确认前八项成果，授权 `BASE-09：基础系统集成、安装制品及隔离长稳`。远端起点 `441e1e1b4c26baefed9350e6e294e19753bd2f6f` 已核实，独立分支 `feature/base-09-system-integration`。Debian 13.8.0 amd64 netinst 官方 CD 签名 `DF9B9C49EAA9298432589D76DA87E80D6294BE9B` 和 SHA256 `3770c7a54890f7574a68a8b402e553806a81d6bccfb379554caad3a9a857931e` 通过；基础 DEB 定向 race/构建通过，下载 132 个签名 APT 依赖包。首个测试 ISO 实际 Legacy 串口菜单进入安装器，但原菜单使用 curses 前端而非文本，UEFI 选择过早；两台一次性来宾已停止。WIP 修正串口菜单显式文本前端，后续新建隔离空盘继续实际双引导验收。未执行任何物理设备、正式 RC2 或连续长稳，未达到本任务验收门槛。
+
 - 用户已确认基础制品与事务恢复成果，授权从 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 连续执行至 `BASE-08：SSH、本地维护、备份及恢复`，各任务验收后按顺序合入及同步。起始 dev 已核实为 `5f5d91281badcfeeb102a7a00c709c77ccc3c52c`，本轮最终任务分支为 `feature/base-08-maint-recovery`，验收后按授权合入 dev。
 - `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 已完成本任务的隔离 Debian 定向验收，用户确认采用单活 PD 主备方案。干净源码候选 `eddd836255de48a60c13a34b049bf49b759a69c2`，正式基础 DEB `nexvia-base_0.23.0-base03_amd64.deb` SHA256 `9f5eb9828da7b07a012eb8c486e431ccdc8728500ed67d1cb0f3fb5a7eafd994`。定向 Go race 及基础制品构建退出 0。
 - 两个独立 KVM Debian 13.8 来宾：只读基础镜像、独立 overlay、Docker `--network none`、受限容器内 SSH。真实标准内核 `6.12.117+deb13-amd64` 双 PPPoE CHAP、独立会话和路由表、IPv4 上游故障切换、严格来源拒绝备用、非严格来源实际回退、回切以及双会话 IPv6CP、DHCPv6-PD、LAN 原生 IPv6 通信全部通过。真实 cloud 内核 `6.12.121+deb13-cloud-amd64` 通过单 PD 真实转发与分族故障恢复、双 PD 独立 /56（`2001:db8:330::/56` 与 `2001:db8:440::/56`）、故障时 LAN /64 前缀重新通告及旧前缀首选寿命为零、原生源地址 HTTP 与错误源报文上游零计数、主线故障期间 nexvia-ctl 和 systemd-networkd 真实重启恢复备用、主线稳定后的自动回切、静态 IPv4 NAT 及停用 PD 后旧 IPv6 选路撤销。两份最终探针退出 0，均正常关机并清理。日志为本机忽略目录 `out/base03/ppp-clean-final.log` 与 `out/base03/pd-clean-final.log`，探针 [base_wan](../packaging/deb/probes/base_wan/)。前期 WIP 探针暴露的 iproute2 规则协议过滤与 RA nexthop JSON 差异已用实际内核行为修正。

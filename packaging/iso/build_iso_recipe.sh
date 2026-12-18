@@ -58,7 +58,7 @@ menuentry 'NexVia Offline Installer (English Fallback / Interactive Disk Selecti
 
 menuentry 'NexVia 离线安装（串口控制台 ttyS0 / Serial Console）' {
     set background_color=black
-    linux    /install.amd/vmlinuz console=ttyS0,115200n8 locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
+    linux    /install.amd/vmlinuz console=ttyS0,115200n8 DEBIAN_FRONTEND=text locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
     initrd   /install.amd/initrd.gz
 }
 
@@ -93,7 +93,7 @@ label nexvia-en
 label nexvia-serial
 	menu label NexVia Debian 13 Offline Installer (^Serial Console ttyS0)
 	kernel /install.amd/vmlinuz
-	append console=ttyS0,115200n8 initrd=/install.amd/initrd.gz locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
+	append console=ttyS0,115200n8 DEBIAN_FRONTEND=text initrd=/install.amd/initrd.gz locale=en_US.UTF-8 keymap=us priority=high preseed/file=/cdrom/preseed.cfg --- quiet
 label nexvia-rescue
 	menu label NexVia ^Rescue Mode (Debian Rescue)
 	kernel /install.amd/vmlinuz
