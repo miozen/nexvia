@@ -37,14 +37,14 @@ func TestRedactSensitiveTextStripsAllSecrets(t *testing.T) {
 
 func TestLayeredLineDiagnosticsAndRedactedBundle(t *testing.T) {
 	ctx := context.Background()
-	rep := RunLayeredLineDiagnostics(ctx)
+	rep := RunLayeredLineDiagnostics(ctx, "")
 	if len(rep.Layers) != 6 {
 		t.Fatalf("expected 6 diagnostic layers, got %d", len(rep.Layers))
 	}
 
 	res, err := GenerateRedactedDiagBundle(ctx, "0.21.0-1", map[string]string{
 		"extra.txt": "api_key=leak-me-not\nstatus=ok",
-	})
+	}, "")
 	if err != nil {
 		t.Fatalf("GenerateRedactedDiagBundle failed: %v", err)
 	}

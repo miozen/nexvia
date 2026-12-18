@@ -23,7 +23,7 @@ import (
 
 // LineCheckLayer represents one of the 6 structured line diagnostic layers (OPS-05).
 type LineCheckLayer struct {
-	Layer     string `json:"layer"`  // physical_link | address_acquisition | gateway_reachability | ipv4_internet | dns_resolution | ipv6_connectivity
+	Layer     string `json:"layer"` // physical_link | address_acquisition | gateway_reachability | ipv4_internet | dns_resolution | ipv6_connectivity
 	Label     string `json:"label"`
 	Status    string `json:"status"` // ok | warn | fail | unsupported
 	Detail    string `json:"detail"`
@@ -37,7 +37,7 @@ type LayeredLineCheckReport struct {
 }
 
 // RunLayeredLineDiagnostics executes the 6-layer OPS-05 line check instead of a single Ping.
-func RunLayeredLineDiagnostics(ctx context.Context) LayeredLineCheckReport {
+func RunLayeredLineDiagnostics(ctx context.Context, dnsServer string) LayeredLineCheckReport {
 	rep := LayeredLineCheckReport{
 		CheckedAtUTC: time.Now().UTC().Format(time.RFC3339),
 		Overall:      "ok",
@@ -117,45 +117,30 @@ func RunLayeredLineDiagnostics(ctx context.Context) LayeredLineCheckReport {
 		})
 	}
 
-	// 3. Gateway reachability
-	gwOut, gwErr := runBoundedCmd(ctx, 2*time.Second, "ip", "route", "show", "default")
-	gwIP := ""
-	for _, f := range strings.Fields(gwOut) {
-		if net.ParseIP(f) != nil {
-			gwIP = f
-			break
-		}
+	// 3. Resolve the effective kernel route, including policy routing tables.
+	gwOut, gwErr := runBoundedCmd(ctx, 2*time.Second, "ip", "-4", "-j", "route", "get", "1.1.1.1")
+	var routes []struct {
+		Gateway string `json:"gateway"`
+		Device  string `json:"dev"`
 	}
-	if gwErr == nil && gwIP != "" {
-		// AUD-P2-004: Verify actual gateway reachability via ping -c 1 -W 1 instead of assuming route == reachable
-		tGw := time.Now()
-		_, pingErr := runBoundedCmd(ctx, 2*time.Second, "ping", "-c", "1", "-W", "1", gwIP)
-		msGw := time.Since(tGw).Milliseconds()
-		if pingErr == nil {
-			rep.Layers = append(rep.Layers, LineCheckLayer{
-				Layer:     "gateway_reachability",
-				Label:     "3. 默认网关可达性",
-				Status:    "ok",
-				Detail:    fmt.Sprintf("默认网关 %s ICMP 可达", gwIP),
-				LatencyMs: msGw,
-			})
+	layer := LineCheckLayer{Layer: "gateway_reachability", Label: "3. 当前 IPv4 出口网关可达性", Status: "warn", Detail: "未检测到有效 IPv4 出口路由"}
+	if gwErr == nil && json.Unmarshal([]byte(gwOut), &routes) == nil && len(routes) > 0 && routes[0].Device != "" {
+		route := routes[0]
+		if route.Gateway == "" {
+			layer.Detail = fmt.Sprintf("出口 %s 无独立 IPv4 网关地址（可能为点对点链路）", route.Device)
 		} else {
-			rep.Layers = append(rep.Layers, LineCheckLayer{
-				Layer:     "gateway_reachability",
-				Label:     "3. 默认网关可达性",
-				Status:    "warn",
-				Detail:    fmt.Sprintf("默认网关 %s 路由存在但 ICMP 探测未响应（可能禁 Ping 或网关异常）", gwIP),
-				LatencyMs: msGw,
-			})
+			started := time.Now()
+			_, pingErr := runBoundedCmd(ctx, 2*time.Second, "ping", "-c", "1", "-W", "1", "-I", route.Device, route.Gateway)
+			layer.LatencyMs = time.Since(started).Milliseconds()
+			if pingErr == nil {
+				layer.Status = "ok"
+				layer.Detail = fmt.Sprintf("出口 %s 网关 %s ICMP 可达", route.Device, route.Gateway)
+			} else {
+				layer.Detail = fmt.Sprintf("出口 %s 网关 %s 未响应 ICMP（可能禁 Ping 或网关异常）", route.Device, route.Gateway)
+			}
 		}
-	} else {
-		rep.Layers = append(rep.Layers, LineCheckLayer{
-			Layer:  "gateway_reachability",
-			Label:  "3. 默认网关可达性",
-			Status: "warn",
-			Detail: "未检测到默认 IPv4 网关路由",
-		})
 	}
+	rep.Layers = append(rep.Layers, layer)
 
 	// 4. IPv4 Internet reachability (TCP 443 dial to 1.1.1.1)
 	t0 := time.Now()
@@ -175,21 +160,17 @@ func RunLayeredLineDiagnostics(ctx context.Context) LayeredLineCheckReport {
 		})
 	}
 
-	// 5. DNS resolution
-	t1 := time.Now()
-	rCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	ips, errDNS := net.DefaultResolver.LookupHost(rCtx, "cloudflare.com")
-	cancel()
-	msDNS := time.Since(t1).Milliseconds()
-	if errDNS == nil && len(ips) > 0 {
+	// 5. Test the configured LAN-facing DNS service, when initialized.
+	lookup := RunDNSLookup(ctx, "cloudflare.com", dnsServer, "A")
+	if lookup.Status == "OK" && len(lookup.Answers) > 0 {
 		rep.Layers = append(rep.Layers, LineCheckLayer{
 			Layer: "dns_resolution", Label: "5. DNS 解析能力", Status: "ok",
-			Detail: fmt.Sprintf("解析成功 (%s)", ips[0]), LatencyMs: msDNS,
+			Detail: fmt.Sprintf("解析成功 (%s)", lookup.Answers[0]), LatencyMs: lookup.LatencyMs,
 		})
 	} else {
 		rep.Layers = append(rep.Layers, LineCheckLayer{
 			Layer: "dns_resolution", Label: "5. DNS 解析能力", Status: "warn",
-			Detail: fmt.Sprintf("解析未就绪或离线: %v", errDNS), LatencyMs: msDNS,
+			Detail: fmt.Sprintf("查询状态 %s: %s", lookup.Status, lookup.Error), LatencyMs: lookup.LatencyMs,
 		})
 	}
 
@@ -280,7 +261,7 @@ type DiagBundleResult struct {
 
 // GenerateRedactedDiagBundle creates an on-demand, redacted .tar.gz support bundle (OPS-07).
 // Never auto-uploads, never enables SSH, strictly bounded commands.
-func GenerateRedactedDiagBundle(ctx context.Context, nexviaVersion string, extraFiles map[string]string) (DiagBundleResult, error) {
+func GenerateRedactedDiagBundle(ctx context.Context, nexviaVersion string, extraFiles map[string]string, dnsServer string) (DiagBundleResult, error) {
 	now := time.Now().UTC()
 	files := map[string]string{}
 
@@ -289,7 +270,7 @@ func GenerateRedactedDiagBundle(ctx context.Context, nexviaVersion string, extra
 		"version":          nexviaVersion,
 		"generated_at_utc": now.Format(time.RFC3339),
 		"host_resources":   adapter.ReadHostResources(),
-		"line_check":       RunLayeredLineDiagnostics(ctx),
+		"line_check":       RunLayeredLineDiagnostics(ctx, dnsServer),
 	}, "", "  ")
 	files["summary.json"] = string(summaryRaw)
 

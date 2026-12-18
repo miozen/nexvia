@@ -613,10 +613,20 @@ func main() {
 				return map[string]any{"checks": ops.RunRouterHealthCheck(ctx, artStore)}, nil
 			},
 			"diag_line_check": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-				return ops.RunLayeredLineDiagnostics(ctx), nil
+				cfg, _ := cfgStore.CurrentConfig()
+				dnsServer := ""
+				if len(cfg.DNS.ListenAddrs) > 0 {
+					dnsServer = cfg.DNS.ListenAddrs[0]
+				}
+				return ops.RunLayeredLineDiagnostics(ctx, dnsServer), nil
 			},
 			"diag_bundle_export": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-				return ops.GenerateRedactedDiagBundle(ctx, productUpgrader.CurrentVersion, nil)
+				cfg, _ := cfgStore.CurrentConfig()
+				dnsServer := ""
+				if len(cfg.DNS.ListenAddrs) > 0 {
+					dnsServer = cfg.DNS.ListenAddrs[0]
+				}
+				return ops.GenerateRedactedDiagBundle(ctx, productUpgrader.CurrentVersion, nil, dnsServer)
 			},
 			"diag_wol": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
