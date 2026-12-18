@@ -2,6 +2,9 @@
 
 ## 当前接力（2026-12-18）
 
+
+- WIP 更新：`BASE-09：基础系统集成、安装制品及隔离长稳` 当前候选源码 `cb147f2dd73cdfc7e1a932f5c41c70b0d000edc0`。加密备份下载及上传校验已实现，定向 Go race、TypeScript 和 Vite 构建通过；DEB 以 `c8d6c0a` 构建，SHA256 `88cae46d083ee341fec49b11cff5bc93ea4593fc6f61e83a5a702f5827c9dc56`。最新测试 ISO `out/base09/candidate/nexvia-base-0.23.0-base09-test4-amd64.iso` SHA256 `2f2aedefbc541f7e512c82908d5527b5f80062a3e67963c955a33e3912cbe379`，对应 ISO 源码 `cb147f2`，仅相对 DEB 源码缩短安装菜单标签。Legacy（640×480）及 UEFI（800×600）真实 KVM 启动截图确认四项 NexVia 菜单均完整显示：`out/base09/final-legacy/menu.png`、`out/base09/final-uefi/menu.png`。两台独立双盘安装来宾均实际选择 /dev/vda，先拒绝擦盘再明确确认，安装仍在运行。独立先前测试 ISO 来宾已实际启动 NexVia 可信控制台，完成 LAN/WAN 绑定及 Chromium HTTPS 初次初始化、会话刷新；后续真实登录、逐页操作、最终 ISO 安装后网络联动、故障与异机恢复、连续 72 小时隔离长稳仍待实证。测试容器使用独立网络，日志与可写磁盘保存在 `out/base09/`，不可将前置结果当作最终候选验收。
+
 - 用户已确认前八项成果，授权 `BASE-09：基础系统集成、安装制品及隔离长稳`。远端起点 `441e1e1b4c26baefed9350e6e294e19753bd2f6f` 已核实，独立分支 `feature/base-09-system-integration`。Debian 13.8.0 amd64 netinst 官方 CD 签名 `DF9B9C49EAA9298432589D76DA87E80D6294BE9B` 和 SHA256 `3770c7a54890f7574a68a8b402e553806a81d6bccfb379554caad3a9a857931e` 通过；基础 DEB 定向 race/构建通过，下载 132 个签名 APT 依赖包。首个测试 ISO 实际 Legacy 串口菜单进入安装器，但原菜单使用 curses 前端而非文本，UEFI 选择过早；两台一次性来宾已停止。WIP 修正串口菜单显式文本前端，后续新建隔离空盘继续实际双引导验收。未执行任何物理设备、正式 RC2 或连续长稳，未达到本任务验收门槛。
 
 - 用户已确认基础制品与事务恢复成果，授权从 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 连续执行至 `BASE-08：SSH、本地维护、备份及恢复`，各任务验收后按顺序合入及同步。起始 dev 已核实为 `5f5d91281badcfeeb102a7a00c709c77ccc3c52c`，本轮最终任务分支为 `feature/base-08-maint-recovery`，验收后按授权合入 dev。
