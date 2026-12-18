@@ -5,7 +5,7 @@
 - **审查依据**：[PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md)（V0.75）、[IMPLEMENTATION_TRACEABILITY_MATRIX.md](IMPLEMENTATION_TRACEABILITY_MATRIX.md)（91 项实施追溯矩阵）、[UI_SPECIFICATION.md](UI_SPECIFICATION.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md)（v2.0）、[DECISIONS.md](DECISIONS.md)（D01–D80 / POC-D01–D25）
 - **审查方法**：直接逐文件核查 `cmd/`、`internal/`、`api/openapi.yaml`、`web/src/`、`packaging/`、`*_test.go`、`.github/workflows/` 与 `evidence/` 真实源码与制品，不以 `CURRENT_PLAN.md`、`HANDOFF.md` 或 CI 绿灯作为功能完成依据。
 
-- 2026-12-18 现行 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` WIP 复验（NET-02、NET-04、POL-02、POL-03）：Debian KVM 已实测双 PPPoE、IPv4 主备切换和回切、严格来源故障行为、以太网 DHCPv6-PD、LAN RA 和单 PD 的原生 IPv6 故障恢复。双 PD 的健康与租约均能独立取得，但故障时 LAN 仍保留主线前缀。该项未通过完整功能验收，详见 [HANDOFF](HANDOFF.md)。
+- 2026-12-18 现行 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 定向复验（NET-02、NET-04、POL-02、POL-03）：干净候选 `eddd836` 在隔离 Debian KVM 实测 DHCP/静态 IPv4、双 PPPoE IPv6CP/PD、IPv4 主备及回切、严格与非严格出口、双 PD 重新通告与弃用、原生 IPv6 实包无 NAT66、两类服务重启及停用 PD。保留全功能及物理机验收的未验证项，详见 [HANDOFF](HANDOFF.md)。
 
 ---
 

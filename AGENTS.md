@@ -4,7 +4,7 @@
 
 ## 现行产品主线（BASE-D01 至 BASE-D10）
 
-以 [CURRENT_PLAN](docs/CURRENT_PLAN.md) 与 [DECISIONS](docs/DECISIONS.md) 的五阶段家庭软路由主线为准。上段发布前专项整改属历史基线。当前由 Codex 单一执行，本轮只授权 `BASE-01：基础功能收口、可选组件隔离、独立基础制品` 和 `BASE-02：配置事务、试生效、持久化及失败回退`。候选按实际验收、代码自审和定向回归合入，无第二 AI 批次门禁。原始报告、历史裁决及 ISO、实机和生产授权边界保留。
+以 [CURRENT_PLAN](docs/CURRENT_PLAN.md) 与 [DECISIONS](docs/DECISIONS.md) 的五阶段家庭软路由主线为准。上段发布前专项整改属历史基线。当前由 Codex 单一执行。`BASE-01：基础功能收口、可选组件隔离、独立基础制品` 和 `BASE-02：配置事务、试生效、持久化及失败回退` 已获用户确认，本轮授权依次完成 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 至 `BASE-08：SSH、本地维护、备份及恢复`。候选按实际验收、代码自审和定向回归合入，无第二 AI 批次门禁。原始报告、历史裁决及 ISO、实机和生产授权边界保留。
 
 ## 每次会话开始
 1. 读 docs/CURRENT_PLAN.md、docs/HANDOFF.md、docs/DECISIONS.md、docs/DEVELOPMENT.md、docs/POC_PLAN.md。
