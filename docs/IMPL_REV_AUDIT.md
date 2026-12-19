@@ -1,5 +1,7 @@
 # Nexvia IMPL-REV 正式产品代码与功能完整性审查报告
 
+- 2026-12-19 `BASE-09：基础系统集成、安装制品及隔离长稳` 定向证据：test5 ISO 源码 `878805cb96a77641a94248bd9af5df2f59c69197`，实际双引导安全选盘离线安装、HTTPS 管理失联 120 秒独立回退（131.5 秒实际恢复）、严格出站未实现时拒绝提交、真实 DNSSEC 有效与坏签名、Web 加密备份下载上传异机 WAN 重绑、TOTP/SSH 与基础双栈联动已实测。原审查成熟度和未关闭问题保留，72 小时、实机及生产验收未完成，详细证据见 [HANDOFF](HANDOFF.md)。
+
 - **审查日期**：2026-12-13
 - **审查基线**：`dev` 分支最新提交 `2946560`（`origin/dev` 同步基线）
 - **审查依据**：[PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md)（V0.75）、[IMPLEMENTATION_TRACEABILITY_MATRIX.md](IMPLEMENTATION_TRACEABILITY_MATRIX.md)（91 项实施追溯矩阵）、[UI_SPECIFICATION.md](UI_SPECIFICATION.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md)（v2.0）、[DECISIONS.md](DECISIONS.md)（D01–D80 / POC-D01–D25）

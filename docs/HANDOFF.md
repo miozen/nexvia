@@ -1,6 +1,12 @@
 # NexVia — HANDOFF
 
-## 当前接力（2026-12-18）
+## 当前接力（2026-12-19）
+
+
+- 长稳正式起算：`BASE-09：基础系统集成、安装制品及隔离长稳` 固定 test5 ISO SHA256 `052de7fa30e4b774a7dd121232ee2d629b8675bad713f45fe09e1d48149b4085`、源码 `878805cb96a77641a94248bd9af5df2f59c69197`，2026-12-19 10:08:02 CST（UTC 02:08:02）从原 ISO 安装的隔离 UEFI 来宾开始正式 259200 秒连续运行。启动前恢复 provider netns 路由器标记，12 组 IPv4/IPv6/DNS 实际请求均通过且未见默认路由删除；首次正式采样六服务 active、双栈及 DNS 正常，来宾 boot ID `486ee560-39d9-4a48-b050-4fb079609dc4`。运行容器 `nexvia-base09-test5-uefi-runtime`，监测脚本与原始 JSONL `out/base09/test5-uefi/{longstable.py,longstable.jsonl,longstable-run.log}`，退出码文件 `longstable.exit` 仅在结束时生成。正常 DHCP 12h、PD 12h valid；每 60s 监测，6h/30h/54h 独立提供端实际故障验证和回切；保持固定源码、固定来宾及隔离网络，不重启替代运行。前期预热失败另存，不计入正式时长。最早有效结束 2026-12-22 10:08:02 CST，实际须同时满足单调时钟与墙钟 72h、boot ID 无变化、无非预期失败/采样长间隔、真实租约更新及故障恢复。容器和日志仅存在本机，前一会话容器曾异常退出 255，若再次退出，必须如实记录实际时长并重新起算，不得假称通过。
+
+
+- 2026-12-19 WIP test5 最终安装和联动证据：`BASE-09：基础系统集成、安装制品及隔离长稳` 同一测试 ISO 的 Legacy/UEFI 离线双盘选盘、取消再确认、第二盘 SHA256 不变、安装退出 0，两个安装盘实际启动、浏览器初始化/登录/刷新、默认 SSH 关闭通过。四项安装菜单截图与 test4 SHA256 相同，文字完整显示。实际 test5 UEFI 浏览器基础页面导航、对象新增编辑保存取消删除、备份创建下载解密校验、暂不可用的严格代理选项显示及后端两项策略拒绝且版本不变均通过；Legacy 实际上传同一 age 文件、root 恢复 WAN 重绑、LAN 客户端真实新出口、浏览器试生效密码确认及管理失联自动恢复 131.5 秒退出 0；公钥与密码 SSH 登录、WAN 拒绝、TOTP 启用后仅密码拒绝、实际验证码及一次恢复码登录、重放拒绝、可信本地账号恢复、只读审计浏览器权限通过。test5 主来宾实际 DHCP、双 WAN/严格及非严格线路切换回切、PPPoE CHAP、静态 WAN、双 PD 原生源地址匹配主备切换回切、DNS 上游主备恢复、DNSSEC 好签名 AD/坏签名 SERVFAIL（初始探针扩展统计断言失败，独立真实查询证实，测试信任锚已清理）、ACL/NAT/端口映射/回流/光猫管理、VLAN trunk DHCP、隔离及 dnsmasq SIGKILL 重启和重新获租、一级分流 CN/非严格代理回退、静态路由到实际备用出口通过。证据位于 `out/base09/test5-{uefi,legacy}/`。上一会话两个运行容器异常退出 255，恢复隔离容器并继续用原安装盘，实际双栈、六项核心服务及持久配置恢复。正式 72 小时尚未完成；第一次长稳预热检测到 IPv6 间歇失联，最初 RA 生命周期（12 秒）更换为正常 180 秒、15–30 秒通告后仍有自发切换；隔离提供端转发关闭导致邻居通告缺失 router 标识，实际捕获有效 RA 后默认路由删除。仅在独立 provider1/provider2 netns 开启 IPv6 转发，容器主网络转发仍 0，抓包确认 NA router 标记恢复并观察持续流量。保留失败样本于 `out/base09/test5-uefi/longstable-preflight/`，确认正常再完整起算。仍须完成 72 小时并核查租约、资源增长、连续性和实际故障及恢复；若环境退出，保留记录且不得累计中断时长冒充连续运行。
 
 
 - 2026-12-19 WIP 新候选制品：`BASE-09：基础系统集成、安装制品及隔离长稳` 源码 `878805cb96a77641a94248bd9af5df2f59c69197`，已推送独立任务分支。基础 DEB `out/base09/test5/release/nexvia-base_0.23.0-base09-test5_amd64.deb` SHA256 `09ee81e0ab242f95ebf1045e25107d66f307e3872385cf04a8652d95db9bb0b0`，测试 ISO `out/base09/test5/nexvia-base-0.23.0-base09-test5-amd64.iso` SHA256 `052de7fa30e4b774a7dd121232ee2d629b8675bad713f45fe09e1d48149b4085`，官方 Debian 13.8 netinst + 132 依赖，repo manifest 对应同 SHA。新 test5 双引导真实安装进行中（`nexvia-base09-test5-{uefi,legacy}`，磁盘及日志 `out/base09/test5-{uefi,legacy}`）。

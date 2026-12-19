@@ -1,5 +1,7 @@
 # Nexvia 发布前专项整改计划与 40 项缺陷追踪矩阵（PRF-00）
 
+- 2026-12-19 `BASE-09：基础系统集成、安装制品及隔离长稳` 定向证据：test5 ISO 源码 `878805cb96a77641a94248bd9af5df2f59c69197`，实际双引导安全选盘离线安装、HTTPS 管理失联 120 秒独立回退（131.5 秒实际恢复）、严格出站未实现时拒绝提交、真实 DNSSEC 有效与坏签名、Web 加密备份下载上传异机 WAN 重绑、TOTP/SSH 与基础双栈联动已实测。原审查成熟度和未关闭问题保留，72 小时、实机及生产验收未完成，详细证据见 [HANDOFF](HANDOFF.md)。
+
 - **审查基线**：`dev` 分支 `a25edb0bc4e257a73ef6e3fa6e05dedbfd86d29a`
 - **归档审查报告**：
   - [PRE_RELEASE_REVIEW.md](reviews/pre_release_a25edb0/PRE_RELEASE_REVIEW.md)
