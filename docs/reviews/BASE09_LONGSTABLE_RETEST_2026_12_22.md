@@ -17,7 +17,7 @@
 候选制品锁定和最终安装烟测状态以 CURRENT_PLAN/HANDOFF 最新记录为准。不得在测试期间更新制品、改变网络参数或重启掩盖异常。
 
 1. 下载/复制同一固定测试 ISO，在 Windows 用 `Get-FileHash -Algorithm SHA256 <ISO路径>` 核对 SHA256。用现有制盘工具写入空闲 U 盘，确认写入目标为 U 盘。保留旧系统加密配置备份及必要现场证据，确认隔离连线（N3710 WAN 可连隔离上游，LAN 只连测试客户端，禁止将 N3710 的 LAN 或 DHCP 接入生产主路由 LAN）。
-2. 从 U 盘启动，优先 UEFI，选择中文离线安装。人工确认 N3710 目标系统盘及擦除提示，其他磁盘不可选错。安装完成移除 U 盘、正常首次启动。通过 10.10.10.1 HTTPS 创建管理员、识别 WAN/LAN 角色，按隔离实验配置 DHCP、IPv6、DNS、基础路由，确认客户端实际网络。可在 Web 的系统管理/管理账号及安全中启用 Debian 维护 SSH，使用独立测试公钥、必要 sudo。默认不强制开启 SSH；本次实机验收依据用户授权启用隔离 LAN 维护。
+2. 从 U 盘启动，优先 UEFI，选择中文离线安装。人工确认 N3710 目标系统盘及擦除提示，其他磁盘不可选错。安装完成移除 U 盘、正常首次启动。首次本地可信控制台显示网口未绑定时，选择菜单 1，按实际网卡 MAC/链路识别 LAN1 与 WAN1，输入对应物理接口名，管理网段回车沿用 10.10.10.1/24；不要照抄虚拟机网口名。再通过 https://10.10.10.1 创建管理员，按隔离实验配置 DHCP、IPv6、DNS、基础路由，确认客户端实际网络。可在 Web 的系统管理/管理账号及安全中启用 Debian 维护 SSH，使用独立测试公钥、必要 sudo。默认不强制开启 SSH；本次实机验收依据用户授权启用隔离 LAN 维护。
 3. 首次安装验证、配置、计划性重启及监测试运行均在正式计时前完成。`dpkg-query -W nexvia-base`、`uname -r`、`cat /proc/cmdline`、`sudo journalctl --list-boots`、`sudo journalctl -b -1 -n 30` 核验候选及前一启动日志。物理机内监测由[原生 shell 脚本](../../scripts/base-longstable/n3710-observe.sh)记录 BIOS、微码、PCI ID、ethtool（若可用）、温度/C-State、核心服务与资源。
 4. 从开发电脑通过已启用的维护 SSH 上传脚本到 N3710 `/tmp/n3710-observe.sh`。确认实际 DEB 版本与候选一致后，在 N3710 执行（`VERSION` 替换为最新固定候选版本）：
 
@@ -48,4 +48,9 @@ Get-Content (Join-Path $ev 'start.json')
 
 ## 3. 候选及运行状态
 
-本条目在制品与隔离测试准备完成后填写实际 SHA 和路径。未执行的 72h/168h 均不标 PASS。
+- 固定候选源码 `589d7bb0d2939ebf49dfb6299f2df61a880b63c1`，版本 `0.23.0-base09-test7`。三份 Go 1.26.12 二进制内嵌相同 `vcs.revision`、`vcs.modified=false`，Web 源码相对 test5 未变化。定向 race 通过（adapter/domain/api/tx/ops/auth/backup；ctl/rescue 无测试文件）。基础 DEB SHA256 `e89e11721fb0b41cead0b304703a4a5e9db1401398c1ad4e7adc51f84410a503`，ISO SHA256 `5b5b49514b3d1de7d7aab7673f2ba0f8f493c2916d4ed6bfc345d80db97e5b89`，实际路径 `out/base09/test7/nexvia-base-0.23.0-base09-test7-amd64.iso`，Debian 13.8 netinst 与 132 缓存离线依赖，manifest 同候选 SHA。非 RC2/生产版本。
+- UEFI/Legacy 隔离 KVM 全新离线安装均退出0，选盘及取消/确认擦除验证通过，未选第二盘 SHA256 保持一致。两种引导菜单 framebuffer SHA 与 test5 一致，实际控制台网口绑定、10.10.10.1 HTTPS，默认 SSH 关闭，两种真实浏览器初始化/刷新会话、DHCP/IPv4/DNS 均通过。UEFI 实际 Web 开启维护 SSH、六服务 active、两 WAN loose rp_filter=2、不安装 nexproxy/nexvia-omnia/docker.io/docker-ce。真实内核 `6.12.117+deb13-amd64` 默认 `ro quiet`，systemd `257.13-1~deb13u1`、dnsdist `2.1.4-1~deb13u1`、Unbound `1.26.3-0+deb13u1`、dnsmasq-base `2.91-1+deb13u2`、nftables `1.1.3-1`、iproute2 `6.15.0-1`、ppp `2.5.2-1+1`。Legacy 冒烟后主动正常关机，容器退出0。
+- 固定 test7 实际主线路故障后 19.30s 联合切换到 ISP-2/ISP6-2，解除后约 64.35s 全部回切；每次唯一 DNS qname 分别在对应提供端日志中出现，IPv6 服务器记录 `2001:db8:330:1:…`、`2001:db8:440:1:…` 原生对应客户端源前缀。单独 DNS 故障实测：主 DNS 故障切到备用 8.64s，两 DNS 全断拒绝继续解析（1.58s，双栈 HTTP 仍正常），备用恢复 4.08s，主恢复 6.10s。`smoke.exit` 与 `dns-only.exit` 均 0，严格代理未装时两种出站策略仍被拒绝。证据 `out/base09/test7-{uefi,legacy}/`。
+- 监测脚本 Linux 内部预检两次采样 86ms/56ms，75s 后主动终止的烟测明确记录退出143、时长75s、无错误（非长稳）。Windows 保活正常完成烟测退出0，另外无网络临时容器运行中主动停止后，Windows 进程 31.60s 自动报告 exit=3，Linux `keeper-events.log` 记录容器退出137、无 OOM、无重启。Windows PowerShell 5.1 两脚本语法解析通过，所用原生命令参数支持；外部实机脚本真实拓扑运行待用户。未执行的 72h/168h 均不标 PASS。
+
+- 固定 test7 正常重启后 Boot ID 变为 `fa376813-0e0d-4d18-9471-424cacf4c748`，上一启动周期 Journal 可查询，六核心服务 active，五组真实 IPv4/IPv6/DNS 主出口正常，无遗留提供端故障规则；Docker `--network none`，仅隔离桥、TAP、veth 与独立 provider/client namespaces，IPv6 默认下一跳均为隔离虚拟设备。正式监测开始于 **2026-12-22 12:13:29 CST**，最早 **2026-12-25 12:13:29 CST**，独立进程容器 `nexvia-base09-test7-uefi-runtime`（restart=no），监测原始 `out/base09/test7-uefi/longstable.jsonl`，自动统计 `longstable-summary.json` 及退出码 `longstable.exit`，Windows 独立保活目录 `C:\Users\Wx\AppData\Local\NexVia-base09-test7-20261222`。Windows 保活 PowerShell PID 8328，12:13:48 CST 独立启动，已核对运行 Docker、QEMU、监测进程及最初两次正常采样。N3710 168h 待用户手动安装并启动。

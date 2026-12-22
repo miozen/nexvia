@@ -7,6 +7,10 @@
 
 - 定向预检证据与实机操作见 [双轨准备记录](reviews/BASE09_LONGSTABLE_RETEST_2026_12_22.md)。复制来宾实际修复 DNS 备用源路由、双线路全断反向路径探测恢复，原始 120/180 秒门限联合切换、短抖动、严格线路/代理、双线全断恢复、持久 journal 均有真实回归证据。固定候选尚待构建、全新安装冒烟及正式 72h 启动。
 
+- 固定候选 `0.23.0-base09-test7`，源码 `589d7bb0d2939ebf49dfb6299f2df61a880b63c1` 已推送，未合入 dev（`441e1e1b4c26baefed9350e6e294e19753bd2f6f`）；三 Go 二进制 `vcs.modified=false`。ISO `out/base09/test7/nexvia-base-0.23.0-base09-test7-amd64.iso` SHA256 `5b5b49514b3d1de7d7aab7673f2ba0f8f493c2916d4ed6bfc345d80db97e5b89`，基础 DEB SHA256 `e89e11721fb0b41cead0b304703a4a5e9db1401398c1ad4e7adc51f84410a503`。新制品 UEFI/Legacy 实际离线安装、未选盘保护、中文本地绑定、默认 SSH 关闭、真实浏览器初始化及刷新、DHCP/IPv4/DNS 冒烟通过。UEFI 联合双栈/DNS 定向切换 19.30s、回切 64.35s，独立 DNS 主故障备用 8.64s、全断拒绝、备用恢复 4.08s、主恢复 6.10s；原生 IPv6 源前缀匹配；严格代理拒绝；正常重启及 `journalctl -b -1` 通过，五组重启后真实双栈及 DNS 通过。Legacy 正常关机退出0；保留测试证据。
+- 正式 72h `BASE-09：基础系统集成、安装制品及隔离长稳` 已从 2026-12-22 12:13:29 CST（UTC 04:13:29）重新完整起算，最早有效结束 2026-12-25 12:13:29 CST；来宾 boot ID `fa376813-0e0d-4d18-9471-424cacf4c748`，容器 `nexvia-base09-test7-uefi-runtime`，ISO 固定、正常 12h DHCP 租约、6h/30h/54h 实际联合故障切换/回切。独立 Docker exec 监测、Windows `wsl.exe` 持有客户端（已核验独立 PowerShell PID 8328，12:13:48 CST 启动；QEMU 与监测均在运行，首两次正常采样通过），Windows 证据 `C:\Users\Wx\AppData\Local\NexVia-base09-test7-20261222`，本机原始 `out/base09/test7-uefi/longstable.jsonl`、最终 `longstable-summary.json`、`longstable.exit`（仅监测结束时生成；宿主中断另查 Windows result.txt / keeper-events.log）。不执行 AI 轮询，用户重新开启会话后核验。
+- `BASE-10：N3710 实机测试及长稳` 168h 手动安装及计时待用户执行，同 test7 ISO，详细步骤与内外脚本见 [双轨准备记录](reviews/BASE09_LONGSTABLE_RETEST_2026_12_22.md)。外部监测真实硬件路径仍待用，监测脚本两次隔离内部采样 86ms/56ms；WSL 保活烟测正常退出0及受控中断退出3。两轨尚未通过，跨机源码可接力，ISO、磁盘、运行证据只在本机。
+
 ## 此前接力（2026-12-19，历史记录）
 
 
