@@ -3,8 +3,30 @@ package adapter
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/miozen/nexvia/internal/domain"
 )
+
+func TestWANLocalReachabilityRules(t *testing.T) {
+	var b strings.Builder
+	writeWANFallback(&b, []domain.WANConfig{
+		{RouteTable: 201, HealthProbeTarget: "198.18.100.10"},
+		{RouteTable: 202, HealthProbeTarget: "198.18.100.10"},
+	})
+	for _, want := range []string{
+		"Family=both\nIncomingInterface=lo\nTable=201\nSuppressPrefixLength=0\nPriority=11001",
+		"Family=both\nIncomingInterface=lo\nTable=202\nSuppressPrefixLength=0\nPriority=11002",
+		"Family=ipv4\nType=nop\nPriority=12004",
+		"Family=ipv4\nIncomingInterface=lo\nTo=198.18.100.10/32\nUser=0\nTable=201\nPriority=12005",
+		"Family=ipv4\nType=unreachable\nPriority=12007",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Fatalf("missing policy rule %q in %s", want, b.String())
+		}
+	}
+}
 
 type wanRuleRunner struct {
 	OSRunner

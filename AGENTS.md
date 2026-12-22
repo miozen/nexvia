@@ -2,9 +2,9 @@
 
 正式项目名 Nexvia；GitHub 仓库 `miozen/nexvia`（`main` 稳定、`dev` 集成，`public` 已确认），建议 WSL 路径 `~/projects/nexvia`；G1～G5 PoC（`27e164b`）与 M0 工程蓝图（`405b829`）已收口；`R1-A`～`R5` 及基础路由加固已合入 `dev`（`a25edb0`），经独立发布前全面审查（`PRE-RELEASE-REV-01`，归档于 `docs/reviews/pre_release_a25edb0/`）确认存在 40 项软件与交付缺陷（P0 5、P1 30、P2 5），当前进入 **`PRF-00`～`PRF-REV` 发布前专项整改阶段**（详见 `docs/PRF_REMEDIATION_PLAN.md` 与 `docs/IMPLEMENTATION_ACCEPTANCE_CONTRACT.md`），未获单独授权前不擦盘 N3710、不操作 J4125、不制作正式发布 ISO、不切出 release 分支。
 
-## 现行产品主线（BASE-D01 至 BASE-D10）
+## 现行产品主线（BASE-D01 至 BASE-D11）
 
-以 [CURRENT_PLAN](docs/CURRENT_PLAN.md) 与 [DECISIONS](docs/DECISIONS.md) 的五阶段家庭软路由主线为准。上段发布前专项整改属历史基线。当前由 Codex 单一执行。`BASE-01：基础功能收口、可选组件隔离、独立基础制品` 和 `BASE-02：配置事务、试生效、持久化及失败回退` 已获用户确认，本轮授权依次完成 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 至 `BASE-08：SSH、本地维护、备份及恢复`。候选按实际验收、代码自审和定向回归合入，无第二 AI 批次门禁。原始报告、历史裁决及 ISO、实机和生产授权边界保留。
+以 [CURRENT_PLAN](docs/CURRENT_PLAN.md) 与 [DECISIONS](docs/DECISIONS.md) 的五阶段家庭软路由主线为准。上段发布前专项整改属历史基线。当前由 Codex 单一执行。`BASE-01：基础功能收口、可选组件隔离、独立基础制品` 和 `BASE-02：配置事务、试生效、持久化及失败回退` 已获用户确认，本轮授权依次完成 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 至 `BASE-08：SSH、本地维护、备份及恢复`。候选按实际验收、代码自审和定向回归合入，无第二 AI 批次门禁。原始报告、历史裁决及 ISO、实机和生产授权边界保留。 2026-12-22 用户确认 test5 长稳 FAIL，并以 BASE-D11 授权定向整改、真实回归后固定同一候选并行开展 `BASE-09：基础系统集成、安装制品及隔离长稳` 72h 与 `BASE-10：N3710 实机测试及长稳` 168h。N3710 由用户全新安装，两轨验收均通过前不收口基础系统或合入 dev。
 
 ## 每次会话开始
 1. 读 docs/CURRENT_PLAN.md、docs/HANDOFF.md、docs/DECISIONS.md、docs/DEVELOPMENT.md、docs/POC_PLAN.md。

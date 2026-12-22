@@ -53,6 +53,7 @@ mkdir -p "$BASE_STAGE/DEBIAN" \
          "$BASE_STAGE/lib/systemd/system" \
          "$BASE_STAGE/etc/default" \
          "$BASE_STAGE/etc/systemd/journald.conf.d" \
+         "$BASE_STAGE/etc/systemd/sleep.conf.d" \
          "$BASE_STAGE/etc/systemd/network" \
          "$BASE_STAGE/etc/dnsmasq.d" \
          "$BASE_STAGE/etc/nftables.d" \
@@ -172,7 +173,7 @@ cat <<'EOF' > "$BASE_STAGE/usr/share/nexvia/bootstrap/dnsdist.conf"
 setSecurityPollSuffix("")
 setLocal("127.0.0.1:5354")
 setACL({"127.0.0.0/8", "::1/128"})
-newServer({address="1.1.1.1:853", name="default-dot", order=1, checkName=".", checkType="SOA", checkInterval=3, maxCheckFailures=2, rise=2, tls="openssl", validateCertificates=true, caStore="/etc/ssl/certs/ca-certificates.crt", subjectName="cloudflare-dns.com"})
+newServer({address="1.1.1.1:853", name="default-dot", order=1, checkName=".", checkType="SOA", checkInterval=3, maxCheckFailures=2, rise=2, reconnectOnUp=true, tls="openssl", validateCertificates=true, caStore="/etc/ssl/certs/ca-certificates.crt", subjectName="cloudflare-dns.com"})
 setServerPolicy(firstAvailable)
 setServFailWhenNoServer(true)
 EOF
@@ -188,6 +189,7 @@ server:
     module-config: "iterator"
     access-control: 127.0.0.0/8 allow
     do-not-query-localhost: no
+    infra-keep-probing: yes
 
 forward-zone:
     name: "."
@@ -268,7 +270,16 @@ EOF
 
 cat <<'EOF' > "$BASE_STAGE/etc/systemd/journald.conf.d/90-nexvia.conf"
 [Journal]
+Storage=persistent
 SystemMaxUse=256M
+EOF
+
+cat <<'EOF' > "$BASE_STAGE/etc/systemd/sleep.conf.d/90-nexvia.conf"
+[Sleep]
+AllowSuspend=no
+AllowHibernation=no
+AllowSuspendThenHibernate=no
+AllowHybridSleep=no
 EOF
 
 cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/nexvia-rescue-boot.service"
@@ -361,6 +372,7 @@ cat <<'EOF' > "$BASE_STAGE/DEBIAN/conffiles"
 /etc/default/nexvia-ctl
 /etc/default/nexvia-api
 /etc/systemd/journald.conf.d/90-nexvia.conf
+/etc/systemd/sleep.conf.d/90-nexvia.conf
 EOF
 
 cat <<'EOF' > "$BASE_STAGE/DEBIAN/postinst"

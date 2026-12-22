@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -79,6 +80,12 @@ func writeWANFallback(b *strings.Builder, wans []domain.WANConfig) {
 	// Connected and more-specific routes (including modem management) live
 	// in main. Do not use an unrelated main-table default as fallback.
 	fmt.Fprint(b, "\n[RoutingPolicyRule]\nFamily=ipv4\nTable=main\nSuppressPrefixLength=0\nPriority=11000\n")
+	// Router-originated traffic to a directly reachable upstream (notably an
+	// ISP DNS server) must use that WAN's non-default routes even when another
+	// WAN is preferred. Keep forwarded line selectors and proxy policy intact.
+	for i, w := range wans {
+		fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=both\nIncomingInterface=lo\nTable=%d\nSuppressPrefixLength=0\nPriority=%d\n", w.RouteTable, 11001+i)
+	}
 	for i, w := range wans {
 		p := wanFallbackBase + 2*i
 		// A permanent nop rule provides a stable goto target without changing
@@ -86,7 +93,20 @@ func writeWANFallback(b *strings.Builder, wans []domain.WANConfig) {
 		fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv4\nType=nop\nPriority=%d\n", p)
 		fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv4\nTable=%d\nPriority=%d\n", w.RouteTable, p+1)
 	}
-	fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv4\nType=unreachable\nPriority=%d\n", wanFallbackBase+2*len(wans))
+	terminal := wanFallbackBase + 2*len(wans)
+	fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv4\nType=nop\nPriority=%d\n", terminal)
+	// When all WANs are unhealthy, loose reverse-path validation still needs
+	// a route to an explicitly configured IPv4 health probe's reply source.
+	// The kernel's reverse lookup lacks the ICMP protocol selector. Limit
+	// this last-resort lookup to root's local traffic and the exact configured
+	// probe destination; forwarded and unprivileged service traffic remain
+	// unreachable. Device-bound probes retain priority 80.
+	for i, w := range wans {
+		if target, err := netip.ParseAddr(w.HealthProbeTarget); err == nil && target.Is4() {
+			fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv4\nIncomingInterface=lo\nTo=%s/32\nUser=0\nTable=%d\nPriority=%d\n", target, w.RouteTable, terminal+1+i)
+		}
+	}
+	fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv4\nType=unreachable\nPriority=%d\n", terminal+1+len(wans))
 	// IPv6 defaults are installed by the PD controller only after validating
 	// the active provider and LAN source prefixes. The terminal rule prevents
 	// a stale or unrelated main-table default during boot or a handoff.

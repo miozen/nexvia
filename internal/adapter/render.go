@@ -840,6 +840,9 @@ func RenderUnbound(cfg domain.BaseConfig) string {
 	// Unbound owns recursion, cache and optional DNSSEC validation. The
 	// loopback DNS dispatcher owns ordered, authenticated upstream selection.
 	b.WriteString("    do-not-query-localhost: no\n")
+	// The only forwarder is the local dispatcher. Keep probing it after a
+	// transient all-upstream outage instead of waiting for stale infra state.
+	b.WriteString("    infra-keep-probing: yes\n")
 	b.WriteString("\nforward-zone:\n    name: \".\"\n    forward-addr: 127.0.0.1@5354\n    forward-first: no\n")
 	return b.String()
 }
@@ -866,7 +869,7 @@ func RenderDnsdist(cfg domain.BaseConfig) string {
 			continue
 		}
 		endpoint := netip.AddrPortFrom(address, uint16(upstream.Port)).String()
-		fmt.Fprintf(&b, "newServer({address=%q, name=%q, order=%d, checkName=\".\", checkType=\"SOA\", checkInterval=3, maxCheckFailures=2, rise=2", endpoint, upstream.Name, index+1)
+		fmt.Fprintf(&b, "newServer({address=%q, name=%q, order=%d, checkName=\".\", checkType=\"SOA\", checkInterval=3, maxCheckFailures=2, rise=2, reconnectOnUp=true", endpoint, upstream.Name, index+1)
 		if upstream.DoT {
 			b.WriteString(", tls=\"openssl\", validateCertificates=true, caStore=\"/etc/ssl/certs/ca-certificates.crt\"")
 			if upstream.TLSName != "" {
