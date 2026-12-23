@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -119,6 +120,13 @@ func writeWANFallback(b *strings.Builder, wans []domain.WANConfig) {
 func ApplyWANHealthRules(ctx context.Context, runner CommandRunner, cfg domain.BaseConfig, statuses []WANHealthStatus) error {
 	order := orderedWANs(cfg)
 	v4 := make(map[int]int)
+	// A probe failure alone cannot select a better default without a backup.
+	// Keep the sole WAN's routes under networkd/pppd ownership, including for
+	// loose reverse-path validation. With no actual default the terminal
+	// unreachable rule still applies. Reconcile removes any older skip rule.
+	if len(order) < 2 {
+		return errors.Join(reconcileWANRules(ctx, runner, "-4", v4), reconcileWANRules(ctx, runner, "-6", map[int]int{}))
+	}
 	for _, st := range statuses {
 		if st.State != "UNHEALTHY" {
 			continue
@@ -180,5 +188,6 @@ func updateWANRule(ctx context.Context, runner CommandRunner, family, op string,
 	if err != nil {
 		return fmt.Errorf("%s %s WAN policy rule %d: %w: %s", op, family, from, err, strings.TrimSpace(string(out)))
 	}
+	log.Printf("WAN default policy %s family=%s priority=%d goto=%d protocol=%s", op, family, from, to, wanRuleProtocol)
 	return nil
 }

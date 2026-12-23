@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/netip"
 	"sort"
 	"strconv"
@@ -115,6 +116,10 @@ func (m *WANHealthMonitor) ProbeDue(ctx context.Context, wans []domain.WANConfig
 func (m *WANHealthMonitor) probe(ctx context.Context, wans []domain.WANConfig, respectInterval bool) []WANHealthStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	previous := make(map[healthKey]WANHealthStatus, len(m.statuses))
+	for key, status := range m.statuses {
+		previous[key] = *status
+	}
 	want := make(map[healthKey]*WANHealthStatus, len(wans)*2)
 	for _, w := range wans {
 		for _, family := range []int{4, 6} {
@@ -163,14 +168,14 @@ func (m *WANHealthMonitor) probe(ctx context.Context, wans []domain.WANConfig, r
 				st.recoveringAt = time.Time{}
 				continue
 			}
-			if _, err := m.runner.Run(ctx, "ping", "-"+strconv.Itoa(family), "-n", "-c", "1", "-W", "2", "-I", st.Interface, target); err != nil {
+			if output, err := m.runner.Run(ctx, "ping", "-"+strconv.Itoa(family), "-n", "-c", "1", "-W", "2", "-I", st.Interface, target); err != nil {
 				if ctx.Err() != nil {
 					continue
 				}
 				st.ConsecFail++
 				st.ConsecSuccess = 0
 				st.recoveringAt = time.Time{}
-				st.LastError = err.Error()
+				st.LastError = err.Error() + ": " + strings.TrimSpace(string(output))
 				if st.ConsecFail >= 3 || st.State == "UNHEALTHY" {
 					st.State, st.Healthy = "UNHEALTHY", false
 				} else {
@@ -189,6 +194,12 @@ func (m *WANHealthMonitor) probe(ctx context.Context, wans []domain.WANConfig, r
 					st.State = "DEGRADED"
 				}
 			}
+		}
+	}
+	for key, status := range want {
+		old := previous[key]
+		if old.State != status.State || old.ProbeTarget != status.ProbeTarget {
+			log.Printf("WAN probe state wan=%q interface=%q family=%d table=%d target=%q state=%s previous=%s failures=%d successes=%d error=%q", status.WANName, status.Interface, status.Family, status.probeConfig.table, status.ProbeTarget, status.State, old.State, status.ConsecFail, status.ConsecSuccess, status.LastError)
 		}
 	}
 	m.statuses = want

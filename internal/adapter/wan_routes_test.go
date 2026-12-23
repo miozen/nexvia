@@ -38,8 +38,40 @@ func (r *wanRuleRunner) Run(_ context.Context, _ string, args ...string) ([]byte
 	if reflect.DeepEqual(args, []string{"-4", "-N", "-j", "rule", "show"}) {
 		return []byte(r.rules), nil
 	}
+	if reflect.DeepEqual(args, []string{"-6", "-N", "-j", "rule", "show"}) {
+		return []byte("[]"), nil
+	}
 	r.changes = append(r.changes, args)
 	return nil, nil
+}
+
+func TestSingleWANProbeFailureRetainsDefault(t *testing.T) {
+	cfg := domain.BaseConfig{WANs: []domain.WANConfig{{Name: "wan1", RouteTable: 201}}}
+	statuses := []WANHealthStatus{{WANName: "wan1", Family: 4, State: "UNHEALTHY"}}
+	runner := &wanRuleRunner{rules: `[{"priority":12000,"goto":12002,"protocol":"196"},{"priority":12001,"table":"201","protocol":"4"}]`}
+	if err := ApplyWANHealthRules(context.Background(), runner, cfg, statuses); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{"-4", "rule", "delete", "pref", "12000", "goto", "12002", "protocol", "196"}}
+	if !reflect.DeepEqual(runner.changes, want) {
+		t.Fatalf("sole WAN must retain its configured default and remove stale skip: %v", runner.changes)
+	}
+	runner.rules, runner.changes = "[]", nil
+	if err := ApplyWANHealthRules(context.Background(), runner, cfg, statuses); err != nil || len(runner.changes) != 0 {
+		t.Fatalf("sole WAN probe failure must not install skip: %v, %v", err, runner.changes)
+	}
+	cfg.WANs = append(cfg.WANs, domain.WANConfig{Name: "wan2", RouteTable: 202})
+	if err := ApplyWANHealthRules(context.Background(), runner, cfg, statuses); err != nil || len(runner.changes) != 0 {
+		t.Fatalf("an unselected WAN must not become an implicit backup: %v, %v", err, runner.changes)
+	}
+	cfg.Policy.BackupWANs = []string{"wan2"}
+	if err := ApplyWANHealthRules(context.Background(), runner, cfg, statuses); err != nil {
+		t.Fatal(err)
+	}
+	want = [][]string{{"-4", "rule", "add", "pref", "12000", "goto", "12002", "protocol", "196"}}
+	if !reflect.DeepEqual(runner.changes, want) {
+		t.Fatalf("configured backup must retain failover: %v", runner.changes)
+	}
 }
 
 func TestReconcileWANRulesPreservesUnownedRules(t *testing.T) {
