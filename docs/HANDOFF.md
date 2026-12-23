@@ -2,6 +2,10 @@
 
 ## 当前接力（2026-12-23）
 
+- `BASE-10：N3710 实机测试及长稳` IPv6 专项：用户确认将必要定向修复纳入 test8，原生 PD、零 NAT66、严格出站及原 test7 双轨长稳安排保持。新增实机证据确认当前 WAN 有 SLAAC/IA_NA、RA 默认路由但无 PD Prefixes，LAN 现场配置未启用 RA，普通 IPv6 公网路由不可达、指定 WAN 接口查询正常；爱快是否实际拒绝 IA_PD 仍 UNKNOWN。已实现本机无 PD 的 local-only lookup、唯一 IPv6 提供端（含 IPv4-only 备用）探测误判保护、状态读取短暂失败保留已授权的有限寿命/持续失败关闭授权、真实 WAN/PD/LAN 状态展示。详见 [IPv6-PD 定向整改记录](reviews/BASE10_IPV6_PD_REMEDIATION_2026_12_23.md)。候选仍为 WIP；不开发无 PD 级联 Relay/NDP Proxy、不操作 N3710、不修改运行中的 test7 来宾。
+
+- 独立 KVM 预检实测：无 PD/NoPrefixAvail 时本机 IPv6 和 LAN IPv4 成功、LAN IPv6 拒绝；仅 IA_PD + WAN 链路本地地址、单 `/64`、唯一 IPv6 WAN ICMP 故障期间实际双栈业务保留、真实断链与 IPv4-only 备用及恢复、原生 DHCPv6 Renew 和同 WAN 前缀切换（旧源授权撤销）、短暂和持续读错误及恢复、真实 Web IPv6 状态通过。最终双 WAN 双栈/DNS 切换25.17秒、回切68.82秒，错误 IPv6 源地址和严格指定/代理拒绝通过，10个定向运行子项退出0。最终预检 DEB `0.23.0-base09-test8-ipv6-final` SHA256 `5435981b1177e567d5061a681899f83ac11ce67bac3c6e6068a65ceb0d5a1b45`，最终 adapter/domain race 与新增定向单测通过。原始本机日志及夹具 `out/base09/test8-ipv6-repro/`、`out/base09/test8-ipv6-final/`，未构建固定 test8 ISO。
+
 - `BASE-10：N3710 实机测试及长稳` 用户报告 test7 每约9分钟公网断流1～2分钟，LAN 网关正常、无此前整机卡死现象；现场普通 IPv4 公网路由 unreachable、绑定 WAN 路由存在、协议196 goto、反向路径过滤增长，抓包公网回复到达。已获授权仅定向整改、独立真实回归及新候选方案，继续原 test7 长稳、不操作 N3710。历史 RC1 未出现此类断流为用户现场观察，实际源码 SHA UNKNOWN。详见 [单 WAN 周期性断流整改记录](reviews/BASE10_SINGLE_WAN_REMEDIATION_2026_12_23.md)。
 
 - 本轮单 WAN 真实基线复现：仅丢网关 ICMP，test7 约30.91s 主动跳过默认路由，真实 HTTP 断流，绑定公网型 ICMP 3个请求/3个回复、来宾0接收、反向路径丢弃 +3。修复 test8-preflight 真实网关与显式公网探测失败均保持普通流量和 RPF 不增，严格指定阻断，物理模拟断链由 networkd 撤路由且恢复成功。双 WAN 双栈/DNS 联合切换20.15s/回切67.73s，全 IPv4 故障拒绝及备用恢复64.59s、IPv6 独立、严格代理拒绝通过。定向 race 通过；原 test7 长稳原样继续（最后只读 1951 正常采样、无异常、Boot ID 不变），N3710 未操作。候选建议 `0.23.0-base09-test8`，源码 WIP 提交待用户决定后续固定 ISO、自验和重新起算；本轮未构建新 ISO，9分钟初始触发 UNKNOWN。

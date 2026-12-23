@@ -620,7 +620,7 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 			return rep, fmt.Errorf("reset PD runtime overrides: %w", err)
 		}
 		networkChanged = networkChanged || cleared
-		if err := reconcilePDRoute(ctx, runner, 0); err != nil {
+		if err := reconcilePDRoute(ctx, runner, 0, false); err != nil {
 			restoreSnaps()
 			return rep, err
 		}

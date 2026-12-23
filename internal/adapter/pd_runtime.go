@@ -28,15 +28,31 @@ const (
 // PDStatus reports the selected provider and the source prefixes confirmed in
 // Linux. The selected WAN can be waiting for its LAN addresses to become ready.
 type PDStatus struct {
-	ActiveWAN   string              `json:"active_wan,omitempty"`
-	State       string              `json:"state"`
-	LANPrefixes map[string][]string `json:"lan_prefixes,omitempty"`
-	Error       string              `json:"error,omitempty"`
+	ActiveWAN   string                 `json:"active_wan,omitempty"`
+	State       string                 `json:"state"`
+	LocalWAN    string                 `json:"local_wan,omitempty"`
+	WANs        map[string]PDWANStatus `json:"wans,omitempty"`
+	LANPrefixes map[string][]string    `json:"lan_prefixes,omitempty"`
+	Error       string                 `json:"error,omitempty"`
+}
+
+type PDWANStatus struct {
+	Addresses    []string        `json:"addresses,omitempty"`
+	Prefixes     []PDLeaseStatus `json:"prefixes,omitempty"`
+	DefaultRoute bool            `json:"default_route"`
+	Error        string          `json:"error,omitempty"`
+}
+
+type PDLeaseStatus struct {
+	Prefix           string `json:"prefix"`
+	PreferredSeconds uint64 `json:"preferred_seconds"`
+	ValidSeconds     uint64 `json:"valid_seconds"`
 }
 
 type pdLease struct {
-	Prefix     netip.Prefix
-	ValidUntil uint64
+	Prefix         netip.Prefix
+	PreferredUntil uint64
+	ValidUntil     uint64
 }
 
 type pdAddress struct {
@@ -92,7 +108,7 @@ func readPDLink(ctx context.Context, runner CommandRunner, iface string, now uin
 			pdTimestamp(lease.PreferredLifetimeUSec) <= now || pdTimestamp(lease.ValidLifetimeUSec) <= now {
 			continue
 		}
-		result.Leases = append(result.Leases, pdLease{netip.PrefixFrom(addr, lease.PrefixLength).Masked(), pdTimestamp(lease.ValidLifetimeUSec)})
+		result.Leases = append(result.Leases, pdLease{netip.PrefixFrom(addr, lease.PrefixLength).Masked(), pdTimestamp(lease.PreferredLifetimeUSec), pdTimestamp(lease.ValidLifetimeUSec)})
 	}
 	for _, a := range data.Addresses {
 		addr, ok := netip.AddrFromSlice(a.Address)
@@ -128,12 +144,13 @@ type pdHistory struct {
 }
 
 type PDController struct {
-	runner        CommandRunner
-	runNetworkDir string
-	statePath     string
-	mu            sync.RWMutex
-	status        PDStatus
-	needsReload   bool
+	runner           CommandRunner
+	runNetworkDir    string
+	statePath        string
+	mu               sync.RWMutex
+	status           PDStatus
+	needsReload      bool
+	lastCompleteRead time.Time
 }
 
 func NewPDController(runner CommandRunner, runNetworkDir, statePath string) *PDController {
@@ -240,24 +257,27 @@ func pdHealthy(statuses []WANHealthStatus, wan, active string) bool {
 	return false
 }
 
-func pdHasDefault(ctx context.Context, runner CommandRunner, wan domain.WANConfig) bool {
+func pdReadDefault(ctx context.Context, runner CommandRunner, wan domain.WANConfig) (bool, error) {
 	out, err := runner.Run(ctx, "ip", "-6", "-j", "route", "show", "table", strconv.Itoa(wan.RouteTable), "default", "dev", wanSessionInterface(wan))
 	var routes []struct {
 		Dst  string `json:"dst"`
 		Dev  string `json:"dev"`
 		Type string `json:"type"`
 	}
-	if err != nil || json.Unmarshal(out, &routes) != nil {
-		return false
+	if err != nil {
+		return false, fmt.Errorf("read IPv6 default for %s: %w", wan.Name, err)
+	}
+	if err := json.Unmarshal(out, &routes); err != nil {
+		return false, fmt.Errorf("parse IPv6 default for %s: %w", wan.Name, err)
 	}
 	for _, route := range routes {
 		// iproute2 may omit dev for a referenced nexthop (nhid). The
 		// kernel route dump has already been filtered by the WAN device.
 		if route.Dst == "default" && (route.Dev == "" || route.Dev == wanSessionInterface(wan)) && (route.Type == "" || route.Type == "unicast") {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 func pdDropinPath(runNetworkDir, bridge string) string {
@@ -310,9 +330,10 @@ func writePDDropin(path, content string) (bool, error) {
 	return true, store.AtomicWriteFile(path, []byte(content), 0o644)
 }
 
-// reconcilePDRoute owns a single IPv6 lookup rule. The permanent terminal
-// unreachable rule remains in networkd, even if this controller is stopped.
-func reconcilePDRoute(ctx context.Context, runner CommandRunner, table int) error {
+// reconcilePDRoute owns a single IPv6 lookup rule. Without a selected PD
+// it can be scoped to router-originated packets (iif lo). The permanent
+// terminal unreachable rule remains in networkd.
+func reconcilePDRoute(ctx context.Context, runner CommandRunner, table int, localOnly bool) error {
 	out, err := runner.Run(ctx, "ip", "-6", "-N", "-j", "rule", "show")
 	if err != nil {
 		return fmt.Errorf("read IPv6 PD policy: %w: %s", err, out)
@@ -321,6 +342,7 @@ func reconcilePDRoute(ctx context.Context, runner CommandRunner, table int) erro
 		Priority int
 		Protocol string
 		Table    string
+		IIF      string `json:"iif"`
 	}
 	if err := json.Unmarshal(out, &rules); err != nil {
 		return err
@@ -333,19 +355,27 @@ func reconcilePDRoute(ctx context.Context, runner CommandRunner, table int) erro
 		if rule.Priority != pdRulePriority {
 			return fmt.Errorf("unexpected PD policy priority %d", rule.Priority)
 		}
-		if rule.Table == strconv.Itoa(table) && table != 0 && !found {
+		if rule.Table == strconv.Itoa(table) && table != 0 && !found && ((localOnly && rule.IIF == "lo") || (!localOnly && rule.IIF == "")) {
 			found = true
 			continue
 		}
 		if _, err := strconv.ParseUint(rule.Table, 10, 32); err != nil {
 			return fmt.Errorf("invalid PD policy table: %s", rule.Table)
 		}
-		if out, err := runner.Run(ctx, "ip", "-6", "rule", "delete", "pref", strconv.Itoa(pdRulePriority), "lookup", rule.Table, "protocol", pdRuleProtocol); err != nil {
+		args := []string{"-6", "rule", "delete", "pref", strconv.Itoa(pdRulePriority), "lookup", rule.Table, "protocol", pdRuleProtocol}
+		if rule.IIF != "" {
+			args = append(args, "iif", rule.IIF)
+		}
+		if out, err := runner.Run(ctx, "ip", args...); err != nil {
 			return fmt.Errorf("remove PD policy: %w: %s", err, out)
 		}
 	}
 	if table != 0 && !found {
-		if out, err := runner.Run(ctx, "ip", "-6", "rule", "add", "pref", strconv.Itoa(pdRulePriority), "lookup", strconv.Itoa(table), "protocol", pdRuleProtocol); err != nil {
+		args := []string{"-6", "rule", "add", "pref", strconv.Itoa(pdRulePriority), "lookup", strconv.Itoa(table), "protocol", pdRuleProtocol}
+		if localOnly {
+			args = append(args, "iif", "lo")
+		}
+		if out, err := runner.Run(ctx, "ip", args...); err != nil {
 			return fmt.Errorf("install PD policy: %w: %s", err, out)
 		}
 	}
@@ -384,7 +414,7 @@ func applyNftBatch(ctx context.Context, runner CommandRunner, content string) er
 // withdrawInactivePD retains zero-lifetime advertisements for still-enabled
 // LAN RAs when the last PD WAN is removed from the configuration.
 func (p *PDController) withdrawInactivePD(ctx context.Context, cfg domain.BaseConfig) error {
-	if err := reconcilePDRoute(ctx, p.runner, 0); err != nil {
+	if err := reconcilePDRoute(ctx, p.runner, 0, false); err != nil {
 		return err
 	}
 	if p.runNetworkDir == "" {
@@ -437,10 +467,11 @@ func (p *PDController) withdrawInactivePD(ctx context.Context, cfg domain.BaseCo
 // Reconcile runs under the same configuration lock as the base applier. A
 // failed transition leaves the gate closed and is retried from live state.
 func (p *PDController) Reconcile(ctx context.Context, cfg domain.BaseConfig, statuses []WANHealthStatus) (err error) {
-	status := PDStatus{State: "NO_HEALTHY_PROVIDER", LANPrefixes: map[string][]string{}}
+	status := PDStatus{State: "NO_HEALTHY_PROVIDER", LANPrefixes: map[string][]string{}, WANs: map[string]PDWANStatus{}}
 	defer func() { p.setStatus(status, err) }()
 	order := orderedWANs(cfg)
 	if preferredPDUplink(order) == "" {
+		p.lastCompleteRead = time.Time{}
 		status.State = "DISABLED"
 		return p.withdrawInactivePD(ctx, cfg)
 	}
@@ -449,11 +480,12 @@ func (p *PDController) Reconcile(ctx context.Context, cfg domain.BaseConfig, sta
 	}
 	// If a later operation fails, do not leave an obsolete provider authorized.
 	var wanOutput []string
+	localTable := 0
 	defer func() {
 		if err != nil {
 			closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			err = errors.Join(err, applyPDGate(closeCtx, p.runner, nil, wanOutput), reconcilePDRoute(closeCtx, p.runner, 0))
+			err = errors.Join(err, applyPDGate(closeCtx, p.runner, nil, wanOutput), reconcilePDRoute(closeCtx, p.runner, localTable, true))
 		}
 	}()
 	now, err := pdBootUsec()
@@ -466,41 +498,107 @@ func (p *PDController) Reconcile(ctx context.Context, cfg domain.BaseConfig, sta
 		return err
 	}
 	links := map[string]pdLink{}
+	defaults := map[string]bool{}
+	var readErrors []string
 	for _, w := range cfg.WANs {
 		iface := wanSessionInterface(w)
 		link, linkErr := readPDLink(ctx, p.runner, iface, now)
+		wstate := PDWANStatus{}
 		if linkErr != nil {
+			wstate.Error = linkErr.Error()
+			status.WANs[w.Name] = wstate
+			if w.EnableIPv6PD {
+				readErrors = append(readErrors, linkErr.Error())
+			}
 			continue
 		}
 		links[iface] = link
+		if w.EnableIPv6PD && w.Mode != domain.WANModeStatic {
+			hasDefault, defaultErr := pdReadDefault(ctx, p.runner, w)
+			if defaultErr != nil {
+				wstate.Error = defaultErr.Error()
+				readErrors = append(readErrors, defaultErr.Error())
+			}
+			defaults[iface], wstate.DefaultRoute = hasDefault, hasDefault
+		}
+		for _, lease := range link.Leases {
+			wstate.Prefixes = append(wstate.Prefixes, PDLeaseStatus{lease.Prefix.String(), pdExpirySeconds(lease.PreferredUntil, now), pdExpirySeconds(lease.ValidUntil, now)})
+		}
 		for _, addr := range link.Addresses {
+			wstate.Addresses = append(wstate.Addresses, addr.Address.String())
 			if ttl := pdRemaining(addr.ValidUntil, now); ttl > 0 {
 				wanOutput = append(wanOutput, fmt.Sprintf("%q . %s timeout %ds", iface, addr.Address, ttl))
 			}
 		}
+		status.WANs[w.Name] = wstate
 	}
-	var selected domain.WANConfig
-	var activeIface string
-	var leases []pdLease
-	for _, w := range order {
-		iface := wanSessionInterface(w)
-		if w.EnableIPv6PD && w.Mode != domain.WANModeStatic && pdHasUsableLANPrefix(cfg.LANs, links[iface].Leases) && pdHealthy(statuses, w.Name, history.ActiveWAN) && pdHasDefault(ctx, p.runner, w) {
-			selected, activeIface, leases = w, iface, links[iface].Leases
-			break
-		}
-	}
-	status.ActiveWAN = selected.Name
-	// Observe actual DHCP-PD addresses and retain prior prefixes for explicit
-	// zero-lifetime announcements, without using history as authorization.
 	lanLinks := map[string]pdLink{}
 	for _, lan := range cfg.LANs {
 		if !lan.EnableIPv6RA {
 			continue
 		}
 		link, linkErr := readPDLink(ctx, p.runner, lan.BridgeName, now)
-		if linkErr == nil {
-			lanLinks[lan.BridgeName] = link
+		if linkErr != nil {
+			readErrors = append(readErrors, linkErr.Error())
+			continue
 		}
+		lanLinks[lan.BridgeName] = link
+	}
+	// A failed read is not a lease withdrawal. Briefly leave the existing
+	// kernel state alone, without refreshing any time-limited nft permission.
+	// After the grace period only freshly confirmed state may be authorized.
+	if len(readErrors) == 0 {
+		p.lastCompleteRead = time.Now()
+	} else {
+		status.Error = strings.Join(readErrors, "; ")
+		if time.Since(p.lastCompleteRead) < 8*time.Second {
+			previous := p.Snapshot()
+			previous.Error = status.Error
+			previous.State = "READ_ERROR"
+			status = previous
+			return nil
+		}
+	}
+	var selected domain.WANConfig
+	var activeIface string
+	var leases []pdLease
+	var providers []domain.WANConfig
+	for _, w := range order {
+		if w.EnableIPv6PD && w.Mode != domain.WANModeStatic {
+			providers = append(providers, w)
+		}
+	}
+	previousLocalWAN := p.Snapshot().LocalWAN
+	for _, w := range providers {
+		iface := wanSessionInterface(w)
+		if !defaults[iface] {
+			continue
+		}
+		// Without an alternative IPv6 WAN, an ICMP failure alone cannot
+		// improve routing. Real default/lease loss still withdraws delegation.
+		if localTable == 0 && len(links[iface].Addresses) > 0 &&
+			(len(providers) == 1 || pdHealthy(statuses, w.Name, previousLocalWAN)) {
+			localTable, status.LocalWAN = w.RouteTable, w.Name
+		}
+		if activeIface == "" && pdHasUsableLANPrefix(cfg.LANs, links[iface].Leases) &&
+			(len(providers) == 1 || pdHealthy(statuses, w.Name, history.ActiveWAN)) {
+			selected, activeIface, leases = w, iface, links[iface].Leases
+		}
+	}
+	status.ActiveWAN = selected.Name
+	if activeIface == "" && localTable != 0 {
+		status.State = "NO_USABLE_PD"
+	}
+	if status.Error != "" {
+		status.State = "READ_ERROR"
+	}
+	// Observe actual DHCP-PD addresses for zero-lifetime announcements.
+	// History never grants forwarding authorization.
+	for _, lan := range cfg.LANs {
+		if !lan.EnableIPv6RA {
+			continue
+		}
+		link := lanLinks[lan.BridgeName]
 		known := history.Prefixes[lan.BridgeName]
 		if known == nil {
 			known = map[string]int64{}
@@ -559,7 +657,7 @@ func (p *PDController) Reconcile(ctx context.Context, cfg domain.BaseConfig, sta
 			if err := applyPDGate(ctx, p.runner, nil, wanOutput); err != nil {
 				return err
 			}
-			if err := reconcilePDRoute(ctx, p.runner, 0); err != nil {
+			if err := reconcilePDRoute(ctx, p.runner, localTable, true); err != nil {
 				return err
 			}
 		}
@@ -575,7 +673,7 @@ func (p *PDController) Reconcile(ctx context.Context, cfg domain.BaseConfig, sta
 			if err := applyPDGate(ctx, p.runner, nil, wanOutput); err != nil {
 				return err
 			}
-			if err := reconcilePDRoute(ctx, p.runner, 0); err != nil {
+			if err := reconcilePDRoute(ctx, p.runner, localTable, true); err != nil {
 				return err
 			}
 		}
@@ -589,7 +687,7 @@ func (p *PDController) Reconcile(ctx context.Context, cfg domain.BaseConfig, sta
 		if err := applyPDGate(ctx, p.runner, nil, wanOutput); err != nil {
 			return err
 		}
-		return reconcilePDRoute(ctx, p.runner, 0)
+		return reconcilePDRoute(ctx, p.runner, localTable, true)
 	}
 	var forward []string
 	output := append([]string(nil), wanOutput...)
@@ -617,19 +715,26 @@ func (p *PDController) Reconcile(ctx context.Context, cfg domain.BaseConfig, sta
 			ready++
 		}
 	}
-	// The output lookup can be used by router-originated traffic as soon as
-	// the provider lease is valid; LAN forwarding requires a verified /64.
-	if err := reconcilePDRoute(ctx, p.runner, selected.RouteTable); err != nil {
+	// The selected PD lookup is also used by router-originated traffic.
+	// LAN forwarding requires a separately verified /64 and source gate.
+	if err := reconcilePDRoute(ctx, p.runner, selected.RouteTable, false); err != nil {
 		return err
 	}
 	if err := applyPDGate(ctx, p.runner, forward, output); err != nil {
 		return err
 	}
+	status.LocalWAN = selected.Name
 	status.State = "ACTIVE"
+	if requested == 0 {
+		status.State = "LAN_RA_DISABLED"
+	}
 	if ready == 0 && requested > 0 {
 		status.State = "WAITING_PREFIX"
 	} else if ready < requested {
 		status.State = "PARTIAL"
+	}
+	if status.Error != "" {
+		status.State = "READ_ERROR"
 	}
 	return nil
 }

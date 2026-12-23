@@ -108,9 +108,9 @@ func writeWANFallback(b *strings.Builder, wans []domain.WANConfig) {
 		}
 	}
 	fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv4\nType=unreachable\nPriority=%d\n", terminal+1+len(wans))
-	// IPv6 defaults are installed by the PD controller only after validating
-	// the active provider and LAN source prefixes. The terminal rule prevents
-	// a stale or unrelated main-table default during boot or a handoff.
+	// The PD controller installs either a local-only IPv6 lookup with a
+	// usable WAN default or a forwarding lookup with an eligible PD. The
+	// terminal rule prevents unrelated defaults during boot or handoff.
 	fmt.Fprint(b, "\n[RoutingPolicyRule]\nFamily=ipv6\nTable=main\nSuppressPrefixLength=0\nPriority=11000\n")
 	fmt.Fprintf(b, "\n[RoutingPolicyRule]\nFamily=ipv6\nType=unreachable\nPriority=%d\n", wanFallbackBase+2)
 }

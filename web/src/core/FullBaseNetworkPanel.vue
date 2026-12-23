@@ -24,6 +24,11 @@
         <div>系统默认开启原生 IPv6 双栈转发并禁止 NAT66；外网前缀变化时内网 RA 将自动联动更新。</div>
       </div>
 
+      <div class="nx-notice-bar">
+        <span>运行状态</span>
+        <div>{{ ipv6StatusError || pdStateLabel }}<span v-if="pdStatus?.error"> · {{ pdStatus.error }}</span></div>
+        <el-button size="small" :loading="ipv6StatusLoading" @click="loadIPv6Status">刷新状态</el-button>
+      </div>
       <el-tabs v-model="ipv6Tab" type="border-card">
         <el-tab-pane label="外网 DHCPv6-PD" name="wan">
           <el-table :data="cfg.wans" size="small" border empty-text="尚未配置 WAN 线路">
@@ -32,7 +37,24 @@
             <el-table-column label="启用 DHCPv6-PD" width="150">
               <template #default="{ row }"><el-switch v-model="row.enable_ipv6_pd" :disabled="readonly" /></template>
             </el-table-column>
-            <el-table-column label="前缀提示（如 ::/56 或 ::/64）">
+            <el-table-column label="实际 IPv6 地址 / 默认路由" min-width="200">
+              <template #default="{ row }">
+                <div v-for="addr in pdStatus?.wans?.[row.name]?.addresses" :key="addr" class="nx-mono">{{ addr }}</div>
+                <div>{{ pdStatus?.wans?.[row.name] ? (pdStatus.wans[row.name].default_route ? '默认路由已取得' : '无默认路由') : '未知' }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="实测 PD 前缀" min-width="190">
+              <template #default="{ row }">
+                <div v-for="lease in pdStatus?.wans?.[row.name]?.prefixes" :key="lease.prefix">
+                  <div class="nx-mono">{{ lease.prefix }}</div><small>首选 {{ lease.preferred_seconds }} 秒 · 有效 {{ lease.valid_seconds }} 秒</small>
+                </div>
+                <span v-if="!pdStatus?.wans?.[row.name]?.prefixes?.length">{{ pdStatus?.wans?.[row.name]?.error ? '读取失败' : pdStatus?.wans?.[row.name] ? '未取得有效 PD' : '未知' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="IPv6 探测" width="110">
+              <template #default="{ row }">{{ ipv6ProbeStates[row.name] || '未知' }}</template>
+            </el-table-column>
+            <el-table-column label="前缀提示（如 ::/56 或 ::/64）" min-width="150">
               <template #default="{ row }"><el-input size="small" v-model="row.ipv6_pd_hint" :disabled="readonly || !row.enable_ipv6_pd" placeholder="::/56" /></template>
             </el-table-column>
           </el-table>
@@ -44,6 +66,9 @@
             <el-table-column label="物理网口" min-width="200"><template #default="{ row }">{{ formatLanPortSummary(row) }}</template></el-table-column>
             <el-table-column label="发送 RA / SLAAC" width="150">
               <template #default="{ row }"><el-switch v-model="row.enable_ipv6_ra" :disabled="readonly" /></template>
+            </el-table-column>
+            <el-table-column label="实际 LAN 前缀" min-width="190">
+              <template #default="{ row }">{{ pdStatus?.lan_prefixes?.[row.bridge_name]?.join('、') || (row.enable_ipv6_ra ? '尚未分配' : 'RA 未启用') }}</template>
             </el-table-column>
             <el-table-column label="子网 ID（如 0x1 / auto）">
               <template #default="{ row }"><el-input size="small" v-model="row.ipv6_subnet_id" :disabled="readonly || !row.enable_ipv6_ra" placeholder="auto" /></template>
@@ -856,6 +881,41 @@ const trialCandidateSHA = ref('')
 const trialCountdown = ref(120)
 let timer: ReturnType<typeof setInterval> | null = null
 const ipv6Tab = ref('wan')
+interface IPv6RuntimeStatus {
+  state: string
+  active_wan?: string
+  local_wan?: string
+  error?: string
+  lan_prefixes?: Record<string, string[]>
+  wans?: Record<string, { addresses?: string[]; default_route: boolean; error?: string; prefixes?: { prefix: string; preferred_seconds: number; valid_seconds: number }[] }>
+}
+const pdStatus = ref<IPv6RuntimeStatus | null>(null)
+const ipv6ProbeStates = ref<Record<string, string>>({})
+const ipv6StatusLoading = ref(false)
+const ipv6StatusError = ref('')
+const pdStateLabel = computed(() => {
+  const status = pdStatus.value
+  if (!status) return '运行状态未知'
+  const labels: Record<string, string> = { ACTIVE: 'PD 已选中', LAN_RA_DISABLED: 'LAN RA 未启用', WAITING_PREFIX: '等待 LAN 前缀', PARTIAL: '部分 LAN 已分配', NO_USABLE_PD: '无可用 LAN 委派前缀', NO_HEALTHY_PROVIDER: '无可用 PD 出口', DISABLED: 'PD 未启用', READ_ERROR: '运行状态读取异常', ERROR: 'PD 协调异常', UNKNOWN: '运行状态未知' }
+  return `${labels[status.state] || status.state} · 本机默认出口 ${status.local_wan || '未就绪'} · LAN PD 出口 ${status.active_wan || '未就绪'}`
+})
+async function loadIPv6Status() {
+  if (ipv6StatusLoading.value) return
+  ipv6StatusLoading.value = true
+  ipv6StatusError.value = ''
+  try {
+    const response = await apiRequest<{ pd_runtime?: IPv6RuntimeStatus; wan_health?: { wan_name: string; family: number; state: string }[] }>('/api/v1/runtime/status')
+    pdStatus.value = response.pd_runtime || null
+    const labels: Record<string, string> = { HEALTHY: '正常', DEGRADED: '波动', UNHEALTHY: '探测失败', UNKNOWN: '未知' }
+    ipv6ProbeStates.value = Object.fromEntries((response.wan_health || []).filter(s => s.family === 6).map(s => [s.wan_name, labels[s.state] || s.state]))
+  } catch {
+    pdStatus.value = null
+    ipv6ProbeStates.value = {}
+    ipv6StatusError.value = '无法读取 IPv6 运行状态'
+  } finally {
+    ipv6StatusLoading.value = false
+  }
+}
 const vlanTab = ref('list')
 const routeTab = ref('v4')
 const routeAdvanced = ref(false)
@@ -1270,6 +1330,7 @@ async function confirmTrial(reauthPassword: string) {
 watch(
   () => props.activeId,
   () => {
+    if (props.activeId === 'NET-04') void loadIPv6Status()
     if (props.activeId === 'NET-08') void loadRoutes()
     if (props.activeId === 'SEC-05') void loadNeighbors()
   },
@@ -1277,6 +1338,7 @@ watch(
 
 onMounted(async () => {
   await loadConfig()
+  if (props.activeId === 'NET-04') await loadIPv6Status()
   if (props.activeId === 'NET-08') await loadRoutes()
   if (props.activeId === 'SEC-05') await loadNeighbors()
 })
