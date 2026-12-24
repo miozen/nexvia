@@ -194,3 +194,66 @@
 | 核心 DEB | 已排除正式基础工作流对旧 Omnia 二进制的依赖。独立基础目标构建、包清单及隔离 Debian 安装通过。 |
 | 可选应用及代理 | 已有独立代码及历史成果。高风险应用入口暂关闭，完整可信交付、实际代理数据面和服务验收保留到所属阶段。 |
 | 真离线安装、72/168 小时长稳及生产 | 新基线当前待取证。无任何成熟度自动上调。 |
+
+## 五、56条参考功能族追溯（原91项不变）
+原历史成熟度、证据、任务不变；参考静态状态不授予L级。75af1d8为参考及本地WIP，test7固定589d7bb0、test8预检独立。F08/F41/F47父子不重复统计；F47.2及F46无独立ID，F43相关预留非证明IPTV。
+| F编号 | 功能 | 既有ID关联 | 静态状态/处置 | 设计优先级 | 证据和验收 |
+|---|---|---|---|---|---|
+| F01 | WAN DHCP、静态 IPv4、PPPoE | NET-02 | IMPLEMENTED / KEEP；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；三接入 DHCP/静态IPv4/PPPoE，真实各模式业务及重连 |
+| F02 | LAN、物理接口及桥接 | NET-01、NET-03 | DIFFERENT / KEEP；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；桥成员、端口物理身份及角色互斥，跨LAN实包 |
+| F03 | VLAN、Access/Trunk/PVID | NET-06 | IMPLEMENTED / KEEP；已确认需求（实现范围按既有阶段） | P1 | test5/test7及BASE阶段历史定向证据（适用子项见HANDOFF）；非本HEAD整体L3–L6；Access/Trunk/Hybrid实包隔离、变更旧接口清理 |
+| F04 | MTU、MSS、网关 | NET-02 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；MTU范围、PPPoE MRU/MSS、PMTU及静态地址族网关一致 |
+| F05 | 链路聚合 | NET-01 | UNVERIFIED / DEFER；已确认延期/预留 | P3 | 延期/预留，非当前实施验收项；不自动取消已确认需求；Bond/LACP预留，实际授权后核对对端及断链 |
+| F06 | 光猫管理地址 | NET-02 | IMPLEMENTED / KEEP；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；光猫管理地址可达、不串线和不冲突 |
+| F07 | WAN IPv6 原生接入/PD | NET-04 | IMPLEMENTED / OPTIMIZE；已确认需求（实现范围按既有阶段） | P0 | test8 开发预检：WAN/PD定向隔离实包通过，未固定ISO；test7双轨未裁决；有PD和仅WAN IPv6地址以及仅IA_PD分别验证 |
+| F08 | 静态 WAN IPv6、无 PD 中继 | NET-04 | PARTIAL / VERIFY；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；静态IPv6独立；无PD中继延期 |
+| F08.1 | WAN 静态 IPv6 接入 | NET-04 | PARTIAL / VERIFY；已确认需求（实现范围按既有阶段） | P2 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；静态IPv6独立；无PD中继延期 |
+| F08.2 | 无 PD 环境 IPv6 中继 | NET-04 | MISSING / DEFER；已确认延期/预留 | P3 | 延期/预留，非当前实施验收项；不自动取消已确认需求；不纳入实施；无PD时本机与LAN公网严格区分，无Relay/NDP Proxy/NAT66 |
+| F09 | LAN RA/SLAAC、子网 ID | NET-04 | IMPLEMENTED / OPTIMIZE；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；RA及SLAAC、子网ID和DNS通告实测 |
+| F10 | 有状态 DHCPv6、终端前缀静态分配 | NET-04、NET-05 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；区分RA M/O/A、地址分配和前缀；未实现模式明确不可用 |
+| F11 | 多 WAN IPv6 前缀来源 | NET-04、POL-02 | DIFFERENT / OPTIMIZE；已确认需求（实现范围按既有阶段） | P0 | test8 开发预检：WAN/PD定向隔离实包通过，未固定ISO；test7双轨未裁决；双PD单活授权、前缀切换、错误源拒绝 |
+| F12 | IPv6 路由及终端地址监视 | MON-02、NET-08 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P1 | test8 开发预检：WAN/PD定向隔离实包通过，未固定ISO；test7双轨未裁决；终端多地址、邻居与前缀寿命真实回读 |
+| F13 | 多 DHCP 池、排除、静态租约 | NET-05 | IMPLEMENTED / OPTIMIZE；已确认需求（实现范围按既有阶段） | P1 | test5/test7及BASE阶段历史定向证据（适用子项见HANDOFF）；非本HEAD整体L3–L6；实际客户端多池排除、静态租约与续期 |
+| F14 | DHCP MAC 白黑名单与选项 | NET-05 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P1 | test5/test7及BASE阶段历史定向证据（适用子项见HANDOFF）；非本HEAD整体L3–L6；逐LAN名单/选项、实际租约与静态地址边界 |
+| F15 | DHCP 租约管理 | NET-05、MON-02 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；租约来源、过期及快捷绑定闭环 |
+| F16 | DNS 缓存、本地解析、DNSSEC | DNS-01、DNS-05、DNS-06 | IMPLEMENTED / KEEP；已确认需求（实现范围按既有阶段） | P1 | test5/test7及BASE阶段历史定向证据（适用子项见HANDOFF）；非本HEAD整体L3–L6；本地双栈解析、缓存与DNSSEC正负用例 |
+| F17 | 多线路 DNS、主备与 DoT | DNS-03、DNS-04 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P1 | test5/test7及BASE阶段历史定向证据（适用子项见HANDOFF）；非本HEAD整体L3–L6；实际出站、主备、有故障注入的DoT及禁止明文 |
+| F18 | 组件 DNS 与基础 DNS 边界 | DNS-01、DNS-02、PRO-08 | DIFFERENT / KEEP；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；组件停用不影响基本DNS，受控联动 |
+| F19 | 静态 IPv4/IPv6 路由 | NET-07、NET-08 | IMPLEMENTED / KEEP；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；静态/默认路由族及冲突、真实下一跳 |
+| F20 | 策略路由、端口分流 | POL-03 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；L3/L4首条命中、指定WAN及授权备用、空组及双栈 |
+| F21 | 域名分流 | POL-01、POL-03、POL-04、DNS-04 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；TTL/缓存/A/AAAA/共享IP及实际路径，严格策略 |
+| F22 | 多线负载均衡 | POL-02 | DIFFERENT / KEEP；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；主备保留，不做负载均衡或叠加 |
+| F23 | 线路检测、故障切换与优先级 | POL-02 | IMPLEMENTED / OPTIMIZE；已确认需求（实现范围按既有阶段） | P0 | test8 开发预检：WAN/PD定向隔离实包通过，未固定ISO；test7双轨未裁决；唯一WAN探测失败、真断链、双WAN切换及恢复 |
+| F24 | ACL 与管理面、IPv4/IPv6 入站 | SEC-01、SEC-02 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P0 | test5/test7及BASE阶段历史定向证据（适用子项见HANDOFF）；非本HEAD整体L3–L6；按族协议匹配、管理基线不可覆盖、ACL实包 |
+| F25 | NAT、端口映射、回流 | SEC-03、SEC-04 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P1 | test5/test7及BASE阶段历史定向证据（适用子项见HANDOFF）；非本HEAD整体L3–L6；IPv4 DNAT/Hairpin与IPv6原生入站、非法异端口拒绝 |
+| F26 | ARP/NDP 静态绑定 | SEC-05 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；邻居静态配置及异常事实，不能等同防欺骗 |
+| F27 | 连接数与终端访问限制 | SEC-06、SEC-07 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P0 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；IP/MAC身份边界、IPv6域限制/连接限额、合法控制流 |
+| F28 | UPnP、DMZ | SEC-04 | UNVERIFIED / DEFER；已确认延期/预留 | P3 | 延期/预留，非当前实施验收项；不自动取消已确认需求；UPnP/DMZ预留、默认关闭 |
+| F29 | 终端档案和终端组 | OBJ-01 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P2 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；终端档案组成员、关联租约及快捷写单一模块 |
+| F30 | IPv4/IPv6 地址、MAC、域名、端口、协议组 | OBJ-02、OBJ-03、OBJ-04、OBJ-05、OBJ-06 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P2 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；消费者执行、双栈、空组零匹配、原子更新及删除保护 |
+| F31 | 时间计划与引用一致性 | OBJ-07 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P2 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；按时区跨午夜、定时失效及引用 |
+| F32 | 概览、线路和终端监控 | OVW-01、OVW-02、OVW-03、OVW-04、OVW-05、OVW-06、OVW-07、OVW-08、OVW-09、MON-01、MON-02、MON-05 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P2 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；实际状态及未知、终端多址、资源采样有界 |
+| F33 | 分流监控、连接跟踪 | MON-03、MON-04、POL-06 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P2 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；连接/计数/实际WAN观测与推演分列 |
+| F34 | 路由诊断、Ping、追踪、抓包 | DIA-01、DIA-02、DIA-03、DIA-04、DIA-06、DIA-08、DIA-09 | IMPLEMENTED / KEEP；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；绑定接口、诊断有界、故障包脱敏与权限 |
+| F35 | 测速与吞吐 | DIA-05 | UNVERIFIED / DEFER；已确认延期/预留 | P3 | 延期/预留，非当前实施验收项；不自动取消已确认需求；方案B延期；按需互联网指定WAN及局域网吞吐，不定期执行 |
+| F36 | 日志与告警 | LOG-01、LOG-02、LOG-03、LOG-04、LOG-05、LOG-06 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P2 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；日志来源、权限、告警/通知结果及保留 |
+| F37 | 系统设置与资源监控 | SYS-01、SYS-02 | PARTIAL / OPTIMIZE；已确认需求（实现范围按既有阶段） | P2 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；主机设置和资源事实，保留内核成熟默认 |
+| F38 | 管理账号、权限、安全访问 | SYS-09 | PARTIAL / KEEP；已确认需求（实现范围按既有阶段） | P1 | test5/test7及BASE阶段历史定向证据（适用子项见HANDOFF）；非本HEAD整体L3–L6；三角色权限、CSRF、秘密保护、TOTP和会话撤销 |
+| F39 | 备份、恢复、故障回退 | SYS-08、SYS-11 | PARTIAL / VERIFY；已确认需求（实现范围按既有阶段） | P0 | test5/test7及BASE阶段历史定向证据（适用子项见HANDOFF）；非本HEAD整体L3–L6；加密、本机及跨机真实恢复，三方一致和独立救援 |
+| F40 | 升级与版本生命周期 | SYS-05、SYS-06、SYS-03 | PARTIAL / VERIFY；已确认需求（实现范围按既有阶段） | P2 | 历史 AUD-P1-011 L4-Stage 子项证据，UPG-REV整体未通过；当前候选范围待核；四类更新、真实旧到新在线离线、可信签发与失败回退 |
+| F41 | 计划重启 | SYS-10、SYS-11 | UNVERIFIED / VERIFY；已确认需求（实现范围按既有阶段） | P2 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；即时、定时及延迟重启计划，默认无自动任务；不能掩盖故障 |
+| F41.1 | 即时重启 | SYS-10、SYS-11 | UNVERIFIED / OPTIMIZE；已确认OPS-08规划 | P2 | 本轮未运行；子项不以父项替代验证；权限、确认、任务状态、重启后持久恢复 |
+| F41.2 | 定时重启 | SYS-10、SYS-11 | UNVERIFIED / OPTIMIZE；已确认OPS-08规划 | P2 | 本轮未运行；子项不以父项替代验证；默认关闭、时区/漏执行策略、取消和真实重启 |
+| F41.3 | 延迟重启 | SYS-10、SYS-11 | UNVERIFIED / OPTIMIZE；已确认OPS-08规划 | P2 | 本轮未运行；子项不以父项替代验证；延迟倒计时、取消、维护窗口、重复任务保护 |
+| F42 | VPN WireGuard/OpenVPN/IPsec | EXT-04 | UNVERIFIED / DEFER；已确认延期/预留 | P3 | 延期/预留，非当前实施验收项；不自动取消已确认需求；VPN独立组件评估，未授权实施 |
+| F43 | IPTV、IGMP、UDPXY | EXT-04、NET-06 | UNVERIFIED / DEFER；已确认延期/预留 | P3 | 延期/预留，非当前实施验收项；不自动取消已确认需求；IPTV/IGMP/UDPXY按家庭ISP实际需求预留 |
+| F44 | DDNS 与内网穿透 | EXT-02、EXT-03 | UNVERIFIED / OPTIMIZE；已确认需求（实现范围按既有阶段） | P2 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；DDNS及cloudflared独立数据/出站/生命周期 |
+| F45 | Docker 与应用交付 | SYS-03、SYS-04 | DIFFERENT / OPTIMIZE；已确认需求（实现范围按既有阶段） | P2 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；软件中心独立于Docker；真实信任、安装、生命周期、隔离 |
+| F46 | 无线 AC、认证计费、商业云、DPI | 无独立ID | DIFFERENT / REJECT；明确不纳入 | P3 | 不适用；不进入验收；不纳入企业认证计费、无线AC、商业云或DPI |
+| F47 | FTP/Samba/SNMP、WOL | DIA-07 | UNVERIFIED / VERIFY；已确认需求（实现范围按既有阶段） | P2 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；WOL独立必需实用能力；FTP/Samba/SNMP按需扩展 |
+| F47.1 | 网络唤醒 WOL | DIA-07 | PARTIAL / KEEP；已确认OPS-09实用能力 | P2 | 本轮未运行；子项不以父项替代验证；指定LAN/合法MAC、真实硬件唤醒、错误及WAN拒绝 |
+| F47.2 | FTP、Samba、SNMP等服务 | 无独立ID | UNVERIFIED / DEFER；按需独立组件，延期 | P3 | 本轮未运行；子项不以父项替代验证；无已授权实施；未来独立权限和生命周期 |
+| F48 | 两级分流与严格代理独立 | POL-01、POL-04、POL-05、PRO-01、PRO-02、PRO-03、PRO-04、PRO-05、PRO-06、PRO-07、PRO-08、PRO-09、PRO-10 | DIFFERENT / KEEP；已确认需求（实现范围按既有阶段） | P1 | 本轮无新L等级；历史任务定向证据见 CURRENT_PLAN/HANDOFF（不得升格）；D56逐族真实接入、节点失败不回落、独立组件严格出站 |
+| F49 | 基础 IP/MAC 限速与非 DPI QoS | EXT-05 | UNVERIFIED / DEFER；已确认延期/预留 | P3 | 延期/预留，非当前实施验收项；不自动取消已确认需求；简单非DPI QoS延期，未来才评估tc/CAKE/fq_codel |
+
+OPS-07故障包F34/F36→DIA-06/LOG/SYS-11；F40原UPG关口不降；F41/F47父子继承OPS-08/09。风险见[AUD_REV_REMEDIATION_TRACKER](AUD_REV_REMEDIATION_TRACKER.md)。

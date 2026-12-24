@@ -1,5 +1,15 @@
 # NexVia — HANDOFF
 
+
+## 当前文档接力：DOC-MERGE-01（NexVia 正式项目文档合并与参考审查收口）
+
+用户接受REF-04及限制，正式结束REF系列，本轮仅获项目文档合并授权。分支 feature/base-09-system-integration、HEAD 75af1d812c5d01bbe1c00e92f11c7b626a05610e（同历史审查WIP），初始无已跟踪或暂存修改，原未跟踪 docs/ikuaiOS 4.0.zip:Zone.Identifier 保留。原排除规则有效。test7固定589d7bb0d2939ebf49dfb6299f2df61a880b63c1；test8定向预检见下方历史证据，当前最终测试结果UNKNOWN，未操作测试环境。
+
+13份权威文档修改：DECISIONS、PRODUCT_REQUIREMENTS、ARCHITECTURE、UI_SPECIFICATION、FEATURE_MAP、UI_ALIGNMENT_MATRIX、FEATURE_GAP_MATRIX、IMPLEMENTATION_ACCEPTANCE_CONTRACT、AUD_REV_REMEDIATION_TRACKER、PRF_REMEDIATION_PLAN、IMPL_REV_AUDIT、CURRENT_PLAN、HANDOFF。方案B四区段12模块、S01～05及M01～05、原UPG/OPS完整继承；91/40/18/66及L1～6原样保留，56条F索引不替换原91；13风险未核销，承接/验收关闭条件明确。A～H未来规划标签、独立新增功能/任务0。F35/F49/F08.2延期，F41三类重启及F47.1 WOL仍保留规划。
+
+继续 BASE-09：基础系统集成、安装制品及隔离长稳 与 BASE-10：N3710 实机测试及长稳 原BASE-D11双轨，不改范围及门禁。独立参考资料 ~/projects/nexvia-reference/REF-01 至 REF-04（含REF-02A），本轮报告 ~/projects/nexvia-reference/DOC-MERGE-01/。未暂存、提交或推送，跨电脑接力就绪：否；待用户审阅、另行授权。设计与业务实施、测试/设备、ISO及发布授权独立。下方原制品及测试接力原样保留，文档合并不代表通过。
+
+
 ## 当前接力（2026-12-23）
 
 - `BASE-10：N3710 实机测试及长稳` IPv6 专项：用户确认将必要定向修复纳入 test8，原生 PD、零 NAT66、严格出站及原 test7 双轨长稳安排保持。新增实机证据确认当前 WAN 有 SLAAC/IA_NA、RA 默认路由但无 PD Prefixes，LAN 现场配置未启用 RA，普通 IPv6 公网路由不可达、指定 WAN 接口查询正常；爱快是否实际拒绝 IA_PD 仍 UNKNOWN。已实现本机无 PD 的 local-only lookup、唯一 IPv6 提供端（含 IPv4-only 备用）探测误判保护、状态读取短暂失败保留已授权的有限寿命/持续失败关闭授权、真实 WAN/PD/LAN 状态展示。详见 [IPv6-PD 定向整改记录](reviews/BASE10_IPV6_PD_REMEDIATION_2026_12_23.md)。候选仍为 WIP；不开发无 PD 级联 Relay/NDP Proxy、不操作 N3710、不修改运行中的 test7 来宾。

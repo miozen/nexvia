@@ -55,3 +55,6 @@
 | 返回页面保留筛选与分页 | **部分实现** | `usePagination`（20/50/100）已落地，跨路由记忆参数于 `03B/03C` 按需补齐。 | `03B/03C` |
 | 连接中断与空数据区分 / 未知不伪造为 0 | **已落地（底座+代表页）** | `.nx-error-box`（含重试）与 `units.ts` 未知返回「未知」已接入代表性页面。 | `03B/03C` 全站推广 |
 | 重要操作日志可追溯 | **基本实现** | 后端审计日志已落盘；`GlobalToast` 支持操作跳转入口。 | `03C` 补全日志跳转 |
+
+## 三、方案B后续目标映射
+原对齐证据保留，未修改实现。现行树及旧链接详见[FEATURE_MAP](FEATURE_MAP.md)与[UI_SPECIFICATION](UI_SPECIFICATION.md) §114。NET-07/08→POL、POL-06/DNS-07→DIA、DNS-02→EXT、SYS-04→SYS-03、SEC-04两页签、DIA-06/OPS-07故障包，MON/LOG/SYS快捷使用原权威配置。延期隐藏、WOL及重启按实际能力开放；M02软件中心无需Docker，BASE-D08持续。后续验真实浏览器及旧链接权限。
