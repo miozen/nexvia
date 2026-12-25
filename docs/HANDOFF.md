@@ -1,6 +1,12 @@
 # NexVia — HANDOFF
 
 
+## 当前测试接力（2026-12-25）
+
+- DOC-MERGE-01 13份权威文档已提交并推送 `158c21b0e5fb06503b7abdcdc695e5be91a41d91`，本机/远端核对一致；保留本地未跟踪 Zone.Identifier。REF正式收口。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 固定 test7 的72小时隔离正式子项 **PASS**：72h00m20s、4301次正常采样、0异常、15次租约文件更新、3轮故障切换及回切、Boot ID一致，summary和JSONL end一致、exit=0。12:23只读核查容器仍运行，正式监测已结束。核对 ISO/DEB SHA256 与原固定记录一致。详见 [72小时裁决](reviews/BASE09_LONGSTABLE_RETEST_2026_12_22.md)。
+- `BASE-10：N3710 实机测试及长稳` test7 原有现场断流证据保留，168小时有效连续时长和最终结果 UNKNOWN，缺内外部监测记录及候选身份复核。test8 定向预检保留，下一固定候选尚未构建 ISO。R06/R07/R11按原验收契约保留追踪；发现独立容量预检容器正在运行且无明确结果记录，本轮不接管。双轨未收口，dev 未合并。等待用户提供实机证据及确认下一固定候选制品和验收安排。
+
 ## 当前文档接力：DOC-MERGE-01（NexVia 正式项目文档合并与参考审查收口）
 
 用户接受REF-04及限制，正式结束REF系列，本轮仅获项目文档合并授权。分支 feature/base-09-system-integration、HEAD 75af1d812c5d01bbe1c00e92f11c7b626a05610e（同历史审查WIP），初始无已跟踪或暂存修改，原未跟踪 docs/ikuaiOS 4.0.zip:Zone.Identifier 保留。原排除规则有效。test7固定589d7bb0d2939ebf49dfb6299f2df61a880b63c1；test8定向预检见下方历史证据，当前最终测试结果UNKNOWN，未操作测试环境。
