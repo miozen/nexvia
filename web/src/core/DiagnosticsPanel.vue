@@ -93,8 +93,8 @@
     <template v-else-if="activeId === 'DIA-05'">
       <div class="nx-pagehead">
         <div>
-          <h1>线路测速</h1>
-          <div class="nx-pagehead-sub">手动触发有界延迟与连通性探测，避免大流量压测影响数据面转发。</div>
+          <h1>线路延迟探测</h1>
+          <div class="nx-pagehead-sub">手动触发有界延迟与连通性探测。吞吐测速功能待后续支持。</div>
         </div>
       </div>
       <el-card shadow="never">

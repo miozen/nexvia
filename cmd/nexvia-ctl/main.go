@@ -240,7 +240,8 @@ func main() {
 					pdErr := pdController.Reconcile(ctx, cfg, status)
 					lineErr := adapter.ApplyLineHealthRules(ctx, applier.Runner, cfg, status, pdController.Snapshot().ActiveWAN)
 					addressErr := adapter.ApplyPortForwardAddresses(ctx, applier.Runner, cfg)
-					wanHealth.SetPolicyError(errors.Join(v4Err, pdErr, lineErr, addressErr))
+					aclTimeErr := adapter.ReconcileACLExpiry(ctx, applier.Runner, cfg.Security.ACLRules)
+					wanHealth.SetPolicyError(errors.Join(v4Err, pdErr, lineErr, addressErr, aclTimeErr))
 					return nil
 				})
 				writeMu.Unlock()

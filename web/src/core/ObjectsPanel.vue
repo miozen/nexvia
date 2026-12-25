@@ -63,7 +63,7 @@
       <div class="nx-pagehead">
         <div>
           <h1>时间组</h1>
-          <div class="nx-pagehead-sub">定义按星期与时间段生效的策略窗口（按设备配置时区解释；支持跨午夜）。</div>
+          <div class="nx-pagehead-sub">保存按星期与时间段定义的窗口。当前基础版本尚未将时间组接入规则生效逻辑。</div>
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />

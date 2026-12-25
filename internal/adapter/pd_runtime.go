@@ -302,13 +302,17 @@ func resetPDNetworkOverrides(dir string) (bool, error) {
 	return len(paths) > 0, nil
 }
 
-func renderPDDropin(iface string, deprecated []string) string {
+func renderPDDropin(iface string, advertiseDefault bool, deprecated []string) string {
 	var b strings.Builder
 	b.WriteString("# Managed by Nexvia PD runtime\n[Network]\n")
 	if iface == "" {
 		b.WriteString("DHCPPrefixDelegation=no\n\n[IPv6SendRA]\nRouterLifetimeSec=0\n")
 	} else {
-		fmt.Fprintf(&b, "DHCPPrefixDelegation=yes\n\n[DHCPPrefixDelegation]\nUplinkInterface=%s\n\n[IPv6SendRA]\nRouterLifetimeSec=1800\n", iface)
+		lifetime := 0
+		if advertiseDefault {
+			lifetime = 1800
+		}
+		fmt.Fprintf(&b, "DHCPPrefixDelegation=yes\n\n[DHCPPrefixDelegation]\nUplinkInterface=%s\n\n[IPv6SendRA]\nRouterLifetimeSec=%d\n", iface, lifetime)
 	}
 	for _, prefix := range deprecated {
 		fmt.Fprintf(&b, "\n[IPv6Prefix]\nPrefix=%s\nAssign=no\nPreferredLifetimeSec=0\nValidLifetimeSec=0\n", prefix)
@@ -449,7 +453,7 @@ func (p *PDController) withdrawInactivePD(ctx context.Context, cfg domain.BaseCo
 			continue
 		}
 		sort.Strings(deprecated)
-		changed, err := writePDDropin(pdDropinPath(p.runNetworkDir, lan.BridgeName), renderPDDropin("", deprecated))
+		changed, err := writePDDropin(pdDropinPath(p.runNetworkDir, lan.BridgeName), renderPDDropin("", false, deprecated))
 		if err != nil {
 			return err
 		}
@@ -648,7 +652,13 @@ func (p *PDController) Reconcile(ctx context.Context, cfg domain.BaseConfig, sta
 		}
 		sort.Strings(deprecated)
 		path := pdDropinPath(p.runNetworkDir, lan.BridgeName)
-		content := renderPDDropin(activeIface, deprecated)
+		lanUplink := activeIface
+		if !pdHasUsableLANPrefix([]domain.LANConfig{lan}, leases) {
+			lanUplink = ""
+		}
+		// A LAN must not advertise a usable default before networkd has
+		// actually assigned a prefix belonging to the selected provider.
+		content := renderPDDropin(lanUplink, len(actual) > 0, deprecated)
 		old, readErr := os.ReadFile(path)
 		if readErr == nil && string(old) == content {
 			continue

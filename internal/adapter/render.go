@@ -349,12 +349,20 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 		fmt.Fprintf(&b, "    set %s {\n        type ipv4_addr\n        flags timeout\n    }\n\n", wanAddressSet(w))
 	}
 	if cfg.Security.ConnLimitPerIP > 0 {
-		b.WriteString("    set connlimit_v4 {\n        type ipv4_addr\n        flags dynamic\n    }\n\n")
+		b.WriteString("    set connlimit_v4 {\n        type ipv4_addr\n        flags dynamic\n    }\n\n    set connlimit_v6 {\n        type ipv6_addr\n        flags dynamic\n    }\n\n")
 	}
 	// N05: Per-client domain block sets (scoped SEC-06, never global collateral block)
 	for idx, ar := range cfg.Security.AccessRestrictions {
 		if ar.Enabled && ar.ClientIP != "" && len(ar.BlockDomains) > 0 {
-			fmt.Fprintf(&b, "    set blk_dom_%d {\n        type ipv4_addr\n        flags timeout\n        timeout 300s\n    }\n\n", idx)
+			addr, err := netip.ParseAddr(ar.ClientIP)
+			if err != nil {
+				continue
+			}
+			addrType := "ipv4_addr"
+			if addr.Is6() {
+				addrType = "ipv6_addr"
+			}
+			fmt.Fprintf(&b, "    set blk_dom_%d {\n        type %s\n        flags timeout\n        timeout 300s\n    }\n\n", idx, addrType)
 		}
 	}
 
@@ -366,21 +374,26 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 	}
 
 	nowUTC := time.Now().UTC()
-	isRuleExpired := func(exp string) bool {
-		if exp == "" {
-			return false
+	// Native timeout sets are armed only after a trusted time observation.
+	// Until then temporary permissions are closed and restrictions retained.
+	if hasTimedACL(cfg.Security.ACLRules) {
+		b.WriteString("    set acl_time_ready { type nf_proto; }\n")
+		for i, acl := range cfg.Security.ACLRules {
+			if acl.ExpiresAt == "" {
+				continue
+			}
+			fmt.Fprintf(&b, "    set acl_time_%d { type nf_proto; flags timeout;", i)
+			if acl.Action != "accept" {
+				b.WriteString(" elements = { ipv4, ipv6 };")
+			}
+			b.WriteString(" }\n")
 		}
-		if t, err := time.Parse(time.RFC3339, exp); err == nil && nowUTC.After(t) {
-			return true
-		}
-		return false
 	}
 
 	// N05: Management LAN isolation in input_guard (only management LANs & lo may reach 443/22)
 	b.WriteString("    chain input_guard {\n")
 	b.WriteString("        type filter hook input priority 0; policy accept;\n")
 	b.WriteString("        iifname \"lo\" accept\n")
-	b.WriteString("        ct state established,related accept\n")
 	var managementBridges []string
 	for _, lan := range cfg.LANs {
 		if lan.IsManagement {
@@ -388,15 +401,16 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 		}
 	}
 	if len(managementBridges) > 0 {
-		fmt.Fprintf(&b, "        iifname != { %s } tcp dport 22 drop\n", strings.Join(managementBridges, ", "))
+		fmt.Fprintf(&b, "        iifname != { %s } tcp dport { 443, 22 } drop\n", strings.Join(managementBridges, ", "))
 	} else {
-		b.WriteString("        tcp dport 22 drop\n")
+		b.WriteString("        tcp dport { 443, 22 } drop\n")
 	}
-	for _, acl := range cfg.Security.ACLRules {
-		if acl.Direction == "input" && !isRuleExpired(acl.ExpiresAt) {
-			writeACLRule(&b, acl, cfg.Objects)
+	for i, acl := range cfg.Security.ACLRules {
+		if acl.Direction == "input" {
+			writeACLRule(&b, acl, cfg.Objects, i)
 		}
 	}
+	b.WriteString("        ct state established,related accept\n")
 	for _, l := range cfg.LANs {
 		if l.IsManagement {
 			fmt.Fprintf(&b, "        iifname %q tcp dport { 443, 22 } accept\n", l.BridgeName)
@@ -448,24 +462,10 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 					}
 				}
 			}
-			if len(ar.BlockDomains) > 0 && addr.Is4() {
-				fmt.Fprintf(&b, "        ip saddr %s ip daddr @blk_dom_%d drop\n", ar.ClientIP, idx)
+			if len(ar.BlockDomains) > 0 {
+				fmt.Fprintf(&b, "        %s saddr %s %s daddr @blk_dom_%d drop\n", fam, ar.ClientIP, fam, idx)
 			}
 		}
-	}
-
-	// N05: SEC-02 custom ACL rules compiled in EXACT visible first-match order (NEVER split accept/drop!)
-	// Placed before established,related so deny/reject cuts matching existing flows immediately while
-	// earlier accept rules are preserved over later deny rules.
-	for _, acl := range cfg.Security.ACLRules {
-		if (acl.Direction == "" || acl.Direction == "forward") && !isRuleExpired(acl.ExpiresAt) {
-			writeACLRule(&b, acl, cfg.Objects)
-		}
-	}
-
-	// SEC-07 optional per-IP connection limit
-	if cfg.Security.ConnLimitPerIP > 0 {
-		fmt.Fprintf(&b, "        ct state new add @connlimit_v4 { ip saddr ct count over %d } drop\n", cfg.Security.ConnLimitPerIP)
 	}
 
 	// DNS-06 optional block external port 53
@@ -476,6 +476,21 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 				fmt.Fprintf(&b, "        oifname %q meta l4proto { tcp, udp } th dport 53 drop\n", wanSessionInterface(w))
 			}
 		}
+	}
+
+	// N05: SEC-02 custom ACL rules compiled in EXACT visible first-match order (NEVER split accept/drop!)
+	// Placed before established,related so deny/reject cuts matching existing flows immediately while
+	// earlier accept rules are preserved over later deny rules.
+	for i, acl := range cfg.Security.ACLRules {
+		if acl.Direction == "" || acl.Direction == "forward" {
+			writeACLRule(&b, acl, cfg.Objects, i)
+		}
+	}
+
+	// SEC-07 optional per-IP connection limit
+	if cfg.Security.ConnLimitPerIP > 0 {
+		fmt.Fprintf(&b, "        ct state new add @connlimit_v4 { ip saddr ct count over %d } drop\n", cfg.Security.ConnLimitPerIP)
+		fmt.Fprintf(&b, "        ct state new add @connlimit_v6 { ip6 saddr ct count over %d } drop\n", cfg.Security.ConnLimitPerIP)
 	}
 
 	b.WriteString("        ct state established,related accept\n")
@@ -568,8 +583,6 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 	b.WriteString("        ip6 daddr { ::1/128, fc00::/7, fe80::/10 } accept\n")
 	b.WriteString("        ip daddr { 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255 } accept\n")
 	b.WriteString("        ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } accept\n")
-	b.WriteString("        ip daddr @dom_direct_v4 accept\n")
-	b.WriteString("        ip6 daddr @dom_direct_v6 accept\n")
 	if !emergDirect {
 		// POL-04 custom path rules (evaluated before default Level-1 CN IP split, LAN-scoped for proxy_tun)
 		for _, cp := range cfg.Policy.CustomPaths {
@@ -627,6 +640,8 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 				}
 			}
 		}
+		b.WriteString("        ip daddr @dom_direct_v4 accept\n")
+		b.WriteString("        ip6 daddr @dom_direct_v6 accept\n")
 		// POL-01 / L03: dual-stack Level-1 CN IP split (LAN-only ingress + per-family D56/D79 deliverability)
 		if cfg.Policy.EnableLevel1CNv4 && v4Deliverable {
 			fmt.Fprintf(&b, "        %smeta nfproto ipv4 jump level1_mark_v4\n", lanIifMatch)
@@ -748,7 +763,7 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 	return b.String()
 }
 
-func writeACLRule(b *strings.Builder, acl domain.ACLRule, obj domain.ObjectCatalog) {
+func writeACLRule(b *strings.Builder, acl domain.ACLRule, obj domain.ObjectCatalog, index int) {
 	// V01: Distinguish "no group selected" vs "group selected with 0 members".
 	// An empty object group MUST match ZERO traffic (never drop saddr/daddr to match all!).
 	var srcs []string
@@ -811,8 +826,26 @@ func writeACLRule(b *strings.Builder, acl domain.ACLRule, obj domain.ObjectCatal
 					parts = append(parts, fmt.Sprintf("meta l4proto %s", acl.Proto))
 				}
 			}
+			switch acl.Proto {
+			case "icmp":
+				if sFam == "ip6" || dFam == "ip6" {
+					continue
+				}
+				parts = append(parts, "meta l4proto icmp")
+			case "icmpv6":
+				if sFam == "ip" || dFam == "ip" {
+					continue
+				}
+				parts = append(parts, "meta l4proto ipv6-icmp")
+			case "tcp", "udp", "", "any":
+			default:
+				continue
+			}
 			if len(parts) == 0 {
 				continue
+			}
+			if acl.ExpiresAt != "" {
+				parts = append(parts, fmt.Sprintf("meta nfproto @acl_time_%d", index))
 			}
 			fmt.Fprintf(b, "        %s %s\n", strings.Join(parts, " "), acl.Action)
 		}
@@ -967,7 +1000,15 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 				continue
 			}
 			if ar.ClientIP != "" {
-				fmt.Fprintf(&b, "nftset=/%s/4#inet#nexvia_base#blk_dom_%d\n", d, idx)
+				addr, err := netip.ParseAddr(ar.ClientIP)
+				if err != nil {
+					continue
+				}
+				family := 4
+				if addr.Is6() {
+					family = 6
+				}
+				fmt.Fprintf(&b, "nftset=/%s/%d#inet#nexvia_base#blk_dom_%d\n", d, family, idx)
 			} else {
 				fmt.Fprintf(&b, "server=/%s/\n", d)
 			}
@@ -1036,8 +1077,12 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 			continue
 		}
 		if rp.Upstream != "" {
-			if !cfg.DNS.NoPlaintextFallback || strings.HasPrefix(rp.Upstream, "127.0.0.1") || strings.HasPrefix(rp.Upstream, "::1") {
+			if addr, err := rp.UpstreamAddress(); err == nil && (!cfg.DNS.NoPlaintextFallback || addr.IsLoopback()) {
 				fmt.Fprintf(&b, "server=/%s/%s\n", d, rp.Upstream)
+			} else {
+				// An explicit upstream disallowed by encrypted-only policy must
+				// not silently send that domain to a different resolver.
+				fmt.Fprintf(&b, "server=/%s/\n", d)
 			}
 		}
 		if rp.DirectNFTSet {

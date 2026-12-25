@@ -84,7 +84,7 @@
           <div class="ovw-kv">
             <span>主机名称</span><span class="nx-mono">{{ data.runtime_state?.runtime?.hostname || data.hostname || '-' }}</span>
             <span>内核版本</span><span class="nx-mono">{{ data.resources?.kernel_release || '-' }}</span>
-            <span>转发状态</span><span>IPv4 {{ data.runtime_state?.runtime?.ipv4_forward ? '已开启' : '未开启' }} · IPv6 {{ data.runtime_state?.runtime?.ipv6_forward ? '已开启' : '未开启' }}</span>
+            <span>转发状态</span><span>IPv4 {{ forwardFlag(data.runtime_state?.runtime?.ipv4_forward) }} · IPv6 {{ forwardFlag(data.runtime_state?.runtime?.ipv6_forward) }}</span>
           </div>
         </section>
 
@@ -564,6 +564,12 @@ function componentRunTone(row: any): 'ok' | 'warn' | 'err' | 'info' | 'neutral' 
   if (s === 'FAILED' || s === 'ERROR') return 'err'
   if (s === 'PENDING_CONFIG' || s === 'STOPPED') return 'warn'
   return 'neutral'
+}
+
+function forwardFlag(value: unknown): string {
+  if (value === '1') return '已开启'
+  if (value === '0') return '未开启'
+  return '未知'
 }
 
 function formatUptime(sec?: number): string {

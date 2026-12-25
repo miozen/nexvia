@@ -81,3 +81,5 @@
 原UPG-REV UPG-01～05、OPS-REV OPS-01～09完整要求见[产品需求](PRODUCT_REQUIREMENTS.md)及[原决策](reviews/NexVia-OPS-UPG-DECISIONS-2026-12-17.md)。原完整产品最终新版ISO前升级关口保留，F40 P2不予降低，不中断当前基础测试。R01～13归并及关闭条件见[整改追踪](AUD_REV_REMEDIATION_TRACKER.md)，后续授权候选核查，现行范围不变。F35方案B、F49、F08.2延期；F41三类重启与F47.1 WOL保留，新增独立功能/任务0。
 
 本地HEAD/参考75af1d812c5d01bbe1c00e92f11c7b626a05610e，test7固定589d7bb0d2939ebf49dfb6299f2df61a880b63c1，test8开发预检独立；最新测试最终结果UNKNOWN。原BASE-09：基础系统集成、安装制品及隔离长稳 与 BASE-10：N3710 实机测试及长稳 实际状态、顺序及同固定源码同ISO的72/168小时两轨不变；不新制ISO、操作设备、合入dev或发布。
+
+2026-12-25 下一正式候选前必要整改：用户确认 `BASE-09：基础系统集成、安装制品及隔离长稳` test7隔离72h PASS，暂缓正式ISO及新双轨。`BASE-10：N3710 实机测试及长稳` 实际168h证据 UNKNOWN。已按现有R01～R13定向核查并完成基础防火墙、DNS、PD容量、限时ACL、运行状态及权威校验必要修复；真实隔离回归证据见 [整改追踪](AUD_REV_REMEDIATION_TRACKER.md)。R05 实际TTL/来源关联仍为下一候选准入阻断，正式候选 **NOT READY**，待确认适合的成熟组件/数据流方案；保留BASE-D11及后续规划。

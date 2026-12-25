@@ -218,3 +218,51 @@ func TestR1CFullBaseNetworkRenderersAndValidation(t *testing.T) {
 		t.Fatalf("unbound missing DNSSEC config:\n%s", ub)
 	}
 }
+
+func TestACLProtocolAndManagementGate(t *testing.T) {
+	cfg := domain.BaseConfig{LANs: []domain.LANConfig{{BridgeName: "br_mgmt", IsManagement: true}, {BridgeName: "br_other"}}, Security: domain.SecurityConfig{ACLRules: []domain.ACLRule{
+		{Direction: "input", SrcCIDR: "198.51.100.0/24", Proto: "tcp", DstPort: 443, Action: "accept"},
+		{Proto: "icmp", Action: "drop"}, {Proto: "icmpv6", Action: "drop"},
+		{SrcCIDR: "2001:db8::/64", Proto: "icmp", Action: "drop"},
+	}}}
+	nft := RenderNftables(cfg)
+	gate := strings.Index(nft, `iifname != { "br_mgmt" } tcp dport { 443, 22 } drop`)
+	allow := strings.Index(nft, "ip saddr 198.51.100.0/24 tcp dport 443 accept")
+	if gate < 0 || allow <= gate {
+		t.Fatal("management protection must precede input ACL")
+	}
+	for _, match := range []string{"meta l4proto icmp drop", "meta l4proto ipv6-icmp drop"} {
+		if !strings.Contains(nft, match) {
+			t.Fatalf("missing %s", match)
+		}
+	}
+	if strings.Contains(nft, "ip6 saddr 2001:db8::/64 meta l4proto icmp drop") || strings.Contains(nft, "ip6 saddr 2001:db8::/64 drop") {
+		t.Fatal("incompatible ICMP family must never broaden")
+	}
+}
+
+func TestDNSRestrictionsPrecedeACLAndRejectDisallowedUpstream(t *testing.T) {
+	cfg := domain.BaseConfig{WANs: []domain.WANConfig{{Name: "wan1", Interface: "eth1"}}, Security: domain.SecurityConfig{ACLRules: []domain.ACLRule{{Proto: "udp", DstPort: 53, Action: "accept"}}}, DNS: domain.BaseDNSConfig{BlockExternalDNS53: true, NoPlaintextFallback: true, ResolvePolicies: []domain.DNSResolvePolicy{{Domain: "private.example.net", Upstream: "10.1.1.1"}}}}
+	nft := RenderNftables(cfg)
+	gate, allow := strings.Index(nft, "th dport 53 drop"), strings.Index(nft, "udp dport 53 accept")
+	if gate < 0 || allow <= gate {
+		t.Fatal("DNS guard must precede ACL")
+	}
+	dm := RenderDnsmasq(cfg)
+	if !strings.Contains(dm, "server=/private.example.net/\n") || strings.Contains(dm, "server=/private.example.net/10.1.1.1") {
+		t.Fatal("disallowed upstream must not fall through to default resolver")
+	}
+}
+
+func TestTimedACLStartsConservatively(t *testing.T) {
+	cfg := domain.BaseConfig{Security: domain.SecurityConfig{ACLRules: []domain.ACLRule{
+		{Proto: "tcp", Action: "accept", ExpiresAt: "2030-01-01T00:00:00Z"},
+		{Proto: "udp", Action: "drop", ExpiresAt: "2030-01-01T00:00:00Z"},
+	}}}
+	nft := RenderNftablesAtomic(cfg)
+	for _, want := range []string{"flush set inet nexvia_base acl_time_ready", "flush set inet nexvia_base acl_time_0", "set acl_time_ready { type nf_proto; }", "set acl_time_0 { type nf_proto; flags timeout; }", "set acl_time_1 { type nf_proto; flags timeout; elements = { ipv4, ipv6 }; }", "meta l4proto tcp meta nfproto @acl_time_0 accept", "meta l4proto udp meta nfproto @acl_time_1 drop"} {
+		if !strings.Contains(nft, want) {
+			t.Fatalf("missing %q", want)
+		}
+	}
+}

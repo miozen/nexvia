@@ -150,17 +150,35 @@ func (c BaseConfig) Validate() error {
 		if w.Mode != WANModeDHCP && w.Mode != WANModePPPoE && w.Mode != WANModeStatic {
 			return fmt.Errorf("invalid WAN mode %q", w.Mode)
 		}
+		if w.MTU != 0 && (w.MTU < 576 || w.MTU > 1500 || (w.EnableIPv6PD && w.MTU < 1280)) {
+			return fmt.Errorf("WAN %q has invalid MTU %d", w.Name, w.MTU)
+		}
+		if w.MSSClamp < 0 || w.MSSClamp > 1460 {
+			return fmt.Errorf("WAN %q has invalid MSS clamp", w.Name)
+		}
+		if w.Mode == WANModePPPoE && w.MSSClamp > 0 {
+			mtu := w.MTU
+			if mtu == 0 {
+				mtu = 1492
+			}
+			if w.MSSClamp > mtu-40 {
+				return fmt.Errorf("WAN %q MSS exceeds MTU minus IPv4 headers", w.Name)
+			}
+		}
 		if w.Mode == WANModePPPoE && w.MTU > 1492 {
 			return fmt.Errorf("PPPoE WAN %q MTU %d exceeds 1492", w.Name, w.MTU)
 		}
 		if w.Mode == WANModeStatic {
+			if w.EnableIPv6PD {
+				return fmt.Errorf("WAN %q static mode does not support DHCPv6-PD", w.Name)
+			}
 			p, err := netip.ParsePrefix(w.StaticCIDR)
-			if err != nil {
-				return fmt.Errorf("invalid WAN static_cidr %q: %w", w.StaticCIDR, err)
+			if err != nil || !p.Addr().Is4() {
+				return fmt.Errorf("invalid IPv4 WAN static_cidr %q", w.StaticCIDR)
 			}
 			if w.Gateway != "" {
-				if _, err := netip.ParseAddr(w.Gateway); err != nil {
-					return fmt.Errorf("invalid WAN gateway %q: %w", w.Gateway, err)
+				if a, err := netip.ParseAddr(w.Gateway); err != nil || !a.Is4() || !p.Contains(a) {
+					return fmt.Errorf("invalid IPv4 WAN gateway %q", w.Gateway)
 				}
 			}
 			seenPrefixes = append(seenPrefixes, p.Masked())
@@ -182,7 +200,7 @@ func (c BaseConfig) Validate() error {
 		wanTables[w.RouteTable] = w.Name
 		if w.IPv6PDHint != "" {
 			prefix, err := netip.ParsePrefix(w.IPv6PDHint)
-			if err != nil || !prefix.Addr().Is6() || prefix.Bits() > 64 || prefix != prefix.Masked() {
+			if err != nil || !prefix.Addr().Is6() || prefix.Bits() < 1 || prefix.Bits() > 64 || prefix != prefix.Masked() {
 				return fmt.Errorf("WAN %q has invalid IPv6 PD hint", w.Name)
 			}
 		}
@@ -205,6 +223,7 @@ func (c BaseConfig) Validate() error {
 	}
 
 	lanBridges := map[string]bool{}
+	lanSubnetIDs := map[uint64]string{}
 	for _, l := range c.LANs {
 		if lanByName[l.Name] || !isSafeToken(l.Name) || strings.ContainsAny(l.Name, ",# \t") {
 			return fmt.Errorf("invalid or duplicate LAN name %q", l.Name)
@@ -215,8 +234,15 @@ func (c BaseConfig) Validate() error {
 		}
 		lanBridges[l.BridgeName] = true
 		if l.IPv6SubnetID != "" && l.IPv6SubnetID != "auto" {
-			if _, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(l.IPv6SubnetID), "0x"), 16, 63); err != nil {
+			id, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(l.IPv6SubnetID), "0x"), 16, 63)
+			if err != nil {
 				return fmt.Errorf("LAN %q has invalid IPv6 subnet ID", l.Name)
+			}
+			if l.EnableIPv6RA {
+				if prev, ok := lanSubnetIDs[id]; ok {
+					return fmt.Errorf("LAN %q and %q share IPv6 subnet ID %q", prev, l.Name, l.IPv6SubnetID)
+				}
+				lanSubnetIDs[id] = l.Name
 			}
 		}
 		p, err := netip.ParsePrefix(l.CIDR)
@@ -408,8 +434,8 @@ func (c BaseConfig) Validate() error {
 			return fmt.Errorf("D79/R08 conflict: manual default route %q conflicts with policy default_wan %q", r.Destination, c.Policy.DefaultWAN)
 		}
 		if r.Gateway != "" {
-			if _, err := netip.ParseAddr(r.Gateway); err != nil {
-				return fmt.Errorf("invalid static route gateway %q", r.Gateway)
+			if a, err := netip.ParseAddr(r.Gateway); err != nil || a.Is4() != pfx.Addr().Is4() {
+				return fmt.Errorf("invalid static route gateway %q for %q", r.Gateway, r.Destination)
 			}
 		}
 	}
@@ -439,6 +465,11 @@ func (c BaseConfig) Validate() error {
 	}
 	if err := c.Policy.Validate(c.Objects); err != nil {
 		return err
+	}
+	for _, pf := range c.Security.PortForwards {
+		if !wanByName[pf.WANName] {
+			return fmt.Errorf("port forward %q references unknown WAN %q", pf.Name, pf.WANName)
+		}
 	}
 	if err := c.Security.Validate(c.Objects); err != nil {
 		return err

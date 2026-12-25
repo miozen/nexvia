@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"time"
 )
 
 // LineRule models POL-03 strict/fallback WAN routing rules.
@@ -104,7 +105,7 @@ type ACLRule struct {
 	DstGroup  string `json:"dst_group,omitempty"`
 	SrcCIDR   string `json:"src_cidr,omitempty"`
 	DstCIDR   string `json:"dst_cidr,omitempty"`
-	Proto     string `json:"proto,omitempty"` // tcp | udp | icmp | any
+	Proto     string `json:"proto,omitempty"` // tcp | udp | icmp | icmpv6 | any
 	DstPort   int    `json:"dst_port,omitempty"`
 	Action    string `json:"action"`               // accept | drop | reject
 	ExpiresAt string `json:"expires_at,omitempty"` // Optional RFC3339 expiry (N05)
@@ -180,6 +181,27 @@ func (s SecurityConfig) Validate(obj ObjectCatalog) error {
 		if r.Action != "accept" && r.Action != "drop" && r.Action != "reject" {
 			return fmt.Errorf("invalid ACL action %q in rule %q", r.Action, r.Name)
 		}
+		if r.Proto != "" && r.Proto != "any" && r.Proto != "tcp" && r.Proto != "udp" && r.Proto != "icmp" && r.Proto != "icmpv6" {
+			return fmt.Errorf("ACL rule %q has invalid protocol %q", r.Name, r.Proto)
+		}
+		if r.DstPort < 0 || r.DstPort > 65535 || (r.DstPort != 0 && r.Proto != "tcp" && r.Proto != "udp") {
+			return fmt.Errorf("ACL rule %q has invalid destination port for protocol", r.Name)
+		}
+		for _, cidr := range []string{r.SrcCIDR, r.DstCIDR} {
+			if cidr == "" {
+				continue
+			}
+			if _, err := netip.ParsePrefix(cidr); err != nil {
+				if _, err := netip.ParseAddr(cidr); err != nil {
+					return fmt.Errorf("ACL rule %q has invalid address %q", r.Name, cidr)
+				}
+			}
+		}
+		if r.ExpiresAt != "" {
+			if _, err := time.Parse(time.RFC3339, r.ExpiresAt); err != nil {
+				return fmt.Errorf("ACL rule %q has invalid expiry", r.Name)
+			}
+		}
 		if r.SrcGroup != "" {
 			if _, ok := obj.IPGroups[r.SrcGroup]; !ok {
 				return fmt.Errorf("ACL rule %q references unknown src_group %q", r.Name, r.SrcGroup)
@@ -200,9 +222,31 @@ func (s SecurityConfig) Validate(obj ObjectCatalog) error {
 		if pf.ExtPort < 1 || pf.ExtPort > 65535 || pf.IntPort < 1 || pf.IntPort > 65535 {
 			return fmt.Errorf("port forward %q has invalid port", pf.Name)
 		}
-		if pf.IntIP != "" {
-			if _, err := netip.ParseAddr(pf.IntIP); err != nil {
-				return fmt.Errorf("port forward %q has invalid int_ip %q", pf.Name, pf.IntIP)
+		addr, err := netip.ParseAddr(pf.IntIP)
+		if err != nil {
+			return fmt.Errorf("port forward %q has invalid int_ip %q", pf.Name, pf.IntIP)
+		}
+		if pf.Proto != "" && pf.Proto != "tcp" && pf.Proto != "udp" {
+			return fmt.Errorf("port forward %q has invalid protocol", pf.Name)
+		}
+		if addr.Is6() && (pf.ExtPort != pf.IntPort || pf.HairpinNAT || pf.WANIP != "") {
+			return fmt.Errorf("IPv6 native ingress %q requires identical ports and no NAT options", pf.Name)
+		}
+		if pf.WANIP != "" {
+			if a, err := netip.ParseAddr(pf.WANIP); err != nil || !a.Is4() {
+				return fmt.Errorf("port forward %q has invalid IPv4 WAN address", pf.Name)
+			}
+		}
+	}
+	for _, ar := range s.AccessRestrictions {
+		for _, name := range ar.BlockDomains {
+			if !validDNSName(name) {
+				return fmt.Errorf("restriction %q has invalid domain %q", ar.Name, name)
+			}
+		}
+		if ar.ClientIP != "" {
+			if _, err := netip.ParseAddr(ar.ClientIP); err != nil {
+				return fmt.Errorf("restriction %q has invalid client_ip", ar.Name)
 			}
 		}
 	}

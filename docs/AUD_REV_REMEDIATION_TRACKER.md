@@ -270,3 +270,33 @@ timeout 20 tcpdump -ni br_lan1 -c 20 -vvv 'udp and (port 67 or port 68)'
 | R13 | R13-V | 静态族与网关错误拒绝、PPP MTU/MSS及双栈PMTU真实流量 |
 
 B3（R06/07/11已有定向整改须固定候选验证），C8已有任务范围承接，D1计划内，F1待证风险，A/E/G0。新增独立任务0。上述条件仅用于对应后续授权候选，保持BASE-09：基础系统集成、安装制品及隔离长稳 与 BASE-10：N3710 实机测试及长稳 当前实际范围、顺序及BASE-D11同源同固定ISO的72h/168h门禁。
+
+### 2026-12-25 下一正式候选前必要整改执行接力（BASE-09：基础系统集成、安装制品及隔离长稳；BASE-10：N3710 实机测试及长稳）
+
+用户确认 test7 隔离72h PASS，同源同固定ISO双轨整体未通过，暂停新 ISO 和新长稳；授权现有 BASE 范围定向整改及独立预检。基线 `69d38e9ea667efcf7d344d8f48ec37b33397153c`，业务前置 `75af1d812c5d01bbe1c00e92f11c7b626a05610e`。继承 `R01-V`～`R13-V`，不新增整套验收任务。此前 N3710 周期性断流原始诱因及168h完整证据 UNKNOWN。test7 正式报告及ISO保留，独立旧 `test8-pd-capacity` 未接管；本轮独立容器 `nexvia-base09-test8-security-repro-runtime`，复制已关机的 test8 IPv6 预检盘，独立网络/磁盘，`--network none`，真实 Debian KVM/客户端网络命名空间。原始本机记录 `out/base09/test8-security-repro/`（不提交日志/测试凭据）；此前独立预检证据保留。
+
+| 风险 | 本轮分类及处置 | 实际证据 / 剩余 |
+|---|---|---|
+| R01 | B | 协议限定修复、后端校验。旧版仅 ICMP ACL 同时真实阻断 IPv4/IPv6 HTTP；新版两族 ICMP 被阻断、HTTP 均成功。新增族区分及非法协议端口拒绝；保留同候选完整验收。 |
+| R02 | B | 保护 443/22 在宽泛输入 ACL 和已建立连接之前。旧版 WAN 访问 HTTPS 健康入口成功，新版拒绝；非管理 LAN IPv4 HTTPS 和 IPv6 SSH 拒绝、管理端正常。 |
+| R03 | B | 原生 IPv6 入站同端口实际允许、未配置时拒绝；异端口、NAT 选项、非法 WAN 引用拒绝。IPv4 DNAT/回流既有实包证据保留。 |
+| R04 | B | IPv6 客户端地址对应 AAAA nftset 和 IPv6 连接计数集合补齐。模拟真实公网型 AAAA 经明确 DNS 上游学习后实际访问拒绝；IPv4/IPv6 分别真实验证连接上限，IPv4 普通业务仍正常。按指定 IP 执行，双栈分别配置；地址变更身份关联及完整同候选回归待验。 |
+| R05 | C（阻塞准入） | 自定义路径先于域名和默认国内库规则；原生 dnsmasq nftset 仍使用全局地址及固定5分钟 timeout，实测 DNS TTL=0 而已学习集合保留约5分钟（原始 `risk-limits-baseline.log`）；后续配置重应用仍见旧元素1m15s，缺少按客户端、TTL及共享IP歧义判定。需要明确如何以成熟 DNS 组件取得响应与来源证据，避免误直连，不能以关闭规则冒充完成。 |
+| R06 | B | 复用此前无PD/仅PD、源地址错误拒绝及续租；本轮增加每LAN实获前缀后才通告默认 RA，显式子网容量不合格不委派、重复显式 ID 拒绝。/56双LAN独立原生通信，/64部分分配、未获前缀LAN默认路由撤销和旧源拒绝，/56恢复。真实ISP及同候选验收待完成。最终包再次无 PD 本机IPv6/IPv4业务成功、LAN拒绝；仅 IA_PD + WAN 链路本地地址的真实LAN通信通过。 |
+| R07 | B | 保留此前单WAN IPv4/IPv6实际误判和断链修复，双WAN联合回归25.16s切换/66.76s回切、全IPv4断路拒绝17.15s且IPv6独立、备用恢复66.62s；9分钟根因仍UNKNOWN。 |
+| R08 | B（既有能力） | IP组引用及空集合安全、限时ACL原生单调超时及保守时钟策略真实回归通过；旧版按来宾 UTC 截止后仍放行已实测。控制夹具模拟 chrony 同步/不同步状态（真实 NTP 尚未专项验证），内核放行/拒绝超时及同索引配置事务重新武装均实测，未同步时临时允许关闭、限制保持；空组实包及引用删除 HTTP409。真实浏览器在 ACL 编辑页选择 IP 组并应用，后端实际保存 `src_group`，已恢复夹具配置。时间组完整消费及跨午夜策略按现有规划，当前页面明确仅保存对象。 |
+| R09 | B | 复用此前真实 DNS 失败恢复和 DoT 证据；明文外部DNS禁止置于普通ACL之前，显式不允许的上游拒绝域名解析避免默默改用默认；权威 DNS 输入及协议/端口校验。最终 IPv4/IPv6 外部 DNS TCP/UDP 均拒绝、内部正常、明确不授权上游无泄漏通过。域名关联残余见R05。 |
+| R10 | D | 现有可选能力API门禁与历史真实拒绝证据；真实浏览器测速入口明确只提供延迟检测，吞吐延期。F35/F49/F08.2延期，既有导航调整未进入本轮。 |
+| R11 | B | 本轮真实管理入口变更失联后125.3s自动回退，旧配置版本及入口恢复。原事务及独立看门狗复用；断电/并发等完整失败注入仍按原契约。 |
+| R12 | B | 修复总览将字符串`0`或`UNKNOWN`误判为开启；保持此前IPv6 WAN/PD状态展示。最终预检真实浏览器确认内核 IPv6 forwarding=0 时显示未开启，时间组未接入、吞吐延期说明可见。逐规则真实出口/全量多地址状态及诊断仍待原任务验收。 |
+| R13 | B | MTU、MSS范围、静态IPv4地址族和本网关、静态路由网关族、静态WAN PD门禁、IPv6提示长度校验；API实际拒绝不改配置。保留原PPP真实会话和静态IPv4证据；当前改动后PPP/双栈PMTU专项未重跑。 |
+
+本轮为必要整改与开发预检，最终候选准入仍受剩余实质缺口及原验收门禁约束。
+
+独立预检制品（非固定候选）：`0.23.0-base09-test8-base-closure2`，DEB SHA256 `5d7338f687a47d6f2c0d61dc3e6f2ab032ec2406403d8affeab7ca963e172d11`；构建日志 `out/base09/test8-base-closure2/build.log`，Go adapter/domain race 通过，ctl 编译通过，Web vue-tsc/Vite 通过；代码工作树 diff SHA256 `a51d92d4b67e4b632ab337842dcc629ad647aa702c5e00e039397d885dbd4737`，新增 acl_expiry.go 单独 SHA256 `9d3703e0219e4ad15cab6affcd0a40ef9f8ef823afcba6bb589e55657f11b68c`。已有多LAN/双WAN/回退测试的前一预检包 `0.23.0-base09-test8-base-preflight` SHA256 `a027c7c6bcfac81811a651ad44e12325e04a92afc09393317a8d74fe12ebc42a`，仅另合入DNS门禁、校验、限时ACL和显示相关变更，最终包受影响范围已专项回归。原始失败保留：早期容量夹具遗留 VLAN/namespace proc 错误，早期 DNS 夹具使用特殊 IPv6 地址及缺少IPv6监听、修复后真实测试通过，第一轮限时ACL发现 nft flush table 保留命名集合使 marker 不重置，第二版单独显式 flush 后同索引两次实际过期通过。最终固定候选需洁净源码重新构建。
+
+准入 **NOT READY**：R05 的实质 TTL/共享IP/来源关联缺口仍会使域名直连行为无法满足已经确认的语义。现有 dnsmasq nftset 可实际学习 IP，但没有当前实现所需的逐回复 TTL 和客户端关联，不能以把 timeout 任意缩短或禁用必要功能完成此项。涉及 DNS 组件职责和关联方案的实质架构选择，按用户授权暂停该项，待确认技术方案；既有安全及本机/PD回归不重新开发。R08 完整时间组消费、R12 逐规则出口观测、真实 PPP/PMTU 组合等仍按原验收范围记录。
+
+R05 技术边界核对：dnsmasq 原生 `--nftset` 接口提供域名到地址集合的映射；实际测试 TTL=0 而集合地址仍在。现有 dnsdist 位于 Unbound 后侧，其 `remoteaddr` 是连接该组件的客户端地址，不能据此取得最终 LAN 客户端身份。下一步需确认在不破坏 DNS/DHCP 和加密/严格出站边界的前提下，采用可观测的客户端响应及 TTL 关联机制，或调整成熟 DNS 组件的部署位置；仅对无歧义且有效的已知关联授权直连。参见 [dnsmasq 官方选项](https://thekelleys.org.uk/dnsmasq/docs/dnsmasq-man.html)、[dnsdist DNSQuestion 接口](https://www.dnsdist.org/reference/dq.html)。当前不改变 DNS 核心组件职责。
+2026-12-25 晚间接续：浏览器对象组复验最终退出0（先前定位隐藏抽屉及名称输入残留导致夹具断言失败，原记录留存），实测持久化 `src_group=audit-ui-group`，截图及日志 `out/base09/test8-security-repro/browser-object-confirmed.log`、`browser/acl-object.png`。
+本轮独立预检来宾正常关机、容器退出0、restart=0、OOM=false；test7 正式容器及另一容量预检实例均只读核验仍在运行，未执行控制操作。test7 原始正式报告和退出0保持。

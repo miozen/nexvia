@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 )
 
@@ -59,8 +60,8 @@ func (d BaseDNSConfig) Validate() error {
 		return errors.New("dns listen_addrs must specify explicit LAN addresses")
 	}
 	for _, a := range d.ListenAddrs {
-		if a == "0.0.0.0" || a == "::" {
-			return errors.New("dns must not bind wildcard 0.0.0.0 or ::")
+		if addr, err := netip.ParseAddr(a); err != nil || addr.IsUnspecified() || addr.IsMulticast() {
+			return fmt.Errorf("invalid DNS listen address %q", a)
 		}
 	}
 	if d.UnboundConfigDir != "" && !strings.HasPrefix(d.UnboundConfigDir, "/etc/unbound") {
@@ -81,8 +82,62 @@ func (d BaseDNSConfig) Validate() error {
 			hasEncrypted = true
 		}
 	}
+	for _, rp := range d.ResolvePolicies {
+		if !validDNSName(rp.Domain) {
+			return fmt.Errorf("invalid DNS policy domain %q", rp.Domain)
+		}
+		if rp.Upstream != "" {
+			if _, err := rp.UpstreamAddress(); err != nil {
+				return err
+			}
+		}
+	}
+	for _, name := range d.NFTSetDirectDomain {
+		if !validDNSName(name) {
+			return fmt.Errorf("invalid direct DNS domain %q", name)
+		}
+	}
+	for _, rec := range d.LocalRecords {
+		if !validDNSName(rec.Name) {
+			return fmt.Errorf("invalid local DNS name %q", rec.Name)
+		}
+		switch strings.ToUpper(rec.Type) {
+		case "CNAME":
+			if !validDNSName(rec.Value) {
+				return fmt.Errorf("invalid CNAME target %q", rec.Value)
+			}
+		case "", "A", "AAAA":
+			a, err := netip.ParseAddr(rec.Value)
+			if err != nil || (strings.EqualFold(rec.Type, "A") && !a.Is4()) || (strings.EqualFold(rec.Type, "AAAA") && !a.Is6()) {
+				return fmt.Errorf("invalid local DNS address %q", rec.Value)
+			}
+		default:
+			return fmt.Errorf("unsupported local DNS record type %q", rec.Type)
+		}
+	}
 	if d.NoPlaintextFallback && !hasEncrypted {
 		return errors.New("N07: no_plaintext_fallback=true requires at least one DoT encrypted upstream")
 	}
 	return nil
+}
+
+// DNS names are emitted into dnsmasq's slash/comma-delimited directives.
+// Reject delimiters and whitespace instead of allowing additional directives.
+func validDNSName(name string) bool {
+	return name != "" && isSafeToken(name) && !strings.ContainsAny(name, "/# ,\t=")
+}
+
+func (p DNSResolvePolicy) UpstreamAddress() (netip.Addr, error) {
+	raw, port, hasPort := strings.Cut(p.Upstream, "#")
+	addr, err := netip.ParseAddr(raw)
+	if err != nil || addr.IsUnspecified() || addr.IsMulticast() {
+		return netip.Addr{}, fmt.Errorf("invalid DNS policy upstream %q", p.Upstream)
+	}
+	if hasPort {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return netip.Addr{}, fmt.Errorf("invalid DNS policy upstream port %q", p.Upstream)
+		}
+	}
+	return addr, nil
 }

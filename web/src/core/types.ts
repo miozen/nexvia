@@ -68,6 +68,8 @@ export interface LineRule {
 
 export interface ACLRule {
   name: string
+  direction?: 'forward' | 'input'
+  expires_at?: string
   src_group?: string
   dst_group?: string
   src_cidr?: string

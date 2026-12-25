@@ -41,13 +41,13 @@ func TestPDLeaseAndNexthopJSON(t *testing.T) {
 }
 
 func TestPDDropinWithdrawsOldPrefix(t *testing.T) {
-	cfg := renderPDDropin("eth2", []string{"2001:db8:330:1::/64"})
+	cfg := renderPDDropin("eth2", true, []string{"2001:db8:330:1::/64"})
 	for _, expected := range []string{"UplinkInterface=eth2", "Prefix=2001:db8:330:1::/64", "PreferredLifetimeSec=0", "ValidLifetimeSec=0", "Assign=no"} {
 		if !strings.Contains(cfg, expected) {
 			t.Fatalf("missing %q:\n%s", expected, cfg)
 		}
 	}
-	if cfg := renderPDDropin("", nil); !strings.Contains(cfg, "RouterLifetimeSec=0") || !strings.Contains(cfg, "DHCPPrefixDelegation=no") {
+	if cfg := renderPDDropin("", false, nil); !strings.Contains(cfg, "RouterLifetimeSec=0") || !strings.Contains(cfg, "DHCPPrefixDelegation=no") {
 		t.Fatalf("provider loss must disable advertisement:\n%s", cfg)
 	}
 }
@@ -106,5 +106,12 @@ func TestPD64SubnetFit(t *testing.T) {
 		if !pdHasUsableLANPrefix([]domain.LANConfig{lan}, leases) {
 			t.Fatalf("a /64 must accommodate subnet ID %q", id)
 		}
+	}
+}
+
+func TestPDWaitingLANDoesNotAnnounceDefault(t *testing.T) {
+	cfg := renderPDDropin("eth2", false, nil)
+	if !strings.Contains(cfg, "DHCPPrefixDelegation=yes") || !strings.Contains(cfg, "RouterLifetimeSec=0") {
+		t.Fatal(cfg)
 	}
 }

@@ -382,8 +382,8 @@
             <template #default="{ row }"><span class="nx-mono">#{{ (cfg.security.acl_rules || []).indexOf(row) + 1 }}</span></template>
           </el-table-column>
           <el-table-column prop="name" label="规则名称" min-width="130" />
-          <el-table-column label="源 CIDR" width="150"><template #default="{ row }"><span class="nx-mono">{{ row.src_cidr || '任意' }}</span></template></el-table-column>
-          <el-table-column label="目的 CIDR" width="150"><template #default="{ row }"><span class="nx-mono">{{ row.dst_cidr || '任意' }}</span></template></el-table-column>
+          <el-table-column label="源 CIDR" width="150"><template #default="{ row }"><span class="nx-mono">{{ [row.src_cidr, row.src_group ? 'IP组: ' + row.src_group : ''].filter(Boolean).join(' / ') || '任意' }}</span></template></el-table-column>
+          <el-table-column label="目的 CIDR" width="150"><template #default="{ row }"><span class="nx-mono">{{ [row.dst_cidr, row.dst_group ? 'IP组: ' + row.dst_group : ''].filter(Boolean).join(' / ') || '任意' }}</span></template></el-table-column>
           <el-table-column label="协议 / 端口" width="115">
             <template #default="{ row }"><span class="nx-mono">{{ row.proto || 'any' }}{{ row.dst_port ? ':' + row.dst_port : '' }}</span></template>
           </el-table-column>
@@ -697,31 +697,39 @@
     <el-drawer v-model="aclDrawerOpen" :title="aclEditIdx < 0 ? '新增 ACL 访问控制规则' : '编辑 ACL 规则'" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="规则名称" required><el-input v-model="aclDraft.name" /></el-form-item>
-        <el-form-item label="源网段 CIDR 或对象组（支持下拉选择或手填，留空表示任意）">
-          <el-select v-model="aclDraft.src_cidr" filterable allow-create clearable default-first-option placeholder="10.10.10.0/24 或选择已建对象组" style="width: 100%">
-            <el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
+        <el-form-item label="方向">
+          <el-select v-model="aclDraft.direction"><el-option label="转发" value="forward" /><el-option label="本机输入" value="input" /></el-select>
+        </el-form-item>
+        <el-form-item label="源 IP / CIDR（可选）">
+          <el-select v-model="aclDraft.src_cidr" filterable allow-create clearable default-first-option placeholder="10.10.10.0/24" style="width: 100%">
             <el-option v-for="opt in objOpts.deviceOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="目的网段 CIDR 或对象组（支持下拉选择或手填，留空表示任意）">
-          <el-select v-model="aclDraft.dst_cidr" filterable allow-create clearable default-first-option placeholder="可选" style="width: 100%">
-            <el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
-          </el-select>
+        <el-form-item label="源 IP 地址组（可选，与源地址合并）">
+          <el-select v-model="aclDraft.src_group" clearable filterable style="width: 100%"><el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" /></el-select>
+        </el-form-item>
+        <el-form-item label="目的 IP / CIDR（可选）"><el-input v-model="aclDraft.dst_cidr" /></el-form-item>
+        <el-form-item label="目的 IP 地址组（可选，与目的地址合并）">
+          <el-select v-model="aclDraft.dst_group" clearable filterable style="width: 100%"><el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" /></el-select>
         </el-form-item>
         <el-row :gutter="12">
           <el-col :span="12">
             <el-form-item label="协议">
-              <el-select v-model="aclDraft.proto" style="width: 100%">
+              <el-select v-model="aclDraft.proto" @change="aclDraft.dst_port = 0" style="width: 100%">
                 <el-option label="任意 (any)" value="any" />
                 <el-option label="TCP" value="tcp" />
                 <el-option label="UDP" value="udp" />
+                <el-option label="ICMP (IPv4)" value="icmp" />
+                <el-option label="ICMPv6 (IPv6)" value="icmpv6" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="目的端口（0 表示全部）"><el-input-number v-model="aclDraft.dst_port" :min="0" :max="65535" style="width: 100%" /></el-form-item>
+            <el-form-item label="目的端口（0 表示全部）"><el-input-number v-model="aclDraft.dst_port" :disabled="aclDraft.proto !== 'tcp' && aclDraft.proto !== 'udp'" :min="0" :max="65535" style="width: 100%" /></el-form-item>
           </el-col>
         </el-row>
+        <el-form-item label="到期时间（可选，RFC3339）"><el-input v-model="aclDraft.expires_at" placeholder="2027-01-01T00:00:00+08:00" /></el-form-item>
+        <div v-if="aclDraft.expires_at" class="hint">尚无可信时间时，临时放行保持关闭，临时限制保持有效。</div>
         <el-form-item label="匹配动作">
           <el-select v-model="aclDraft.action" style="width: 100%">
             <el-option label="DROP（静默丢弃，阻断新旧连接）" value="drop" />
@@ -762,7 +770,8 @@
           <el-col :span="14"><el-form-item label="内网目标 IP"><el-input v-model="pfDraft.int_ip" placeholder="10.10.10.50" /></el-form-item></el-col>
           <el-col :span="10"><el-form-item label="内网端口"><el-input-number v-model="pfDraft.int_port" :min="1" :max="65535" style="width: 100%" /></el-form-item></el-col>
         </el-row>
-        <el-form-item label="启用 NAT 回流（默认关闭）"><el-switch v-model="pfDraft.hairpin_nat" /></el-form-item>
+        <el-form-item label="启用 NAT 回流（默认关闭）"><el-switch v-model="pfDraft.hairpin_nat" :disabled="pfDraft.int_ip.includes(':')" /></el-form-item>
+        <div v-if="pfDraft.int_ip.includes(':')" class="hint">IPv6 原生入站要求内外端口一致，关闭 NAT 回流。</div>
       </el-form>
       <template #footer>
         <el-button @click="pfDrawerOpen = false">取消</el-button>
@@ -793,6 +802,7 @@
             <el-option v-for="opt in objOpts.deviceOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>
+        <div class="hint">按指定 IP 地址及地址族执行；双栈终端请分别配置 IPv4 和 IPv6 地址。</div>
         <el-form-item label="禁止访问公网"><el-switch v-model="restDraft.block_wan" /></el-form-item>
         <el-form-item label="拦截域名列表（逗号分隔）"><el-input v-model="restDomainsText" placeholder="ads.example.com, tracker.example.net" /></el-form-item>
         <el-form-item label="启用规则"><el-switch v-model="restDraft.enabled" /></el-form-item>
@@ -1149,8 +1159,8 @@ function saveSrDraft() {
 function openAclDrawer(idx: number) {
   aclEditIdx.value = idx
   const list = cfg.value?.security.acl_rules || []
-  if (idx >= 0 && list[idx]) Object.assign(aclDraft, { src_cidr: '', dst_cidr: '', proto: 'any', dst_port: 0, ...list[idx] })
-  else Object.assign(aclDraft, { name: `acl-${list.length + 1}`, src_cidr: '10.10.10.100/32', dst_cidr: '', proto: 'any', dst_port: 0, action: 'drop' })
+  if (idx >= 0 && list[idx]) Object.assign(aclDraft, { src_cidr: '', dst_cidr: '', src_group: '', dst_group: '', direction: 'forward', expires_at: '', proto: 'any', dst_port: 0, ...list[idx] })
+  else Object.assign(aclDraft, { name: `acl-${list.length + 1}`, src_cidr: '10.10.10.100/32', dst_cidr: '', src_group: '', dst_group: '', direction: 'forward', expires_at: '', proto: 'any', dst_port: 0, action: 'drop' })
   aclDrawerOpen.value = true
 }
 

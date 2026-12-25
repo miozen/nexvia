@@ -92,3 +92,35 @@ func TestBaseConfigValidationAndProtections(t *testing.T) {
 		t.Fatal("expected wildcard 0.0.0.0 DNS listen to be rejected")
 	}
 }
+
+func TestSecurityRejectsUnsupportedNativeIngressAndACL(t *testing.T) {
+	for _, acl := range []ACLRule{{Proto: "bogus", Action: "drop"}, {Proto: "icmp", DstPort: 80, Action: "drop"}, {Proto: "tcp", SrcCIDR: "not-an-address", Action: "accept"}} {
+		s := SecurityConfig{WANDefaultDrop: true, ACLRules: []ACLRule{acl}}
+		if s.Validate(ObjectCatalog{}) == nil {
+			t.Fatalf("invalid ACL accepted: %+v", acl)
+		}
+	}
+	pf := PortForwardRule{Proto: "tcp", IntIP: "2001:db8::1", ExtPort: 443, IntPort: 8443}
+	s := SecurityConfig{WANDefaultDrop: true, PortForwards: []PortForwardRule{pf}}
+	if s.Validate(ObjectCatalog{}) == nil {
+		t.Fatal("IPv6 native ingress cannot translate ports")
+	}
+	s.PortForwards[0].IntPort = 443
+	if err := s.Validate(ObjectCatalog{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDuplicateActivePDSubnetIDRejected(t *testing.T) {
+	cfg := sampleValidConfig()
+	cfg.LANs[0].EnableIPv6RA = true
+	cfg.LANs[0].IPv6SubnetID = "0x1"
+	cfg.LANs = append(cfg.LANs, LANConfig{Name: "lan2", BridgeName: "br_lan2", CIDR: "10.20.20.1/24", EnableIPv6RA: true, IPv6SubnetID: "1"})
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "share IPv6 subnet ID") {
+		t.Fatalf("duplicate subnet result: %v", err)
+	}
+	cfg.LANs[1].IPv6SubnetID = "auto"
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -124,6 +124,17 @@ func RenderNftablesAtomicWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Del
 	b.WriteString("#!/usr/sbin/nft -f\n")
 	b.WriteString("table inet nexvia_base\n")
 	b.WriteString("flush table inet nexvia_base\n\n")
+	// nft flush table preserves named sets and their elements. A new ACL
+	// policy must reset the readiness marker and old timed permissions.
+	if hasTimedACL(cfg.Security.ACLRules) {
+		b.WriteString("add set inet nexvia_base acl_time_ready { type nf_proto; }\nflush set inet nexvia_base acl_time_ready\n")
+		for i, acl := range cfg.Security.ACLRules {
+			if acl.ExpiresAt == "" {
+				continue
+			}
+			fmt.Fprintf(&b, "add set inet nexvia_base acl_time_%d { type nf_proto; flags timeout; }\nflush set inet nexvia_base acl_time_%d\n", i, i)
+		}
+	}
 	b.WriteString(RenderNftablesWithHandoff(cfg, v4Deliverable, v6Deliverable))
 	// A logical LAN bridge contains only untagged traffic. Configured tagged
 	// VLANs are demultiplexed by the VLAN device before the bridge hook;
