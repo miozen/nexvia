@@ -176,7 +176,9 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 			if w.ModemMgmtCIDR != "" {
 				fmt.Fprintf(&b, "Address=%s\n", w.ModemMgmtCIDR)
 			}
-			fmt.Fprintf(&b, "\n[DHCPv4]\nRouteTable=%d\nUseDNS=no\n", w.RouteTable)
+			// Let networkd perform RFC 5227 address conflict detection and
+			// reject a DHCP lease whose address is already in use.
+			fmt.Fprintf(&b, "\n[DHCPv4]\nRouteTable=%d\nUseDNS=no\nSendDecline=yes\n", w.RouteTable)
 			if w.EnableIPv6PD {
 				writeWANPD(&b, w)
 			}

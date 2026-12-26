@@ -42,6 +42,7 @@ previous_services=""
 previous_cpu=""
 previous_link=""
 previous_rpf=""
+previous_wan_dhcp_ipv4=""
 journal_since=$start
 last_up=$start_up
 probe_failures=0
@@ -151,6 +152,20 @@ while :; do
         # Lease metadata avoids copying lease identifiers or config secrets.
         find /var/lib/misc -maxdepth 1 -type f -name '*leases*' -printf '%T@ %s %p\n' 2>/dev/null || true
         find /run/systemd/netif/leases -maxdepth 1 -type f -printf '%T@ %s %p\n' 2>/dev/null || true
+        if [[ -n $wan_iface ]]; then
+            if addresses=$(timeout 5 ip -o -4 addr show dev "$wan_iface" scope global dynamic); then
+                wan_dhcp_ipv4=$(awk '{print $4}' <<< "$addresses" | sort | paste -sd, -)
+                wan_dhcp_ipv4=${wan_dhcp_ipv4:-NONE}
+                printf 'wan_dhcp_ipv4=%s\n' "$wan_dhcp_ipv4"
+                if [[ -n $previous_wan_dhcp_ipv4 && $wan_dhcp_ipv4 != "$previous_wan_dhcp_ipv4" ]]; then
+                    printf '%s wan_dhcp_ipv4_changed interface=%s previous=%s current=%s\n' "$(date -u -Is)" "$wan_iface" "$previous_wan_dhcp_ipv4" "$wan_dhcp_ipv4" >> "$root/events.log"
+                fi
+                previous_wan_dhcp_ipv4=$wan_dhcp_ipv4
+            else
+                errors=$((errors+1))
+                printf '%s wan_dhcp_ipv4_read_failed interface=%s\n' "$(date -u -Is)" "$wan_iface" >> "$root/events.log"
+            fi
+        fi
         if [[ $mode == formal ]]; then
             probe_result=""
             if [[ -n $gateway ]]; then
@@ -190,13 +205,16 @@ while :; do
         fi
         # Persist relevant transitions separately from the bounded system journal.
         if timeout 8 journalctl -b --no-pager -o short-iso-precise --since "@$journal_since" --until "@$now" \
-            -u nexvia-ctl -u systemd-networkd -u dnsdist -u dnsdist@ingress -u nexvia-dns-association -u unbound -u nexvia-dnsmasq >> "$root/network-events.log" && \
+            -u nexvia-ctl -u systemd-networkd -u dnsdist -u dnsdist@ingress -u nexvia-dns-association -u unbound -u nexvia-dnsmasq > "$root/.network-events.tmp" && \
+            cat "$root/.network-events.tmp" >> "$root/network-events.log" && \
+            sed -nE '/systemd-networkd\[.*\].*(DAD conflict|IPv4ACD|address conflict|DHCPDECLINE|DHCPv4 address.*(acquired|lost)|DHCP lease lost)/I{s/^/dhcpv4_event: /;p;}' "$root/.network-events.tmp" >> "$root/events.log" && \
             timeout 8 journalctl -b -k --no-pager -o short-iso-precise --since "@$journal_since" --until "@$now" >> "$root/kernel-events.log"; then
             journal_since=$now
         else
             errors=$((errors+1))
             printf '%s journal_read_failed\n' "$(date -u -Is)" >> "$root/events.log"
         fi
+        rm -f "$root/.network-events.tmp"
         for f in /proc/sys/net/netfilter/nf_conntrack_{count,max}; do [[ ! -r $f ]] || { printf '%s ' "$f"; cat "$f"; }; done
         if service_state=$(timeout 8 systemctl show -p Id,ActiveState,SubState,NRestarts,MainPID,MemoryCurrent,TasksCurrent,CPUUsageNSec "${services[@]}"); then
             printf '%s\n' "$service_state"

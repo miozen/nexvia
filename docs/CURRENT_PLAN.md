@@ -1,5 +1,13 @@
 # Nexvia — CURRENT_PLAN
 
+## test8 实机 IPv4 地址冲突及原生防护定向整改（2026-12-26）
+
+- `BASE-10：N3710 实机测试及长稳` 用户全新安装固定 test8，IPv4 持续断流；WAN DHCP IP 10.10.10.108 与华硕 RT-AX58U AP 共用，Windows WLAN 邻居表两不同 MAC、交叉抓包及用户更换 AP 地址后恢复验证冲突因果。爱快当前租约绑定 NexVia MAC 正确，两设备此前均自动获取 IP；具体地址重复分配、旧租约保留或 AP 固件因素仍 UNKNOWN。内外监测已启动用于故障取证，正式168h未启动/未通过。
+- `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 本轮经用户授权在开发源码启用 systemd-networkd 原生 `[DHCPv4] SendDecline=yes`，内部观测增加 DHCP 动态地址变化、原生冲突/租约事件独立持久记录。未更改严格出站和 PD；独立 Debian KVM 真实运行、首次获取冲突测试暴露 networkd 257.13-1~deb13u1 原生恢复缺陷，不能宣告通过。冲突撤销后原地址和实际双栈/DNS 自动恢复，脚本证据完整。下一正式候选仍受此项阻断，待用户决定官方稳定版修复回移或受控组件更新方案，不构建 ISO。
+- test7 完整历史日志中 10.10.10.108 DHCP 获取记录11条、DoT down/up 各633条，未有当时的冲突 MAC/ARP 或 DHCPDECLINE 直接证据。可能同源，原约9分钟触发及历史整机卡死根因仍 UNKNOWN。保留原 test7 和 test8 固定制品与所有记录。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` test8正式虚拟机保持独立运行，不中断。实际独立预检证据及阻断详见 [单 WAN 周期性断流整改记录](reviews/BASE10_SINGLE_WAN_REMEDIATION_2026_12_23.md) 最新小节。
+
+
 ## 最新 test8 固定候选和双轨验收
 
 2026-12-26 用户授权锁定 test8。固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546`，版本 `0.23.0-base09-test8`，ISO SHA256 `59f8e469d9d08c84287886220fb3ac3eacfdc58b09eaefa6fc2616527dc3b181`，基础 DEB SHA256 `eb3e6241e6087d371cbae93e911e04fc4a75a55b1444efd51e0f0e08c231be22`。洁净源码、离线依赖、Go race 与 Web typecheck/Vite 通过。UEFI/Legacy 离线安装、磁盘取消/确认及未选盘摘要、UEFI 实际控制台/HTTPS/浏览器/SSH、实际 DHCP/双栈/PD/DNS 联合切换和故障恢复、严格代理拒绝、两种持久化监测模式均完成定向冒烟。默认内核参数，journald 持久化及禁止整机休眠验证通过。

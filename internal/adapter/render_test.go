@@ -192,6 +192,12 @@ func TestR1CFullBaseNetworkRenderersAndValidation(t *testing.T) {
 	if !strings.Contains(netd["25-nexvia-wan-wan1.network"], "PrefixDelegationHint=::/56") {
 		t.Fatalf("missing WAN DHCPv6-PD hint")
 	}
+	if !strings.Contains(netd["25-nexvia-wan-wan1.network"], "[DHCPv4]\nRouteTable=201\nUseDNS=no\nSendDecline=yes\n") {
+		t.Fatal("missing native DHCPv4 address conflict detection")
+	}
+	if strings.Contains(netd["25-nexvia-wan-wan2.network"], "SendDecline=") {
+		t.Fatal("DHCPv4 conflict detection must not modify static WAN configuration")
+	}
 	lanNet := netd["20-nexvia-br_lan1.network"]
 	for _, want := range []string{"IPv6SendRA=yes", "SubnetId=0x1", "Table=202", "Type=blackhole", "Destination=192.168.50.0/24", "LinkLayerAddress=aa:bb:cc:dd:ee:01"} {
 		if !strings.Contains(lanNet, want) {
