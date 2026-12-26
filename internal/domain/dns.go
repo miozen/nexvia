@@ -30,7 +30,7 @@ type DNSResolvePolicy struct {
 	Name         string `json:"name"`
 	Domain       string `json:"domain"`
 	Upstream     string `json:"upstream,omitempty"` // optional upstream IP#port
-	DirectNFTSet bool   `json:"direct_nftset"`      // populate dom_direct_v4 via --nftset
+	DirectNFTSet bool   `json:"direct_nftset"`      // authorize observed client/name/address associations
 }
 
 // BaseDNSConfig models DNS-01/03..06 (AppArmor-compliant /etc/unbound/ paths).
@@ -53,6 +53,56 @@ func (d BaseDNSConfig) IsRebindProtectionEnabled() bool {
 		return true
 	}
 	return *d.RebindProtection
+}
+
+// validateForwardingEndpoints rejects references to the managed DNS chain itself.
+// Other local service ports remain available for explicitly selected components.
+func (d BaseDNSConfig) validateForwardingEndpoints(local []netip.Addr) error {
+	check := func(addr netip.Addr, port int) error {
+		addr = addr.Unmap().WithZone("")
+		if port != 53 && port != 1053 && port != 5335 && port != 5354 {
+			return nil
+		}
+		if !addr.IsLoopback() {
+			found := false
+			for _, ip := range local {
+				if addr == ip.Unmap().WithZone("") {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return nil
+			}
+		}
+		return fmt.Errorf("DNS forwarding endpoint %s points to the managed DNS chain", netip.AddrPortFrom(addr, uint16(port)))
+	}
+	for _, upstream := range d.Upstreams {
+		addr, err := netip.ParseAddr(upstream.Address)
+		if err != nil {
+			return err
+		}
+		if err := check(addr, upstream.Port); err != nil {
+			return err
+		}
+	}
+	for _, policy := range d.ResolvePolicies {
+		if policy.Upstream == "" {
+			continue
+		}
+		addr, err := policy.UpstreamAddress()
+		if err != nil {
+			return err
+		}
+		port := 53
+		if _, raw, ok := strings.Cut(policy.Upstream, "#"); ok {
+			port, _ = strconv.Atoi(raw)
+		}
+		if err := check(addr, port); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d BaseDNSConfig) Validate() error {
@@ -82,6 +132,7 @@ func (d BaseDNSConfig) Validate() error {
 			hasEncrypted = true
 		}
 	}
+	forwardZones := map[string]bool{}
 	for _, rp := range d.ResolvePolicies {
 		if !validDNSName(rp.Domain) {
 			return fmt.Errorf("invalid DNS policy domain %q", rp.Domain)
@@ -89,6 +140,13 @@ func (d BaseDNSConfig) Validate() error {
 		if rp.Upstream != "" {
 			if _, err := rp.UpstreamAddress(); err != nil {
 				return err
+			}
+			if d.EnableDNSSEC {
+				zone := strings.TrimSuffix(strings.ToLower(rp.Domain), ".")
+				if zone == "" || strings.ContainsAny(zone, "*\\") || strings.HasPrefix(zone, ".") || forwardZones[zone] {
+					return fmt.Errorf("DNSSEC requires unique explicit domain forward zones, got %q", rp.Domain)
+				}
+				forwardZones[zone] = true
 			}
 		}
 	}

@@ -29,7 +29,7 @@
 
 1. **数据与校验**：真实输入模型、类型/范围/引用/冲突/空组语义校验，非法输入在触及系统前被明确拒绝。
 2. **业务执行与持久化**：真实状态机、并发锁/版本/幂等保护、原子写盘与失败回滚，写盘失败必须传播错误，禁止静默降级为默认值。
-3. **系统实效（真实 Linux 落地）**：真实写入受管配置并驱动对应 Linux 子系统（`systemd-networkd`、`nftables`、`nexvia-dnsmasq`、`dnsdist`、`unbound`、`pppd`、`chrony`、`sing-box`、`dpkg`/`systemd` 等），配置被实际数据面消费（如 `nft` 集合必须在同表被规则引用）。
+3. **系统实效（真实 Linux 落地）**：真实写入受管配置并驱动对应 Linux 子系统（`systemd-networkd`、`nftables`、`nexvia-dnsmasq`、`dnsdist`（入口/上游调度）、`nexvia-dns-association`、`unbound`、`pppd`、`chrony`、`sing-box`、`dpkg`/`systemd` 等），配置被实际数据面消费（如 `nft` 集合必须在同表被规则引用）。
 4. **状态回读与质量标注**：运行态必须从真实内核/进程/文件回读；采集失败、工具缺失、服务停用必须明确返回错误或 `UNKNOWN`，**严禁将采集失败静默伪装为 `0`、空表、`IDLE` 或「正常」**。
 5. **API 与权限契约**：与 `api/openapi.yaml` 双向零差集对齐；严格执行 3 角色 RBAC、CSRF、只读脱敏投影（禁止向只读或普通操作员泄露 PPPoE 密码/Token 等凭据）及明确 HTTP 错误码。
 6. **Web UI 真实操作闭环**：零占位页、零硬编码样例数据；菜单分发、切页重载、脏表单/危险操作确认、成功提示须依据后端真实执行结果而非仅凭 HTTP 2xx 或版本号；窄屏与桌面端均应可操作或明确约束。

@@ -477,7 +477,24 @@ func (c BaseConfig) Validate() error {
 	if err := c.DNS.Validate(); err != nil {
 		return err
 	}
-	return nil
+	var localDNSAddrs []netip.Addr
+	for _, raw := range c.DNS.ListenAddrs {
+		addr, _ := netip.ParseAddr(raw)
+		localDNSAddrs = append(localDNSAddrs, addr)
+	}
+	for _, lan := range c.LANs {
+		for _, raw := range append([]string{lan.CIDR}, lan.ExtraCIDRs...) {
+			if prefix, err := netip.ParsePrefix(raw); err == nil {
+				localDNSAddrs = append(localDNSAddrs, prefix.Addr())
+			}
+		}
+	}
+	for _, wan := range c.WANs {
+		if prefix, err := netip.ParsePrefix(wan.StaticCIDR); err == nil {
+			localDNSAddrs = append(localDNSAddrs, prefix.Addr())
+		}
+	}
+	return c.DNS.validateForwardingEndpoints(localDNSAddrs)
 }
 
 // CanDeleteObject checks OBJ reference integrity before deletion (T04-07).

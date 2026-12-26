@@ -417,7 +417,7 @@
       <div class="nx-pagehead">
         <div>
           <h1>DNS 基础设置</h1>
-          <div class="nx-pagehead-sub">系统采用三段式独立解析架构，基础联网不依赖任何可选自建 DNS 或代理组件。</div>
+          <div class="nx-pagehead-sub">系统采用独立入口、缓存和上游解析链路，基础联网不依赖任何可选自建 DNS 或代理组件。</div>
         </div>
         <div class="nx-pagehead-actions">
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
@@ -425,11 +425,13 @@
       </div>
 
       <div class="nx-flow">
-        <div class="nx-flow-step"><b>1. 局域网入口 (dnsmasq :53)</b><span>仅监听受信任 LAN，处理 DHCP 主机名与本地记录</span></div>
+        <div class="nx-flow-step"><b>1. DNS 入口 (dnsdist :53)</b><span>受信任 LAN 的客户端解析与域名关联</span></div>
         <span class="nx-flow-arr">→</span>
-        <div class="nx-flow-step"><b>2. 调度与策略 (dnsdist :5354)</b><span>本机回环分发、分流策略与查询限流</span></div>
+        <div class="nx-flow-step"><b>2. 本地解析 (dnsmasq :1053)</b><span>DHCP 主机名、本地记录和解析策略</span></div>
         <span class="nx-flow-arr">→</span>
-        <div class="nx-flow-step"><b>3. 加密递归 (unbound :5335)</b><span>DoT 加密上游解析与 DNSSEC 校验</span></div>
+        <div class="nx-flow-step"><b>3. 缓存与验证 (Unbound :5335)</b><span>DNS 缓存与可选 DNSSEC 校验</span></div>
+        <span class="nx-flow-arr">→</span>
+        <div class="nx-flow-step"><b>4. 上游调度 (dnsdist :5354)</b><span>主备上游健康检查、DoT 加密与证书验证</span></div>
       </div>
 
       <el-card shadow="never">

@@ -124,6 +124,10 @@ func RenderNftablesAtomicWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Del
 	b.WriteString("#!/usr/sbin/nft -f\n")
 	b.WriteString("table inet nexvia_base\n")
 	b.WriteString("flush table inet nexvia_base\n\n")
+	// Inactive association generations must never survive config application.
+	b.WriteString("add set inet nexvia_base dns_assoc_v4 { type ifname . ipv4_addr . ipv4_addr; flags timeout; }\nflush set inet nexvia_base dns_assoc_v4\n")
+	b.WriteString("add set inet nexvia_base dns_assoc_v6 { type ifname . ipv6_addr . ipv6_addr; flags timeout; }\nflush set inet nexvia_base dns_assoc_v6\n")
+	b.WriteString("add set inet nexvia_base dns_assoc_ready { type nf_proto; flags timeout; }\nflush set inet nexvia_base dns_assoc_ready\n")
 	// nft flush table preserves named sets and their elements. A new ACL
 	// policy must reset the readiness marker and old timed permissions.
 	if hasTimedACL(cfg.Security.ACLRules) {
@@ -278,13 +282,23 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 	}
 	targets[dmPath] = RenderDnsmasq(cfg)
 
-	var ddPath string
+	var ddPath, ingressPath, associationPath string
 	if a.Paths.DnsdistDir != "" {
 		ddPath, err = safeJoin(a.Paths.DnsdistDir, "dnsdist.conf")
 		if err != nil {
 			return ApplyReport{}, err
 		}
 		targets[ddPath] = RenderDnsdist(cfg)
+		ingressPath, err = safeJoin(a.Paths.DnsdistDir, "dnsdist-ingress.conf")
+		if err != nil {
+			return ApplyReport{}, err
+		}
+		associationPath, err = safeJoin(a.Paths.DnsdistDir, "nexvia-association.json")
+		if err != nil {
+			return ApplyReport{}, err
+		}
+		targets[ingressPath] = RenderDNSIngress(cfg)
+		targets[associationPath] = RenderDNSAssociationPolicy(cfg)
 	}
 
 	secretFiles := map[string]bool{}
@@ -474,14 +488,16 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 
 		if ddPath != "" {
 			if _, err := runner.LookPath("dnsdist"); err == nil {
-				stagedDD := filepath.Join(stageDir, "dnsdist.conf")
-				if err := os.WriteFile(stagedDD, []byte(targets[ddPath]), 0o600); err != nil {
-					return rep, err
+				for _, path := range []string{ddPath, ingressPath} {
+					stagedDD := filepath.Join(stageDir, filepath.Base(path))
+					if err := os.WriteFile(stagedDD, []byte(targets[path]), 0o600); err != nil {
+						return rep, err
+					}
+					if out, err := runner.Run(ctx, "dnsdist", "--check-config", "-C", stagedDD); err != nil {
+						return rep, fmt.Errorf("dnsdist preflight failed: %w: %s", err, strings.TrimSpace(string(out)))
+					}
+					rep.CommandsRun = append(rep.CommandsRun, "dnsdist --check-config "+filepath.Base(path))
 				}
-				if out, err := runner.Run(ctx, "dnsdist", "--check-config", "-C", stagedDD); err != nil {
-					return rep, fmt.Errorf("dnsdist preflight failed: %w: %s", err, strings.TrimSpace(string(out)))
-				}
-				rep.CommandsRun = append(rep.CommandsRun, "dnsdist --check-config <staged>")
 			}
 		}
 	}
@@ -529,8 +545,32 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 		}
 	}
 
+	var touchedDNSUnits []string
+	// Stop both sides of the association generation before changing files or
+	// replacing kernel sets. This also serializes the independent rescue path.
+	managedIngress := a.ApplySystem && ingressPath != "" && isSystemdRunning()
+	var ingressWasActive, associationWasActive bool
+	if managedIngress {
+		ingressWasActive = isSystemdUnitActive(ctx, runner, "dnsdist@ingress.service")
+		associationWasActive = isSystemdUnitActive(ctx, runner, "nexvia-dns-association.service")
+	}
+	stopAssociation := func(stopCtx context.Context) error {
+		for _, unit := range []string{"dnsdist@ingress.service", "nexvia-dns-association.service"} {
+			if out, err := runner.Run(stopCtx, "systemctl", "stop", unit); err != nil {
+				return fmt.Errorf("stop %s: %w: %s", unit, err, strings.TrimSpace(string(out)))
+			}
+		}
+		return nil
+	}
 	restoreSnaps := func() {
 		var rbErrs []string
+		rollbackCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if managedIngress {
+			if err := stopAssociation(rollbackCtx); err != nil {
+				rbErrs = append(rbErrs, err.Error())
+			}
+		}
 		for _, s := range snaps {
 			if s.existed {
 				if err := store.AtomicWriteFile(s.path, s.content, s.mode); err != nil {
@@ -548,26 +588,44 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 					continue
 				}
 				if content, ok := targets[s.path]; ok {
-					if err := removeManagedNetdev(ctx, runner, content); err != nil {
+					if err := removeManagedNetdev(rollbackCtx, runner, content); err != nil {
 						rbErrs = append(rbErrs, err.Error())
 					}
 				}
 			}
 			if _, err := os.Stat(sysPath); err == nil {
 				if _, err := runner.LookPath("sysctl"); err == nil {
-					_, _ = runner.Run(ctx, "sysctl", "-p", sysPath)
+					_, _ = runner.Run(rollbackCtx, "sysctl", "-p", sysPath)
 				}
 			}
 			if _, err := os.Stat(nftPath); err == nil {
 				if _, err := runner.LookPath("nft"); err == nil {
-					if out, err := runner.Run(ctx, "nft", "-f", nftPath); err != nil {
+					if out, err := runner.Run(rollbackCtx, "nft", "-f", nftPath); err != nil {
 						rbErrs = append(rbErrs, fmt.Sprintf("rollback nft: %v: %s", err, strings.TrimSpace(string(out))))
 					}
 				}
 			}
 			if isSystemdRunning() {
 				if _, err := runner.LookPath("networkctl"); err == nil {
-					_, _ = runner.Run(ctx, "networkctl", "reload")
+					_, _ = runner.Run(rollbackCtx, "networkctl", "reload")
+				}
+			}
+			// Restoring files alone leaves a restarted DNS service running the
+			// rejected configuration. Reapply the restored configuration to
+			// every DNS service that was touched by this transaction.
+			for _, unit := range touchedDNSUnits {
+				if out, err := runner.Run(rollbackCtx, "systemctl", "restart", unit); err != nil {
+					rbErrs = append(rbErrs, fmt.Sprintf("rollback %s: %v: %s", unit, err, strings.TrimSpace(string(out))))
+				}
+			}
+			for _, service := range []struct {
+				unit      string
+				wasActive bool
+			}{{"nexvia-dns-association.service", associationWasActive}, {"dnsdist@ingress.service", ingressWasActive}} {
+				if service.wasActive {
+					if out, err := runner.Run(rollbackCtx, "systemctl", "start", service.unit); err != nil {
+						rbErrs = append(rbErrs, fmt.Sprintf("restore %s: %v: %s", service.unit, err, strings.TrimSpace(string(out))))
+					}
 				}
 			}
 		}
@@ -576,6 +634,13 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 			rep.RolledBack = false
 		} else {
 			rep.RolledBack = true
+		}
+	}
+
+	if managedIngress {
+		if err := stopAssociation(ctx); err != nil {
+			restoreSnaps()
+			return rep, err
 		}
 	}
 
@@ -703,7 +768,11 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 		{"chrony.service", chronyConfigPath, "reload-or-restart"},
 	} {
 		active := isSystemdUnitActive(ctx, runner, service.unit)
+		isDNS := service.unit == "unbound.service" || service.unit == "dnsdist.service" || service.unit == "nexvia-dnsmasq.service"
 		if hasSystemd && !active {
+			if isDNS {
+				touchedDNSUnits = append(touchedDNSUnits, service.unit)
+			}
 			if err := startInactive(service.unit); err != nil {
 				restoreSnaps()
 				return rep, err
@@ -713,11 +782,38 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 		if !active || (!recovering && !changed[service.config]) {
 			continue
 		}
+		if isDNS {
+			touchedDNSUnits = append(touchedDNSUnits, service.unit)
+		}
 		if out, err := runner.Run(ctx, "systemctl", service.action, service.unit); err != nil {
 			restoreSnaps()
 			return rep, fmt.Errorf("%s %s failed: %w: %s", service.action, service.unit, err, strings.TrimSpace(string(out)))
 		}
 		rep.CommandsRun = append(rep.CommandsRun, "systemctl "+service.action+" "+service.unit)
+	}
+
+	if managedIngress {
+		// networkd reload creates bridges asynchronously; wait only for the
+		// interface to exist, not for carrier or a delegated prefix.
+		for _, lan := range cfg.LANs {
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				if _, err := net.InterfaceByName(lan.BridgeName); err == nil {
+					break
+				}
+				if time.Now().After(deadline) || ctx.Err() != nil {
+					restoreSnaps()
+					return rep, fmt.Errorf("DNS ingress interface %s unavailable", lan.BridgeName)
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+		for _, unit := range []string{"nexvia-dns-association.service", "dnsdist@ingress.service"} {
+			if err := startInactive(unit); err != nil {
+				restoreSnaps()
+				return rep, err
+			}
+		}
 	}
 
 	// A05: Differential PPPoE lifecycle: stop/disable removed or renamed WANs, restart active WANs when credentials/peer changed.
@@ -776,11 +872,16 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 	// avoids waiting on the API's boot dependency on nexvia-rescue-boot.
 	if a.Paths.APIDefaultFile != "" && (hasSystemd || isSystemdUnitActive(ctx, runner, "nexvia-api.service")) {
 		if recovering {
-			if out, err := runner.Run(ctx, "systemctl", "restart", "--no-block", "nexvia-api.service"); err != nil {
-				restoreSnaps()
-				return rep, fmt.Errorf("restart nexvia-api.service failed: %w: %s", err, strings.TrimSpace(string(out)))
+			// A DNS-only rollback must not tear down the API request that is
+			// reporting failure. On management rollback, however, the live
+			// process may still use the rejected address despite restored files.
+			if !apiListenerMatches(ctx, runner, targets[a.Paths.APIDefaultFile]) {
+				if out, err := runner.Run(ctx, "systemctl", "restart", "--no-block", "nexvia-api.service"); err != nil {
+					restoreSnaps()
+					return rep, fmt.Errorf("restart nexvia-api.service failed: %w: %s", err, strings.TrimSpace(string(out)))
+				}
+				rep.CommandsRun = append(rep.CommandsRun, "systemctl restart --no-block nexvia-api.service")
 			}
-			rep.CommandsRun = append(rep.CommandsRun, "systemctl restart --no-block nexvia-api.service")
 		} else if newVal, ok := targets[a.Paths.APIDefaultFile]; ok && extractListenLine(string(prevAPIDefault)) != extractListenLine(newVal) {
 			// Let the API finish writing its response before changing listeners.
 			go func(r CommandRunner) {
@@ -808,6 +909,41 @@ func extractListenLine(content string) string {
 		}
 	}
 	return ""
+}
+
+// apiListenerMatches checks the actual running process arguments, rather
+// than assuming the restored environment file describes live state.
+func apiListenerMatches(ctx context.Context, runner CommandRunner, config string) bool {
+	line := extractListenLine(config)
+	expected, err := strconv.Unquote(strings.TrimPrefix(line, "NEXVIA_API_LISTEN="))
+	if err != nil || expected == "" {
+		return false
+	}
+	out, err := runner.Run(ctx, "systemctl", "show", "--property=MainPID", "--value", "nexvia-api.service")
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || pid <= 0 {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
+	if err != nil {
+		return false
+	}
+	args := strings.Split(string(raw), "\x00")
+	for i, arg := range args {
+		if (arg == "-listen" || arg == "--listen") && i+1 < len(args) {
+			return args[i+1] == expected
+		}
+		if value, ok := strings.CutPrefix(arg, "-listen="); ok {
+			return value == expected
+		}
+		if value, ok := strings.CutPrefix(arg, "--listen="); ok {
+			return value == expected
+		}
+	}
+	return false
 }
 
 func isSystemdUnitActive(ctx context.Context, runner CommandRunner, unit string) bool {
@@ -900,15 +1036,16 @@ type IPv6PrefixStatus struct {
 
 // RuntimeState captures live Linux host, interface, forwarding, IPv6-PD, and service status.
 type RuntimeState struct {
-	Hostname      string              `json:"hostname"`
-	UptimeSeconds int64               `json:"uptime_seconds"`
-	IPv4Forward   string              `json:"ipv4_forward"` // "1" | "0" | "UNKNOWN"
-	IPv6Forward   string              `json:"ipv6_forward"` // "1" | "0" | "UNKNOWN"
-	Interfaces    []InterfaceSnapshot `json:"interfaces"`
-	IPv6Prefixes  []IPv6PrefixStatus  `json:"ipv6_prefixes,omitempty"`
-	ChronyStatus  string              `json:"chrony_status,omitempty"`
-	Services      map[string]string   `json:"services"`
-	SampledAtUTC  string              `json:"sampled_at_utc"`
+	Hostname           string              `json:"hostname"`
+	UptimeSeconds      int64               `json:"uptime_seconds"`
+	IPv4Forward        string              `json:"ipv4_forward"` // "1" | "0" | "UNKNOWN"
+	IPv6Forward        string              `json:"ipv6_forward"` // "1" | "0" | "UNKNOWN"
+	Interfaces         []InterfaceSnapshot `json:"interfaces"`
+	IPv6Prefixes       []IPv6PrefixStatus  `json:"ipv6_prefixes,omitempty"`
+	ChronyStatus       string              `json:"chrony_status,omitempty"`
+	DNSAssociationGate string              `json:"dns_association_gate"`
+	Services           map[string]string   `json:"services"`
+	SampledAtUTC       string              `json:"sampled_at_utc"`
 }
 
 // ReadRuntimeState reads live OS state directly from Linux kernel/netlink/systemd.
@@ -957,8 +1094,31 @@ func ReadRuntimeState(ctx context.Context, runner CommandRunner) RuntimeState {
 		}
 	}
 
+	st.DNSAssociationGate = "UNKNOWN"
+	if out, err := runner.Run(ctx, "nft", "-j", "list", "set", "inet", "nexvia_base", "dns_assoc_ready"); err == nil {
+		var data struct {
+			Nftables []struct {
+				Set *struct {
+					Name string
+					Elem []json.RawMessage
+				}
+			}
+		}
+		if json.Unmarshal(out, &data) == nil {
+			for _, item := range data.Nftables {
+				if item.Set == nil || item.Set.Name != "dns_assoc_ready" {
+					continue
+				}
+				st.DNSAssociationGate = "CLOSED"
+				if len(item.Set.Elem) > 0 {
+					st.DNSAssociationGate = "ARMED"
+				}
+			}
+		}
+	}
+
 	// A04: Query dedicated nexvia-dnsmasq.service (not legacy dnsmasq.service)
-	for _, unit := range []string{"nexvia-ctl.service", "nexvia-api.service", "systemd-networkd.service", "nftables.service", "nexvia-dnsmasq.service", "unbound.service", "dnsdist.service"} {
+	for _, unit := range []string{"nexvia-ctl.service", "nexvia-api.service", "systemd-networkd.service", "nftables.service", "nexvia-dnsmasq.service", "unbound.service", "dnsdist.service", "dnsdist@ingress.service", "nexvia-dns-association.service"} {
 		if _, err := runner.LookPath("systemctl"); err != nil {
 			st.Services[unit] = "UNKNOWN"
 			continue

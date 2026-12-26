@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"encoding/json"
+	"github.com/miozen/nexvia/internal/adapter/dnsassociation"
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/domain"
 )
@@ -337,8 +339,8 @@ func RenderNftables(cfg domain.BaseConfig) string {
 func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverable bool) string {
 	var b strings.Builder
 	b.WriteString("table inet nexvia_base {\n")
-	b.WriteString("    set dom_direct_v4 {\n        type ipv4_addr\n        flags timeout\n        timeout 300s\n    }\n\n")
-	b.WriteString("    set dom_direct_v6 {\n        type ipv6_addr\n        flags timeout\n        timeout 300s\n    }\n\n")
+	b.WriteString(dnsassociation.KernelSetDefinitions + "\n")
+	b.WriteString("    chain dns_assoc_grants {\n        iifname . ip saddr . ip daddr @dns_assoc_v4 accept\n        iifname . ip6 saddr . ip6 daddr @dns_assoc_v6 accept\n    }\n")
 	b.WriteString("    set cn_ip_v4 {\n        type ipv4_addr\n        flags interval\n    }\n\n")
 	b.WriteString("    set cn_ip_v6 {\n        type ipv6_addr\n        flags interval\n    }\n\n")
 	if preferredPDUplink(orderedWANs(cfg)) != "" {
@@ -394,6 +396,16 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 	b.WriteString("    chain input_guard {\n")
 	b.WriteString("        type filter hook input priority 0; policy accept;\n")
 	b.WriteString("        iifname \"lo\" accept\n")
+	b.WriteString("        meta l4proto { tcp, udp } th dport 1053 drop\n")
+	var dnsLANs []string
+	for _, iface := range DNSAssociationPolicy(cfg).Interfaces {
+		dnsLANs = append(dnsLANs, fmt.Sprintf("%q", iface))
+	}
+	if len(dnsLANs) > 0 {
+		fmt.Fprintf(&b, "        iifname != { %s } meta l4proto { tcp, udp } th dport 53 drop\n", strings.Join(dnsLANs, ", "))
+	} else {
+		b.WriteString("        meta l4proto { tcp, udp } th dport 53 drop\n")
+	}
 	var managementBridges []string
 	for _, lan := range cfg.LANs {
 		if lan.IsManagement {
@@ -640,8 +652,9 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 				}
 			}
 		}
-		b.WriteString("        ip daddr @dom_direct_v4 accept\n")
-		b.WriteString("        ip6 daddr @dom_direct_v6 accept\n")
+		// No permissive verdict for an unmatched address. Continue the
+		// original path in this chain when the scoped lookup does not match.
+		b.WriteString("        meta nfproto @dns_assoc_ready jump dns_assoc_grants\n")
 		// POL-01 / L03: dual-stack Level-1 CN IP split (LAN-only ingress + per-family D56/D79 deliverability)
 		if cfg.Policy.EnableLevel1CNv4 && v4Deliverable {
 			fmt.Fprintf(&b, "        %smeta nfproto ipv4 jump level1_mark_v4\n", lanIifMatch)
@@ -877,6 +890,105 @@ func RenderUnbound(cfg domain.BaseConfig) string {
 	// transient all-upstream outage instead of waiting for stale infra state.
 	b.WriteString("    infra-keep-probing: yes\n")
 	b.WriteString("\nforward-zone:\n    name: \".\"\n    forward-addr: 127.0.0.1@5354\n    forward-first: no\n")
+	if cfg.DNS.EnableDNSSEC {
+		// Explicit domain forwarders must still pass the validator. dnsmasq
+		// retains the policy's local refusal for disallowed plaintext.
+		for _, policy := range cfg.DNS.ResolvePolicies {
+			if policy.Upstream == "" {
+				continue
+			}
+			address, err := policy.UpstreamAddress()
+			if err != nil || (cfg.DNS.NoPlaintextFallback && !address.IsLoopback()) {
+				continue
+			}
+			port := "53"
+			if _, configured, ok := strings.Cut(policy.Upstream, "#"); ok {
+				port = configured
+			}
+			fmt.Fprintf(&b, "\nforward-zone:\n    name: %q\n    forward-addr: %s@%s\n    forward-first: no\n", strings.TrimSuffix(policy.Domain, ".")+".", address, port)
+		}
+	}
+	return b.String()
+}
+
+// DNSAssociationPolicy carries only the LAN and domain metadata required
+// by the confined association writer, without credentials or other config.
+type dnsIngressBinding struct {
+	interfaceName string
+	address       string
+}
+
+// DHCP interfaces were implicitly included by dnsmasq; RA also advertises
+// the router as DNS server. Other LANs require an explicit listening address.
+func dnsIngressBindings(cfg domain.BaseConfig) []dnsIngressBinding {
+	var bindings []dnsIngressBinding
+	for _, lan := range cfg.LANs {
+		dhcp := lan.DHCPEnabled && ((lan.DHCPStart != "" && lan.DHCPEnd != "") || len(lan.DHCPPools) > 0)
+		if dhcp {
+			bindings = append(bindings, dnsIngressBinding{lan.BridgeName, "0.0.0.0:53"})
+		}
+		if dhcp || lan.EnableIPv6RA {
+			bindings = append(bindings, dnsIngressBinding{lan.BridgeName, "[::]:53"})
+		}
+		for _, raw := range cfg.DNS.ListenAddrs {
+			addr, err := netip.ParseAddr(raw)
+			if err != nil || addr.IsLoopback() || dhcp || (addr.Is6() && lan.EnableIPv6RA) {
+				continue
+			}
+			for _, network := range append([]string{lan.CIDR}, lan.ExtraCIDRs...) {
+				if prefix, err := netip.ParsePrefix(network); err == nil && prefix.Addr() == addr {
+					bindings = append(bindings, dnsIngressBinding{lan.BridgeName, netip.AddrPortFrom(addr, 53).String()})
+					break
+				}
+			}
+		}
+	}
+	return bindings
+}
+
+func DNSAssociationPolicy(cfg domain.BaseConfig) dnsassociation.Policy {
+	policy := dnsassociation.Policy{Domains: append([]string(nil), cfg.DNS.NFTSetDirectDomain...)}
+	for _, binding := range dnsIngressBindings(cfg) {
+		found := false
+		for _, iface := range policy.Interfaces {
+			if iface == binding.interfaceName {
+				found = true
+				break
+			}
+		}
+		if !found {
+			policy.Interfaces = append(policy.Interfaces, binding.interfaceName)
+		}
+	}
+	for _, rule := range cfg.DNS.ResolvePolicies {
+		if rule.DirectNFTSet {
+			policy.Domains = append(policy.Domains, rule.Domain)
+		}
+	}
+	return policy
+}
+
+func RenderDNSAssociationPolicy(cfg domain.BaseConfig) string {
+	raw, _ := json.Marshal(DNSAssociationPolicy(cfg))
+	return string(raw) + "\n"
+}
+
+func RenderDNSIngress(cfg domain.BaseConfig) string {
+	var b strings.Builder
+	b.WriteString("-- Managed by Nexvia, R05 client DNS ingress\nsetSecurityPollSuffix(\"\")\n")
+	b.WriteString("setLocal(\"127.0.0.1:53\", {interface=\"lo\",reusePort=true})\naddLocal(\"[::1]:53\", {interface=\"lo\",reusePort=true})\n")
+	// Binding by interface keeps IPv6 link-local and changing PD addresses
+	// reachable without reconfiguring the DNS service on each prefix update.
+	for _, binding := range dnsIngressBindings(cfg) {
+		fmt.Fprintf(&b, "addLocal(%q, {interface=%q,reusePort=true})\n", binding.address, binding.interfaceName)
+	}
+	// Physical ingress and the nft input guard restrict the listeners to LAN.
+	// The IPv6 delegated prefix is not known until networkd obtains the PD.
+	b.WriteString("setACL({\"0.0.0.0/0\",\"::/0\"})\n")
+	b.WriteString("setServFailWhenNoServer(true)\nnewServer({address=\"127.0.0.1:1053\",name=\"local-dnsmasq\",checkInterval=3,checkName=\"nexvia.home.arpa.\",checkType=\"A\"})\n")
+	if len(DNSAssociationPolicy(cfg).Domains) > 0 {
+		b.WriteString("dofile(\"/usr/share/nexvia/dns-association/ingress.lua\")\n")
+	}
 	return b.String()
 }
 
@@ -960,7 +1072,10 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 	var b strings.Builder
 	// AUD-FIELD-001 defensive hardening: use bind-dynamic + dhcp-authoritative + explicit leasefile
 	// so LAN bridge/interface link flaps or systemd-networkd reloads never detach UDP 67 sockets.
-	b.WriteString("bind-dynamic\ndhcp-authoritative\ndhcp-leasefile=/var/lib/misc/dnsmasq.leases\nno-resolv\nno-hosts\ndomain-needed\nbogus-priv\nport=53\n")
+	b.WriteString("bind-dynamic\ndhcp-authoritative\ndhcp-leasefile=/var/lib/misc/dnsmasq.leases\nno-resolv\nno-hosts\ndomain-needed\nbogus-priv\nport=1053\nlisten-address=127.0.0.1\n")
+	if cfg.DNS.EnableDNSSEC {
+		b.WriteString("proxy-dnssec\ncache-size=0\n")
+	}
 	if cfg.DNS.IsRebindProtectionEnabled() {
 		b.WriteString("stop-dns-rebind\n")
 	}
@@ -1078,19 +1193,17 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 		}
 		if rp.Upstream != "" {
 			if addr, err := rp.UpstreamAddress(); err == nil && (!cfg.DNS.NoPlaintextFallback || addr.IsLoopback()) {
-				fmt.Fprintf(&b, "server=/%s/%s\n", d, rp.Upstream)
+				if cfg.DNS.EnableDNSSEC {
+					fmt.Fprintf(&b, "server=/%s/127.0.0.1#5335\n", d)
+				} else {
+					fmt.Fprintf(&b, "server=/%s/%s\n", d, rp.Upstream)
+				}
 			} else {
 				// An explicit upstream disallowed by encrypted-only policy must
 				// not silently send that domain to a different resolver.
 				fmt.Fprintf(&b, "server=/%s/\n", d)
 			}
 		}
-		if rp.DirectNFTSet {
-			fmt.Fprintf(&b, "nftset=/%s/4#inet#nexvia_base#dom_direct_v4,6#inet#nexvia_base#dom_direct_v6\n", d)
-		}
-	}
-	for _, dom := range cfg.DNS.NFTSetDirectDomain {
-		fmt.Fprintf(&b, "nftset=/%s/4#inet#nexvia_base#dom_direct_v4,6#inet#nexvia_base#dom_direct_v6\n", dom)
 	}
 	return b.String()
 }

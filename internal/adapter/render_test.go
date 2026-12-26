@@ -34,7 +34,7 @@ func TestRenderersPreservePoCProvenInvariants(t *testing.T) {
 	}
 
 	nft := RenderNftables(cfg)
-	for _, must := range []string{"table inet nexvia_base", "ip6 daddr ff00::/8 accept", "ct mark 0x40 accept", "dom_direct_v4", "maxseg size set 1452", "iifname \"br_lan1\" oifname \"br_lan2\" drop"} {
+	for _, must := range []string{"table inet nexvia_base", "ip6 daddr ff00::/8 accept", "ct mark 0x40 accept", "dns_assoc_v4", "maxseg size set 1452", "iifname \"br_lan1\" oifname \"br_lan2\" drop"} {
 		if !strings.Contains(nft, must) {
 			t.Fatalf("nftables missing %q:\n%s", must, nft)
 		}
@@ -46,8 +46,8 @@ func TestRenderersPreservePoCProvenInvariants(t *testing.T) {
 	}
 
 	dm := RenderDnsmasq(cfg)
-	if !strings.Contains(dm, "listen-address=10.10.10.1") || !strings.Contains(dm, "nftset=/cn.example.test/4#inet#nexvia_base#dom_direct_v4") {
-		t.Fatalf("dnsmasq config missing LAN bind or nftset:\n%s", dm)
+	if !strings.Contains(dm, "listen-address=10.10.10.1") || !strings.Contains(dm, "port=1053") || strings.Contains(dm, "dom_direct_v4") || !DNSAssociationPolicy(cfg).Direct("cn.example.test") {
+		t.Fatalf("dnsmasq config missing LAN bind or scoped association policy:\n%s", dm)
 	}
 }
 
@@ -207,7 +207,7 @@ func TestR1CFullBaseNetworkRenderersAndValidation(t *testing.T) {
 	}
 
 	dm := RenderDnsmasq(cfg)
-	for _, want := range []string{"stop-dns-rebind", "nftset=/ads.example.test/4#inet#nexvia_base#blk_dom_0", "nftset=/corp.cn/4#inet#nexvia_base#dom_direct_v4"} {
+	for _, want := range []string{"stop-dns-rebind", "nftset=/ads.example.test/4#inet#nexvia_base#blk_dom_0"} {
 		if !strings.Contains(dm, want) {
 			t.Fatalf("dnsmasq missing %q:\n%s", want, dm)
 		}
@@ -264,5 +264,15 @@ func TestTimedACLStartsConservatively(t *testing.T) {
 		if !strings.Contains(nft, want) {
 			t.Fatalf("missing %q", want)
 		}
+	}
+}
+
+func TestDNSSECExplicitForwardUsesValidator(t *testing.T) {
+	cfg := domain.BaseConfig{DNS: domain.BaseDNSConfig{EnableDNSSEC: true, ResolvePolicies: []domain.DNSResolvePolicy{{Domain: "corp.example", Upstream: "10.1.1.1#5353"}}}}
+	if dm := RenderDnsmasq(cfg); !strings.Contains(dm, "server=/corp.example/127.0.0.1#5335") || strings.Contains(dm, "server=/corp.example/10.1.1.1") {
+		t.Fatal(dm)
+	}
+	if ub := RenderUnbound(cfg); !strings.Contains(ub, "name: \"corp.example.\"") || !strings.Contains(ub, "forward-addr: 10.1.1.1@5353") {
+		t.Fatal(ub)
 	}
 }

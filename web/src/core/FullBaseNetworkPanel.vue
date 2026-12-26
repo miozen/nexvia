@@ -593,7 +593,7 @@
       <div class="nx-pagehead">
         <div>
           <h1>系统解析策略</h1>
-          <div class="nx-pagehead-sub">按首条匹配为特定域名指定专用上游 DNS 或自动写入原生直连集合。</div>
+          <div class="nx-pagehead-sub">为域名指定专用上游 DNS，或根据客户端实际响应与 TTL 派生直连授权。共享地址存在冲突时保持默认路径。</div>
         </div>
         <div class="nx-pagehead-actions">
           <el-button size="small" :disabled="readonly" @click="openDnsPolDrawer(-1)">＋ 新增解析策略</el-button>
@@ -602,12 +602,16 @@
       </div>
 
       <el-card shadow="never">
+        <div class="nx-toolbar">
+          <span class="muted">域名派生授权门 · {{ dnsAssociationGateLabel }}</span>
+          <el-button size="small" @click="loadDNSAssociationGate">刷新状态</el-button>
+        </div>
         <el-table :data="cfg.dns.resolve_policies || []" size="small" border empty-text="暂无自定义域名解析策略">
           <el-table-column label="顺序" width="60"><template #default="{ $index }"><span class="nx-mono">#{{ $index + 1 }}</span></template></el-table-column>
           <el-table-column prop="name" label="策略名称" width="150" />
           <el-table-column label="匹配域名"><template #default="{ row }"><span class="nx-mono">{{ row.domain }}</span></template></el-table-column>
           <el-table-column label="指定上游"><template #default="{ row }"><span class="nx-mono">{{ row.upstream || '跟随系统默认上游' }}</span></template></el-table-column>
-          <el-table-column label="写入直连集合" width="120">
+          <el-table-column label="直连关联配置" width="120">
             <template #default="{ row }"><span class="nx-badge" :class="row.direct_nftset ? 'ok' : ''">{{ row.direct_nftset ? '启用' : '关闭' }}</span></template>
           </el-table-column>
           <el-table-column label="操作" width="180" fixed="right">
@@ -823,7 +827,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="指定上游（可选 IP 或 IP#端口）"><el-input v-model="dnsPolDraft.upstream" placeholder="223.5.5.5" /></el-form-item>
-        <el-form-item label="解析结果写入直连集合"><el-switch v-model="dnsPolDraft.direct_nftset" /></el-form-item>
+        <el-form-item label="启用域名直连关联"><el-switch v-model="dnsPolDraft.direct_nftset" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dnsPolDrawerOpen = false">取消</el-button>
@@ -925,6 +929,14 @@ async function loadIPv6Status() {
   } finally {
     ipv6StatusLoading.value = false
   }
+}
+const dnsAssociationGate = ref('UNKNOWN')
+const dnsAssociationGateLabel = computed(() => (({ ARMED: '已开启（按实际客户端和 TTL 授权）', CLOSED: '关闭（无有效关联或已暂停）', UNKNOWN: '未知' } as Record<string, string>)[dnsAssociationGate.value] || '未知'))
+async function loadDNSAssociationGate() {
+  try {
+    const result = await apiRequest<{ runtime?: { dns_association_gate?: string } }>('/api/v1/runtime/status')
+    dnsAssociationGate.value = result.runtime?.dns_association_gate || 'UNKNOWN'
+  } catch { dnsAssociationGate.value = 'UNKNOWN' }
 }
 const vlanTab = ref('list')
 const routeTab = ref('v4')
@@ -1341,6 +1353,7 @@ watch(
   () => props.activeId,
   () => {
     if (props.activeId === 'NET-04') void loadIPv6Status()
+    if (props.activeId === 'DNS-04') void loadDNSAssociationGate()
     if (props.activeId === 'NET-08') void loadRoutes()
     if (props.activeId === 'SEC-05') void loadNeighbors()
   },
@@ -1349,6 +1362,7 @@ watch(
 onMounted(async () => {
   await loadConfig()
   if (props.activeId === 'NET-04') await loadIPv6Status()
+  if (props.activeId === 'DNS-04') await loadDNSAssociationGate()
   if (props.activeId === 'NET-08') await loadRoutes()
   if (props.activeId === 'SEC-05') await loadNeighbors()
 })

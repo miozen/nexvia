@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/miozen/nexvia/internal/adapter"
+	"github.com/miozen/nexvia/internal/adapter/dnsassociation"
 	"github.com/miozen/nexvia/internal/appplatform"
 	"github.com/miozen/nexvia/internal/backup"
 	"github.com/miozen/nexvia/internal/components"
@@ -48,11 +49,21 @@ func main() {
 	renderDir := flag.String("render-dir", "", "Optional staging root dir (overrides /etc paths for isolated tests)")
 	applySystem := flag.Bool("apply-system", false, "Apply rendered configs to live Linux subsystems (nft/sysctl/networkd/dns)")
 	rescueBin := flag.String("rescue-bin", "/usr/local/sbin/nexvia-rescue", "Path to standalone nexvia-rescue binary for 120s watchdog")
+	dnsAssociation := flag.Bool("dns-association", false, "Run only the confined DNS association writer")
 	showVersion := flag.Bool("version", false, "Print version and contract version")
 	flag.Parse()
 
 	if *showVersion {
 		fmt.Printf("nexvia-ctl %s (contract %s)\n", version, contract.ContractVersion)
+		return
+	}
+
+	if *dnsAssociation {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := dnsassociation.Serve(ctx, dnsassociation.PolicyPath, dnsassociation.SocketPath, "nexvia-dns"); err != nil {
+			log.Fatalf("DNS association: %v", err)
+		}
 		return
 	}
 

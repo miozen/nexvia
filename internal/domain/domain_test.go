@@ -124,3 +124,24 @@ func TestDuplicateActivePDSubnetIDRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDNSRejectsManagedForwardingLoops(t *testing.T) {
+	for _, endpoint := range []string{"127.0.0.1", "::1#5354", "::ffff:127.0.0.1#5335", "10.10.10.1#1053", "10.10.10.1#53"} {
+		cfg := sampleValidConfig()
+		cfg.DNS.ResolvePolicies = []DNSResolvePolicy{{Domain: "private.example", Upstream: endpoint}}
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "managed DNS chain") {
+			t.Fatalf("accepted looping forwarding endpoint %s: %v", endpoint, err)
+		}
+	}
+	cfg := sampleValidConfig()
+	cfg.DNS.Upstreams[0].Address = "127.0.0.1"
+	cfg.DNS.Upstreams[0].Port = 5354
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("accepted recursive dispatcher endpoint")
+	}
+	cfg = sampleValidConfig()
+	cfg.DNS.ResolvePolicies = []DNSResolvePolicy{{Domain: "private.example", Upstream: "127.0.0.1#6053"}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("independent local resolver rejected: %v", err)
+	}
+}

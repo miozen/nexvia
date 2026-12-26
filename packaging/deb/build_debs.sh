@@ -208,6 +208,49 @@ Restart=on-failure
 RestartSec=2
 EOF
 
+mkdir -p "$BASE_STAGE/usr/share/nexvia/dns-association" "$BASE_STAGE/lib/systemd/system/dnsdist@ingress.service.d"
+install -m 0644 "$ROOT_DIR/internal/adapter/dnsassociation/"*.lua "$BASE_STAGE/usr/share/nexvia/dns-association/"
+cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/dnsdist@ingress.service.d/10-nexvia.conf"
+[Unit]
+ConditionPathExists=/etc/dnsdist/dnsdist-ingress.conf
+After=nexvia-dnsmasq.service nexvia-dns-association.service
+Wants=nexvia-dnsmasq.service nexvia-dns-association.service
+
+[Service]
+User=nexvia-dns
+Group=nexvia-dns
+# The template already limits capabilities to NET_BIND_SERVICE; the ingress
+# has no network administration capability or privileged control socket.
+LimitNOFILE=16384
+EOF
+cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/nexvia-dns-association.service"
+[Unit]
+Description=Nexvia DNS response association writer
+ConditionPathExists=/etc/dnsdist/nexvia-association.json
+After=nftables.service
+Before=dnsdist@ingress.service
+
+[Service]
+Type=simple
+Group=nexvia-dns
+RuntimeDirectory=nexvia-dns-association
+RuntimeDirectoryMode=0750
+ExecStart=/usr/local/sbin/nexvia-ctl --dns-association
+ExecStartPost=/bin/sh -ec 'for i in 1 2 3 4 5 6 7 8 9 10; do test -S /run/nexvia-dns-association/response.sock && exit 0; sleep 0.2; done; exit 1'
+Restart=on-failure
+RestartSec=2
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_CHOWN
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 cat <<'EOF' > "$BASE_STAGE/lib/systemd/system/nexvia-dnsmasq.service"
 [Unit]
 Description=Nexvia Managed dnsmasq (LAN DHCP & Local DNS)
@@ -386,6 +429,13 @@ if ! getent passwd nexvia >/dev/null 2>&1; then
   adduser --system --ingroup nexvia --no-create-home --home /nonexistent --shell /usr/sbin/nologin nexvia >/dev/null
 fi
 
+if ! getent group nexvia-dns >/dev/null 2>&1; then
+  addgroup --system nexvia-dns >/dev/null
+fi
+if ! getent passwd nexvia-dns >/dev/null 2>&1; then
+  adduser --system --ingroup nexvia-dns --no-create-home --home /nonexistent --shell /usr/sbin/nologin nexvia-dns >/dev/null
+fi
+
 mkdir -p /var/lib/nexvia/last-good /var/lib/nexvia/iplist /var/lib/nexvia/local-repo /var/cache/nexvia/components /var/lib/nexvia-api /run/nexvia /etc/nexvia/components /etc/nftables.d /etc/unbound/unbound.conf.d /etc/unbound/nexvia /etc/dnsdist /etc/ppp/peers /etc/chrony/conf.d
 chown root:nexvia /var/lib/nexvia /run/nexvia
 chmod 0750 /var/lib/nexvia /run/nexvia
@@ -435,7 +485,7 @@ if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
   if systemctl is-active --quiet dnsmasq.service 2>/dev/null || systemctl is-enabled --quiet dnsmasq.service 2>/dev/null; then
     systemctl disable --now dnsmasq.service
   fi
-  systemctl enable systemd-networkd.service nftables.service unbound.service dnsdist.service chrony.service nexvia-dnsmasq.service nexvia-rescue-boot.service nexvia-ctl.service nexvia-api.service nexvia-console.service
+  systemctl enable systemd-networkd.service nftables.service unbound.service dnsdist.service chrony.service nexvia-dnsmasq.service nexvia-dns-association.service dnsdist@ingress.service nexvia-rescue-boot.service nexvia-ctl.service nexvia-api.service nexvia-console.service
   systemctl restart systemd-networkd.service
   # Fresh Debian dependencies may already be started with their stock DNS settings.
   # Reload the managed listeners in order before the LAN DHCP/DNS service is available.

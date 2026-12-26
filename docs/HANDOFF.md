@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## R05 域名关联整改与下一候选准入接力（2026-12-26）
+
+- `BASE-09：基础系统集成、安装制品及隔离长稳` / `BASE-10：N3710 实机测试及长稳`：用户已批准 dnsdist 客户端入口与上游独立调度，保留 dnsmasq、Unbound、DNSSEC、原生 PD、零 NAT66 及严格出站。实际独立 KVM 已验证按 LAN/客户端/TTL 关联、共享 IP 冲突、TTL=0、正常 TTL 到期/缓存更新、实际 nft 规则/流量、严格 WAN、真实 DoT/DNSSEC、RDNSS、ACL 优先、内部端口/WAN DNS 保护、关联故障基础 DNS 恢复。发现真实 DNS 启动失败回退会不必要重启 API，已修复；实际 HTTP400/旧版本及 DNS 恢复，管理失联独立看门狗 125.8s 回退，真实浏览器流程及授权门状态通过。详细 R01～R13 分类见 [AUD_REV_REMEDIATION_TRACKER](AUD_REV_REMEDIATION_TRACKER.md)。
+- 最新独立开发预检 `0.23.0-base09-test8-r05-closure` DEB SHA256 `15e8633d354649ddb4122cc2a560dc4d634679107d53a35d40d25d4ebfd353f1`，日志 `out/base09/test8-r05-closure/`、`out/base09/test8-r05-repro/`。Go 定向 race、Web typecheck/Vite 已通过。待授权固定洁净候选、构建新正式测试 ISO/DEB、安装冒烟后双轨重新开始；旧 test7 72h PASS、N3710 168h UNKNOWN、原始记录均保留。建议下一正式候选准入审批，未宣告基础阶段通过。
+- 本轮仅操作独立复制的 Debian 磁盘，不更改仍保留的正式测试对象。起始 HEAD/远端任务分支 `70886a92a6d42b7f32aa366f4b1953e6f1d84bba`、远端 dev `441e1e1b4c26baefed9350e6e294e19753bd2f6f`，已实际核对。接力源码以本轮本地提交及 Git 实际状态为准，未获新源码推送明确授权，跨设备同步尚未就绪。不构建正式 ISO、不操作物理设备、不合入 dev。
+
+
 
 ## 下一正式候选前必要整改接力（2026-12-25）
 
