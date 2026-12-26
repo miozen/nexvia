@@ -1,5 +1,11 @@
 # NexVia — HANDOFF
 
+## N3710 历史故障观测补齐接力（2026-12-26）
+
+- `BASE-10：N3710 实机测试及长稳` test7 实机 FAIL，完整历史日志已审阅（原附件 test7-prev-boot.log、test7-prev-kernel.log、test7-timers.log）。末次 LAN 断开后仍有6h33m日志，末条 06:29:56；DoT down/up 各633条，故障间隔中位9m03s，故障时长中位1m46s。两类故障根因 UNKNOWN。
+- 复用内外现有监测脚本，补齐主动/绑定 WAN 探测、实际双栈规则路由与 PD/RPF、DNS 授权门、租约元数据、资源压力与 FD、链路变化及持久化内核/服务事件；formal 60秒/168h，idle 300秒/48h无主动流量；Windows 10秒 LAN、约30秒网络。随基础 DEB 交付手动启动脚本而不自动启用。具体启动与结果路径见 [双轨准备记录](reviews/BASE09_LONGSTABLE_RETEST_2026_12_22.md)。记录保留、容量上限，不重启掩盖故障。未操作实机、未构建 ISO。下一步待用户确认，正式双轨门禁不变。 Bash/打包语法及 PowerShell 5.1 解析通过；无外网 Debian 容器双模式受控烟测退出143、各1次采样、主动 DNS 失败明确记录而 idle 未发主动流量，实际内核/网络状态读取及日志落盘验证通过（systemd/journal 为测试夹具）。N3710 真机、Windows 实际拓扑及最终制品待验，开发证据 out/base09/test8-observation-preflight/。
+
+
 ## R05 域名关联整改与下一候选准入接力（2026-12-26）
 
 - `BASE-09：基础系统集成、安装制品及隔离长稳` / `BASE-10：N3710 实机测试及长稳`：用户已批准 dnsdist 客户端入口与上游独立调度，保留 dnsmasq、Unbound、DNSSEC、原生 PD、零 NAT66 及严格出站。实际独立 KVM 已验证按 LAN/客户端/TTL 关联、共享 IP 冲突、TTL=0、正常 TTL 到期/缓存更新、实际 nft 规则/流量、严格 WAN、真实 DoT/DNSSEC、RDNSS、ACL 优先、内部端口/WAN DNS 保护、关联故障基础 DNS 恢复。发现真实 DNS 启动失败回退会不必要重启 API，已修复；实际 HTTP400/旧版本及 DNS 恢复，管理失联独立看门狗 125.8s 回退，真实浏览器流程及授权门状态通过。详细 R01～R13 分类见 [AUD_REV_REMEDIATION_TRACKER](AUD_REV_REMEDIATION_TRACKER.md)。

@@ -64,6 +64,10 @@ mkdir -p "$BASE_STAGE/DEBIAN" \
 install -m 0755 "$WORK_DIR/bin/nexvia-ctl"    "$BASE_STAGE/usr/local/sbin/nexvia-ctl"
 install -m 0755 "$WORK_DIR/bin/nexvia-api"    "$BASE_STAGE/usr/local/sbin/nexvia-api"
 install -m 0755 "$WORK_DIR/bin/nexvia-rescue" "$BASE_STAGE/usr/local/sbin/nexvia-rescue"
+# Operator-started, bounded diagnostic tools; never enable monitoring implicitly.
+install -m 0755 "$ROOT_DIR/scripts/base-longstable/n3710-observe.sh" "$BASE_STAGE/usr/local/sbin/n3710-observe"
+install -m 0644 "$ROOT_DIR/scripts/base-longstable/n3710-external.ps1" "$BASE_STAGE/usr/share/nexvia/n3710-external.ps1"
+
 
 cat <<'EOF' > "$BASE_STAGE/usr/local/sbin/nexvia-console-launch"
 #!/bin/sh

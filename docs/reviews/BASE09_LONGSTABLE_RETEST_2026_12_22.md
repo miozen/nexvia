@@ -37,9 +37,9 @@ sudo cat "$RUN/start.txt"
 
 ```powershell
 $script = '\\wsl.localhost\Ubuntu\home\miozen\projects\nexvia\scripts\base-longstable\n3710-external.ps1'
-$idx = 12 # 必须替换成连接 N3710 LAN 的网口 ifIndex
+$idx = 12 # 必须替换成连接 N3710 LAN 的网口 ifIndex；IPv6Gateway 也须换成实机 LAN 的实际链路本地网关
 $ev = Join-Path $env:LOCALAPPDATA ('NexVia-N3710-' + (Get-Date -Format yyyyMMdd-HHmmss))
-$arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$script`" -InterfaceIndex $idx -OutputDirectory `"$ev`" -Gateway 10.10.10.1 -IPv4Probe 1.1.1.1 -IPv6Probe 2606:4700:4700::1111 -DNSName example.com -RequireSSH"
+$arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$script`" -InterfaceIndex $idx -OutputDirectory `"$ev`" -Gateway 10.10.10.1 -IPv4Probe 1.1.1.1 -IPv6Probe 2606:4700:4700::1111 -IPv6Gateway fe80::1234 -DNSName example.com -RequireSSH"
 Start-Process powershell.exe -ArgumentList $arguments -WindowStyle Hidden
 Get-Content (Join-Path $ev 'start.json')
 ```
@@ -60,3 +60,31 @@ Get-Content (Join-Path $ev 'start.json')
 - **PASS（仅 BASE-09：基础系统集成、安装制品及隔离长稳的 test7 隔离72小时子项）**。实际 2026-12-22 12:13:29 至 2026-12-25 12:13:50 CST，wall 259220.77s、monotonic 259220.78s（72h00m20s），来宾 uptime 差 259220.55s，Boot ID 始终 `fa376813-0e0d-4d18-9471-424cacf4c748`。原始 JSONL 4301 正常采样、0 异常、15 DHCP 租约文件更新、3 次完整故障注入，自动 summary 与 JSONL end 一致，exit=0。三轮主备/回切 21.29/67.37s、21.17/63.79s、21.17/66.84s；11 次故障窗口内预期尝试失败，均在原门限内收敛。超过90s的三处采样间隔145.28～149.16s均对应计划注入，无其他长间隔或 clock_gap。CPU平均3.13%，可用内存首/末1676684/1650224 KiB（最低1644040），磁盘首/末883080/903872 KiB（6%），journal 16→35.9 MiB。12:23只读核查容器仍 running、restart=0、OOM=false，正式监测已结束。
 - ISO/DEB 本机重新计算 SHA256 与此前固定记录一致，源码 `589d7bb0d2939ebf49dfb6299f2df61a880b63c1`。证据 `out/base09/test7-uefi/{longstable.jsonl,longstable-summary.json,longstable.exit}` 保留。`BASE-10：N3710 实机测试及长稳` 有用户此前 test7 现场周期性断流及无 PD 等证据，实际168小时连续起止、内部和外部监测、当前设备状态本轮均未取得，UNKNOWN，不能通过。test7 双轨整体未通过；保留现场失败及定向整改证据。
 - 当前任务分支的 `158c21b0e5fb06503b7abdcdc695e5be91a41d91` 已核实为13份纯权威文档提交，本地与远端一致，dev 仍 `441e1e1b4c26baefed9350e6e294e19753bd2f6f`。test8 业务源码基线 `75af1d812c5d01bbe1c00e92f11c7b626a05610e`，最终开发预检 DEB SHA256 `5435981b1177e567d5061a681899f83ac11ce67bac3c6e6068a65ceb0d5a1b45` 重新计算一致。已有 R06/R07 定向回归及 R11 历史事务证据保留，关闭风险须同候选验证。发现独立 `test8-pd-capacity` 容器正在运行，无本地明确结果及执行归属，暂不接管或干预。未执行额外源码整改或正式测试配置修改。新候选 ISO 固定、双轨重新起算、实机安装及 dev 合并仍依授权。
+
+### 2026-12-26 实机历史失败及下一候选观测增强
+
+test7 N3710 现场完整启动日志覆盖 89h02m09s，末次 LAN 丢失载波 12-25 23:56:49，末条日志 12-26 06:29:56，重新开机 17:30:38。用户确认开发电脑断开后 LAN 空载，随后疑似整机失联、无显示、无法获租；短按电源键后关机，无正常关机日志、pstore 空。test7 实机168h FAIL。633条 DoT down、633条 up 记录，故障间隔中位9m03s、持续中位1m46s（完整日志存在重复/间断事件，统计为健康状态记录）。初始周期触发、整机失联根因均 UNKNOWN，不能据此归因 C-State/ASPM/EEE。
+
+下一候选基础 DEB 随包交付 `/usr/local/sbin/n3710-observe` 和 `/usr/share/nexvia/n3710-external.ps1`。仍由操作者启动验收，禁止自动重启或无授权生成主动探测流量。内部默认 formal 168h，每60秒采样：Boot ID、uptime、CPU/温度/C-State、资源/压力/FD/conntrack、链路及错误计数、双栈 RPDB 与路由、PD 实际地址寿命及源授权集合、RPF 设置及计数变化、DNS 派生授权门、租约更新时间、服务重启与相关 journal 增量。每5个采样补磁盘/日志/时钟与数据库容量。samples/events/network-events/kernel-events 独立保存原始证据，每次采样同步文件数据，合计128MiB限制，超限报失败保留原数据。空载模式为48h诊断、300秒被动采样，禁止主动网络探测，不能作为168h正式验收通过。每次运行独立目录，重启不拼接。主动探测目标必须根据实际隔离拓扑填写且预先验证可达；建议正式运行设置所有目标。脚本读取运行态，并不保证故障瞬间最后采样一定成功持久化。
+
+正式采样启动示例（地址、接口、域名及 VERSION 替换为实际隔离验收值）：
+```bash
+sudo install -d -m 0700 /var/log/nexvia-longstable
+RUN=/var/log/nexvia-longstable/$(date -u +%Y%m%dT%H%M%SZ)
+sudo systemd-run --unit=nexvia-n3710-longstable --property=Restart=no --property=RuntimeMaxSec=infinity \
+  --setenv=NEXVIA_OBSERVE_WAN=enp4s0 --setenv=NEXVIA_OBSERVE_GATEWAY=10.10.10.1 \
+  --setenv=NEXVIA_OBSERVE_IPV4=1.1.1.1 --setenv=NEXVIA_OBSERVE_IPV6=2606:4700:4700::1111 \
+  --setenv=NEXVIA_OBSERVE_DNS=example.com /usr/local/sbin/n3710-observe "$RUN" "$VERSION" formal
+```
+空载对照（独立计时，停止正式监测后在授权的空载实验执行）：
+```bash
+RUN=/var/log/nexvia-longstable/idle-$(date -u +%Y%m%dT%H%M%SZ)
+sudo systemd-run --unit=nexvia-n3710-idle --property=Restart=no --property=RuntimeMaxSec=infinity \
+  /usr/local/sbin/n3710-observe "$RUN" "$VERSION" idle
+```
+外部脚本保持10秒 LAN 探测，公网 IPv4/IPv6/DNS/租约约30秒探测，记录 WAN/客户端不可用、恢复转换及墙钟/单调时钟监测间隔，网线主动拔除单独解释。采样本身可能影响 CPU 空闲，仅实机能验证实际开销及复现性。未对 N3710 或 J4125 调整参数，无新正式 ISO。
+
+外部正式监测必须指定 IPv6Gateway（N3710 LAN RA 的实际链路本地网关），核查公网探测的实际下一跳以避免开发电脑改接 J4125 后误计成功。建议同时设置 GatewayMac 为 N3710 LAN 实际 MAC；身份不符或出站接口/下一跳改变单独记录，不计为 N3710 正常网络。
+
+观测脚本预检：Bash 与打包脚本语法检查、PowerShell 5.1 原生解析通过。独立无外网 Debian 容器双模式烟测（systemd/journal 为明确的测试夹具，内核、路由及 loopback 探测实际执行）：各1次采样，idle 无主动探测、formal IPv4/IPv6 loopback 成功而无 DNS 服务时 A/AAAA 明确 FAIL，probe_failures=1，两个受控终止均 exit=143、样本和内核/网络事件保留。最终采样耗时约167/250ms，证据 `out/base09/test8-observation-preflight/closure-smoke.log`。此为脚本控制流/写入验证，N3710 真机开销、Windows 实际拓扑运行、正式 DEB 与 ISO 安装验证待下一任务，不将烟测视作长稳通过。
+Windows PowerShell 5.1 定向模拟路由测试通过：不同接口、不同 IPv4/IPv6 下一跳及未确认的 IPv6 网关均被拒绝，不产生公网探测。脚本与证据保存于同一预检目录。真实 Windows/N3710 连线仍待后续实测。
