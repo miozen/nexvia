@@ -1,5 +1,13 @@
 # Nexvia — CURRENT_PLAN
 
+## 最新 test8 固定候选和双轨验收
+
+2026-12-26 用户授权锁定 test8。固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546`，版本 `0.23.0-base09-test8`，ISO SHA256 `59f8e469d9d08c84287886220fb3ac3eacfdc58b09eaefa6fc2616527dc3b181`，基础 DEB SHA256 `eb3e6241e6087d371cbae93e911e04fc4a75a55b1444efd51e0f0e08c231be22`。洁净源码、离线依赖、Go race 与 Web typecheck/Vite 通过。UEFI/Legacy 离线安装、磁盘取消/确认及未选盘摘要、UEFI 实际控制台/HTTPS/浏览器/SSH、实际 DHCP/双栈/PD/DNS 联合切换和故障恢复、严格代理拒绝、两种持久化监测模式均完成定向冒烟。默认内核参数，journald 持久化及禁止整机休眠验证通过。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 新 test8 正式72h 于 2026-12-26 19:51:28 CST 开始，独立 Docker 无外网 QEMU/KVM 容器 `nexvia-base09-test8-uefi-runtime`，Windows 独立保活 PID 4872，首采样正常，8 核心服务 active。结果待72h结束，禁止拼接时长或自动重启。
+- `BASE-10：N3710 实机测试及长稳` 用户手动全新安装同一统一测试 ISO，按实际隔离拓扑启动随包内部监测及 Windows 外部监测后正式计时168h。实机尚未开始；历史整机卡死与约9分钟周期断流触发原因 UNKNOWN，test7 原始隔离 PASS/实机 FAIL 保留。实机外部真实拓扑监测、硬件空载复现仍待验证。不得提前合入 dev 或生产部署。
+- 制品与证据详见 [双轨准备记录](reviews/BASE09_LONGSTABLE_RETEST_2026_12_22.md) 最新 test8 小节。本提交仅更新状态与证据索引，固定制品源码 SHA 不变。
+
+
 已完成 `BASE-01：基础功能收口、可选组件隔离、独立基础制品` 的实际自验。已完成 `BASE-02：配置事务、试生效、持久化及失败回退` 的定向与离线 Debian 自验。用户已确认前两项成果，并授权连续推进 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 至 `BASE-08：SSH、本地维护、备份及恢复`。已通过 `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 的隔离 Debian 定向验收，已通过 `BASE-04：LAN、DHCP、网桥及 VLAN 稳定性` 隔离 Debian 定向验收，已通过 `BASE-05：一级分流、对象、防火墙及 NAT` 的隔离 Debian 定向验收，已通过 `BASE-06：基础 DNS、上游切换及线路诊断` 的隔离 Debian 定向验收，已通过 `BASE-07：Web 日常使用、基础权限及凭据安全` 的隔离 Debian 定向验收，已通过 `BASE-08：SSH、本地维护、备份及恢复` 的隔离 Debian 定向验收。用户授权的六项连续开发任务已完成阶段自验，用户已确认前八项成果，正式授权 `BASE-09：基础系统集成、安装制品及隔离长稳`，分为安装、真实浏览器、整系统联动、故障恢复与连续 72 小时隔离长稳。治理依据见 [BASE-D01 至 BASE-D11](DECISIONS.md) 和 [验收契约](IMPLEMENTATION_ACCEPTANCE_CONTRACT.md)。
 
 ## 当前产品开发主线

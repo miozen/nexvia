@@ -88,3 +88,54 @@ sudo systemd-run --unit=nexvia-n3710-idle --property=Restart=no --property=Runti
 
 观测脚本预检：Bash 与打包脚本语法检查、PowerShell 5.1 原生解析通过。独立无外网 Debian 容器双模式烟测（systemd/journal 为明确的测试夹具，内核、路由及 loopback 探测实际执行）：各1次采样，idle 无主动探测、formal IPv4/IPv6 loopback 成功而无 DNS 服务时 A/AAAA 明确 FAIL，probe_failures=1，两个受控终止均 exit=143、样本和内核/网络事件保留。最终采样耗时约167/250ms，证据 `out/base09/test8-observation-preflight/closure-smoke.log`。此为脚本控制流/写入验证，N3710 真机开销、Windows 实际拓扑运行、正式 DEB 与 ISO 安装验证待下一任务，不将烟测视作长稳通过。
 Windows PowerShell 5.1 定向模拟路由测试通过：不同接口、不同 IPv4/IPv6 下一跳及未确认的 IPv6 网关均被拒绝，不产生公网探测。脚本与证据保存于同一预检目录。真实 Windows/N3710 连线仍待后续实测。
+
+## 5. test8 统一候选、安装及正式双轨启动（2026-12-26）
+
+本节为最新候选与当前操作依据，前述 test7/test5 记录原样保留。
+
+- 固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546`，版本 `0.23.0-base09-test8`。干净独立本地 clone 构建，Go 二进制内嵌候选 SHA、`vcs.modified=false`，Web typecheck/Vite 及基础包定向 Go race 通过。统一 ISO `out/base09/test8/nexvia-base-0.23.0-base09-test8-amd64.iso`（825 MiB），SHA256 `59f8e469d9d08c84287886220fb3ac3eacfdc58b09eaefa6fc2616527dc3b181`。基础 DEB `out/base09/test8/release-clean/nexvia-base_0.23.0-base09-test8_amd64.deb`，SHA256 `eb3e6241e6087d371cbae93e911e04fc4a75a55b1444efd51e0f0e08c231be22`。仅 release-clean 中的 DEB 是固定制品；初次非洁净工作树构建另存且未进入 ISO。Debian 13.8 netinst SHA256 `3770c7a54890f7574a68a8b402e553806a81d6bccfb379554caad3a9a857931e`、离线仓1个基础包及132个依赖。构建、仓 manifest 及摘要均在 `out/base09/test8/`。
+- UEFI / Legacy 实际隔离安装退出0，均有人工选盘、首次擦除取消、明确重新确认、未选盘哈希不变、离线完成及正常重启证据。日志 `out/base09/test8-{uefi,legacy}/install.log`。UEFI 来宾真实初次控制台绑定 LAN/WAN、HTTPS、默认 SSH 关闭、Chrome 初始化与登录刷新、Web 启用独立测试 SSH 公钥通过，DHCP 客户端实际取得地址、IPv4 HTTP 及 DNS 通过，计划性重启后实际 IPv6-PD、IPv4/IPv6/DNS 联合连通通过。
+- 真实主 WAN 故障联合切换约26.82s，解除至联合回切约68.15s（95.41-27.26），原120秒/180秒门限仍成立。DNS 主故障切备用5.22s、两线 DNS 故障拒绝1.58s、备用恢复4.08s、主恢复6.12s，双栈 HTTP 独立可用，严格代理 host/update 未安装时拒绝且配置不变。证据 `smoke.jsonl`、`smoke.log`、`dns-only.log`、`strict.log`。专用隔离运行镜像 `nexvia-test-network:base09`，初始误用构建镜像的夹具失败记录保留；DNS 夹具最初 AAAA 无上游返回 REFUSED，随后文档地址触发既有重绑定保护，均属于测试数据问题；补齐正常 AAAA 响应的隔离 DNS 样例后实测脚本通过，未用真实公网。
+- 真实系统版本：内核 `6.12.117+deb13-amd64`，启动参数 `ro quiet`，systemd 257.13-1~deb13u1、dnsdist 2.1.4-1~deb13u1、Unbound 1.26.3-0+deb13u1、dnsmasq-base 2.91-1+deb13u2、nftables 1.1.3-1、iproute2 6.15.0-1、ppp 2.5.2-1+1。8核心服务 active，未安装 NexProxy、Omnia、Docker。journald Storage=persistent/SystemMaxUse=256M、四类禁止整机休眠、重启后上次启动日志可读。真实 DEB 内部观测脚本 SHA256 与固定源码一致，formal 1次339ms（gateway/IPv4普通及绑定/IPv6/A/AAAA均 OK），idle 1次270ms（无主动探测），两者受控终止退出143、errors=0、持久文件齐全。原 AAAA 失败被准确记录 probe_failures=1；所有证据单独保留 `monitor-formal.*`、`monitor-retry-{formal,idle}.*`。Windows 外部实际 N3710 拓扑仍待用户验证。
+- A轨 `BASE-09：基础系统集成、安装制品及隔离长稳` 2026-12-26 19:51:28 CST 正式开始，Boot ID `05bc8a5f-a60e-41ea-a5dc-9177f5727ad4`，计划不少于259200秒，独立 Docker 容器 `nexvia-base09-test8-uefi-runtime`（network none、restart no），独立 Windows PowerShell PID 4872，Windows 保活日志 `C:\Users\Wx\AppData\Local\NexVia-base09-test8-20261226`。按原3次故障计划及60秒采样执行，不调用 AI、不自动重启。状态查询 `tail -n 2 out/base09/test8-uefi/longstable.jsonl`，最终 `out/base09/test8-uefi/longstable-summary.json`、`longstable.exit`，宿主中断证据 `keeper-events.log`。实际结果待验，禁止把初次样本当作72h通过。
+
+### B轨 N3710 用户手动安装及正式计时
+
+使用上面唯一 test8 ISO，Windows 在复制后的文件执行 `Get-FileHash -Algorithm SHA256 <ISO文件>`。备份旧系统配置及证据，人工选择并确认 U 盘写入目标、实机系统盘，完成隔离离线安装。保持默认内核与硬件参数。先在本地控制台绑定实际 WAN/LAN MAC，若 WAN 上游仍为 10.10.10.1/24，LAN 可使用原实机 10.10.20.1/24 以避免网段重叠。隔离 LAN 客户端真实取得 DHCP 地址，再用 HTTPS 初始化管理员，按实际需求配置基础网络、启用隔离 LAN 维护 SSH。先核验版本、内核、双栈、DNS、上次启动 journal，完成必要计划性重启，然后在同一配置上开始计时。
+
+固定制品已内置 `/usr/local/sbin/n3710-observe` 与 `/usr/share/nexvia/n3710-external.ps1`，无需另行覆盖脚本。下面的接口、上游网关、探测目标及 DNS 域名须按实际隔离拓扑预先确认；示例沿用历史实机参数，IPv6 未通时先记录并验证原因，不能把缺测计为成功。
+
+```bash
+dpkg-query -W nexvia-base
+uname -r
+cat /proc/cmdline
+sudo journalctl --list-boots
+sudo install -d -m 0700 /var/log/nexvia-longstable
+VERSION=0.23.0-base09-test8
+RUN=/var/log/nexvia-longstable/$(date -u +%Y%m%dT%H%M%SZ)
+sudo systemd-run --unit=nexvia-n3710-longstable --property=Restart=no --property=RuntimeMaxSec=infinity \
+  --setenv=NEXVIA_OBSERVE_WAN=enp4s0 --setenv=NEXVIA_OBSERVE_GATEWAY=10.10.10.1 \
+  --setenv=NEXVIA_OBSERVE_IPV4=1.1.1.1 --setenv=NEXVIA_OBSERVE_IPV6=2606:4700:4700::1111 \
+  --setenv=NEXVIA_OBSERVE_DNS=example.com /usr/local/sbin/n3710-observe "$RUN" "$VERSION" formal
+sudo systemctl status nexvia-n3710-longstable --no-pager
+sudo cat "$RUN/start.txt"
+sudo tail -n 20 "$RUN/samples.log"
+```
+
+Windows 外部监测按实际连接测试 LAN 的接口选择 ifIndex、网关、IPv6 RA 默认网关和网关 MAC。以下示例在 PowerShell 中运行；先将三个交互读取值填为该实机 LAN 的实际参数。
+
+```powershell
+Get-NetAdapter | Select-Object Name,ifIndex,Status
+$idx = [int](Read-Host '连接 N3710 LAN 的 ifIndex')
+Get-NetRoute -InterfaceIndex $idx -DestinationPrefix '::/0'
+Get-NetNeighbor -InterfaceIndex $idx -IPAddress 10.10.20.1
+$v6gw = Read-Host 'N3710 实际 IPv6 LAN 默认网关 fe80::...'
+$mac = Read-Host 'N3710 实际 LAN 网关 MAC'
+$script = '\\wsl.localhost\Ubuntu\home\miozen\projects\nexvia\scripts\base-longstable\n3710-external.ps1'
+$ev = Join-Path $env:LOCALAPPDATA ('NexVia-N3710-test8-' + (Get-Date -Format yyyyMMdd-HHmmss))
+$arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$script`" -InterfaceIndex $idx -OutputDirectory `"$ev`" -Gateway 10.10.20.1 -GatewayMac $mac -IPv4Probe 1.1.1.1 -IPv6Probe 2606:4700:4700::1111 -IPv6Gateway $v6gw -DNSName example.com -RequireSSH"
+Start-Process powershell.exe -ArgumentList $arguments -WindowStyle Hidden
+Get-Content (Join-Path $ev 'start.json')
+```
+
+若 LAN 网关实际不同，替换上述两个 10.10.20.1；仅启用并确认 SSH 后使用 RequireSSH。以两套监测均有效开始、拓扑和候选锁定后的共同连续时段为 B 轨有效计时，168小时无故障才提交裁决。内侧日志 `$RUN/{start.txt,baseline.txt,samples.log,events.log,network-events.log,kernel-events.log,result.txt}`；外侧日志 `$ev/{start.json,samples.jsonl,events.jsonl,72h-observation.json,result.json}`。发生疑似失联，记录时间、显示器/键盘、电源键、WAN/LAN 指示灯及客户端链路状态，保留外部日志，恢复或重启后导出上一启动周期 journal 与内部采样，禁止自动重启掩盖失败。独立低干扰48h空载观测如需开展，使用之前的 idle 模式，另行记录，不替代168h。用户保持 Windows 交流供电与运行，外部脚本独立于 Codex，开发电脑断链/换接/监控中断不得计为实机连续有效网络验收。
