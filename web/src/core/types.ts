@@ -37,6 +37,9 @@ export interface LANConfig {
   dhcp_start?: string
   dhcp_end?: string
   dhcp_lease_time?: string
+  dhcp_dns_servers?: string[]
+  ipv6_dns_servers?: string[]
+  dhcp_options?: string[]
   static_leases?: DHCPStaticLease[]
   is_management: boolean
 }
@@ -117,6 +120,11 @@ export interface UpstreamDNS {
   address: string
   port: number
   dot: boolean
+  protocol?: 'udp' | 'tcp' | 'dot' | 'doh'
+  doh_url?: string
+  service?: 'paopaodns' | ''
+  disabled?: boolean
+  group?: string
   tls_name?: string
   is_primary: boolean
 }
@@ -207,6 +215,7 @@ export interface BaseConfig {
     listen_addrs: string[]
     unbound_config_dir: string
     upstreams: UpstreamDNS[]
+    active_upstream_group?: string
     local_records?: LocalDNSRecord[]
     resolve_policies?: DNSResolvePolicy[]
     nftset_direct_domains?: string[]

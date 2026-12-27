@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-27 DNS 第二阶段独立开发预检
+
+- `BASE-06：基础 DNS、上游切换及线路诊断` 用户已正式授权第二阶段。完成逐 LAN DHCP DNS 显示及自定义 IPv4 下发、IPv6 RDNSS、UDP/TCP/DoT/DoH 上游、活动上游组及主备、PaoPaoDNS 独立端点引用。公网查询入口直接进入 Unbound，dnsmasq 保留 DHCP、本地/显式分域与既有 ACL 语义；公网缓存集中于 Unbound，dnsdist 上游调度及独立入口权限边界保留。修复 dnsmasq 非53端口时默认 DHCP Option 6 未下发、TCP-only 后端健康检查实际使用 UDP、当前实例健康状态顺序错误。NexProxy 仍由自身 sing-box 配置文件独立引用 DNS。
+- 独立预检版本 `0.23.0-base09-test8-dns-stage2-preflight5`，SHA256 `aeb678b341c81d6c5d2613d8992d31ce0b22707c040dec3cb1e1d7ddec78c46f`（基于 `95bccbad0386104c8c74f6fbc08a89fd333725b9` 的本轮工作树）。Go race、Web typecheck/Vite、实际浏览器保存与刷新、真实四协议流量、TLS主备、加密全失效拒绝明文、DNSSEC、R05实际TTL及 writer 失效撤权、分域/ACL、活动组缓存更新、多子网 DHCP 默认及自定义下发、IPv6 RDNSS/实际转发均有独立证据。分批预检及失败原样保留于 `out/base09/test8-dns-stage2/`，具体版本和证据见 [专项记录](reviews/BASE10_SINGLE_WAN_REMEDIATION_2026_12_23.md)。
+- 遗留：一次配置重应用后约11s DNS恢复窗口，需继续核查事务网络扰动；PaoPaoDNS 实际进程未安装，仅独立 DNS 端点契约实测；活动组为全局选择，并发按客户端组独立缓存及 DoQ 保留后续规划。N3710 现场 DNS 触发、test7 周期断流与整机卡死仍 UNKNOWN；原生 ACD 回移正式包集成、回退及安全更新契约未完成。下一正式候选准入尚未满足，不构建 ISO。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 固定制品继续运行，末次只读1263次正常采样、21h08m40s，原计划故障注入与回切完成，72h未完成。`BASE-10：N3710 实机测试及长稳` 168h未通过，未操作设备；所有开发预检均独立。当前工作本地 WIP 保存，业务推送待授权，跨机接力未就绪。
+
 ## 2026-12-27 实机 DNS 故障定向整改及独立预检
 
 - `BASE-06：基础 DNS、上游切换及线路诊断` 用户原则认可后续 DNS 简化设计，明确 NexProxy 独立引用由其 sing-box 配置文件管理，本轮仅授权第一阶段现有故障定位与修复。实机日志证实凌晨 IPv4 正常而 DNS A 连续61次失败，单加密后端 DOWN/UP 各116次，具体现场触发 UNKNOWN。独立真实 DoT 夹具复现1.65s SOA健康查询延迟触发旧1s超时误判，而普通验证过的 TLS A查询仍正常。仅调整 DoT 检查超时2500ms、原生详细错误日志及新初始化同服务商加密备用1.0.0.1，旧配置保留；随包内部证据容量上限256MiB。新原架构预检 DEB `0.23.0-base09-test8-dns-health-preflight2` SHA256 `ae85cb6cac8cba4279823667d65d5381a7da109c8e3afcf9afcbb92e6659f1ed`，独立真实35次延迟查询、加密主备3.90s、全加密失效拒绝明文、同名5.06s恢复、回切、TLS身份拒绝、R05 TTL及撤权恢复全部通过。证据 `out/base09/test8-dns-health/` 与 [专项记录](reviews/BASE10_SINGLE_WAN_REMEDIATION_2026_12_23.md) 最新小节。现场诱因未完全确定，保留 UNKNOWN；后续架构及 DHCP、DoH 等界面/业务改造需用户另行授权。

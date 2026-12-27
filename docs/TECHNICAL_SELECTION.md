@@ -238,7 +238,7 @@ B方案若采用由Debian定向送入TUN、Omnia不自动竞争主空间规则�
 
 ## 9. TECH-03 / G3 DNS及独立组件网络
 
-现行基础系统 R05 域名关联决定（BASE-D11，2026-12-25 用户批准）覆盖本节早期入口候选：复用 Debian dnsdist 2.1.4 的原生响应解析、独立入口及调度实例，dnsmasq 保持 DHCP、本地解析和域规则，Unbound 保持 DNSSEC 和缓存。Go 适配只承担客户端关联、配置事务及 Linux 原生集合授权；不自研 DNS 协议服务，不给入口网络管理权限。当前产品支持明文 UDP/TCP 解析及上游 DoT，实际编译有 nghttp2 DoH 但产品未开放完整 DoH，当前构建无 DoQ。严格出站与加密边界继续有效。具体端点及故障语义以 ARCHITECTURE §参考审查现行架构契约第4项为准。
+现行基础系统 R05 域名关联决定（BASE-D11，2026-12-25 用户批准）覆盖本节早期入口候选：复用 Debian dnsdist 2.1.4 的原生响应解析、独立入口及调度实例，dnsmasq 保持 DHCP、本地解析和域规则，Unbound 保持 DNSSEC 和缓存。Go 适配只承担客户端关联、配置事务及 Linux 原生集合授权；不自研 DNS 协议服务，不给入口网络管理权限。原固定 test8 支持明文 UDP/TCP 解析及上游 DoT，当时编译有 nghttp2 DoH 但未开放完整 DoH；当前构建无 DoQ。严格出站与加密边界继续有效。具体端点及故障语义以 ARCHITECTURE §参考审查现行架构契约第4项为准。 2026-12-27 第二阶段采用 dnsdist 原生 QName/pool 分支、本机 Unbound 原生重绑定防护和唯一公网缓存、dnsdist tcpOnly/DoT/dohPath 协议适配，保留两实例的用户及权限边界。DoH 采用显式 IP bootstrap 与 HTTPS URL 验证域名，DoQ 不开放；上游组切换及活动配置更新触发现有缓存失效事务。以当前独立预检实测为准，正式候选仍待批准。
 
 ### 9.1 候选与控制边界
 基础入口优先 dnsmasq（TCP/UDP 53，LAN及授权本机绑定），独立上游配置、不隐式读取系统 resolv.conf；本地记录、DHCP名称及专网域名不外发。PaoPaoDNS为可选递归后端，Unbound为另一候选，普通上游亦可；不要求同时安装。端口5353仅为候选，实际按冲突检查分配。加密上游可由支持对应协议的独立后端提供，不能假设dnsmasq原生支持DoH/DoT。DNSSEC、缓存、TTL、CNAME、A/AAAA、拒绝响应及本地例外遵循现行DNS需求。授权备用按查询类别隔离；专网、加密、显式代理不静默降级；strict-order不等同完整健康切换契约。系统本机解析与LAN入口的依赖须明确，避免resolv.conf、resolved、后端及Omnia相互递归。时钟未同步时不关闭安全校验，验证独立时间引导。

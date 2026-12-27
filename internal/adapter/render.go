@@ -6,6 +6,7 @@
 package adapter
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net/netip"
 	"sort"
@@ -119,7 +120,12 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 			if pdUplink != "" {
 				fmt.Fprintf(&b, "\n[DHCPPrefixDelegation]\nUplinkInterface=%s\nSubnetId=%s\nAssign=yes\n", pdUplink, subID)
 			}
-			b.WriteString("\n[IPv6SendRA]\nEmitDNS=yes\nDNS=_link_local\n")
+			b.WriteString("\n[IPv6SendRA]\nEmitDNS=yes\n")
+			if len(l.IPv6DNSServers) == 0 {
+				b.WriteString("DNS=_link_local\n")
+			} else {
+				fmt.Fprintf(&b, "DNS=%s\n", strings.Join(l.IPv6DNSServers, " "))
+			}
 			b.WriteString("RouterLifetimeSec=0\n")
 		}
 
@@ -880,10 +886,23 @@ func RenderUnbound(cfg domain.BaseConfig) string {
 		modCfg = "validator iterator"
 	}
 	var b strings.Builder
+	// The existing configuration transaction restarts Unbound when its
+	// effective configuration changes. Invalidate cached answers when the
+	// selected upstream set, protocol or scheme changes.
+	fmt.Fprintf(&b, "# Active upstream configuration: %x\n", sha256.Sum256([]byte(RenderDnsdist(cfg))))
 	fmt.Fprintf(&b, "server:\n    interface: 127.0.0.1\n    port: 5335\n    do-daemonize: no\n    directory: %q\n    pidfile: \"\"\n    module-config: %q\n    access-control: 127.0.0.0/8 allow\n", dir, modCfg)
 	if cfg.DNS.EnableDNSSEC {
 		b.WriteString("    auto-trust-anchor-file: \"/usr/share/dns/root.key\"\n")
 	}
+	// The ingress now sends ordinary public queries directly to Unbound.
+	// Keep rebinding protection on that path as well as the local dnsmasq path.
+	if cfg.DNS.IsRebindProtectionEnabled() {
+		for _, prefix := range []string{"0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "::/128", "::1/128", "fc00::/7", "fe80::/10", "::ffff:10.0.0.0/104", "::ffff:127.0.0.0/104", "::ffff:169.254.0.0/112", "::ffff:172.16.0.0/108", "::ffff:192.168.0.0/112"} {
+			fmt.Fprintf(&b, "    private-address: %s\n", prefix)
+		}
+	}
+	// Local liveness probe is independent of upstream health and cache state.
+	b.WriteString("    local-zone: \"nexvia-dns-health.invalid.\" static\n")
 
 	// Unbound owns recursion, cache and optional DNSSEC validation. The
 	// loopback DNS dispatcher owns ordered, authenticated upstream selection.
@@ -987,7 +1006,42 @@ func RenderDNSIngress(cfg domain.BaseConfig) string {
 	// Physical ingress and the nft input guard restrict the listeners to LAN.
 	// The IPv6 delegated prefix is not known until networkd obtains the PD.
 	b.WriteString("setACL({\"0.0.0.0/0\",\"::/0\"})\n")
-	b.WriteString("setServFailWhenNoServer(true)\nnewServer({address=\"127.0.0.1:1053\",name=\"local-dnsmasq\",checkInterval=3,checkName=\"nexvia.home.arpa.\",checkType=\"A\"})\n")
+	b.WriteString("setServFailWhenNoServer(true)\nnewServer({address=\"127.0.0.1:1053\",name=\"local-dnsmasq\",pool=\"local\",checkInterval=3,checkName=\"nexvia.home.arpa.\",checkType=\"A\"})\n")
+	b.WriteString("newServer({address=\"127.0.0.1:5335\",name=\"public-unbound\",checkInterval=3,checkName=\"nexvia-dns-health.invalid.\",checkType=\"SOA\"})\n")
+	// dnsmasq still owns local names, reverse lookup, explicit forwarding and
+	// existing domain ACL nftset rules. The default public path skips it.
+	b.WriteString("addAction(QNameLabelsCountRule(2,127), PoolAction(\"local\"))\n")
+	domains := []string{"home.arpa", "in-addr.arpa", "ip6.arpa", cfg.DNS.LocalDomain}
+	for _, record := range cfg.DNS.LocalRecords {
+		domains = append(domains, record.Name)
+	}
+	for _, lan := range cfg.LANs {
+		for _, lease := range lan.StaticLeases {
+			domains = append(domains, lease.Hostname)
+		}
+	}
+	for _, policy := range cfg.DNS.ResolvePolicies {
+		if policy.Upstream != "" {
+			domains = append(domains, policy.Domain)
+		}
+	}
+	for _, restriction := range cfg.Security.AccessRestrictions {
+		if restriction.Enabled {
+			domains = append(domains, restriction.BlockDomains...)
+		}
+	}
+	for _, raw := range domains {
+		name := strings.Trim(strings.TrimPrefix(raw, "*."), ".")
+		if raw == "" {
+			continue
+		}
+		if name == "" || strings.ContainsAny(name, "*?") {
+			// Preserve legacy wildcard semantics instead of bypassing an ACL.
+			b.WriteString("addAction(AllRule(), PoolAction(\"local\"))\n")
+			break
+		}
+		fmt.Fprintf(&b, "addAction(QNameSuffixRule(%q), PoolAction(\"local\"))\n", name+".")
+	}
 	if len(DNSAssociationPolicy(cfg).Domains) > 0 {
 		b.WriteString("dofile(\"/usr/share/nexvia/dns-association/ingress.lua\")\n")
 	}
@@ -1005,7 +1059,7 @@ func RenderDnsdist(cfg domain.BaseConfig) string {
 	var ordered []domain.UpstreamDNS
 	for _, primary := range []bool{true, false} {
 		for _, upstream := range cfg.DNS.Upstreams {
-			if upstream.IsPrimary == primary && (!cfg.DNS.NoPlaintextFallback || upstream.DoT) {
+			if !upstream.Disabled && upstream.EffectiveGroup() == cfg.DNS.EffectiveUpstreamGroup() && upstream.IsPrimary == primary && (!cfg.DNS.NoPlaintextFallback || upstream.Encrypted()) {
 				ordered = append(ordered, upstream)
 			}
 		}
@@ -1015,14 +1069,26 @@ func RenderDnsdist(cfg domain.BaseConfig) string {
 		if err != nil || upstream.Port < 1 || upstream.Port > 65535 {
 			continue
 		}
+		var dohHost, dohPath string
+		if upstream.EffectiveProtocol() == "doh" {
+			dohHost, dohPath, err = upstream.DoHURLParts()
+			if err != nil {
+				continue
+			}
+		}
 		endpoint := netip.AddrPortFrom(address, uint16(upstream.Port)).String()
 		fmt.Fprintf(&b, "newServer({address=%q, name=%q, order=%d, checkName=\".\", checkType=\"SOA\", checkInterval=3, maxCheckFailures=2, rise=2, reconnectOnUp=true", endpoint, upstream.Name, index+1)
-		if upstream.DoT {
+		if upstream.EffectiveProtocol() == "tcp" {
+			b.WriteString(", tcpOnly=true, checkTCP=true")
+		}
+		if upstream.Encrypted() {
 			// A fresh TLS health check can take longer than a regular query
 			// over a reused connection. Allow it to finish within the 3s
 			// probe interval before declaring the upstream unavailable.
 			b.WriteString(", checkTimeout=2500, tls=\"openssl\", validateCertificates=true, caStore=\"/etc/ssl/certs/ca-certificates.crt\"")
-			if upstream.TLSName != "" {
+			if upstream.EffectiveProtocol() == "doh" {
+				fmt.Fprintf(&b, ", subjectName=%q, dohPath=%q", dohHost, dohPath)
+			} else if upstream.TLSName != "" {
 				fmt.Fprintf(&b, ", subjectName=%q", upstream.TLSName)
 			} else {
 				fmt.Fprintf(&b, ", subjectAddr=%q", address.String())
@@ -1078,8 +1144,9 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 	// AUD-FIELD-001 defensive hardening: use bind-dynamic + dhcp-authoritative + explicit leasefile
 	// so LAN bridge/interface link flaps or systemd-networkd reloads never detach UDP 67 sockets.
 	b.WriteString("bind-dynamic\ndhcp-authoritative\ndhcp-leasefile=/var/lib/misc/dnsmasq.leases\nno-resolv\nno-hosts\ndomain-needed\nbogus-priv\nport=1053\nlisten-address=127.0.0.1\n")
+	b.WriteString("cache-size=0\n")
 	if cfg.DNS.EnableDNSSEC {
-		b.WriteString("proxy-dnssec\ncache-size=0\n")
+		b.WriteString("proxy-dnssec\n")
 	}
 	if cfg.DNS.IsRebindProtectionEnabled() {
 		b.WriteString("stop-dns-rebind\n")
@@ -1159,9 +1226,20 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 			}
 			writeDHCPRange(&b, l.Name, pool.Start, pool.End, pl, l.DHCPExclusions)
 		}
-		// dnsmasq chooses its address in the offered subnet for the default
-		// router and DNS options. A LAN-wide override to the primary address
-		// would strand clients using an additional IPv4 subnet.
+		// dnsmasq suppresses its implicit DHCP DNS option on a non-standard
+		// DNS port. Its 0.0.0.0 option placeholder selects the local address
+		// in the offered subnet, including additional IPv4 subnets.
+		if len(l.DHCPDNSServers) > 0 {
+			fmt.Fprintf(&b, "dhcp-option=tag:%s,option:dns-server,%s\n", l.Name, strings.Join(l.DHCPDNSServers, ","))
+		} else {
+			hasLegacyDNS := false
+			for _, opt := range l.DHCPOptions {
+				hasLegacyDNS = hasLegacyDNS || domain.IsDHCPDNSOption(opt)
+			}
+			if !hasLegacyDNS {
+				fmt.Fprintf(&b, "dhcp-option=tag:%s,option:dns-server,0.0.0.0\n", l.Name)
+			}
+		}
 		for _, opt := range l.DHCPOptions {
 			if o := strings.TrimSpace(opt); o != "" {
 				fmt.Fprintf(&b, "dhcp-option=tag:%s,%s\n", l.Name, o)

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -14,8 +15,57 @@ type UpstreamDNS struct {
 	Address   string `json:"address"`
 	Port      int    `json:"port"`
 	DoT       bool   `json:"dot"`
+	Protocol  string `json:"protocol,omitempty"`
+	DoHURL    string `json:"doh_url,omitempty"`
+	Service   string `json:"service,omitempty"` // explicit optional PaoPaoDNS endpoint
+	Group     string `json:"group,omitempty"`   // empty: default scheme for existing records
+	Disabled  bool   `json:"disabled,omitempty"`
 	TLSName   string `json:"tls_name,omitempty"`
 	IsPrimary bool   `json:"is_primary"`
+}
+
+// EffectiveProtocol preserves the original boolean-based stored configuration.
+func (u UpstreamDNS) EffectiveProtocol() string {
+	if u.Protocol != "" {
+		return u.Protocol
+	}
+	if u.DoT {
+		return "dot"
+	}
+	return "udp"
+}
+
+func (u UpstreamDNS) Encrypted() bool {
+	return u.EffectiveProtocol() == "dot" || u.EffectiveProtocol() == "doh"
+}
+
+func (u UpstreamDNS) EffectiveGroup() string {
+	if u.Group == "" {
+		return "default"
+	}
+	return u.Group
+}
+
+// DoHURLParts uses an explicit bootstrap IP, never a DNS lookup through the
+// resolver being configured. The URL provides its authenticated HTTP identity.
+func (u UpstreamDNS) DoHURLParts() (host, path string, err error) {
+	parsed, err := url.Parse(u.DoHURL)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" ||
+		parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
+		parsed.Path == "" || strings.ContainsAny(parsed.EscapedPath(), "\r\n") {
+		return "", "", errors.New("DoH requires an HTTPS URL with a DNS query path")
+	}
+	port := 443
+	if raw := parsed.Port(); raw != "" {
+		port, err = strconv.Atoi(raw)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	if port != u.Port || (u.TLSName != "" && !strings.EqualFold(u.TLSName, parsed.Hostname())) {
+		return "", "", errors.New("DoH URL port and TLS identity must match the upstream configuration")
+	}
+	return parsed.Hostname(), parsed.EscapedPath(), nil
 }
 
 // LocalDNSRecord models DNS-05 (A, AAAA, or CNAME).
@@ -39,6 +89,7 @@ type BaseDNSConfig struct {
 	ListenAddrs         []string           `json:"listen_addrs"` // Bound strictly to LAN IPs, never 0.0.0.0
 	UnboundConfigDir    string             `json:"unbound_config_dir"`
 	Upstreams           []UpstreamDNS      `json:"upstreams"`
+	ActiveUpstreamGroup string             `json:"active_upstream_group,omitempty"`
 	LocalRecords        []LocalDNSRecord   `json:"local_records,omitempty"`
 	ResolvePolicies     []DNSResolvePolicy `json:"resolve_policies,omitempty"`
 	NFTSetDirectDomain  []string           `json:"nftset_direct_domains,omitempty"`
@@ -46,6 +97,13 @@ type BaseDNSConfig struct {
 	RebindProtection    *bool              `json:"rebind_protection,omitempty"` // DNS-06: defaults to true
 	EnableDNSSEC        bool               `json:"enable_dnssec,omitempty"`     // DNS-06
 	BlockExternalDNS53  bool               `json:"block_external_dns53,omitempty"`
+}
+
+func (d BaseDNSConfig) EffectiveUpstreamGroup() string {
+	if d.ActiveUpstreamGroup == "" {
+		return "default"
+	}
+	return d.ActiveUpstreamGroup
 }
 
 func (d BaseDNSConfig) IsRebindProtectionEnabled() bool {
@@ -121,15 +179,37 @@ func (d BaseDNSConfig) Validate() error {
 		return errors.New("at least one upstream DNS server is required")
 	}
 	hasEncrypted := false
+	hasEnabled := false
 	for _, u := range d.Upstreams {
+		if !isSafeToken(u.EffectiveGroup()) || strings.TrimSpace(u.Group) != u.Group || len(u.Group) > 64 {
+			return fmt.Errorf("invalid DNS upstream group %q", u.Group)
+		}
 		if address, err := netip.ParseAddr(u.Address); err != nil || address.IsUnspecified() || address.IsMulticast() {
 			return fmt.Errorf("invalid DNS upstream address %q", u.Address)
 		}
 		if u.Port < 1 || u.Port > 65535 {
 			return fmt.Errorf("invalid DNS upstream port %d", u.Port)
 		}
-		if u.DoT {
-			hasEncrypted = true
+		switch u.EffectiveProtocol() {
+		case "udp", "tcp", "dot", "doh":
+		default:
+			return fmt.Errorf("unsupported DNS upstream protocol %q", u.Protocol)
+		}
+		if u.Service != "" && u.Service != "paopaodns" {
+			return fmt.Errorf("unknown DNS service reference %q", u.Service)
+		}
+		if u.EffectiveProtocol() == "doh" {
+			if _, _, err := u.DoHURLParts(); err != nil {
+				return err
+			}
+		} else if u.DoHURL != "" {
+			return errors.New("doh_url requires the DoH protocol")
+		}
+		if !u.Disabled && u.EffectiveGroup() == d.EffectiveUpstreamGroup() {
+			hasEnabled = true
+			if u.Encrypted() {
+				hasEncrypted = true
+			}
 		}
 	}
 	forwardZones := map[string]bool{}
@@ -173,8 +253,11 @@ func (d BaseDNSConfig) Validate() error {
 			return fmt.Errorf("unsupported local DNS record type %q", rec.Type)
 		}
 	}
+	if !hasEnabled {
+		return errors.New("at least one DNS upstream in the active group must be enabled")
+	}
 	if d.NoPlaintextFallback && !hasEncrypted {
-		return errors.New("N07: no_plaintext_fallback=true requires at least one DoT encrypted upstream")
+		return errors.New("N07: no_plaintext_fallback=true requires at least one DoT or DoH encrypted upstream")
 	}
 	return nil
 }

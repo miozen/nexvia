@@ -18,6 +18,26 @@ type fakeRunner struct {
 	ran      []string
 }
 
+type dnsHealthRunner struct{ fakeRunner }
+
+func (r *dnsHealthRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if name == "systemctl" {
+		return []byte("123\n"), nil
+	}
+	if name == "journalctl" && strings.Contains(strings.Join(args, " "), "--reverse") {
+		return []byte("backend.address=\"10.0.0.1:853\" backend.name=\"primary\" backend.protocol=\"DoT\" backend.health_check.status=\"up\"\n" +
+			"backend.address=\"10.0.0.1:853\" backend.name=\"primary\" backend.protocol=\"DoT\" backend.health_check.status=\"down\"\n"), nil
+	}
+	return nil, errors.New("unexpected health query")
+}
+
+func TestDNSUpstreamHealthUsesLatestCurrentProcessEvent(t *testing.T) {
+	states := readDNSUpstreamHealth(context.Background(), &dnsHealthRunner{})
+	if len(states) != 1 || states[0].Status != "up" || states[0].Name != "primary" {
+		t.Fatalf("expected newest status only, got %+v", states)
+	}
+}
+
 func (f *fakeRunner) LookPath(file string) (string, error) {
 	if file == "nft" || file == "sysctl" || file == "dnsmasq" {
 		return "/usr/sbin/" + file, nil

@@ -60,6 +60,18 @@ type DHCPStaticLease struct {
 	Hostname string `json:"hostname,omitempty"`
 }
 
+// IsDHCPDNSOption identifies the legacy DHCPv4 option 6 representation.
+func IsDHCPDNSOption(option string) bool {
+	for _, part := range strings.Split(option, ",") {
+		part = strings.TrimSpace(part)
+		if strings.HasPrefix(part, "tag:") || strings.HasPrefix(part, "set:") {
+			continue
+		}
+		return part == "6" || part == "option:6" || part == "option:dns-server"
+	}
+	return false
+}
+
 // LANConfig models NET-03 / NET-04 / NET-05.
 type LANConfig struct {
 	Name           string            `json:"name"`
@@ -74,11 +86,13 @@ type LANConfig struct {
 	DHCPStart      string            `json:"dhcp_start,omitempty"`
 	DHCPEnd        string            `json:"dhcp_end,omitempty"`
 	DHCPLeaseTime  string            `json:"dhcp_lease_time,omitempty"`
-	DHCPPools      []DHCPPool        `json:"dhcp_pools,omitempty"`      // N04 multi-pool
-	DHCPExclusions []string          `json:"dhcp_exclusions,omitempty"` // N04 excluded IPs
-	DHCPMacAllow   []string          `json:"dhcp_mac_allow,omitempty"`  // N04 MAC allowlist
-	DHCPMacDeny    []string          `json:"dhcp_mac_deny,omitempty"`   // N04 MAC denylist
-	DHCPOptions    []string          `json:"dhcp_options,omitempty"`    // N04 custom DHCP options
+	DHCPDNSServers []string          `json:"dhcp_dns_servers,omitempty"` // empty: offered subnet's router
+	IPv6DNSServers []string          `json:"ipv6_dns_servers,omitempty"` // empty: router link-local RDNSS
+	DHCPPools      []DHCPPool        `json:"dhcp_pools,omitempty"`       // N04 multi-pool
+	DHCPExclusions []string          `json:"dhcp_exclusions,omitempty"`  // N04 excluded IPs
+	DHCPMacAllow   []string          `json:"dhcp_mac_allow,omitempty"`   // N04 MAC allowlist
+	DHCPMacDeny    []string          `json:"dhcp_mac_deny,omitempty"`    // N04 MAC denylist
+	DHCPOptions    []string          `json:"dhcp_options,omitempty"`     // N04 custom DHCP options
 	StaticLeases   []DHCPStaticLease `json:"static_leases,omitempty"`
 	IsManagement   bool              `json:"is_management"`
 }
@@ -312,6 +326,24 @@ func (c BaseConfig) Validate() error {
 			}
 			if !validPool(sAddr, eAddr) {
 				return fmt.Errorf("DHCP range %s-%s outside LAN %q subnet %s", sAddr, eAddr, l.Name, masked)
+			}
+		}
+		for _, servers := range []struct {
+			addresses []string
+			ipv4      bool
+		}{{l.DHCPDNSServers, true}, {l.IPv6DNSServers, false}} {
+			seen := map[netip.Addr]bool{}
+			for _, raw := range servers.addresses {
+				addr, err := netip.ParseAddr(raw)
+				if err != nil || addr.Is4() != servers.ipv4 || addr.Is4In6() || addr.Zone() != "" || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLoopback() || seen[addr] {
+					return fmt.Errorf("invalid or duplicate LAN %q DNS server %q", l.Name, raw)
+				}
+				seen[addr] = true
+			}
+		}
+		for _, opt := range l.DHCPOptions {
+			if len(l.DHCPDNSServers) > 0 && IsDHCPDNSOption(opt) {
+				return fmt.Errorf("LAN %q has both custom DNS servers and a legacy DHCP DNS option", l.Name)
 			}
 		}
 		// N04: Validate additional DHCP pools, exclusions, and MAC lists

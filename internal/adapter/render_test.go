@@ -282,3 +282,57 @@ func TestDNSSECExplicitForwardUsesValidator(t *testing.T) {
 		t.Fatal(ub)
 	}
 }
+
+func TestDNSStage2ProtocolsAndPublicBranch(t *testing.T) {
+	cfg := domain.BaseConfig{
+		DNS: domain.BaseDNSConfig{
+			NoPlaintextFallback: true,
+			LocalDomain:         "lan",
+			Upstreams: []domain.UpstreamDNS{
+				{Name: "doh", Address: "9.9.9.9", Port: 443, Protocol: "doh", DoHURL: "https://dns.quad9.net/dns-query"},
+				{Name: "plain", Address: "1.1.1.1", Port: 53, Protocol: "tcp"},
+			},
+		},
+	}
+	if dd := RenderDnsdist(cfg); !strings.Contains(dd, `subjectName="dns.quad9.net", dohPath="/dns-query"`) || strings.Contains(dd, "plain") {
+		t.Fatal(dd)
+	}
+	cfg.DNS.NoPlaintextFallback = false
+	if dd := RenderDnsdist(cfg); !strings.Contains(dd, "tcpOnly=true, checkTCP=true") {
+		t.Fatal(dd)
+	}
+	if ingress := RenderDNSIngress(cfg); !strings.Contains(ingress, `address="127.0.0.1:5335"`) || !strings.Contains(ingress, `QNameSuffixRule("lan."), PoolAction("local")`) {
+		t.Fatal(ingress)
+	}
+	if ub := RenderUnbound(cfg); !strings.Contains(ub, "private-address: 127.0.0.0/8") {
+		t.Fatal(ub)
+	}
+	before := RenderUnbound(cfg)
+	cfg.DNS.Upstreams[1].Group = "local"
+	cfg.DNS.ActiveUpstreamGroup = "local"
+	if dd := RenderDnsdist(cfg); !strings.Contains(dd, "tcpOnly=true") || strings.Contains(dd, "dohPath") {
+		t.Fatal(dd)
+	}
+	if RenderUnbound(cfg) == before {
+		t.Fatal("switching the upstream scheme must invalidate the resolver configuration and cache")
+	}
+}
+
+func TestDHCPDNSAutomaticWithSeparateDNSListener(t *testing.T) {
+	cfg := domain.BaseConfig{LANs: []domain.LANConfig{
+		{Name: "lan1", BridgeName: "br_lan1", CIDR: "10.10.10.1/24", DHCPEnabled: true, DHCPStart: "10.10.10.100", DHCPEnd: "10.10.10.200"},
+	}}
+	auto := "dhcp-option=tag:lan1,option:dns-server,0.0.0.0"
+	if dm := RenderDnsmasq(cfg); !strings.Contains(dm, auto) {
+		t.Fatal(dm)
+	}
+	cfg.LANs[0].DHCPDNSServers = []string{"10.10.10.2", "10.10.10.3"}
+	if dm := RenderDnsmasq(cfg); strings.Contains(dm, auto) || !strings.Contains(dm, "dhcp-option=tag:lan1,option:dns-server,10.10.10.2,10.10.10.3") {
+		t.Fatal(dm)
+	}
+	cfg.LANs[0].DHCPDNSServers = nil
+	cfg.LANs[0].DHCPOptions = []string{"6,10.10.10.9"}
+	if dm := RenderDnsmasq(cfg); strings.Contains(dm, auto) || !strings.Contains(dm, "dhcp-option=tag:lan1,6,10.10.10.9") {
+		t.Fatal(dm)
+	}
+}

@@ -1044,8 +1044,53 @@ type RuntimeState struct {
 	IPv6Prefixes       []IPv6PrefixStatus  `json:"ipv6_prefixes,omitempty"`
 	ChronyStatus       string              `json:"chrony_status,omitempty"`
 	DNSAssociationGate string              `json:"dns_association_gate"`
+	DNSUpstreamHealth  []DNSUpstreamHealth `json:"dns_upstream_health,omitempty"`
 	Services           map[string]string   `json:"services"`
 	SampledAtUTC       string              `json:"sampled_at_utc"`
+}
+
+type DNSUpstreamHealth struct {
+	Name     string `json:"name"`
+	Address  string `json:"address"`
+	Protocol string `json:"protocol"`
+	Status   string `json:"status"`
+}
+
+// readDNSUpstreamHealth reads only the current dispatcher process's reported
+// states. Missing events remain unknown (never infer health from config).
+func readDNSUpstreamHealth(ctx context.Context, runner CommandRunner) []DNSUpstreamHealth {
+	out, err := runner.Run(ctx, "systemctl", "show", "dnsdist.service", "-p", "MainPID", "--value")
+	pid, parseErr := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || parseErr != nil || pid <= 0 {
+		return nil
+	}
+	out, err = runner.Run(ctx, "journalctl", "-b", "-u", "dnsdist.service", "_PID="+strconv.Itoa(pid), "-g", "backend.health_check.status=", "-n", "250", "--reverse", "-o", "cat", "--no-pager")
+	if err != nil {
+		return nil
+	}
+	field := func(line, key string) string {
+		_, value, ok := strings.Cut(line, key+"=\"")
+		if !ok {
+			return ""
+		}
+		value, _, ok = strings.Cut(value, "\"")
+		if !ok {
+			return ""
+		}
+		return value
+	}
+	var states []DNSUpstreamHealth
+	seen := map[string]bool{}
+	for _, line := range strings.Split(string(out), "\n") {
+		s := DNSUpstreamHealth{Name: field(line, "backend.name"), Address: field(line, "backend.address"), Protocol: field(line, "backend.protocol"), Status: field(line, "backend.health_check.status")}
+		key := s.Name + "\x00" + s.Address + "\x00" + s.Protocol
+		if s.Name == "" || s.Address == "" || (s.Status != "up" && s.Status != "down") || seen[key] {
+			continue
+		}
+		seen[key] = true
+		states = append(states, s)
+	}
+	return states
 }
 
 // ReadRuntimeState reads live OS state directly from Linux kernel/netlink/systemd.
@@ -1133,6 +1178,9 @@ func ReadRuntimeState(ctx context.Context, runner CommandRunner) RuntimeState {
 			}
 		}
 		st.Services[unit] = val
+	}
+	if st.Services["dnsdist.service"] == "active" {
+		st.DNSUpstreamHealth = readDNSUpstreamHealth(ctx, runner)
 	}
 	return st
 }

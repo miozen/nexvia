@@ -242,6 +242,12 @@
             <el-table-column label="租期" width="90">
               <template #default="{ row }"><span class="nx-mono">{{ row.dhcp_lease_time || '12h' }}</span></template>
             </el-table-column>
+            <el-table-column label="IPv4 DNS 下发" min-width="160">
+              <template #default="{ row }">{{ dhcpDNSDisplay(row) }}</template>
+            </el-table-column>
+            <el-table-column label="IPv6 DNS (RDNSS)" min-width="160">
+              <template #default="{ row }">{{ row.enable_ipv6_ra ? ((row.ipv6_dns_servers || []).join(', ') || '路由器链路本地地址') : '未启用 RA' }}</template>
+            </el-table-column>
             <el-table-column label="操作" width="100">
               <template #default="{ $index }">
                 <el-button size="small" link type="primary" :disabled="readonly" @click="openDhcpPoolDrawer($index)">编辑池</el-button>
@@ -301,7 +307,7 @@
         <el-tab-pane label="高级选项说明" name="advanced">
           <div class="nx-notice-bar">
             <span>ⓘ</span>
-            <div>停用某 LAN 的 DHCP 服务时会自动保留已配置的地址池与静态保留条目；DNS 与网关选项默认随对应 LAN 管理地址自动下发，无需手动填写重复参数。</div>
+            <div>DNS 默认随对应 LAN 的网关自动下发。可独立编辑 IPv4 DNS 和 IPv6 RDNSS；使用自建 DNS 时需填客户端可达的标准 53 端口服务地址，直接查询外部 DNS 不具备系统域名关联。</div>
           </div>
         </el-tab-pane>
       </el-tabs>
@@ -417,7 +423,7 @@
       <div class="nx-pagehead">
         <div>
           <h1>DNS 基础设置</h1>
-          <div class="nx-pagehead-sub">系统采用独立入口、缓存和上游解析链路，基础联网不依赖任何可选自建 DNS 或代理组件。</div>
+          <div class="nx-pagehead-sub">本地与公网 DNS 分支解析，基础联网独立运行。</div>
         </div>
         <div class="nx-pagehead-actions">
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
@@ -425,13 +431,16 @@
       </div>
 
       <div class="nx-flow">
-        <div class="nx-flow-step"><b>1. DNS 入口 (dnsdist :53)</b><span>受信任 LAN 的客户端解析与域名关联</span></div>
+        <div class="nx-flow-step"><b>DNS 入口 (dnsdist :53)</b><span>客户端解析与域名关联</span></div>
         <span class="nx-flow-arr">→</span>
-        <div class="nx-flow-step"><b>2. 本地解析 (dnsmasq :1053)</b><span>DHCP 主机名、本地记录和解析策略</span></div>
+        <div class="nx-flow-step"><b>本地及专用解析 (dnsmasq :1053)</b><span>DHCP 主机名、本地记录、反向查询及指定域名策略</span></div>
+      </div>
+      <div class="nx-flow">
+        <div class="nx-flow-step"><b>DNS 入口 (dnsdist :53)</b><span>普通公网解析</span></div>
         <span class="nx-flow-arr">→</span>
-        <div class="nx-flow-step"><b>3. 缓存与验证 (Unbound :5335)</b><span>DNS 缓存与可选 DNSSEC 校验</span></div>
+        <div class="nx-flow-step"><b>缓存与验证 (Unbound :5335)</b><span>DNS 缓存与可选 DNSSEC 校验</span></div>
         <span class="nx-flow-arr">→</span>
-        <div class="nx-flow-step"><b>4. 上游调度 (dnsdist :5354)</b><span>主备上游健康检查、DoT 加密与证书验证</span></div>
+        <div class="nx-flow-step"><b>上游调度 (dnsdist :5354)</b><span>主备健康检查、UDP/TCP/DoT/DoH</span></div>
       </div>
 
       <el-card shadow="never">
@@ -456,30 +465,47 @@
       <div class="nx-pagehead">
         <div>
           <h1>系统上游 DNS</h1>
-          <div class="nx-pagehead-sub">配置系统主备上游 DNS 服务器（推荐使用 DoT 加密上游）。</div>
+          <div class="nx-pagehead-sub">配置系统主备上游，健康状态来自当前运行进程的最近探测记录。</div>
         </div>
         <div class="nx-pagehead-actions">
+          <el-button size="small" @click="reloadDNSHealth" :loading="dnsHealthLoading">刷新健康状态</el-button>
           <el-button size="small" :disabled="readonly" @click="openUpstreamDrawer(-1)">＋ 新增上游</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
       </div>
 
       <el-card shadow="never">
+        <div class="nx-toolbar">
+          <span>当前上游方案</span>
+          <el-select v-model="activeUpstreamGroup" :disabled="readonly" style="width: 200px">
+            <el-option v-for="group in upstreamGroups" :key="group" :label="group === 'default' ? '默认方案' : group" :value="group" />
+          </el-select>
+          <span class="muted">故障切换仅在当前方案的授权上游之间执行。</span>
+        </div>
         <el-table :data="cfg.dns.upstreams" size="small" border>
           <el-table-column prop="name" label="名称" width="140" />
+          <el-table-column label="方案" width="110"><template #default="{ row }">{{ row.group || 'default' }}</template></el-table-column>
           <el-table-column label="服务器地址" width="170"><template #default="{ row }"><span class="nx-mono">{{ row.address }}</span></template></el-table-column>
           <el-table-column label="端口" width="85"><template #default="{ row }"><span class="nx-mono">{{ row.port }}</span></template></el-table-column>
-          <el-table-column label="加密方式" width="110">
+          <el-table-column label="协议" width="110">
             <template #default="{ row }">
-              <span class="nx-badge" :class="row.dot ? 'ok' : 'warn'">{{ row.dot ? 'DoT 加密' : '普通 UDP' }}</span>
+              <span class="nx-badge" :class="isEncryptedUpstream(row) ? 'ok' : 'warn'">{{ upstreamProtocol(row).toUpperCase() }}</span>
+              <span v-if="(row.group || 'default') !== activeUpstreamGroup" class="muted"> 未选用</span>
+              <span v-else-if="row.disabled" class="muted"> 已停用</span>
+              <span v-else-if="cfg.dns.no_plaintext_fallback && !isEncryptedUpstream(row)" class="muted"> 严格策略排除</span>
             </template>
           </el-table-column>
-          <el-table-column label="TLS SNI"><template #default="{ row }"><span class="nx-mono">{{ row.tls_name || '-' }}</span></template></el-table-column>
+          <el-table-column label="TLS 域名 / DoH URL" min-width="180"><template #default="{ row }"><span class="nx-mono">{{ row.doh_url || row.tls_name || '-' }}</span></template></el-table-column>
           <el-table-column label="优先级" width="90">
-            <template #default="{ row }"><span class="nx-badge" :class="row.is_primary ? 'info' : ''">{{ row.is_primary ? '主用' : '备用' }}</span></template>
+            <template #default="{ row, $index }"><span class="nx-badge" :class="row.is_primary ? 'info' : ''">{{ upstreamPriority($index) }} · {{ row.is_primary ? '主用' : '备用' }}</span></template>
           </el-table-column>
-          <el-table-column label="操作" width="130">
+          <el-table-column label="最近探测" width="105">
+            <template #default="{ row }">{{ upstreamHealth(row) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="190">
             <template #default="{ $index, row }">
+              <el-button size="small" link :disabled="readonly || $index === 0" @click="moveUpstream($index, -1)">上移</el-button>
+              <el-button size="small" link :disabled="readonly || $index === cfg.dns.upstreams.length - 1" @click="moveUpstream($index, 1)">下移</el-button>
               <el-button size="small" link type="primary" :disabled="readonly" @click="openUpstreamDrawer($index)">编辑</el-button>
               <el-button size="small" link type="danger" :disabled="readonly || cfg.dns.upstreams.length <= 1" @click="removeUpstream($index, row.name)">删除</el-button>
             </template>
@@ -583,6 +609,9 @@
         <el-form-item label="起始地址"><el-input v-model="dhcpPoolDraft.dhcp_start" placeholder="10.10.10.100" /></el-form-item>
         <el-form-item label="结束地址"><el-input v-model="dhcpPoolDraft.dhcp_end" placeholder="10.10.10.199" /></el-form-item>
         <el-form-item label="默认租期"><el-input v-model="dhcpPoolDraft.dhcp_lease_time" placeholder="12h" /></el-form-item>
+        <el-form-item label="IPv4 DNS（留空自动）"><el-input v-model="dhcpDNSDraft" placeholder="10.10.20.1, 10.10.20.2" /></el-form-item>
+        <el-form-item label="IPv6 DNS / RDNSS（留空自动）"><el-input v-model="rdnssDraft" placeholder="fd00::53, fd00::54" /></el-form-item>
+        <div class="muted">多个地址使用逗号分隔。直接下发自建 DNS 需保证地址可达及 ACL 允许，客户端自行决定使用顺序。</div>
       </el-form>
       <template #footer>
         <el-button @click="dhcpPoolDrawerOpen = false">取消</el-button>
@@ -628,11 +657,26 @@
     <el-drawer v-model="upstreamDrawerOpen" :title="upstreamEditIdx < 0 ? '新增上游 DNS' : '编辑上游 DNS'" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="名称"><el-input v-model="upstreamDraft.name" /></el-form-item>
-        <el-form-item label="服务器 IP"><el-input v-model="upstreamDraft.address" placeholder="1.1.1.1" /></el-form-item>
+        <el-form-item label="所属方案"><el-input v-model="upstreamDraft.group" placeholder="default 或自定义方案名称" /></el-form-item>
+        <el-form-item label="服务来源">
+          <el-select v-model="upstreamDraft.service" @change="changeUpstreamService">
+            <el-option label="自定义上游" value="" />
+            <el-option label="PaoPaoDNS（独立端点）" value="paopaodns" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="协议类型"><el-select v-model="upstreamDraft.protocol" @change="changeUpstreamProtocol">
+          <el-option label="UDP（支持 TCP 回退）" value="udp" />
+          <el-option label="TCP" value="tcp" />
+          <el-option label="DoT" value="dot" />
+          <el-option label="DoH" value="doh" />
+        </el-select></el-form-item>
+        <el-form-item :label="upstreamDraft.protocol === 'doh' ? 'Bootstrap IP（实际服务器地址）' : '服务器 IP'"><el-input v-model="upstreamDraft.address" placeholder="1.1.1.1" /></el-form-item>
         <el-form-item label="端口"><el-input-number v-model="upstreamDraft.port" :min="1" :max="65535" style="width: 100%" /></el-form-item>
-        <el-form-item label="启用 DoT 加密"><el-switch v-model="upstreamDraft.dot" /></el-form-item>
-        <el-form-item label="TLS SNI 域名" v-if="upstreamDraft.dot"><el-input v-model="upstreamDraft.tls_name" placeholder="one.one.one.one" /></el-form-item>
+        <el-form-item label="TLS 验证域名" v-if="upstreamDraft.protocol === 'dot'"><el-input v-model="upstreamDraft.tls_name" placeholder="one.one.one.one" /></el-form-item>
+        <el-form-item label="DoH URL" v-if="upstreamDraft.protocol === 'doh'"><el-input v-model="upstreamDraft.doh_url" placeholder="https://dns.quad9.net/dns-query" /></el-form-item>
+        <div v-if="upstreamDraft.service === 'paopaodns'" class="muted">填写已安装或自建服务的可达端点，安装或停用组件不会自动修改系统 DNS。普通 DNS 端点受禁止明文策略约束。</div>
         <el-form-item label="设为主用上游"><el-switch v-model="upstreamDraft.is_primary" /></el-form-item>
+        <el-form-item label="停用此上游"><el-switch v-model="upstreamDraft.disabled" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="upstreamDrawerOpen = false">取消</el-button>
@@ -715,6 +759,9 @@ const cfg = ref<BaseConfig | null>(null)
 const interfaces = ref<InterfaceSnapshot[]>([])
 const leases = ref<DHCPLease[]>([])
 const leaseErr = ref('')
+type DNSUpstreamHealth = { name: string; address: string; protocol: string; status: string }
+const dnsUpstreamHealth = ref<DNSUpstreamHealth[]>([])
+const dnsHealthLoading = ref(false)
 
 // Tabs & Search
 const net01Tab = ref('physical')
@@ -750,6 +797,8 @@ const lanDraft = reactive<LANConfig>({
 
 const dhcpPoolDrawerOpen = ref(false)
 const dhcpPoolEditIdx = ref(0)
+const dhcpDNSDraft = ref('')
+const rdnssDraft = ref('')
 const dhcpPoolDraft = reactive<LANConfig>({
   name: 'lan1',
   bridge_name: 'br_lan1',
@@ -773,6 +822,11 @@ const natDraft = reactive<NATRule>({ name: 'nat-1', src_cidr: '10.10.10.0/24', o
 const upstreamDrawerOpen = ref(false)
 const upstreamEditIdx = ref(-1)
 const upstreamDraft = reactive<UpstreamDNS>({ name: 'dot-backup', address: '9.9.9.9', port: 853, dot: true, tls_name: 'dns.quad9.net', is_primary: false })
+const activeUpstreamGroup = computed({
+  get: () => cfg.value?.dns.active_upstream_group || 'default',
+  set: value => { if (cfg.value) cfg.value.dns.active_upstream_group = value },
+})
+const upstreamGroups = computed(() => [...new Set((cfg.value?.dns.upstreams || []).map(item => item.group || 'default'))])
 
 const localDnsDrawerOpen = ref(false)
 const localDnsEditIdx = ref(-1)
@@ -865,9 +919,10 @@ async function reloadAll() {
   try {
     const [cfgResp, rtResp] = await Promise.all([
       apiRequest<{ configured: boolean; config?: BaseConfig }>('/api/v1/config/base'),
-      apiRequest<{ runtime?: { interfaces?: InterfaceSnapshot[] } }>('/api/v1/runtime/status'),
+      apiRequest<{ runtime?: { interfaces?: InterfaceSnapshot[]; dns_upstream_health?: DNSUpstreamHealth[] } }>('/api/v1/runtime/status'),
     ])
     interfaces.value = rtResp.runtime?.interfaces || []
+    dnsUpstreamHealth.value = rtResp.runtime?.dns_upstream_health || []
     if (cfgResp.configured && cfgResp.config) {
       const c = cfgResp.config
       c.wans = c.wans || []
@@ -1079,6 +1134,9 @@ function openDhcpPoolDrawer(idx: number) {
   if (!cfg.value?.lans[idx]) return
   dhcpPoolEditIdx.value = idx
   Object.assign(dhcpPoolDraft, cfg.value.lans[idx])
+  const lan = cfg.value.lans[idx]
+  dhcpDNSDraft.value = (lan.dhcp_dns_servers || legacyDHCPDNS(lan)).join(', ')
+  rdnssDraft.value = (lan.ipv6_dns_servers || []).join(', ')
   dhcpPoolDrawerOpen.value = true
 }
 
@@ -1089,7 +1147,36 @@ function saveDhcpPoolDraft() {
   target.dhcp_start = dhcpPoolDraft.dhcp_start
   target.dhcp_end = dhcpPoolDraft.dhcp_end
   target.dhcp_lease_time = dhcpPoolDraft.dhcp_lease_time
+  const previousDNS = (target.dhcp_dns_servers || legacyDHCPDNS(target)).join(',')
+  const nextDNS = splitDNSAddresses(dhcpDNSDraft.value)
+  if (nextDNS.join(',') !== previousDNS) {
+    target.dhcp_dns_servers = nextDNS
+    target.dhcp_options = (target.dhcp_options || []).filter(opt => !isLegacyDHCPDNS(opt))
+  }
+  target.ipv6_dns_servers = splitDNSAddresses(rdnssDraft.value)
   dhcpPoolDrawerOpen.value = false
+}
+
+function splitDNSAddresses(value: string): string[] {
+  return value.split(/[\s,，]+/).map(addr => addr.trim()).filter(Boolean)
+}
+
+function isLegacyDHCPDNS(option: string): boolean {
+  const first = option.split(',').map(value => value.trim()).find(value => !value.startsWith('tag:') && !value.startsWith('set:'))
+  return first === '6' || first === 'option:6' || first === 'option:dns-server'
+}
+
+function legacyDHCPDNS(lan: LANConfig): string[] {
+  const opt = (lan.dhcp_options || []).find(isLegacyDHCPDNS)
+  if (!opt) return []
+  const parts = opt.split(',').map(value => value.trim())
+  const index = parts.findIndex(value => ['6', 'option:6', 'option:dns-server'].includes(value))
+  return parts.slice(index + 1)
+}
+
+function dhcpDNSDisplay(lan: LANConfig): string {
+  const servers = lan.dhcp_dns_servers || legacyDHCPDNS(lan)
+  return servers.length ? servers.join(', ') : '自动（对应子网网关）'
 }
 
 function openStaticLeaseDrawer(idx: number) {
@@ -1130,17 +1217,76 @@ function saveNatDraft() {
 function openUpstreamDrawer(idx: number) {
   upstreamEditIdx.value = idx
   const list = cfg.value?.dns.upstreams || []
-  if (idx >= 0 && list[idx]) Object.assign(upstreamDraft, { tls_name: '', ...list[idx] })
+  Object.assign(upstreamDraft, { tls_name: '', doh_url: '', service: '', protocol: 'dot', disabled: false, group: activeUpstreamGroup.value })
+  if (idx >= 0 && list[idx]) Object.assign(upstreamDraft, { ...list[idx], protocol: upstreamProtocol(list[idx]), group: list[idx].group || 'default' })
   else Object.assign(upstreamDraft, { name: `dot-${list.length + 1}`, address: '9.9.9.9', port: 853, dot: true, tls_name: 'dns.quad9.net', is_primary: false })
   upstreamDrawerOpen.value = true
 }
 
 function saveUpstreamDraft() {
   if (!cfg.value) return
-  const copy = { ...upstreamDraft }
+  const copy = { ...upstreamDraft, dot: upstreamDraft.protocol === 'dot' }
+  if (copy.protocol !== 'doh') copy.doh_url = ''
+  if (copy.protocol !== 'dot') copy.tls_name = ''
   if (upstreamEditIdx.value >= 0) cfg.value.dns.upstreams[upstreamEditIdx.value] = copy
   else cfg.value.dns.upstreams.push(copy)
   upstreamDrawerOpen.value = false
+}
+
+function upstreamProtocol(upstream: UpstreamDNS): NonNullable<UpstreamDNS['protocol']> {
+  return upstream.protocol || (upstream.dot ? 'dot' : 'udp')
+}
+
+function isEncryptedUpstream(upstream: UpstreamDNS): boolean {
+  return ['dot', 'doh'].includes(upstreamProtocol(upstream))
+}
+
+function changeUpstreamProtocol() {
+  const protocol = upstreamProtocol(upstreamDraft)
+  upstreamDraft.port = protocol === 'dot' ? 853 : protocol === 'doh' ? 443 : 53
+}
+
+function changeUpstreamService() {
+  if (upstreamDraft.service !== 'paopaodns') return
+  Object.assign(upstreamDraft, { name: 'PaoPaoDNS', address: '127.0.0.1', port: 5353, protocol: 'udp', dot: false, tls_name: '', doh_url: '' })
+}
+
+function upstreamPriority(index: number): number {
+  const list = cfg.value?.dns.upstreams || []
+  const row = list[index]
+  if (!row) return 0
+  const group = row.group || 'default'
+  const primary = list.filter(item => (item.group || 'default') === group && item.is_primary).length
+  return (row.is_primary ? 0 : primary) + list.slice(0, index + 1).filter(item => (item.group || 'default') === group && item.is_primary === row.is_primary).length
+}
+
+function upstreamHealth(row: UpstreamDNS): string {
+  if (row.disabled || (row.group || 'default') !== activeUpstreamGroup.value) return '未选用'
+  if (cfg.value?.dns.no_plaintext_fallback && !isEncryptedUpstream(row)) return '严格策略排除'
+  const address = row.address.includes(':') ? `[${row.address}]:${row.port}` : `${row.address}:${row.port}`
+  const protocols: Record<string, string> = { udp: 'DoUDP', tcp: 'DoTCP', dot: 'DoT', doh: 'DoH' }
+  const result = dnsUpstreamHealth.value.find(item => item.name === row.name && item.address === address && item.protocol === protocols[upstreamProtocol(row)])
+  return result?.status === 'up' ? '正常' : result?.status === 'down' ? '异常' : '未知'
+}
+
+async function reloadDNSHealth() {
+  dnsHealthLoading.value = true
+  try {
+    const result = await apiRequest<{ runtime?: { dns_upstream_health?: DNSUpstreamHealth[] } }>('/api/v1/runtime/status')
+    dnsUpstreamHealth.value = result.runtime?.dns_upstream_health || []
+  } catch {
+    dnsUpstreamHealth.value = []
+  } finally {
+    dnsHealthLoading.value = false
+  }
+}
+
+function moveUpstream(index: number, offset: number) {
+  const list = cfg.value?.dns.upstreams
+  const next = index + offset
+  if (!list || next < 0 || next >= list.length) return
+  const item = list.splice(index, 1)[0]
+  list.splice(next, 0, item)
 }
 
 function openLocalDnsDrawer(idx: number) {

@@ -93,6 +93,38 @@ func TestBaseConfigValidationAndProtections(t *testing.T) {
 	}
 }
 
+func TestDNSStage2ProtocolAndDHCPLegacyBoundaries(t *testing.T) {
+	cfg := sampleValidConfig()
+	if cfg.DNS.Upstreams[0].EffectiveProtocol() != "dot" {
+		t.Fatal("legacy DoT upstream did not retain its protocol")
+	}
+	cfg.DNS.Upstreams = []UpstreamDNS{{Name: "https", Address: "9.9.9.9", Port: 443, Protocol: "doh", DoHURL: "https://dns.quad9.net/dns-query"}}
+	cfg.LANs[0].DHCPDNSServers = []string{"10.10.10.1", "10.10.10.2"}
+	cfg.LANs[0].IPv6DNSServers = []string{"fd00::53"}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.DNS.Upstreams[0].DoHURL = "http://dns.quad9.net/dns-query"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("accepted cleartext DoH")
+	}
+	cfg.DNS.Upstreams[0].DoHURL = "https://dns.quad9.net/dns-query"
+	cfg.LANs[0].DHCPOptions = []string{"option:dns-server,10.10.10.9"}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("accepted competing DHCP option 6 sources")
+	}
+	cfg.LANs[0].DHCPOptions = nil
+	cfg.DNS.Upstreams = append(cfg.DNS.Upstreams, UpstreamDNS{Name: "local", Address: "127.0.0.1", Port: 5353, Protocol: "udp", Group: "local", Service: "paopaodns"})
+	cfg.DNS.ActiveUpstreamGroup = "local"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("accepted a plaintext-only active group using an encrypted server in an inactive group")
+	}
+	cfg.DNS.NoPlaintextFallback = false
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSecurityRejectsUnsupportedNativeIngressAndACL(t *testing.T) {
 	for _, acl := range []ACLRule{{Proto: "bogus", Action: "drop"}, {Proto: "icmp", DstPort: 80, Action: "drop"}, {Proto: "tcp", SrcCIDR: "not-an-address", Action: "accept"}} {
 		s := SecurityConfig{WANDefaultDrop: true, ACLRules: []ACLRule{acl}}

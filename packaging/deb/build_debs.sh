@@ -170,6 +170,7 @@ domain-needed
 bogus-priv
 stop-dns-rebind
 dhcp-range=10.10.10.100,10.10.10.199,12h
+dhcp-option=option:dns-server,0.0.0.0
 EOF
 
 cat <<'EOF' > "$BASE_STAGE/usr/share/nexvia/bootstrap/dnsdist.conf"
