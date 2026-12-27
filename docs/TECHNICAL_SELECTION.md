@@ -28,6 +28,8 @@ Omnia实施时锁定dev提交，记录对应sing-box核心、原业务矩阵、�
 
 ## 3. TECH-01：网络资源管理候选
 
+2026-12-27 原生 DHCPv4 ACD 临时回移交付：Debian `257.13-1~deb13u1` 的已复现缺陷由固定官方源码、上传签名、三份受控补丁及对应原生单元测试构建处理。仅基础 DEB 自有目录安装回移二进制，保留 Debian 官方文件、unit 安全设置和安全更新通道；使用实际 `systemd`/`libsystemd-shared` 版本与制品摘要选择，版本失配记录明确告警并使用 Debian 官方原生实现。离线仓库校验对应 ABI，待 Debian Stable 提供等效修复后解除临时回移。详见 [构建与回退说明](../packaging/deb/systemd-acd/README.md)。Debian [libsystemd-shared 包说明](https://packages.debian.org/trixie/libsystemd-shared) 明确其私有 ABI 不稳定；禁止以不同版本的私有库运行回移。
+
 | 项目 | 主要优势 | 关键不足/关注点 | 建议 |
 |---|---|---|---|
 | systemd-networkd + pppd | Debian原生包、networkd负责匹配接口/地址/桥/VLAN/RA/PD等；pppd负责成熟PPP/PPPoE协议 | 动态ppp设备身份，重拨、PD绑定、多上游前缀、运行时更新、旧虚拟设备及外部规则冲突；额外工作是协作而非重写协议 | 优先验证 |

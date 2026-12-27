@@ -157,6 +157,7 @@ func TestSystemApplierRestartsOnlyChangedServicesOnOrdinaryEdit(t *testing.T) {
 	}
 	ctx := context.Background()
 	cfg := sampleCfg("10.10.10.1/24")
+	cfg.WANs = []domain.WANConfig{{Name: "wan1", Interface: "wan0", Mode: domain.WANModeDHCP, RouteTable: 201}}
 	if _, err := applier.Apply(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -170,6 +171,24 @@ func TestSystemApplierRestartsOnlyChangedServicesOnOrdinaryEdit(t *testing.T) {
 		strings.Contains(commands, "restart unbound.service") || strings.Contains(commands, "restart dnsdist.service") ||
 		strings.Contains(commands, "networkctl reload") {
 		t.Fatalf("DNS record edit affected unrelated services:\n%s", commands)
+	}
+	wanPath := filepath.Join(applier.Paths.NetworkdDir, "25-nexvia-wan-wan1.network")
+	before, err := os.Stat(wanPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.LANs[0].ExtraCIDRs = []string{"10.10.30.1/24"}
+	rep, err = applier.Apply(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands = strings.Join(rep.CommandsRun, "\n")
+	if !strings.Contains(commands, "networkctl reload") || strings.Contains(commands, "restart systemd-networkd.service") {
+		t.Fatalf("LAN address edit restarted unrelated DHCP clients:\n%s", commands)
+	}
+	after, err := os.Stat(wanPath)
+	if err != nil || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatalf("unchanged WAN configuration was replaced: %v", err)
 	}
 	rep, err = applier.Recover(ctx, cfg)
 	if err != nil || !strings.Contains(strings.Join(rep.CommandsRun, "\n"), "restart nexvia-dnsmasq.service") {

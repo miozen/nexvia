@@ -208,6 +208,7 @@ while :; do
             -u nexvia-ctl -u systemd-networkd -u dnsdist -u dnsdist@ingress -u nexvia-dns-association -u unbound -u nexvia-dnsmasq > "$root/.network-events.tmp" && \
             cat "$root/.network-events.tmp" >> "$root/network-events.log" && \
             sed -nE '/systemd-networkd\[.*\].*(DAD conflict|IPv4ACD|address conflict|DHCPDECLINE|DHCPv4 address.*(acquired|lost)|DHCP lease lost)/I{s/^/dhcpv4_event: /;p;}' "$root/.network-events.tmp" >> "$root/events.log" && \
+            sed -nE '/NexVia networkd ACD: /{s/^/networkd_acd_mode: /;p;}' "$root/.network-events.tmp" >> "$root/events.log" && \
             timeout 8 journalctl -b -k --no-pager -o short-iso-precise --since "@$journal_since" --until "@$now" >> "$root/kernel-events.log"; then
             journal_since=$now
         else
@@ -221,6 +222,7 @@ while :; do
             while read -r pid; do
                 if [[ $pid =~ ^[1-9][0-9]*$ && -d /proc/$pid/fd ]]; then
                     printf 'process_pid=%s fd_count=%s\n' "$pid" "$({ ls -U /proc/"$pid"/fd 2>/dev/null || true; } | wc -l)"
+                    printf 'process_pid=%s executable=%s\n' "$pid" "$(readlink /proc/"$pid"/exe 2>/dev/null || true)"
                 fi
             done < <(awk -F= '/^MainPID=/ {print $2}' <<< "$service_state")
             active_count=$(grep -c '^ActiveState=active$' <<< "$service_state" || true)

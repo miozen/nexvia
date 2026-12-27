@@ -1321,6 +1321,9 @@ ARCH-REV文档级退出条件：六阶段设计、12模块/91编号与AT/TV追�
 
 ## 参考审查现行架构契约（REF03-S04/S05、REF04-M03）
 继续复用systemd-networkd、pppd、Linux Bridge/VLAN、iproute2、nftables、conntrack、dnsmasq、Unbound、dnsdist、sing-box；历史未选型记录原样保留。以下为已确认设计及验证条件，不表示当前运行通过。
+
+`BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` DHCPv4 地址冲突恢复继续由 networkd 原生 ACD 和 DHCPDECLINE 执行。临时回移仅随基础包安装原生 daemon 及选择器，复用原 systemd 服务及其权限、监督、私有 ABI；匹配 Debian 版本时启用，更新失配时使用官方二进制并记录冲突恢复能力待重新验收，保留管理员回退。`BASE-06：基础 DNS、上游切换及线路诊断` 配置事务保留内容未变化的 networkd 文件，仅普通修改使用原生 reload，物理网口角色变更保留必要重启；仍按既有 R05/PD 授权门关闭和故障回退路径维持强制安全边界。
+
 ### 2. 模块及唯一所有权
 
 正式采用 REF03-P01 方案B（见信息架构及旧ID映射）。既有配置聚合 BaseConfig 和受控 API/UDS、systemd执行、持久SQLite/last-good 是权威路径，各模块快捷入口编辑同一配置。运行事实从内核、服务、事务记录读取，而非从配置值反推。

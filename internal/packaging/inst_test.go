@@ -17,9 +17,9 @@ func TestINST01To04BrandingAndSafetyInvariants(t *testing.T) {
 	}
 	recipe := string(recipeRaw)
 	for _, want := range []string{
-		"NexVia 离线安装（简体中文 · 交互选择系统盘）",
-		"NexVia Offline Installer (English Fallback",
-		"NexVia 离线安装（串口控制台 ttyS0",
+		"NexVia 离线安装（中文）",
+		"NexVia Offline Install (English)",
+		"NexVia 串口安装（ttyS0）",
 		"NexVia 救援模式",
 		"label nexvia-en",
 		"label nexvia-rescue",

@@ -28,6 +28,8 @@
 - cmd/、internal/、api/、web/、packaging/：按 [IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md) §2 与 M1～M5 / OM-1～OM-5 阶段按需创建，不提前建空业务框架
 - scripts/、tests/、.github/workflows/：自动化文档检查、单测、契约测试与 CI 流程
 
+基础 DEB 构建同时要求经过 [Debian networkd ACD 回移构建流程](../packaging/deb/systemd-acd/README.md) 生成的 `NEXVIA_NETWORKD_ACD_DIR`；该目录含原生二进制、源码版本、补丁与二进制摘要及版权信息，缺少制品或摘要不匹配时构建失败。独立 release 工作流使用 Debian 编译容器，离线仓库校验对应 systemd 私有 ABI。回移与正式制品采用独立版本及摘要记录；更新失配的官方回退须保留日志并重新验证地址冲突恢复，禁止锁死系统安全更新。
+
 源码、文档、工具锁、脚本及非秘密测试证据进入 Git；数据、日志、编译缓存、测试产物、真实配置及秘密不入库。证据中可匿名化 MAC/IP/账户；不可将真实机场订阅、token、密钥、PPPoE 密码、Cloudflare 凭证和含真实流量的抓包提交。禁止直接控制 Windows/生产机网络。
 
 ## 3. Git 与 GitHub

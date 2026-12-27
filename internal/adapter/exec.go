@@ -176,6 +176,22 @@ type fileSnapshot struct {
 	mode    os.FileMode
 }
 
+// A physical port entering/leaving a managed role may be stuck in the
+// Unmanaged=yes catch-all until networkd is restarted. Ordinary edits to a
+// configured link can use networkctl reload without stopping other clients.
+func physicalNetworkBinding(path, content string) string {
+	name := filepath.Base(path)
+	if !strings.HasPrefix(name, "15-nexvia-port-") && !strings.HasPrefix(name, "25-nexvia-wan-") {
+		return ""
+	}
+	match, ok := strings.CutPrefix(content, "[Match]\nName=")
+	if !ok {
+		return ""
+	}
+	iface, _, _ := strings.Cut(match, "\n")
+	return iface
+}
+
 // networkd reloads removed configuration files but deliberately retains
 // their kernel netdevs. Delete only our removed bridge/VLAN definitions.
 func removeManagedNetdev(ctx context.Context, runner CommandRunner, content string) error {
@@ -533,6 +549,7 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 
 	changed := make(map[string]bool)
 	networkChanged := false
+	physicalBindingChanged := false
 	networkDir, _ := filepath.Abs(a.Paths.NetworkdDir)
 	for _, snapshot := range snaps {
 		desired, kept := targets[snapshot.path]
@@ -542,10 +559,22 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 		changed[snapshot.path] = true
 		if filepath.Dir(snapshot.path) == networkDir {
 			networkChanged = true
+			if physicalNetworkBinding(snapshot.path, string(snapshot.content)) != physicalNetworkBinding(snapshot.path, desired) {
+				physicalBindingChanged = true
+			}
+		}
+	}
+	// networkd compares file identity/metadata on reload. Preserve unchanged
+	// .network and .netdev files, so a LAN edit cannot reconfigure a WAN.
+	networkFilesUnchanged := make(map[string]bool)
+	for _, snapshot := range snaps {
+		if filepath.Dir(snapshot.path) == networkDir && snapshot.existed && !changed[snapshot.path] && snapshot.mode == 0o644 {
+			networkFilesUnchanged[snapshot.path] = true
 		}
 	}
 
 	var touchedDNSUnits []string
+	var bindingApplyAttempted bool
 	// Stop both sides of the association generation before changing files or
 	// replacing kernel sets. This also serializes the independent rescue path.
 	managedIngress := a.ApplySystem && ingressPath != "" && isSystemdRunning()
@@ -572,6 +601,9 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 			}
 		}
 		for _, s := range snaps {
+			if networkFilesUnchanged[s.path] {
+				continue
+			}
 			if s.existed {
 				if err := store.AtomicWriteFile(s.path, s.content, s.mode); err != nil {
 					rbErrs = append(rbErrs, fmt.Sprintf("restore %s: %v", s.path, err))
@@ -607,7 +639,14 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 			}
 			if isSystemdRunning() {
 				if _, err := runner.LookPath("networkctl"); err == nil {
-					_, _ = runner.Run(rollbackCtx, "networkctl", "reload")
+					if out, err := runner.Run(rollbackCtx, "networkctl", "reload"); err != nil {
+						rbErrs = append(rbErrs, fmt.Sprintf("rollback networkctl reload: %v: %s", err, strings.TrimSpace(string(out))))
+					}
+					if bindingApplyAttempted {
+						if out, err := runner.Run(rollbackCtx, "systemctl", "restart", "systemd-networkd.service"); err != nil {
+							rbErrs = append(rbErrs, fmt.Sprintf("rollback networkd restart: %v: %s", err, strings.TrimSpace(string(out))))
+						}
+					}
 				}
 			}
 			// Restoring files alone leaves a restarted DNS service running the
@@ -646,6 +685,9 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 
 	// Atomically write all rendered files (0600 for secret files like chap-secrets).
 	for _, p := range keys {
+		if networkFilesUnchanged[p] {
+			continue
+		}
 		perm := os.FileMode(0o644)
 		if secretFiles[p] {
 			perm = 0o600
@@ -728,18 +770,20 @@ func (a *SystemApplier) apply(ctx context.Context, cfg domain.BaseConfig, recove
 			if recovering {
 				_, _ = runner.Run(ctx, "systemctl", "reset-failed", "systemd-networkd.socket")
 			}
+			bindingApplyAttempted = physicalBindingChanged
 			if err := startInactive(networkd); err != nil {
 				restoreSnaps()
 				return rep, err
 			}
 		} else if active && (networkChanged || recovering) {
+			bindingApplyAttempted = physicalBindingChanged
 			if out, err := runner.Run(ctx, "networkctl", "reload"); err != nil {
 				restoreSnaps()
 				return rep, fmt.Errorf("networkctl reload failed: %w: %s", err, strings.TrimSpace(string(out)))
 			}
 			rep.CommandsRun = append(rep.CommandsRun, "networkctl reload")
 			// A port leaving Unmanaged=yes needs a fresh networkd activation.
-			if hasSystemd && networkChanged {
+			if hasSystemd && physicalBindingChanged {
 				if out, err := runner.Run(ctx, "systemctl", "restart", networkd); err != nil {
 					restoreSnaps()
 					return rep, fmt.Errorf("restart %s failed: %w: %s", networkd, err, strings.TrimSpace(string(out)))

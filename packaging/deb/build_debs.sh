@@ -18,6 +18,22 @@ esac
 BASE_VER="${NEXVIA_BASE_VER:-0.19.0-uir1}"
 OMNIA_VER="${NEXVIA_OMNIA_VER:-0.5.0-r5}"
 PREBUILT_BIN_DIR="${NEXVIA_PREBUILT_BIN_DIR:-}"
+NETWORKD_ACD_DIR="${NEXVIA_NETWORKD_ACD_DIR:?Build the authenticated networkd ACD artifact using packaging/deb/systemd-acd/build_networkd_preflight.sh and set NEXVIA_NETWORKD_ACD_DIR}"
+NETWORKD_ACD_DIR="$(realpath "$NETWORKD_ACD_DIR")"
+ACD_SOURCE_DIR="$ROOT_DIR/packaging/deb/systemd-acd"
+
+# Require the actual binary, source version and patch identity. A missing
+# artifact must not silently produce a base package without conflict recovery.
+[[ "$(cat "$NETWORKD_ACD_DIR/SOURCE_VERSION")" == "257.13-1~deb13u1" ]]
+(
+    cd "$ACD_SOURCE_DIR"
+    sha256sum 0001-networkd-dhcp4-pending-acd.patch 0002-dhcp4-decline-wire-format.patch 0003-dhcp4-decline-retry.patch
+) | cmp - "$NETWORKD_ACD_DIR/PATCHES.sha256"
+(
+    cd "$NETWORKD_ACD_DIR"
+    sha256sum systemd-networkd | cmp - SHA256SUMS
+    test -s debian-copyright
+)
 
 mkdir -p "$OUT_DIR"
 WORK_DIR="$(mktemp -d)"
@@ -67,6 +83,20 @@ install -m 0755 "$WORK_DIR/bin/nexvia-rescue" "$BASE_STAGE/usr/local/sbin/nexvia
 # Operator-started, bounded diagnostic tools; never enable monitoring implicitly.
 install -m 0755 "$ROOT_DIR/scripts/base-longstable/n3710-observe.sh" "$BASE_STAGE/usr/local/sbin/n3710-observe"
 install -m 0644 "$ROOT_DIR/scripts/base-longstable/n3710-external.ps1" "$BASE_STAGE/usr/share/nexvia/n3710-external.ps1"
+
+# Keep Debian's executable, unit sandbox and private libraries intact. The
+# packaged selector uses the backport only for the authenticated Debian ABI.
+mkdir -p "$BASE_STAGE/usr/lib/nexvia/networkd-acd" \
+         "$BASE_STAGE/lib/systemd/system/systemd-networkd.service.d" \
+         "$BASE_STAGE/usr/share/doc/nexvia-base/networkd-acd"
+ACD_STAGE="$BASE_STAGE/usr/lib/nexvia/networkd-acd"
+install -m 0755 "$NETWORKD_ACD_DIR/systemd-networkd" "$ACD_STAGE/systemd-networkd"
+install -m 0755 "$ACD_SOURCE_DIR/launch-networkd.sh" "$ACD_STAGE/launch-networkd"
+install -m 0644 "$NETWORKD_ACD_DIR/SHA256SUMS" "$NETWORKD_ACD_DIR/SOURCE_VERSION" "$ACD_STAGE/"
+install -m 0644 "$ACD_SOURCE_DIR/40-nexvia-acd.conf" "$BASE_STAGE/lib/systemd/system/systemd-networkd.service.d/"
+install -m 0644 "$NETWORKD_ACD_DIR/debian-copyright" "$NETWORKD_ACD_DIR/PATCHES.sha256" \
+    "$ACD_SOURCE_DIR/README.md" "$ACD_SOURCE_DIR/build_networkd_preflight.sh" "$ACD_SOURCE_DIR/"*.patch \
+    "$BASE_STAGE/usr/share/doc/nexvia-base/networkd-acd/"
 
 
 cat <<'EOF' > "$BASE_STAGE/usr/local/sbin/nexvia-console-launch"
@@ -514,7 +544,9 @@ Section: net
 Priority: optional
 Architecture: amd64
 Maintainer: Nexvia Project <nexvia@local>
-Depends: nftables, dnsmasq-base, unbound, dns-root-data, dnsdist, bind9-dnsutils, ppp, chrony, dbus, iproute2, iputils-ping, traceroute, conntrack, ethtool, tcpdump, adduser, fbterm, fonts-wqy-microhei, fontconfig
+X-Nexvia-Networkd-ACD-Version: 257.13-1~deb13u1
+X-Nexvia-Networkd-ACD-SHA256: $(cut -d ' ' -f1 "$NETWORKD_ACD_DIR/SHA256SUMS")
+Depends: systemd, libsystemd-shared, nftables, dnsmasq-base, unbound, dns-root-data, dnsdist, bind9-dnsutils, ppp, chrony, dbus, iproute2, iputils-ping, traceroute, conntrack, ethtool, tcpdump, adduser, fbterm, fonts-wqy-microhei, fontconfig
 Description: Nexvia Debian 13 Autonomous Router Base System
  Standalone Debian 13 (trixie) amd64 router control plane, unprivileged HTTPS
  Web gateway, and offline rescue supervisor. Contains zero optional components.

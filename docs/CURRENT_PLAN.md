@@ -1,5 +1,13 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-27 下一正式候选前网络/DNS及原生冲突恢复收口
+
+- `BASE-06：基础 DNS、上游切换及线路诊断` 旧版 LAN 附加网段新增/删除真实复现 DNS 失败样本跨度10.836/10.793s、HTTP失败3/4次。确认是无变化 networkd 文件被替换、任意网络变更即全局重启造成 WAN 路由中断；修复保持不变文件，仅物理网口绑定变化保留必要重启，真实 DNS/网络配置失败回退及管理试生效127.1s恢复通过。最终预检两轮182次HTTP全部成功、各3次DNS失败样本跨度0.499/0.478s，WAN PID及配置文件 inode、默认路由不变，原严格授权门短暂事务停启保留。最终实际 IPv4/IPv6 HTTP及双族DNS查询通过。
+- `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 已验证原生 networkd ACD 回移正式纳入独立基础 DEB：不覆盖 Debian 原 daemon、unit 权限不变、按已安装 systemd/libsystemd-shared 精确版本与摘要选择，不 pin/hold/divert，离线仓库拒绝 ABI 缺失/不匹配。实际运行中冲突、重新获取、冷启动冲突三场景在冲突端持续在线时真实 DHCPDECLINE 并取得新地址（13.68/28.32/32.62s，后者含冷启动），双栈/HTTP/DNS恢复、持久事件及实际 executable 记录通过。管理员回退、模拟私有包版本失配实际官方 daemon 回退和回移恢复通过；未来实际 Debian 新版本更新及等效防冲突仍需再验，与 N3710 实际诱因 UNKNOWN 区分。最终包新 WAN2 角色激活、双 WAN 实际切换（IPv4/IPv6约24.4/24.45s）及回切（约63.54/66.62s）、严格出口拒绝回退、同接口静态/DHCP/真实 CHAP PPPoE 切换均通过。物理角色配置实际失败回退撤销候选口和路由、恢复原 WAN 通过。
+- 最终独立开发预检 `0.23.0-base09-test8-preflight-closure3`，SHA256 `6823444128df5b1b815aa20f117319139e769bf4e9ac130d369a16fcf5a00026`，基于 `4a49ced2f29c41cee20b8004654391c4a58bc831` 的本轮工作树构建；1基础包+132 Debian 离线依赖校验、实际 apt 升级、全量 Go race（含现有菜单短标题断言修正）、最终八核心服务及双栈/DNS 实测通过。本轮未重新编译已验证 ACD 原生二进制（SHA256 `3934b3a9e1f140ae3370ccda6db046fb7894e360a145f58edde1864cb9e4e5e6`，对应此前签名官方源码和三份固定补丁）；新增源码构建及 release workflow 接入，未执行远端工作流。证据 `out/base09/test8-candidate-closure/` 与 [专项记录](reviews/BASE10_SINGLE_WAN_REMEDIATION_2026_12_23.md) 最新小节。
+- 下一正式候选准入复核：现有基础范围已确认准入阻断的 R05、R07、R09、R11 已具备独立定向回归证据；其余沿原 R01～R13 分类及既有证据，未发现新实际基础 P0/P1 阻断。建议申请锁定下一统一候选并从洁净提交重建 DEB/ISO、验证全新安装的匹配原生回移与版本及必要冒烟后重新执行双轨；当前开发预检与正式门禁分开。PaoPaoDNS 实际可选组件及延期功能仍依原阶段，未解决的历史实机故障根因保持 UNKNOWN。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 固定候选 `cbda1003a38e5f1b581a7aac627460dda2d1a546` 不变，末次只读1566正常样本、26h13m00s，正常IPv4/IPv6/DNS，原计划注入已记录，72h尚未完成。`BASE-10：N3710 实机测试及长稳` 168h未通过；本轮独立来宾正常关机退出0、无OOM和容器重启；原正式容器仍运行。本轮无物理机操作，无新 ISO，不替换现有正式测试，无 dev 合入或生产发布。当前为本地 WIP 检查点，业务推送待授权，跨电脑接力未就绪。
+
 ## 2026-12-27 DNS 第二阶段独立开发预检
 
 - `BASE-06：基础 DNS、上游切换及线路诊断` 用户已正式授权第二阶段。完成逐 LAN DHCP DNS 显示及自定义 IPv4 下发、IPv6 RDNSS、UDP/TCP/DoT/DoH 上游、活动上游组及主备、PaoPaoDNS 独立端点引用。公网查询入口直接进入 Unbound，dnsmasq 保留 DHCP、本地/显式分域与既有 ACL 语义；公网缓存集中于 Unbound，dnsdist 上游调度及独立入口权限边界保留。修复 dnsmasq 非53端口时默认 DHCP Option 6 未下发、TCP-only 后端健康检查实际使用 UDP、当前实例健康状态顺序错误。NexProxy 仍由自身 sing-box 配置文件独立引用 DNS。

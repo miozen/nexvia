@@ -44,9 +44,9 @@ build_dir="obj-$(dpkg-architecture -qDEB_HOST_GNU_TYPE)"
 ninja -C "$build_dir" -j2 systemd-networkd test-dhcp-client
 meson test -C "$build_dir" --no-rebuild --print-errorlogs test-dhcp-client
 
-# Only the native daemon is a development preflight artifact. Match the
-# original Debian executable's private-library search path and preserve
-# the upstream/Debian version tag; never replace the official DEB here.
+# Build only the native daemon. Match the original Debian executable's
+# private-library search path and preserve the upstream/Debian version tag;
+# nexvia-base packages the resulting artifact without replacing Debian files.
 install -m 0755 "$build_dir/systemd-networkd" "$output_dir/systemd-networkd"
 strip --strip-unneeded "$output_dir/systemd-networkd"
 patchelf --set-rpath /usr/lib/x86_64-linux-gnu/systemd "$output_dir/systemd-networkd"
@@ -56,3 +56,9 @@ readelf -d "$output_dir/systemd-networkd"
     sha256sum systemd-networkd > SHA256SUMS
     cat SHA256SUMS
 )
+printf '%s\n' "$version" > "$output_dir/SOURCE_VERSION"
+(
+    cd "$patch_dir"
+    sha256sum 0001-networkd-dhcp4-pending-acd.patch 0002-dhcp4-decline-wire-format.patch 0003-dhcp4-decline-retry.patch
+) > "$output_dir/PATCHES.sha256"
+install -m 0644 debian/copyright "$output_dir/debian-copyright"

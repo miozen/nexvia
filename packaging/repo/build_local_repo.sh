@@ -35,6 +35,8 @@ packages_stanzas = []
 sha_lines = []
 artifacts = []
 dep_count = 0
+dependency_versions = {}
+networkd_acd_version = None
 
 for rel in deb_relpaths:
     full = os.path.join(repo_dir, rel)
@@ -46,16 +48,18 @@ for rel in deb_relpaths:
     packages_stanzas.append(stanza)
     sha_lines.append(f"{sha256}  {rel}")
 
-    if rel.startswith("pool/deps/"):
-        dep_count += 1
-        continue
-
     fields = {}
     for line in ctrl.splitlines():
         if ":" in line and not line.startswith(" "):
             k, v = line.split(":", 1)
             fields[k.strip()] = v.strip()
     pkg = fields.get("Package", os.path.basename(rel))
+    if rel.startswith("pool/deps/"):
+        dep_count += 1
+        dependency_versions.setdefault(pkg, set()).add(fields.get("Version"))
+        continue
+    if pkg == "nexvia-base":
+        networkd_acd_version = fields.get("X-Nexvia-Networkd-ACD-Version")
     deps = [d.strip() for d in fields.get("Depends", "").split(",") if d.strip()]
     is_omnia = (pkg == "nexvia-omnia")
     artifacts.append({
@@ -70,6 +74,13 @@ for rel in deb_relpaths:
         "verified_for_production": False,
         "depends": deps,
     })
+
+# The offline installation must contain the ABI for which its ACD repair
+# was built. Do not pin subsequent Debian upgrades on the installed system.
+if networkd_acd_version and os.path.isdir(os.path.join(pool_dir, "deps")):
+    for package in ("systemd", "libsystemd-shared"):
+        if dependency_versions.get(package) != {networkd_acd_version}:
+            raise SystemExit(f"Offline ACD ABI mismatch: {package} must be {networkd_acd_version}")
 
 pkg_text = "\n".join(packages_stanzas) + "\n"
 with open(os.path.join(repo_dir, "Packages"), "w", encoding="utf-8") as f:
