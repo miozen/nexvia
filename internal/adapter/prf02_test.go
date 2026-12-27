@@ -224,6 +224,9 @@ func TestN07DNSPrimaryOrderNoPlaintextFallbackAndHomeArpa(t *testing.T) {
 	if p1 < 0 || p2 < 0 || p1 >= p2 {
 		t.Fatalf("N07 violation: primary upstream must precede backup (p1=%d p2=%d):\n%s", p1, p2, dd)
 	}
+	if strings.Count(dd, "checkTimeout=2500") != 2 || !strings.Contains(dd, "setVerboseHealthChecks(true)") {
+		t.Fatalf("DoT health checks must use the adjusted timeout and record probe errors:\n%s", dd)
+	}
 	dm := RenderDnsmasq(cfg)
 	if !strings.Contains(dm, "local=/home.arpa/") || !strings.Contains(dm, "address=/nexvia.home.arpa/10.10.10.1") {
 		t.Fatalf("N07 violation: missing default home.arpa management record:\n%s", dm)

@@ -331,3 +331,5 @@ R05 技术边界核对：dnsmasq 原生 `--nftset` 接口提供域名到地址�
 2026-12-26 R07 / R07-V 补充：test8 N3710 实机 IPv4 地址冲突由两不同 MAC、抓包、用户解除冲突后联网恢复确认。test8 原唯一 WAN 出口及 RPF 保护实际有效；原 test7 九分钟触发 UNKNOWN。新原生 networkd 防冲突配置及持久观测定向预检发现 Debian Stable 257.13-1~deb13u1 运行中冲突 DHCPDECLINE 不完整、首次冲突无有效 DECLINE，自动恢复未通过。A 轨原固定候选继续，B 轨暂未进入正式168h；下一候选准入阻断。见 [专项证据](reviews/BASE10_SINGLE_WAN_REMEDIATION_2026_12_23.md) 最新小节，沿原任务及门禁。
 
 2026-12-27 R07 / R07-V 补充：`BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 基于 Debian 官方 257.13 源码的最小 networkd 回移及本地 RFC 重试适配，首次获取、运行冲突、重新获取三种真实独立预检 PASS，原冲突端持续在线，真实客户端和监测证据见 [专项证据](reviews/BASE10_SINGLE_WAN_REMEDIATION_2026_12_23.md)。原 test8 固定制品未变，正式集成与双轨门禁仍待完成。R09 / R09-V 补充：`BASE-06：基础 DNS、上游切换及线路诊断` 针对12月27日用户反馈的 N3710 夜间 DNS 失败后自动恢复，新增实际证据待核查状态，原因 UNKNOWN，不因既有独立回归通过关闭现场问题。
+
+2026-12-27 R09 / R09-V 补充：`BASE-06：基础 DNS、上游切换及线路诊断` test8 实机凌晨单加密上游不可用及正常IPv4时 DNS SERVFAIL 已证实，具体实机 DoT 触发原因 UNKNOWN；当前独立原架构复现健康响应慢导致误判，通过 DoT 原生2500ms检查、详细失败记录及新初始化同服务商加密备用定向整改，真实慢探测、授权加密主备、全失效拒绝明文、同名恢复、TLS身份拒绝及 R05实际TTL/撤权恢复通过。现场重验证和下一正式候选仍待授权。详见 [专项记录](reviews/BASE10_SINGLE_WAN_REMEDIATION_2026_12_23.md)。

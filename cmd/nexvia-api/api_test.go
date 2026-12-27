@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/miozen/nexvia/internal/auth"
+	"github.com/miozen/nexvia/internal/domain"
 	"github.com/miozen/nexvia/internal/ipc"
 )
 
@@ -128,6 +129,7 @@ func TestR1AFirstBootInitPersistenceAndListenGuard(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "ctl.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	initialConfig := make(chan domain.BaseConfig, 1)
 	ctlSrv := &ipc.Server{
 		SocketPath:  sock,
 		AllowedUIDs: map[uint32]bool{uint32(os.Getuid()): true},
@@ -136,6 +138,13 @@ func TestR1AFirstBootInitPersistenceAndListenGuard(t *testing.T) {
 				return map[string]any{"service": "nexvia-ctl"}, nil
 			},
 			"commit_base_config": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var payload struct {
+					Config domain.BaseConfig `json:"config"`
+				}
+				if err := json.Unmarshal(req.Payload, &payload); err != nil {
+					return nil, err
+				}
+				initialConfig <- payload.Config
 				return map[string]any{"version": 1}, nil
 			},
 			"get_base_config": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -181,6 +190,18 @@ func TestR1AFirstBootInitPersistenceAndListenGuard(t *testing.T) {
 	}`))
 	if err != nil || applyRes.StatusCode != 200 {
 		t.Fatalf("init apply failed: %v %d", err, applyRes.StatusCode)
+	}
+	select {
+	case cfg := <-initialConfig:
+		upstreams := cfg.DNS.Upstreams
+		if !cfg.DNS.NoPlaintextFallback || len(upstreams) != 2 ||
+			!upstreams[0].DoT || !upstreams[0].IsPrimary || upstreams[0].Address != "1.1.1.1" ||
+			!upstreams[1].DoT || upstreams[1].IsPrimary || upstreams[1].Address != "1.0.0.1" ||
+			upstreams[1].TLSName != "one.one.one.one" {
+			t.Fatalf("initial DNS must have primary and alternate authenticated DoT endpoints: %+v", cfg.DNS)
+		}
+	default:
+		t.Fatal("initial configuration was not committed")
 	}
 	rawCookie := applyRes.Header.Get("Set-Cookie")
 	sid := strings.Split(strings.TrimPrefix(rawCookie, "nexvia_sid="), ";")[0]

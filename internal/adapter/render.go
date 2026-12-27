@@ -1001,7 +1001,7 @@ func RenderDnsdist(cfg domain.BaseConfig) string {
 	b.WriteString("setSecurityPollSuffix(\"\")\n")
 	b.WriteString("setLocal(\"127.0.0.1:5354\")\n")
 	b.WriteString("setACL({\"127.0.0.0/8\", \"::1/128\"})\n")
-	b.WriteString("setServerPolicy(firstAvailable)\nsetServFailWhenNoServer(true)\n")
+	b.WriteString("setServerPolicy(firstAvailable)\nsetServFailWhenNoServer(true)\nsetVerboseHealthChecks(true)\n")
 	var ordered []domain.UpstreamDNS
 	for _, primary := range []bool{true, false} {
 		for _, upstream := range cfg.DNS.Upstreams {
@@ -1018,7 +1018,10 @@ func RenderDnsdist(cfg domain.BaseConfig) string {
 		endpoint := netip.AddrPortFrom(address, uint16(upstream.Port)).String()
 		fmt.Fprintf(&b, "newServer({address=%q, name=%q, order=%d, checkName=\".\", checkType=\"SOA\", checkInterval=3, maxCheckFailures=2, rise=2, reconnectOnUp=true", endpoint, upstream.Name, index+1)
 		if upstream.DoT {
-			b.WriteString(", tls=\"openssl\", validateCertificates=true, caStore=\"/etc/ssl/certs/ca-certificates.crt\"")
+			// A fresh TLS health check can take longer than a regular query
+			// over a reused connection. Allow it to finish within the 3s
+			// probe interval before declaring the upstream unavailable.
+			b.WriteString(", checkTimeout=2500, tls=\"openssl\", validateCertificates=true, caStore=\"/etc/ssl/certs/ca-certificates.crt\"")
 			if upstream.TLSName != "" {
 				fmt.Fprintf(&b, ", subjectName=%q", upstream.TLSName)
 			} else {

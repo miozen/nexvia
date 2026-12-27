@@ -177,7 +177,9 @@ cat <<'EOF' > "$BASE_STAGE/usr/share/nexvia/bootstrap/dnsdist.conf"
 setSecurityPollSuffix("")
 setLocal("127.0.0.1:5354")
 setACL({"127.0.0.0/8", "::1/128"})
-newServer({address="1.1.1.1:853", name="default-dot", order=1, checkName=".", checkType="SOA", checkInterval=3, maxCheckFailures=2, rise=2, reconnectOnUp=true, tls="openssl", validateCertificates=true, caStore="/etc/ssl/certs/ca-certificates.crt", subjectName="cloudflare-dns.com"})
+setVerboseHealthChecks(true)
+newServer({address="1.1.1.1:853", name="default-dot", order=1, checkName=".", checkType="SOA", checkInterval=3, maxCheckFailures=2, rise=2, reconnectOnUp=true, checkTimeout=2500, tls="openssl", validateCertificates=true, caStore="/etc/ssl/certs/ca-certificates.crt", subjectName="cloudflare-dns.com"})
+newServer({address="1.0.0.1:853", name="default-dot-backup", order=2, checkName=".", checkType="SOA", checkInterval=3, maxCheckFailures=2, rise=2, reconnectOnUp=true, checkTimeout=2500, tls="openssl", validateCertificates=true, caStore="/etc/ssl/certs/ca-certificates.crt", subjectName="one.one.one.one"})
 setServerPolicy(firstAvailable)
 setServFailWhenNoServer(true)
 EOF

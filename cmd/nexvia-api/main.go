@@ -479,10 +479,13 @@ func (s *Server) handleInitApply(w http.ResponseWriter, r *http.Request) {
 			CrossLANIsolated: true,
 		},
 		DNS: domain.BaseDNSConfig{
-			LocalDomain:         "lan",
-			ListenAddrs:         []string{lanIP},
-			UnboundConfigDir:    "/etc/unbound/nexvia",
-			Upstreams:           []domain.UpstreamDNS{{Name: "default-dot", Address: "1.1.1.1", Port: 853, DoT: true, TLSName: "cloudflare-dns.com", IsPrimary: true}},
+			LocalDomain:      "lan",
+			ListenAddrs:      []string{lanIP},
+			UnboundConfigDir: "/etc/unbound/nexvia",
+			Upstreams: []domain.UpstreamDNS{
+				{Name: "default-dot", Address: "1.1.1.1", Port: 853, DoT: true, TLSName: "cloudflare-dns.com", IsPrimary: true},
+				{Name: "default-dot-backup", Address: "1.0.0.1", Port: 853, DoT: true, TLSName: "one.one.one.one"},
+			},
 			NoPlaintextFallback: true,
 		},
 	}

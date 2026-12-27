@@ -249,7 +249,9 @@ while :; do
     if ! timeout 5 sync -d "$root/samples.log" "$root/events.log" "$root/network-events.log" "$root/kernel-events.log"; then
         printf '%s evidence_sync_failed\n' "$(date -u -Is)" >> "$root/events.log"; exit 1
     fi
-    if (( $(stat -c %s "$root/samples.log") + $(stat -c %s "$root/network-events.log") + $(stat -c %s "$root/kernel-events.log") + $(stat -c %s "$root/events.log") > 134217728 )); then
+    # The N3710 test8 samples alone projected beyond 128 MiB over 168h.
+    # Allow room for detailed DNS health-check errors while remaining bounded.
+    if (( $(stat -c %s "$root/samples.log") + $(stat -c %s "$root/network-events.log") + $(stat -c %s "$root/kernel-events.log") + $(stat -c %s "$root/events.log") > 268435456 )); then
         printf '%s evidence_limit\n' "$(date -u -Is)" >> "$root/events.log"; exit 1
     fi
     if (( now-start>=duration && up-start_up>=duration )); then
