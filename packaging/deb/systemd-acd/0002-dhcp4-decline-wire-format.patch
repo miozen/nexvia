@@ -1,0 +1,100 @@
+Subject: DHCPv4: backport compliant DECLINE from upstream v260/v261
+Origin: https://github.com/systemd/systemd/blob/v260/src/libsystemd-network/sd-dhcp-client.c
+Origin: https://github.com/systemd/systemd/blob/v261/src/libsystemd-network/dhcp-client-send.c
+Upstream v260: 3e52279684a53ebf84d1d73d528bf400c5fb3497
+Upstream v261: de9dbc37ad4aa637e200ac02a0545095997055df
+Base: Debian systemd 257.13-1~deb13u1
+Adaptation: only DECLINE construction and raw sending; use 257 raw socket API
+with a separate socket even when currently bound. Leave RELEASE and other
+DHCP messages unchanged. Use the same client restart as 257.
+
+--- a/src/libsystemd-network/sd-dhcp-client.c
++++ b/src/libsystemd-network/sd-dhcp-client.c
+@@ -847,7 +847,7 @@
+            MAY contain the Parameter Request List option. */
+         /* NOTE: in case that there would be an option to do not send
+          * any PRL at all, the size should be checked before sending */
+-        if (!set_isempty(client->req_opts) && type != DHCP_RELEASE) {
++        if (!set_isempty(client->req_opts) && !IN_SET(type, DHCP_RELEASE, DHCP_DECLINE)) {
+                 _cleanup_free_ uint8_t *opts = NULL;
+                 size_t n_opts, i = 0;
+                 void *val;
+@@ -2259,37 +2259,61 @@
+ }
+ 
+ int sd_dhcp_client_send_decline(sd_dhcp_client *client) {
+-        _cleanup_free_ DHCPPacket *release = NULL;
+-        size_t optoffset, optlen;
++        _cleanup_free_ DHCPPacket *packet = NULL;
++        _cleanup_close_ int fd = -EBADF;
++        union sockaddr_union link = {};
++        size_t optoffset, optlen, len;
+         int r;
+ 
+         if (!sd_dhcp_client_is_running(client) || !client->lease)
+                 return 0; /* do nothing */
+ 
+-        r = client_message_init(client, &release, DHCP_DECLINE, &optlen, &optoffset);
+-        if (r < 0)
+-                return r;
+-
+-        release->dhcp.ciaddr = client->lease->address;
+-        memcpy(&release->dhcp.chaddr, client->hw_addr.bytes, client->hw_addr.length);
+-
+-        r = dhcp_option_append(&release->dhcp, optlen, &optoffset, 0,
++        r = client_message_init(client, &packet, DHCP_DECLINE, &optlen, &optoffset);
++        if (r < 0)
++                return r;
++
++        /* RFC 2131 Table 5: DECLINE uses zero ciaddr, the requested
++         * address and the server identifier. Backport the v260/v261
++         * message construction without importing the new DHCP API. */
++        packet->dhcp.secs = 0;
++        packet->dhcp.flags = 0;
++        r = dhcp_option_append(&packet->dhcp, optlen, &optoffset, 0,
++                               SD_DHCP_OPTION_REQUESTED_IP_ADDRESS,
++                               4, &client->lease->address);
++        if (r < 0)
++                return r;
++
++        r = dhcp_option_append(&packet->dhcp, optlen, &optoffset, 0,
++                               SD_DHCP_OPTION_SERVER_IDENTIFIER,
++                               4, &client->lease->server_address);
++        if (r < 0)
++                return r;
++
++        r = dhcp_option_append(&packet->dhcp, optlen, &optoffset, 0,
+                                SD_DHCP_OPTION_END, 0, NULL);
+         if (r < 0)
+                 return r;
+ 
+-        r = dhcp_network_send_udp_socket(client->fd,
+-                                         client->lease->server_address,
+-                                         client->server_port,
+-                                         &release->dhcp,
+-                                         sizeof(DHCPMessage) + optoffset);
++        /* A bound client may have a UDP socket. As in upstream v261,
++         * open a separate raw socket for DECLINE, which is broadcast
++         * from 0.0.0.0 and does not expect a response. */
++        fd = dhcp_network_bind_raw_socket(client->ifindex, &link, client->xid,
++                                         &client->hw_addr, &client->bcast_addr,
++                                         client->arp_type, client->port,
++                                         client->socket_priority_set, client->socket_priority);
++        if (fd < 0)
++                return fd;
++
++        len = sizeof(DHCPPacket) + optoffset;
++        dhcp_packet_append_ip_headers(packet, INADDR_ANY, client->port,
++                                      INADDR_BROADCAST, client->server_port, len, client->ip_service_type);
++        r = dhcp_network_send_raw_socket(fd, &link, packet, len);
+         if (r < 0)
+                 return r;
+ 
+         log_dhcp_client(client, "DECLINE");
+ 
+-        /* This function is mostly called when the acquired address conflicts with another host.
+-         * Restarting the daemon to acquire another address. */
++        /* Restart the client to obtain another address. */
+         r = client_restart(client);
+         if (r < 0)
+                 return r;

@@ -1,0 +1,19 @@
+Subject: DHCPv4: avoid requesting declined address and pace retries
+Base: Debian systemd 257.13-1~deb13u1 with backported DECLINE
+Local adaptation: RFC 2131 section 4.4.1; Debian dnsmasq with no-ping
+repeatedly offers the address if DISCOVER still explicitly requests it.
+
+--- a/src/libsystemd-network/sd-dhcp-client.c
++++ b/src/libsystemd-network/sd-dhcp-client.c
+@@ -2313,7 +2313,10 @@
+ 
+         log_dhcp_client(client, "DECLINE");
+ 
+-        /* Restart the client to obtain another address. */
++        /* RFC 2131 section 4.4.1: wait before restarting after a conflict.
++         * Do not request the address we just declined in the next DISCOVER. */
++        client->last_addr = INADDR_ANY;
++        client->start_delay = MAX(client->start_delay, 10 * USEC_PER_SEC);
+         r = client_restart(client);
+         if (r < 0)
+                 return r;

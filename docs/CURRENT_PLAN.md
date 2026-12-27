@@ -1,5 +1,11 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-27 原生 DHCP 地址冲突自动恢复预检及实机 DNS 新异常
+
+- `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换` 已核实 Debian Stable 官方签名仓库仍为 systemd 257.13-1~deb13u1。回移上游 ACD pending 修复、DECLINE 报文修复，并针对已证实的拒绝后仍请求旧地址问题做 RFC 2131 最小重试适配；独立编译及上游 DHCP 测试通过。首次冷启动获取、运行中冲突、WAN 重新获租三组真实预检均在原冲突端持续占用时自动取得其他地址，客户端 IPv4/IPv6 HTTP 与 DNS 回归、持久冲突/租约恢复事件记录通过（冷启动 IPv6 单独补验）。开发预检原生二进制 SHA256 `3934b3a9e1f140ae3370ccda6db046fb7894e360a145f58edde1864cb9e4e5e6`；回移及本地适配详见 `packaging/deb/systemd-acd/`。正式候选离线包集成、回退和安全更新契约待验证；优先采用将来含等效修复的 Debian 官方 Stable 包，不构建新 ISO。
+- `BASE-10：N3710 实机测试及长稳` 用户新反馈：空载（无 LAN 下游设备）约9小时未复现整机卡死，昨夜 DNS 突然无法解析、早上自动恢复。具体故障时间和原因 UNKNOWN，待用户提供 `test8-dns-night.log` 与 `test8-observation.tar.gz`。继续分析 DNS 入口、上游、WAN 独立探测与服务事件；保留既定严格加密出站策略。test7 周期断流因果仍 UNKNOWN；正式168h未通过。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 现有 test8 固定 ISO 与运行对象保持不变，下一候选不提前锁定。详细记录见 [专项证据](reviews/BASE10_SINGLE_WAN_REMEDIATION_2026_12_23.md) 最新小节。当前变更为本地 WIP，未推送；跨电脑接力未就绪。
+
 ## test8 实机 IPv4 地址冲突及原生防护定向整改（2026-12-26）
 
 - `BASE-10：N3710 实机测试及长稳` 用户全新安装固定 test8，IPv4 持续断流；WAN DHCP IP 10.10.10.108 与华硕 RT-AX58U AP 共用，Windows WLAN 邻居表两不同 MAC、交叉抓包及用户更换 AP 地址后恢复验证冲突因果。爱快当前租约绑定 NexVia MAC 正确，两设备此前均自动获取 IP；具体地址重复分配、旧租约保留或 AP 固件因素仍 UNKNOWN。内外监测已启动用于故障取证，正式168h未启动/未通过。
