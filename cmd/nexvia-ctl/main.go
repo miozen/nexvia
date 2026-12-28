@@ -363,6 +363,13 @@ func main() {
 			"read_routes": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return adapter.ReadRoutes(ctx, applier.Runner), nil
 			},
+			"lookup_route": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p adapter.RouteLookupRequest
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, fmt.Errorf("invalid lookup_route payload: %w", err)
+				}
+				return adapter.LookupRoute(ctx, applier.Runner, p)
+			},
 			"read_neighbors": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return adapter.ReadNeighbors(ctx, applier.Runner), nil
 			},

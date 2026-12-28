@@ -1,5 +1,14 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-28 NET-08：路由表逐字段定向整改
+
+- Antigravity 接续完成 `NET-08：路由表` 逐字段核查与定向整改（依据 UI_SPECIFICATION §17、PRODUCT_REQUIREMENTS §16/§72、FEATURE_MAP NET-08、D22/UI-D10 及爱快 V4 IPv4/IPv6 路由表本地帮助）。
+- 后端只读路由查询与规则采数（`internal/adapter/route_lookup.go`、`internal/adapter/exec.go`、`cmd/nexvia-ctl/main.go`、`cmd/nexvia-api/main.go`、`api/openapi.yaml`）：`ReadRoutes` 统一使用 `ip -4/-6 -N -j rule show` 保留数字协议号（如 196/198）与全表路由；新增严格只读内核路径查询 `POST /api/v1/network/routes/lookup`（IPC `lookup_route`，全角色可用且强制 CSRF），通过 `ip -4/-6 -j route get` 执行纯 FIB 查询、不发探测包、不修改配置，校验同族源地址、`iif` 须配 `from` 及十六进制/十进制 `fwmark`，显式输出查询假设列表与动作分类（经网关/直连/本机/TUN 交接/黑洞拒绝/无路由不可达），同步补齐 OpenAPI 契约。
+- 前端只读路由表、策略规则、路径查询与快照导出（`web/src/core/routeTable.ts`、`web/src/core/FullBaseNetworkPanel.vue`）：IPv4/IPv6 独立页签与清晰视图范围提示（简洁视图过滤 `local`/255 与广播/组播噪声，仅展示主要转发路由并注明非全量；高级视图展示全量路由表、类型/协议/作用域列及按内核优先级顺序排列的 IPv4/IPv6 策略选路规则区）；基于真实配置与内核表/协议证据识别来源（直连/WAN/PD/用户静态/TUN/其他组件/未知，未知来源不猜测且不生成配置跳转）；支持多条件筛选（关键字/接口/来源/路由表/类型）与重置、手动及可选 10s 自动刷新（默认手动）、行展开完整详情与归属页跳转（`NET-07`/`NET-02`/`NET-03`/`NET-04`/`POL-01`/`POL-02`）、同页只读路径查询抽屉（附跳转 `POL-06` 与 `DIA-01` 边界提示）以及带脱敏开关的只读诊断快照 JSON 导出（`nexvia-route-snapshot-v1`，明确不可写回或替代 `SYS-08` 备份）；全页无任何写入、删除或清空路由表操作。
+- 独立验证与制品：定向 Go `-race`（含 `cmd/nexvia-api` OpenAPI 路由零差集校验与 `LookupRoute` 单元测试）与 Web `typecheck`/`vite build` 通过；独立预检 DEB `0.23.0-base09-test8-preflight-routetable1` SHA256 `db53b91bf2c2d56166e2019b276a8e0256adce94786792c7a664a5f39f5233f6`（无正式 ISO）。独立 Debian 13.8 KVM 实测 `GET /api/v1/network/routes` 返回真实多表（`201`/`local`/`main`）及双栈路由/规则（IPv4 37/规则 20、IPv6 19/规则 7）；`POST /api/v1/network/routes/lookup` 实测通过 IPv4 静态网关、带 `from+iif` 上下文、直连、本机、WAN 默认出口、IPv6 `fe80::250` link-local 网关、IPv6 不可达（返回内核错误而非 500）及 4 类非法参数 HTTP 400 拒绝，配置版本零变更。真实无头 Chromium 浏览器端到端完成登录、简洁视图与零写入检查、行展开来源核对、切换高级视图与 IPv4/IPv6 策略规则、搜索与重置、路径查询抽屉（可达与不可达）、脱敏诊断快照导出及跳转 `NET-07` 全部通过。最终 8 核心服务 active，来宾正常关机退出 0、无 OOM。证据位于 `out/base09/test8-route-table-ui/`（`kernel-verify.log`、`final-services.log`、`browser/verify.log`、快照 JSON 及 3 张截图）。
+- 延期与未规划：OSPF/BGP 动态协议展示、列裁剪自定义持久化、多表动态 PD 与 TUN 启停联合交互按既有规划保留后续阶段验证，不纳入本轮新增写功能。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546` 容器保持独立运行，只读最新采样 UTC `2026-12-28T13:59:18Z`（elapsed 184149.69s，约 51h09m10s）、单一 Boot ID `05bc8a5f-a60e-41ea-a5dc-9177f5727ad4`、IPv4 `ISP-1`、IPv6 `ISP6-1`、DNS `8.8.4.11`、8 项核心服务 active，72h 尚未结束。未操作 N3710/J4125，未构建正式 ISO，未提前合入 dev，未执行远程推送（跨电脑接力未就绪）。基础网络 `NET-05`～`NET-08` 本轮逐页整改均已收口，等待用户确认下一任务。
+
 ## 2026-12-28 NET-07：静态路由逐字段定向整改
 
 - Antigravity 接续完成 `NET-07：静态路由` 逐字段核查与定向整改（依据 UI_SPECIFICATION §16、PRODUCT_REQUIREMENTS §15/§72、FEATURE_MAP NET-07、D21/D79/D80/UI-D09 及爱快 V4 静态路由本地帮助 1.1～2.14 / Q1～Q10）。

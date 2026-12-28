@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-28 NET-08：路由表完成检查点（Antigravity）
+
+- 已完成 `NET-08：路由表` 逐字段核查、只读内核路径查询 API/OpenAPI、双栈简洁/高级路由与 RPDB 策略规则视图、来源归属分类、脱敏诊断快照导出及独立 Debian 13.8 KVM 与真实 Chromium 浏览器端到端验证。保留此前 `NET-05`、`NET-06`、`NET-07`（`5b00678`）全部成果。
+- 分支 `feature/base-09-system-integration`，本地领先远程跟踪分支（未推送，未获远程推送授权，跨电脑接力就绪：否）；保留本地未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`，不纳入提交。最新本地检查点以 `git log -1` 为准。
+- 预检 DEB `0.23.0-base09-test8-preflight-routetable1` SHA256 `db53b91bf2c2d56166e2019b276a8e0256adce94786792c7a664a5f39f5233f6`（仅开发预检，未替换正式 test8 制品，未构建正式 ISO）。验证证据位于 `out/base09/test8-route-table-ui/`：`kernel-verify.log`、`final-services.log`、`browser/verify.log`、`browser/nexvia-routes-v6-advanced.json`、`browser/rt-v4-concise.png`、`browser/rt-v4-advanced.png`、`browser/rt-lookup.png`。Go `-race`（含 OpenAPI 零差集）与 Web `typecheck`/`vite build` 通过；独立来宾最终 8 核心服务 active、正常关机 `ExitCode=0`、`OOMKilled=false`。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546` 容器独立运行中，只读最新采样 UTC `2026-12-28T13:59:18Z`（elapsed 184149.69s）、IPv4 `ISP-1`、IPv6 `ISP6-1`、DNS `8.8.4.11`、8 项核心服务 active，72h 未结束。未操作 `BASE-10：N3710 实机测试及长稳` 或 J4125，未合入 dev。当前停在 `NET-08：路由表` 完成后，等待用户确认下一任务。
+
 ## 2026-12-28 NET-07：静态路由完成检查点（Antigravity）
 
 - 已完成 `NET-07：静态路由` 逐字段核对、后端模型/校验/渲染/状态回读、Web 交互界面整改及独立 Debian 13.8 KVM 真实数据面与真实 Chromium 浏览器端到端验证。保留此前 `NET-05：DHCP 服务`（`a9162cf`）与 `NET-06：VLAN 管理`（`fe98378`）全部成果。

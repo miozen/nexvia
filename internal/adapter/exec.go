@@ -1263,8 +1263,8 @@ func ReadRoutes(ctx context.Context, runner CommandRunner) map[string]any {
 	res := map[string]any{
 		"ipv4_routes":    query("ipv4_routes", "-j", "route", "show", "table", "all"),
 		"ipv6_routes":    query("ipv6_routes", "-6", "-j", "route", "show", "table", "all"),
-		"ipv4_rules":     query("ipv4_rules", "-j", "rule", "show"),
-		"ipv6_rules":     query("ipv6_rules", "-6", "-j", "rule", "show"),
+		"ipv4_rules":     query("ipv4_rules", "-4", "-N", "-j", "rule", "show"),
+		"ipv6_rules":     query("ipv6_rules", "-6", "-N", "-j", "rule", "show"),
 		"sampled_at_utc": time.Now().UTC().Format(time.RFC3339),
 	}
 	if len(errs) > 0 {

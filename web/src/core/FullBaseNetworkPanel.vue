@@ -322,82 +322,248 @@
       </el-dialog>
     </template>
 
-    <!-- NET-08 路由表（三页签 + 搜索 + 简洁/高级切换） -->
+    <!-- NET-08 路由表（双栈独立页签 + 简洁/高级视图 + 策略规则 + 只读路径查询 + 诊断快照导出） -->
     <template v-else-if="activeId === 'NET-08'">
       <div class="nx-pagehead">
         <div>
           <h1>实时路由表</h1>
-          <div class="nx-pagehead-sub">只读查看系统当前生效的 IPv4 / IPv6 路由表与策略路由规则。</div>
+          <div class="nx-pagehead-sub">只读查看内核当前生效的 IPv4 / IPv6 路由与策略选路规则；本页不提供任何写入、删除或清空操作。</div>
         </div>
         <div class="nx-pagehead-actions">
-          <el-switch v-model="routeAdvanced" size="small" active-text="高级列" inactive-text="简洁视图" />
-          <el-button size="small" @click="loadRoutes" :loading="loading">刷新路由表</el-button>
+          <el-switch v-model="routeAdvanced" size="small" active-text="高级视图" inactive-text="简洁视图" />
+          <el-switch v-model="routeAutoRefresh" size="small" active-text="自动刷新(10s)" inactive-text="手动刷新" />
+          <el-button size="small" @click="openRouteLookup">路径查询</el-button>
+          <el-button size="small" @click="routeExportOpen = true">导出诊断快照</el-button>
+          <el-button size="small" type="primary" @click="loadRouteTableRuntime" :loading="routeLoading">刷新</el-button>
         </div>
       </div>
 
-      <div class="nx-toolbar">
-        <el-input v-model="routeSearch" size="small" placeholder="筛选目的网段、网关或接口" clearable style="max-width: 280px" />
-        <span class="muted">IPv4 {{ filteredV4Routes.length }} 条 · IPv6 {{ filteredV6Routes.length }} 条 · 策略规则 {{ routes.ipv4_rules.length }} 条</span>
+      <el-alert v-if="routes.error" :title="'路由表采集失败：' + routes.error" type="error" :closable="false" style="margin-bottom: 10px" />
+
+      <div class="nx-notice-bar" style="margin-bottom: 10px">
+        <StatusBadge :tone="routeCollectStatus.tone" :label="routeCollectStatus.label" />
+        <div>
+          采样时间：<b>{{ routes.sampledAt || '未知' }}</b> ·
+          当前视图：<b>{{ routeAdvanced ? '高级视图（全量路由表 + 策略规则）' : '简洁视图（主要转发路由，非全量表）' }}</b> ·
+          当前显示 <b>{{ !routes.loaded || routes.error ? '未知' : activeFilteredRoutes.length }}</b> 条
+          <span v-if="routeAdvanced"> · 策略规则 <b>{{ !routes.loaded || routes.error ? '未知' : activePolicyRules.length }}</b> 条</span>
+        </div>
+        <div style="margin-left: auto">
+          <el-button link size="small" type="primary" @click="emit('navigate', 'NET-07')">管理静态路由 (NET-07)</el-button>
+        </div>
       </div>
 
       <el-tabs v-model="routeTab" type="border-card">
-        <el-tab-pane label="IPv4 路由" name="v4">
-          <el-table :data="v4RoutePager.pagedItems.value" size="small" border>
-            <el-table-column label="目的" width="180">
+        <el-tab-pane :label="'IPv4 路由' + (routes.loaded && !routes.error ? ' (' + visibleV4Routes.length + ')' : '')" name="v4" />
+        <el-tab-pane :label="'IPv6 路由' + (routes.loaded && !routes.error ? ' (' + visibleV6Routes.length + ')' : '')" name="v6" />
+
+        <div class="nx-toolbar">
+          <el-input v-model="routeSearch" size="small" placeholder="搜索目标 CIDR / 下一跳 / 接口 / 来源" clearable style="width: 240px" />
+          <el-select v-model="routeIfaceFilter" size="small" clearable placeholder="全部接口" style="width: 140px">
+            <el-option v-for="dev in routeIfaceChoices" :key="dev" :label="dev" :value="dev" />
+          </el-select>
+          <el-select v-model="routeSourceFilter" size="small" clearable placeholder="全部来源" style="width: 130px">
+            <el-option v-for="src in ['直连', 'WAN', 'PD', '用户静态', 'TUN', '其他组件', '未知']" :key="src" :label="src" :value="src" />
+          </el-select>
+          <el-select v-if="routeAdvanced" v-model="routeTableFilter" size="small" clearable placeholder="全部路由表" style="width: 120px">
+            <el-option v-for="tbl in routeTableChoices" :key="tbl" :label="tbl" :value="tbl" />
+          </el-select>
+          <el-select v-if="routeAdvanced" v-model="routeTypeFilter" size="small" clearable placeholder="全部类型" style="width: 120px">
+            <el-option v-for="tp in routeTypeChoices" :key="tp" :label="tp" :value="tp" />
+          </el-select>
+          <el-button size="small" @click="resetRouteFilters">重置筛选</el-button>
+        </div>
+
+        <el-table :data="activeRoutePager.pagedItems.value" size="small" border row-key="key" :empty-text="routes.error ? '采集失败，无法展示路由' : '当前筛选范围内无路由记录'">
+          <el-table-column type="expand" width="38">
+            <template #default="{ row }">
+              <div class="sr-expand-box">
+                <div>
+                  <b>完整目标：</b><span class="nx-mono">{{ row.dst }}</span> ·
+                  <b>下一跳：</b><span class="nx-mono">{{ row.isDirect ? '直连（无下一跳）' : (row.gateway || '-') }}</span> ·
+                  <b>首选源：</b><span class="nx-mono">{{ row.prefsrc || '-' }}</span>
+                </div>
+                <div class="muted" style="margin-top: 4px">
+                  路由表：<span class="nx-mono">{{ row.table }}</span> ·
+                  类型：<span class="nx-mono">{{ row.type }}</span> ·
+                  内核协议：<span class="nx-mono">{{ row.protocol }}</span> ·
+                  作用域：<span class="nx-mono">{{ row.scope }}</span> ·
+                  Metric：<span class="nx-mono">{{ row.metric }}</span> ·
+                  标志：<span class="nx-mono">{{ row.flags.length ? row.flags.join(', ') : '无' }}</span> ·
+                  观测时间：{{ routes.sampledAt || '未知' }}
+                </div>
+                <div class="muted" style="margin-top: 4px">
+                  可识别来源：<b>{{ row.source }}</b>（已安装不代表公网或对端可达；未生效的静态路由配置请到 NET-07 查看）
+                  <el-button v-if="row.ownerPage" link size="small" type="primary" @click="emit('navigate', row.ownerPage)">前往{{ row.ownerLabel }} ({{ row.ownerPage }})</el-button>
+                  <span v-else class="muted"> · 未知或内核内部来源不提供配置入口</span>
+                </div>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="目标 CIDR" min-width="175">
+            <template #default="{ row }">
+              <span class="nx-mono">{{ row.dst }}</span>
+              <el-tag v-if="row.isDefault" size="small" type="info" style="margin-left: 4px">默认</el-tag>
+              <el-button link size="small" @click="copyText(row.dst, '路由目标')"><NxIcon name="copy" :size="12" /></el-button>
+            </template>
+          </el-table-column>
+          <el-table-column label="下一跳" min-width="145">
+            <template #default="{ row }">
+              <StatusBadge v-if="row.isDirect" tone="neutral" label="直连" />
+              <template v-else-if="row.gateway">
+                <span class="nx-mono">{{ row.gateway }}</span>
+                <el-button link size="small" @click="copyText(row.gateway, '下一跳')"><NxIcon name="copy" :size="12" /></el-button>
+              </template>
+              <span v-else class="muted">-</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="实际出接口及归属" min-width="145">
+            <template #default="{ row }">
+              <div class="nx-mono">{{ row.dev }}</div>
+              <div v-if="row.logicalOwner" class="muted">{{ row.logicalOwner }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="Metric" width="82">
+            <template #default="{ row }"><span class="nx-mono">{{ row.metric }}</span></template>
+          </el-table-column>
+          <el-table-column label="来源" width="110">
+            <template #default="{ row }">
+              <div>{{ row.source }}</div>
+              <el-button v-if="row.ownerPage" link size="small" type="primary" @click="emit('navigate', row.ownerPage)">{{ row.ownerPage }}</el-button>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="routeAdvanced" label="路由表" width="90">
+            <template #default="{ row }"><span class="nx-mono">{{ row.table }}</span></template>
+          </el-table-column>
+          <el-table-column v-if="routeAdvanced" label="类型" width="95">
+            <template #default="{ row }"><span class="nx-mono">{{ row.type }}</span></template>
+          </el-table-column>
+          <el-table-column v-if="routeAdvanced" label="协议 / 作用域" width="125">
+            <template #default="{ row }"><span class="nx-mono">{{ row.protocol }} / {{ row.scope }}</span></template>
+          </el-table-column>
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }"><StatusBadge :tone="row.statusTone" :label="row.statusLabel" /></template>
+          </el-table-column>
+        </el-table>
+        <div class="nx-table-footer">
+          <el-pagination
+            v-model:current-page="activeRoutePager.page.value"
+            v-model:page-size="activeRoutePager.pageSize.value"
+            :page-sizes="activeRoutePager.pageSizes"
+            :total="activeRoutePager.total.value"
+            layout="total, sizes, prev, pager, next"
+            size="small"
+          />
+        </div>
+
+        <template v-if="routeAdvanced">
+          <el-divider content-position="left">{{ routeTab === 'v6' ? 'IPv6' : 'IPv4' }} 策略选路规则（RPDB，按内核优先级顺序）</el-divider>
+          <div class="muted" style="margin-bottom: 8px">按内核实际优先级顺序展示，不等同于业务规则首条匹配；无法解析的字段保留原值或标为未知。</div>
+          <el-table :data="activePolicyRules" size="small" border max-height="360" empty-text="当前地址族无策略规则">
+            <el-table-column label="优先级" width="84"><template #default="{ row }"><span class="nx-mono">{{ row.priority }}</span></template></el-table-column>
+            <el-table-column label="匹配条件" min-width="220"><template #default="{ row }"><span class="nx-mono">{{ row.matchSummary }}</span></template></el-table-column>
+            <el-table-column label="查询表 / 动作" min-width="140"><template #default="{ row }"><span class="nx-mono">{{ row.actionSummary }}</span></template></el-table-column>
+            <el-table-column label="协议" width="80"><template #default="{ row }"><span class="nx-mono">{{ row.protocol }}</span></template></el-table-column>
+            <el-table-column label="来源" min-width="150">
               <template #default="{ row }">
-                <span class="nx-mono">{{ row.dst }}</span>
-                <el-button link size="small" @click="copyText(row.dst, '路由目的')"><NxIcon name="copy" :size="12" /></el-button>
+                <span>{{ row.source }}</span>
+                <el-button v-if="row.ownerPage" link size="small" type="primary" style="margin-left: 6px" @click="emit('navigate', row.ownerPage)">{{ row.ownerPage }}</el-button>
               </template>
             </el-table-column>
-            <el-table-column label="网关" width="160"><template #default="{ row }"><span class="nx-mono">{{ row.gateway || '-' }}</span></template></el-table-column>
-            <el-table-column label="接口" width="120"><template #default="{ row }"><span class="nx-mono">{{ row.dev }}</span></template></el-table-column>
-            <el-table-column v-if="routeAdvanced" prop="table" label="路由表" width="100" />
-            <el-table-column v-if="routeAdvanced" prop="protocol" label="来源" />
+            <el-table-column label="状态" width="84"><template #default="{ row }"><StatusBadge tone="ok" :label="row.statusLabel" /></template></el-table-column>
           </el-table>
-          <div class="nx-table-footer">
-            <el-pagination
-              v-model:current-page="v4RoutePager.page.value"
-              v-model:page-size="v4RoutePager.pageSize.value"
-              :page-sizes="v4RoutePager.pageSizes"
-              :total="v4RoutePager.total.value"
-              layout="total, sizes, prev, pager, next"
-              size="small"
-            />
-          </div>
-        </el-tab-pane>
-        <el-tab-pane label="IPv6 路由" name="v6">
-          <el-table :data="v6RoutePager.pagedItems.value" size="small" border>
-            <el-table-column label="目的" width="240">
-              <template #default="{ row }">
-                <span class="nx-mono">{{ row.dst }}</span>
-                <el-button link size="small" @click="copyText(row.dst, 'IPv6 路由目的')"><NxIcon name="copy" :size="12" /></el-button>
-              </template>
-            </el-table-column>
-            <el-table-column label="网关" width="190"><template #default="{ row }"><span class="nx-mono">{{ row.gateway || '-' }}</span></template></el-table-column>
-            <el-table-column label="接口" width="120"><template #default="{ row }"><span class="nx-mono">{{ row.dev }}</span></template></el-table-column>
-            <el-table-column v-if="routeAdvanced" prop="table" label="路由表" width="100" />
-          </el-table>
-          <div class="nx-table-footer">
-            <el-pagination
-              v-model:current-page="v6RoutePager.page.value"
-              v-model:page-size="v6RoutePager.pageSize.value"
-              :page-sizes="v6RoutePager.pageSizes"
-              :total="v6RoutePager.total.value"
-              layout="total, sizes, prev, pager, next"
-              size="small"
-            />
-          </div>
-        </el-tab-pane>
-        <el-tab-pane label="策略路由规则" name="rules">
-          <el-table :data="routes.ipv4_rules" size="small" border max-height="380">
-            <el-table-column prop="priority" label="优先级" width="90" />
-            <el-table-column prop="src" label="源地址" width="150" />
-            <el-table-column prop="iif" label="入接口" width="120" />
-            <el-table-column v-if="routeAdvanced" prop="fwmark" label="标记" width="100" />
-            <el-table-column prop="table" label="目标路由表" />
-          </el-table>
-        </el-tab-pane>
+        </template>
       </el-tabs>
+
+      <!-- 只读路径查询抽屉 -->
+      <el-drawer v-model="routeLookupOpen" title="只读内核路径查询 (ip route get)" size="min(560px, 100vw)">
+        <div class="nx-notice-bar" style="margin-bottom: 12px">
+          <span>ⓘ</span>
+          <div>仅执行内核路由表只读查询，不发送任何探测数据包，不宣称完整业务分流或实际连通性。完整 ACL / 一级分流 / 域名推演请使用 POL-06，真实探测请使用 DIA。</div>
+        </div>
+        <el-form label-position="top" size="small">
+          <el-form-item label="目标 IPv4 / IPv6 地址" required>
+            <el-input v-model="routeLookupForm.dst" placeholder="如 192.168.50.10 或 fd00:50::10" />
+          </el-form-item>
+          <el-row :gutter="12">
+            <el-col :span="12">
+              <el-form-item label="源地址（可选，须与目标同族）">
+                <el-input v-model="routeLookupForm.from" placeholder="如 10.10.10.50" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <el-form-item label="入接口 iif（可选，需同时填源地址）">
+                <el-select v-model="routeLookupForm.iif" clearable filterable allow-create placeholder="如 br_lan1" style="width: 100%">
+                  <el-option v-for="opt in srIfaceOptions" :key="opt.value" :label="opt.logicalName + ' (' + opt.value + ')'" :value="opt.value" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+          </el-row>
+          <el-form-item label="防火墙标记 fwmark（可选，如 0x10 核验 TUN 交接）">
+            <el-input v-model="routeLookupForm.mark" placeholder="留空表示不带标记，如 0x10" />
+          </el-form-item>
+          <div style="display: flex; gap: 8px; margin-bottom: 14px">
+            <el-button type="primary" :loading="routeLookupLoading" @click="runRouteLookup">执行路径查询</el-button>
+            <el-button @click="routeLookupResult = null; routeLookupErr = ''">清空结果</el-button>
+          </div>
+        </el-form>
+
+        <el-alert v-if="routeLookupErr" :title="routeLookupErr" type="error" :closable="false" style="margin-bottom: 12px" />
+
+        <el-card v-if="routeLookupResult" shadow="never">
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px">
+            <b>查询结果（{{ routeLookupResult.family.toUpperCase() }}）</b>
+            <StatusBadge :tone="formatLookupActionLabel(routeLookupResult.action).tone" :label="formatLookupActionLabel(routeLookupResult.action).label" />
+          </div>
+          <div class="muted">查询时间：{{ routeLookupResult.queried_at_utc }} · 目标：<span class="nx-mono">{{ routeLookupResult.dst }}</span></div>
+          <div v-if="routeLookupResult.from || routeLookupResult.iif || routeLookupResult.mark" class="muted" style="margin-top: 4px">
+            条件：
+            <span v-if="routeLookupResult.from">from <span class="nx-mono">{{ routeLookupResult.from }}</span> </span>
+            <span v-if="routeLookupResult.iif">iif <span class="nx-mono">{{ routeLookupResult.iif }}</span> </span>
+            <span v-if="routeLookupResult.mark">mark <span class="nx-mono">{{ routeLookupResult.mark }}</span></span>
+          </div>
+          <div v-if="routeLookupResult.assumptions?.length" class="sr-import-summary" style="margin-top: 8px">
+            <b>查询假设与边界：</b>
+            <div v-for="(a, i) in routeLookupResult.assumptions" :key="i" class="muted">• {{ a }}</div>
+          </div>
+          <div v-if="routeLookupResult.matched && routeLookupResult.routes?.length" style="margin-top: 10px">
+            <div v-for="(rt, idx) in routeLookupResult.routes" :key="idx" class="sr-expand-box" style="margin-bottom: 6px">
+              <div><b>目的：</b><span class="nx-mono">{{ rt.dst || routeLookupResult.dst }}</span> · <b>下一跳：</b><span class="nx-mono">{{ rt.gateway || '直连（无下一跳）' }}</span></div>
+              <div class="muted" style="margin-top: 4px">
+                实际出接口：<span class="nx-mono">{{ rt.dev || '-' }}</span>
+                <span v-if="resolveInterfaceOwner(String(rt.dev || ''), cfg).label">（{{ resolveInterfaceOwner(String(rt.dev || ''), cfg).label }}）</span> ·
+                路由表：<span class="nx-mono">{{ rt.table || 'main' }}</span> ·
+                首选源：<span class="nx-mono">{{ rt.prefsrc || '-' }}</span>
+              </div>
+            </div>
+          </div>
+          <el-alert v-else-if="routeLookupResult.error" :title="'内核返回：' + routeLookupResult.error" type="warning" :closable="false" style="margin-top: 10px" />
+          <div style="margin-top: 12px; display: flex; gap: 10px">
+            <el-button link size="small" type="primary" @click="routeLookupOpen = false; emit('navigate', 'POL-06')">前往完整路径推演 (POL-06)</el-button>
+            <el-button link size="small" @click="routeLookupOpen = false; emit('navigate', 'DIA-01')">前往真实连通性诊断 (DIA)</el-button>
+          </div>
+        </el-card>
+      </el-drawer>
+
+      <!-- 诊断快照导出对话框 -->
+      <el-dialog v-model="routeExportOpen" title="导出路由表诊断快照" width="min(480px, 95vw)">
+        <el-form label-position="top" size="small">
+          <el-form-item label="导出范围">
+            <el-radio-group v-model="routeExportScope">
+              <el-radio-button value="filtered">当前筛选结果 ({{ activeFilteredRoutes.length }} 条)</el-radio-button>
+              <el-radio-button value="all">当前地址族全量 ({{ activeTabAllRoutes.length }} 条)</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item label="隐私保护">
+            <el-checkbox v-model="routeExportMask">脱敏敏感公网地址（保留 RFC1918 / ULA / 默认路由以便排障）</el-checkbox>
+          </el-form-item>
+          <div class="muted">导出的 JSON 仅作只读诊断快照，记录地址族、视图模式、采集时间与策略规则，不可写回配置或替代系统备份（SYS-08）。</div>
+        </el-form>
+        <template #footer>
+          <el-button @click="routeExportOpen = false">取消</el-button>
+          <el-button type="primary" @click="exportRouteSnapshot">下载诊断快照</el-button>
+        </template>
+      </el-dialog>
     </template>
 
     <!-- POL-02 多 WAN 管理 -->
@@ -1094,6 +1260,14 @@ import StatusBadge from './StatusBadge.vue'
 import TrialConfirmDialog from './TrialConfirmDialog.vue'
 import { formatLanPortSummary, formatLogicalName } from './nic'
 import {
+  buildRouteDiagnosticSnapshot,
+  classifyKernelRoute,
+  classifyPolicyRule,
+  formatLookupActionLabel,
+  resolveInterfaceOwner,
+  type RouteLookupResponse,
+} from './routeTable'
+import {
   COMMON_IPV4_MASKS,
   buildStaticRouteInterfaceOptions,
   isIPv6String,
@@ -1289,9 +1463,24 @@ async function importVlans(){
     cfg.value.vlans=list;pageDirty.markDirty();vlanImportOpen.value=false
   }catch(e:any){vlanImportError.value=e?.message||'导入失败'}
 }
-const routeTab = ref('v4')
+const routeTab = ref<'v4' | 'v6'>('v4')
 const routeAdvanced = ref(false)
+const routeAutoRefresh = ref(false)
+const routeLoading = ref(false)
 const routeSearch = ref('')
+const routeIfaceFilter = ref('')
+const routeSourceFilter = ref('')
+const routeTableFilter = ref('')
+const routeTypeFilter = ref('')
+let routeRefreshTimer: ReturnType<typeof setInterval> | null = null
+const routeLookupOpen = ref(false)
+const routeLookupLoading = ref(false)
+const routeLookupErr = ref('')
+const routeLookupResult = ref<RouteLookupResponse | null>(null)
+const routeLookupForm = reactive({ dst: '', from: '', iif: '', mark: '' })
+const routeExportOpen = ref(false)
+const routeExportScope = ref<'filtered' | 'all'>('filtered')
+const routeExportMask = ref(true)
 const pfTab = ref('v4')
 const neighTab = ref('arp')
 const neighSearch = ref('')
@@ -1380,19 +1569,116 @@ const vlanPortMatrix = computed(() => {
   })
 })
 
-const filteredV4Routes = computed(() => {
-  const q = routeSearch.value.trim().toLowerCase()
-  if (!q) return routes.ipv4_routes
-  return routes.ipv4_routes.filter((r) => JSON.stringify(r).toLowerCase().includes(q))
-})
-const v4RoutePager = usePagination(filteredV4Routes, 20)
+const enrichedV4Routes = computed(() => routes.ipv4_routes.map((r, i) => classifyKernelRoute(r, false, cfg.value, i)))
+const enrichedV6Routes = computed(() => routes.ipv6_routes.map((r, i) => classifyKernelRoute(r, true, cfg.value, i)))
+const visibleV4Routes = computed(() => (routeAdvanced.value ? enrichedV4Routes.value : enrichedV4Routes.value.filter((r) => r.isConcise)))
+const visibleV6Routes = computed(() => (routeAdvanced.value ? enrichedV6Routes.value : enrichedV6Routes.value.filter((r) => r.isConcise)))
+const activeTabAllRoutes = computed(() => (routeTab.value === 'v6' ? visibleV6Routes.value : visibleV4Routes.value))
 
-const filteredV6Routes = computed(() => {
+const routeIfaceChoices = computed(() => [...new Set(activeTabAllRoutes.value.map((r) => r.dev).filter((d) => d && d !== '-'))].sort())
+const routeTableChoices = computed(() => [...new Set(activeTabAllRoutes.value.map((r) => r.table).filter(Boolean))].sort())
+const routeTypeChoices = computed(() => [...new Set(activeTabAllRoutes.value.map((r) => r.type).filter(Boolean))].sort())
+
+const activeFilteredRoutes = computed(() => {
   const q = routeSearch.value.trim().toLowerCase()
-  if (!q) return routes.ipv6_routes
-  return routes.ipv6_routes.filter((r) => JSON.stringify(r).toLowerCase().includes(q))
+  return activeTabAllRoutes.value.filter((r) => {
+    if (routeIfaceFilter.value && r.dev !== routeIfaceFilter.value) return false
+    if (routeSourceFilter.value && r.source !== routeSourceFilter.value) return false
+    if (routeAdvanced.value && routeTableFilter.value && r.table !== routeTableFilter.value) return false
+    if (routeAdvanced.value && routeTypeFilter.value && r.type !== routeTypeFilter.value) return false
+    if (!q) return true
+    return (
+      r.dst.toLowerCase().includes(q) ||
+      r.gateway.toLowerCase().includes(q) ||
+      r.dev.toLowerCase().includes(q) ||
+      r.logicalOwner.toLowerCase().includes(q) ||
+      r.source.toLowerCase().includes(q) ||
+      r.table.toLowerCase().includes(q) ||
+      r.protocol.toLowerCase().includes(q)
+    )
+  })
 })
-const v6RoutePager = usePagination(filteredV6Routes, 20)
+const activeRoutePager = usePagination(activeFilteredRoutes, 20)
+
+const activePolicyRules = computed(() => {
+  const isV6 = routeTab.value === 'v6'
+  const raw = isV6 ? routes.ipv6_rules : routes.ipv4_rules
+  return raw.map((r, i) => classifyPolicyRule(r, isV6, cfg.value, i))
+})
+
+const routeCollectStatus = computed<{ label: string; tone: 'ok' | 'warn' | 'err' | 'neutral' }>(() => {
+  if (routes.error) return { label: '采集失败', tone: 'err' }
+  if (!routes.loaded) return { label: '未知', tone: 'warn' }
+  return { label: '已采集', tone: 'ok' }
+})
+
+function resetRouteFilters() {
+  routeSearch.value = ''
+  routeIfaceFilter.value = ''
+  routeSourceFilter.value = ''
+  routeTableFilter.value = ''
+  routeTypeFilter.value = ''
+}
+
+async function loadRouteTableRuntime() {
+  routeLoading.value = true
+  try {
+    await Promise.all([loadRoutes(), loadVlanRuntime()])
+  } finally {
+    routeLoading.value = false
+  }
+}
+
+function openRouteLookup() {
+  routeLookupErr.value = ''
+  routeLookupOpen.value = true
+}
+
+async function runRouteLookup() {
+  const dst = routeLookupForm.dst.trim()
+  if (!dst) {
+    routeLookupErr.value = '请输入目标 IPv4 或 IPv6 地址'
+    return
+  }
+  routeLookupLoading.value = true
+  routeLookupErr.value = ''
+  try {
+    routeLookupResult.value = await apiRequest<RouteLookupResponse>('/api/v1/network/routes/lookup', {
+      method: 'POST',
+      body: JSON.stringify({
+        dst,
+        from: routeLookupForm.from.trim() || undefined,
+        iif: routeLookupForm.iif.trim() || undefined,
+        mark: routeLookupForm.mark.trim() || undefined,
+      }),
+    })
+  } catch (e: any) {
+    routeLookupResult.value = null
+    routeLookupErr.value = formatErrorMessage(e)
+  } finally {
+    routeLookupLoading.value = false
+  }
+}
+
+function exportRouteSnapshot() {
+  const list = routeExportScope.value === 'all' ? activeTabAllRoutes.value : activeFilteredRoutes.value
+  const snap = buildRouteDiagnosticSnapshot({
+    sampledAt: routes.sampledAt,
+    family: routeTab.value,
+    viewMode: routeAdvanced.value ? 'advanced' : 'concise',
+    scope: routeExportScope.value,
+    maskSensitive: routeExportMask.value,
+    routes: list,
+    rules: activePolicyRules.value,
+  })
+  const url = URL.createObjectURL(new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `nexvia-routes-${routeTab.value}-${routeAdvanced.value ? 'advanced' : 'concise'}.json`
+  a.click()
+  URL.revokeObjectURL(url)
+  routeExportOpen.value = false
+}
 
 const srIfaceOptions = computed(() => buildStaticRouteInterfaceOptions(cfg.value, vlanInterfaces.value))
 
@@ -2038,14 +2324,31 @@ async function confirmTrial(reauthPassword: string) {
   })
 }
 
+watch(routeAutoRefresh, (enabled) => {
+  if (routeRefreshTimer) {
+    clearInterval(routeRefreshTimer)
+    routeRefreshTimer = null
+  }
+  if (enabled && props.activeId === 'NET-08') {
+    routeRefreshTimer = setInterval(() => {
+      if (props.activeId === 'NET-08' && !routeLoading.value) void loadRouteTableRuntime()
+    }, 10000)
+  }
+})
+
 watch(
   () => props.activeId,
   () => {
+    if (props.activeId !== 'NET-08' && routeRefreshTimer) {
+      clearInterval(routeRefreshTimer)
+      routeRefreshTimer = null
+      routeAutoRefresh.value = false
+    }
     if (props.activeId === 'NET-06') void loadVlanRuntime()
     if (props.activeId === 'NET-07') void loadStaticRouteRuntime()
     if (props.activeId === 'NET-04') void loadIPv6Status()
     if (props.activeId === 'DNS-04') void loadDNSAssociationGate()
-    if (props.activeId === 'NET-08') void loadRoutes()
+    if (props.activeId === 'NET-08') void loadRouteTableRuntime()
     if (props.activeId === 'SEC-05') void loadNeighbors()
   },
 )
@@ -2056,12 +2359,13 @@ onMounted(async () => {
   if (props.activeId === 'NET-07') await loadStaticRouteRuntime()
   if (props.activeId === 'NET-04') await loadIPv6Status()
   if (props.activeId === 'DNS-04') await loadDNSAssociationGate()
-  if (props.activeId === 'NET-08') await loadRoutes()
+  if (props.activeId === 'NET-08') await loadRouteTableRuntime()
   if (props.activeId === 'SEC-05') await loadNeighbors()
 })
 
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
+  if (routeRefreshTimer) clearInterval(routeRefreshTimer)
 })
 </script>
 

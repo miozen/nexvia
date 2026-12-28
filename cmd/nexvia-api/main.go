@@ -75,6 +75,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/network/dhcp/restart", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("restart_dhcp_service")))
 	mux.HandleFunc("/api/v1/network/dhcp/leases", s.requireAuth(false, nil, s.handleDHCPLeases))
 	mux.HandleFunc("/api/v1/network/routes", s.requireAuth(false, nil, s.proxyCtlGet("read_routes")))
+	mux.HandleFunc("/api/v1/network/routes/lookup", s.requireAuth(true, nil, s.proxyCtl("lookup_route")))
 	mux.HandleFunc("/api/v1/security/neighbors", s.requireAuth(false, nil, s.proxyCtlGet("read_neighbors")))
 	mux.HandleFunc("/api/v1/objects/iplist", s.requireAuth(false, nil, s.proxyCtlGet("iplist_status")))
 	mux.HandleFunc("/api/v1/objects/iplist/import", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("iplist_import")))

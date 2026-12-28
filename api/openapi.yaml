@@ -137,6 +137,14 @@ paths:
       responses:
         "200":
           description: Live IPv4/IPv6 routes and rules
+  /api/v1/network/routes/lookup:
+    post:
+      summary: Read-only kernel route lookup via ip route get without sending probes (NET-08)
+      responses:
+        "200":
+          description: Kernel route lookup result
+        "400":
+          description: Invalid lookup parameters
   /api/v1/security/neighbors:
     get:
       summary: Read live IPv4 ARP and IPv6 NDP neighbor tables via iproute2 (SEC-05)
