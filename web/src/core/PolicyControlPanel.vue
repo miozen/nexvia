@@ -14,37 +14,92 @@
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
+          <el-button size="small" :loading="runtimeLoading" @click="loadPolicyRuntime">刷新状态</el-button>
           <el-button size="small" type="warning" :disabled="readonly" :loading="saving" @click="startTrialApply">120 秒试生效</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="saveConfig">应用</el-button>
         </div>
       </div>
 
+      <div class="pol-summary-grid">
+        <el-card shadow="never" class="pol-stat-card">
+          <div class="pol-stat-label">国内双栈 IP 地址库</div>
+          <div class="pol-stat-val">
+            <StatusBadge :tone="ipListMeta.activeVersion ? 'ok' : 'warn'" :label="ipListMeta.activeVersion || '未加载'" />
+          </div>
+          <div class="pol-stat-sub">
+            IPv4 {{ ipListMeta.v4Count }} 条 · IPv6 {{ ipListMeta.v6Count }} 条
+            <el-button link type="primary" size="small" @click="emit('navigate', 'OBJ-08')">管理地址库</el-button>
+          </div>
+        </el-card>
+        <el-card shadow="never" class="pol-stat-card">
+          <div class="pol-stat-label">代理服务 TUN 交付状态</div>
+          <div class="pol-stat-val">
+            <StatusBadge
+              :tone="runtimeProbe.omnia_installed ? (runtimeProbe.omnia_running ? 'ok' : 'warn') : 'neutral'"
+              :label="runtimeProbe.omnia_installed ? (runtimeProbe.omnia_running ? '已安装且运行中' : '已安装但未运行') : '未安装（基础路由独立运行）'"
+            />
+          </div>
+          <div class="pol-stat-sub">
+            {{ runtimeProbe.d56_fallback_direct ? '当前一级分流自动保持原生直连（D56 保护）' : '代理整体接入健康，可接收非国内流量' }}
+          </div>
+        </el-card>
+        <el-card shadow="never" class="pol-stat-card">
+          <div class="pol-stat-label">双栈一级分流生效状态</div>
+          <div class="pol-stat-val" style="display: flex; gap: 6px; flex-wrap: wrap">
+            <StatusBadge :tone="cfg.policy.enable_level1_cn_v4 ? 'ok' : 'neutral'" :label="cfg.policy.enable_level1_cn_v4 ? 'IPv4 已启用' : 'IPv4 未启用'" />
+            <StatusBadge :tone="cfg.policy.enable_level1_cn_v6 ? 'ok' : 'neutral'" :label="cfg.policy.enable_level1_cn_v6 ? 'IPv6 已启用' : 'IPv6 未启用'" />
+          </div>
+          <div class="pol-stat-sub">
+            自定义分流规则 {{ (cfg.policy.custom_paths || []).filter((r) => r.enabled).length }} / {{ (cfg.policy.custom_paths || []).length }} 条启用
+            <el-button link type="primary" size="small" @click="emit('navigate', 'POL-04')">管理自定义分流</el-button>
+          </div>
+        </el-card>
+        <el-card shadow="never" class="pol-stat-card">
+          <div class="pol-stat-label">应急直连开关</div>
+          <div class="pol-stat-val">
+            <StatusBadge :tone="emergencyActive ? 'warn' : 'ok'" :label="emergencyActive ? '应急直连生效中' : '未启用'" />
+          </div>
+          <div class="pol-stat-sub">
+            {{ cfg.policy.emergency_direct_until ? `到期：${cfg.policy.emergency_direct_until}` : '未设置限期到期时间' }}
+            <el-button link type="primary" size="small" @click="emit('navigate', 'POL-06')">路径诊断</el-button>
+          </div>
+        </el-card>
+      </div>
+
       <div class="nx-flow">
         <div class="nx-flow-step"><b>1. 安全与本地豁免</b><span>ACL 底线、内网/组播与端口映射回程不入代理</span></div>
         <span class="nx-flow-arr">→</span>
-        <div class="nx-flow-step"><b>2. 国内双栈地址库</b><span>自定义路径规则优先于默认国内库判断</span></div>
+        <div class="nx-flow-step"><b>2. 自定义分流（POL-04）</b><span>按顺序首条匹配强制直连、交付代理或继承默认</span></div>
         <span class="nx-flow-arr">→</span>
-        <div class="nx-flow-step"><b>3. 国内直连 / 其他入 TUN</b><span>二级规则与节点选择由独立代理服务处理</span></div>
+        <div class="nx-flow-step"><b>3. 国内双栈地址库</b><span>国内直连，非国内交付 TUN；未装代理保持原生直连</span></div>
       </div>
 
       <el-card shadow="never">
-        <el-form label-width="200px" size="small" style="max-width: 660px" :disabled="readonly">
+        <el-form label-width="200px" size="small" style="max-width: 700px" :disabled="readonly">
           <el-form-item label="启用 IPv4 一级国内直连分流">
             <el-switch v-model="cfg.policy.enable_level1_cn_v4" @change="pageDirty.markDirty()" />
+            <span class="hint">开启后未命中国内 IPv4 地址库的公网流量在代理就绪时交付 TUN</span>
           </el-form-item>
           <el-form-item label="启用 IPv6 一级国内直连分流">
             <el-switch v-model="cfg.policy.enable_level1_cn_v6" @change="pageDirty.markDirty()" />
+            <span class="hint">与 IPv4 独立控制；IPv6 代理未就绪时自动保持原生直连</span>
           </el-form-item>
           <el-form-item label="人工应急直连开关">
             <el-switch v-model="cfg.policy.emergency_direct" @change="pageDirty.markDirty()" />
-            <span class="hint">开启后临时暂停交付代理，所有受影响流量走原生直连</span>
+            <span class="hint">开启后临时暂停交付代理，所有受影响流量走原生直连（不绕过安全 ACL）</span>
           </el-form-item>
           <el-form-item label="应急直连到期时间（可选）">
-            <el-input
-              v-model="cfg.policy.emergency_direct_until"
-              placeholder="例如 2026-12-16T23:59:59+08:00"
-              @input="pageDirty.markDirty()"
-            />
+            <div style="display: flex; gap: 8px; width: 100%; align-items: center; flex-wrap: wrap">
+              <el-input
+                v-model="cfg.policy.emergency_direct_until"
+                placeholder="RFC3339，例如 2026-12-28T23:59:59+08:00"
+                style="flex: 1; min-width: 240px"
+                @input="pageDirty.markDirty()"
+              />
+              <el-button size="small" :disabled="readonly" @click="setEmergencyDurationDraft(30)">+30 分钟</el-button>
+              <el-button size="small" :disabled="readonly" @click="setEmergencyDurationDraft(120)">+2 小时</el-button>
+              <el-button size="small" :disabled="readonly" @click="clearEmergencyDraft">清空</el-button>
+            </div>
           </el-form-item>
         </el-form>
       </el-card>
@@ -55,7 +110,7 @@
       <div class="nx-pagehead">
         <div>
           <h1>自定义分流</h1>
-          <div class="nx-pagehead-sub">按顺序首条匹配为特定源/目的网段显式指定强制直连或交付代理，优先级高于默认国内 IP 地址库。</div>
+          <div class="nx-pagehead-sub">按顺序首条匹配为特定源/目的地址或 IP 地址组指定强制直连、交付代理或继承默认一级分流，优先级高于默认国内 IP 地址库。</div>
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
@@ -63,41 +118,83 @@
         </div>
       </div>
 
+      <div class="nx-notice-bar" :class="emergencyActive ? 'warn' : 'info'" style="margin-bottom: 12px">
+        <span>ⓘ</span>
+        <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap">
+          <span>
+            当前一级分流：IPv4 {{ cfg.policy.enable_level1_cn_v4 ? '已启用' : '未启用' }} / IPv6 {{ cfg.policy.enable_level1_cn_v6 ? '已启用' : '未启用' }}
+            · 代理服务：{{ runtimeProbe.omnia_installed ? (runtimeProbe.omnia_running ? '运行中' : '已停止') : '未安装（交付代理规则将回退直连）' }}
+            <template v-if="emergencyActive"> · <b>应急直连生效中，自定义代理规则暂不交付 TUN</b></template>
+          </span>
+          <el-button link type="primary" size="small" @click="emit('navigate', 'POL-01')">查看一级 IP 分流</el-button>
+        </div>
+      </div>
+
       <el-card shadow="never">
         <div class="nx-table-toolbar">
-          <div class="nx-table-toolbar-left">
+          <div class="nx-table-toolbar-left" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
             <el-button size="small" type="primary" plain :disabled="readonly" @click="openPathDrawer(-1)">
-              <NxIcon name="plus" :size="14" style="margin-right: 4px" />新增
+              <NxIcon name="plus" :size="14" style="margin-right: 4px" />新增规则
             </el-button>
+            <el-input v-model="pathSearch" size="small" clearable placeholder="搜索规则名 / IP / IP 地址组" style="width: 240px" />
           </div>
           <div class="nx-table-toolbar-right">
             <span style="font-size: 12px; color: var(--nx-muted)">按行顺序首条匹配，请使用「上移 / 下移」调整实际执行优先级</span>
           </div>
         </div>
-        <el-table :data="cfg.policy.custom_paths" size="small" border empty-text="暂无自定义路径规则">
-          <el-table-column label="顺序" width="60">
-            <template #default="{ $index }"><span class="nx-mono">#{{ $index + 1 }}</span></template>
+        <el-table :data="filteredCustomPaths" size="small" border empty-text="暂无自定义分流规则">
+          <el-table-column label="顺序" width="62">
+            <template #default="{ row }"><span class="nx-mono">#{{ row.index + 1 }}</span></template>
           </el-table-column>
-          <el-table-column prop="name" label="规则名称" width="140" />
-          <el-table-column label="源 CIDR / 终端" min-width="150"><template #default="{ row }"><span class="nx-mono">{{ row.src_cidr || '任意' }}</span></template></el-table-column>
-          <el-table-column label="目的 CIDR" min-width="150"><template #default="{ row }"><span class="nx-mono">{{ row.dst_cidr }}</span></template></el-table-column>
-          <el-table-column label="路径动作" width="120">
+          <el-table-column label="规则名称" min-width="130">
             <template #default="{ row }">
-              <StatusBadge :tone="row.action === 'proxy_tun' ? 'warn' : 'ok'" :label="row.action === 'proxy_tun' ? '交付代理' : '强制直连'" />
+              <strong>{{ row.rule.name }}</strong>
             </template>
           </el-table-column>
-          <el-table-column label="启用" width="80">
-            <template #default="{ row }"><el-switch v-model="row.enabled" :disabled="readonly" @change="pageDirty.markDirty()" /></template>
+          <el-table-column label="来源（IP 组 / 终端 / CIDR）" min-width="170">
+            <template #default="{ row }">
+              <div class="pol-match-cell">
+                <el-tag v-if="row.rule.src_group" size="small" type="info" effect="plain">组: {{ row.rule.src_group }}</el-tag>
+                <span v-if="row.rule.src_cidr" class="nx-mono">{{ row.rule.src_cidr }}</span>
+                <span v-if="!row.rule.src_group && !row.rule.src_cidr" class="pol-muted">任意来源</span>
+              </div>
+            </template>
           </el-table-column>
-          <el-table-column label="操作" width="190" fixed="right">
-            <template #default="{ $index, row }">
-              <el-button size="small" link :disabled="readonly || $index === 0" @click="movePath($index, -1)">上移</el-button>
-              <el-button size="small" link :disabled="readonly || $index === (cfg.policy.custom_paths?.length || 1) - 1" @click="movePath($index, 1)">下移</el-button>
-              <el-button size="small" link type="primary" :disabled="readonly" @click="openPathDrawer($index)">编辑</el-button>
-              <el-button size="small" link type="danger" :disabled="readonly" @click="deletePath($index, row.name)">删除</el-button>
+          <el-table-column label="目的（IP 组 / CIDR）" min-width="170">
+            <template #default="{ row }">
+              <div class="pol-match-cell">
+                <el-tag v-if="row.rule.dst_group" size="small" type="info" effect="plain">组: {{ row.rule.dst_group }}</el-tag>
+                <span v-if="row.rule.dst_cidr" class="nx-mono">{{ row.rule.dst_cidr }}</span>
+                <span v-if="!row.rule.dst_group && !row.rule.dst_cidr" class="pol-muted">任意目的</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="路径动作" width="132">
+            <template #default="{ row }">
+              <StatusBadge :tone="customActionTone(row.rule.action)" :label="customActionLabel(row.rule.action)" />
+            </template>
+          </el-table-column>
+          <el-table-column label="启用" width="76">
+            <template #default="{ row }">
+              <el-switch v-model="row.rule.enabled" :disabled="readonly" @change="pageDirty.markDirty()" />
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="235" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" link :disabled="readonly || Boolean(pathSearch.trim()) || row.index === 0" @click="movePath(row.index, -1)">上移</el-button>
+              <el-button size="small" link :disabled="readonly || Boolean(pathSearch.trim()) || row.index === (cfg.policy.custom_paths?.length || 1) - 1" @click="movePath(row.index, 1)">下移</el-button>
+              <el-button size="small" link :disabled="readonly" @click="copyPath(row.index)">复制</el-button>
+              <el-button size="small" link type="primary" :disabled="readonly" @click="openPathDrawer(row.index)">编辑</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly" @click="deletePath(row.index, row.rule.name)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
+
+        <div class="pol-fallback-row">
+          <StatusBadge tone="neutral" label="默认兜底" />
+          <span>未命中以上自定义规则的流量，按顺序进入「一级 IP 分流」（国内双栈 IP 直连，非国内公网流量在代理就绪时交付 TUN）。</span>
+          <el-button link type="primary" size="small" @click="emit('navigate', 'POL-01')">前往 POL-01</el-button>
+        </div>
       </el-card>
     </template>
 
@@ -114,26 +211,45 @@
         </div>
       </div>
 
-      <div class="nx-notice-bar warn">
+      <div class="nx-notice-bar warn" style="margin-bottom: 12px">
         <span>ⓘ</span>
         <div>当前基础版本尚未提供本机运行及安装更新的严格代理执行能力。严格代理选项暂不可用，服务端会拒绝该配置并保留原配置。</div>
       </div>
 
-      <el-card shadow="never">
-        <el-form label-width="190px" size="small" style="max-width: 560px" :disabled="readonly">
+      <el-card shadow="never" style="margin-bottom: 12px">
+        <template #header><span>本机出站策略配置</span></template>
+        <el-form label-width="190px" size="small" style="max-width: 600px" :disabled="readonly">
           <el-form-item label="本机默认运行出站">
             <el-select v-model="cfg.policy.host_outbound" style="width: 100%" @change="pageDirty.markDirty()">
-              <el-option label="直连 WAN" value="direct_wan" />
-              <el-option label="代理出站（不降级，暂不可用）" value="strict_proxy" disabled />
+              <el-option label="直连 WAN（当前唯一可用）" value="direct_wan" />
+              <el-option label="代理出站（不降级，当前基础版本暂不可用）" value="strict_proxy" disabled />
             </el-select>
           </el-form-item>
           <el-form-item label="安装与更新出站">
             <el-select v-model="cfg.policy.update_outbound" style="width: 100%" @change="pageDirty.markDirty()">
-              <el-option label="直连 WAN" value="direct_wan" />
-              <el-option label="代理出站（不降级，暂不可用）" value="strict_proxy" disabled />
+              <el-option label="直连 WAN（当前唯一可用）" value="direct_wan" />
+              <el-option label="代理出站（不降级，当前基础版本暂不可用）" value="strict_proxy" disabled />
             </el-select>
           </el-form-item>
         </el-form>
+      </el-card>
+
+      <el-card shadow="never">
+        <template #header><span>本机、安装更新与组件出站职责边界</span></template>
+        <el-table :data="outboundMatrix" size="small" border>
+          <el-table-column prop="scope" label="流量归属" width="180" />
+          <el-table-column prop="desc" label="涵盖流量与职责" min-width="240" />
+          <el-table-column label="当前策略" width="150">
+            <template #default="{ row }">
+              <StatusBadge :tone="row.tone" :label="row.policy" />
+            </template>
+          </el-table-column>
+          <el-table-column label="关联页面" width="140">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="emit('navigate', row.target)">{{ row.targetLabel }}</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
       </el-card>
     </template>
 
@@ -142,17 +258,55 @@
       <div class="nx-pagehead">
         <div>
           <h1>分流诊断与故障处理</h1>
-          <div class="nx-pagehead-sub">输入目标 IPv4 / IPv6 地址，推演当前系统实际命中的一级分流路径与接入健康状态，并提供受控限期应急直连。</div>
+          <div class="nx-pagehead-sub">输入源/目标 IPv4 或 IPv6 地址，推演当前系统实际命中的分流规则与接入健康状态，并提供受控限期应急直连。</div>
         </div>
         <div class="nx-pagehead-actions">
+          <el-button v-if="cfg && emergencyActive" size="small" type="success" plain :disabled="readonly" :loading="saving" @click="cancelEmergencyDirect">
+            撤销应急直连
+          </el-button>
           <el-button v-if="cfg" size="small" type="danger" plain :disabled="readonly" :loading="saving" @click="triggerEmergencyDirect(30)">
             应急直连 30 分钟
+          </el-button>
+          <el-button v-if="cfg" size="small" type="warning" plain :disabled="readonly" :loading="saving" @click="triggerEmergencyDirect(120)">
+            应急直连 2 小时
           </el-button>
         </div>
       </div>
 
+      <div v-if="cfg" class="pol-summary-grid" style="margin-bottom: 12px">
+        <el-card shadow="never" class="pol-stat-card">
+          <div class="pol-stat-label">应急直连状态</div>
+          <div class="pol-stat-val">
+            <StatusBadge :tone="emergencyActive ? 'warn' : 'ok'" :label="emergencyActive ? '已启用（暂停交付代理）' : '未启用'" />
+          </div>
+          <div class="pol-stat-sub">{{ cfg.policy.emergency_direct_until ? `到期：${cfg.policy.emergency_direct_until}` : '点击右上角可开启限期应急直连' }}</div>
+        </el-card>
+        <el-card shadow="never" class="pol-stat-card">
+          <div class="pol-stat-label">代理服务状态</div>
+          <div class="pol-stat-val">
+            <StatusBadge
+              :tone="runtimeProbe.omnia_installed ? (runtimeProbe.omnia_running ? 'ok' : 'warn') : 'neutral'"
+              :label="runtimeProbe.omnia_installed ? (runtimeProbe.omnia_running ? '已安装且运行中' : '已安装已停止') : '未安装（基础路由独立运行）'"
+            />
+          </div>
+          <div class="pol-stat-sub">整体故障回退直连：{{ runtimeProbe.d56_fallback_direct ? '当前生效' : '未触发' }}</div>
+        </el-card>
+        <el-card shadow="never" class="pol-stat-card">
+          <div class="pol-stat-label">相关诊断工具</div>
+          <div class="pol-stat-val" style="display: flex; gap: 8px; flex-wrap: wrap">
+            <el-button size="small" plain @click="emit('navigate', 'NET-08')">内核路由表查询 (NET-08)</el-button>
+            <el-button size="small" plain @click="emit('navigate', 'DIA-01')">连通性实测 (DIA-01)</el-button>
+          </div>
+          <div class="pol-stat-sub">本页仅做控制面策略推演与应急处置，不主动发包探测公网</div>
+        </el-card>
+      </div>
+
       <el-card shadow="never">
+        <template #header><span>分流路径推演</span></template>
         <el-form inline size="small" style="margin-bottom: 12px" @submit.prevent="runDiagnose">
+          <el-form-item label="源 IP（可选，用于匹配自定义分流来源）">
+            <el-input v-model="diagSrcIP" clearable placeholder="例如 10.10.10.50" style="width: 200px" />
+          </el-form-item>
           <el-form-item label="目标 IP (IPv4/IPv6)">
             <el-input v-model="diagIP" placeholder="8.8.8.8 或 1.0.1.5" style="width: 240px" />
           </el-form-item>
@@ -161,14 +315,21 @@
           </el-form-item>
         </el-form>
         <el-descriptions v-if="diagRes" :column="2" border size="small">
+          <el-descriptions-item label="源 IP"><span class="nx-mono">{{ diagRes.src_ip || '未指定（按任意来源推演）' }}</span></el-descriptions-item>
           <el-descriptions-item label="目标 IP"><span class="nx-mono">{{ diagRes.dst_ip }}</span></el-descriptions-item>
-          <el-descriptions-item label="最终路径决策">
+          <el-descriptions-item label="计划策略动作">
+            <StatusBadge
+              :tone="String(diagRes.planned_decision || '').includes('PROXY') ? 'warn' : 'ok'"
+              :label="decisionLabel(diagRes.planned_decision)"
+            />
+          </el-descriptions-item>
+          <el-descriptions-item label="最终生效路径">
             <StatusBadge
               :tone="String(diagRes.decision || '').includes('PROXY') ? 'warn' : 'ok'"
               :label="decisionLabel(diagRes.decision)"
             />
           </el-descriptions-item>
-          <el-descriptions-item label="命中规则">{{ diagRes.matched_rule }}</el-descriptions-item>
+          <el-descriptions-item label="命中规则"><span class="nx-mono">{{ diagRes.matched_rule }}</span></el-descriptions-item>
           <el-descriptions-item label="命中国内 IP 地址库">{{ diagRes.in_cn_ip_set ? '是' : '否' }}</el-descriptions-item>
           <el-descriptions-item label="应急直连状态">
             <StatusBadge :tone="diagRes.emergency_direct ? 'warn' : 'ok'" :label="diagRes.emergency_direct ? '已启用' : '未启用'" />
@@ -190,49 +351,69 @@
       </div>
     </el-card>
 
-    <!-- 自定义路径抽屉 -->
+    <!-- 自定义分流规则抽屉 -->
     <el-drawer
       v-model="pathDrawerOpen"
       :title="pathEditIdx < 0 ? '新增自定义分流规则' : '编辑自定义分流规则'"
-      size="min(500px, 100vw)"
+      size="min(540px, 100vw)"
       :before-close="beforeClosePathDrawer"
     >
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="规则名称" required>
-          <el-input v-model="pathDraft.name" @input="drawerDirty.markDirty()" />
+          <el-input v-model="pathDraft.name" placeholder="例如 office-direct" @input="drawerDirty.markDirty()" />
         </el-form-item>
-        <el-form-item label="源 CIDR 或终端（支持下拉选择或手填，留空表示全部）">
+        <el-form-item label="来源 IP 地址组（引用 OBJ-02，可选）">
+          <el-select
+            v-model="pathDraft.src_group"
+            filterable
+            clearable
+            placeholder="不选则仅按下方源 CIDR 或任意来源匹配"
+            style="width: 100%"
+            @change="drawerDirty.markDirty()"
+          >
+            <el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="来源 IP / CIDR 或终端（可选，支持选已建终端或手填）">
           <el-select
             v-model="pathDraft.src_cidr"
             filterable
             allow-create
             clearable
             default-first-option
-            placeholder="例如 10.10.10.0/24 或选择已建终端/IP 组"
+            placeholder="例如 10.10.10.50/32 或留空表示任意"
             style="width: 100%"
             @change="drawerDirty.markDirty()"
           >
             <el-option v-for="opt in objOpts.deviceOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
-            <el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="目的 CIDR（支持手填或选择对象组）" required>
+        <el-form-item label="目的 IP 地址组（引用 OBJ-02，可选）">
           <el-select
-            v-model="pathDraft.dst_cidr"
+            v-model="pathDraft.dst_group"
             filterable
-            allow-create
-            default-first-option
-            placeholder="例如 1.1.1.0/24"
+            clearable
+            placeholder="不选则仅按下方目的 CIDR 或任意目的匹配"
             style="width: 100%"
             @change="drawerDirty.markDirty()"
           >
             <el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="路径动作">
+        <el-form-item label="目的 IP / CIDR（可选，支持 IPv4 / IPv6）">
+          <el-input
+            v-model="pathDraft.dst_cidr"
+            clearable
+            placeholder="例如 1.1.1.0/24 或 2606:4700::/32"
+            @input="drawerDirty.markDirty()"
+          />
+        </el-form-item>
+        <div class="pol-drawer-hint">提示：来源与目的至少填写一项（IP 组或 IP/CIDR）；空 IP 组不匹配任何流量，不会放大为全匹配。</div>
+        <el-form-item label="路径动作" required style="margin-top: 12px">
           <el-select v-model="pathDraft.action" style="width: 100%" @change="drawerDirty.markDirty()">
-            <el-option label="强制直连" value="direct_wan" />
-            <el-option label="交付代理" value="proxy_tun" />
+            <el-option label="强制直连（direct_wan）— 跳过一级分流直接走原生 WAN" value="direct_wan" />
+            <el-option label="交付代理（proxy_tun）— 代理就绪时直接交付 TUN" value="proxy_tun" />
+            <el-option label="继承默认分流（inherit_default）— 终止后续自定义规则，按 POL-01 国内库分流" value="inherit_default" />
           </el-select>
         </el-form-item>
         <el-form-item label="启用规则"><el-switch v-model="pathDraft.enabled" @change="drawerDirty.markDirty()" /></el-form-item>
@@ -256,7 +437,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { apiRequest as apiFetch, createSubmitLock, formatErrorMessage } from './api'
 import { useFormDirty, useObjectOptions } from './composables'
 import { confirmDanger, confirmUnsavedLeave } from './confirm'
@@ -264,23 +445,47 @@ import { notifyError, notifySuccess, notifyWarning } from './notify'
 import NxIcon from './NxIcon.vue'
 import StatusBadge from './StatusBadge.vue'
 import TrialConfirmDialog from './TrialConfirmDialog.vue'
-import type { BaseConfig } from './types'
+import type { BaseConfig, CustomPathRule } from './types'
 
 const props = defineProps<{ activeId: string; readonly: boolean }>()
+const emit = defineEmits<{ (e: 'navigate', id: string): void }>()
 
 const loading = ref(false)
+const runtimeLoading = ref(false)
 const saving = ref(false)
 const loadErr = ref('')
 const cfg = ref<BaseConfig | null>(null)
 const version = ref(0)
 
+const diagSrcIP = ref('')
 const diagIP = ref('8.8.8.8')
 const diagLoading = ref(false)
 const diagRes = ref<any>(null)
 
+const runtimeProbe = reactive({
+  omnia_installed: false,
+  omnia_running: false,
+  d56_fallback_direct: true,
+  emergency_direct: false,
+})
+const ipListMeta = reactive({
+  activeVersion: '',
+  v4Count: 0,
+  v6Count: 0,
+})
+
+const pathSearch = ref('')
 const pathDrawerOpen = ref(false)
 const pathEditIdx = ref(-1)
-const pathDraft = reactive({ name: 'path-1', src_cidr: '', dst_cidr: '1.1.1.0/24', action: 'direct_wan', enabled: true })
+const pathDraft = reactive<CustomPathRule>({
+  name: 'path-1',
+  src_group: '',
+  dst_group: '',
+  src_cidr: '',
+  dst_cidr: '',
+  action: 'direct_wan',
+  enabled: true,
+})
 
 const trialDialog = ref(false)
 const trialID = ref('')
@@ -294,11 +499,107 @@ const pageDirty = useFormDirty('policy-control-page')
 const drawerDirty = useFormDirty('policy-control-drawer')
 const objOpts = useObjectOptions(cfg)
 
+const emergencyActive = computed(() => {
+  if (!cfg.value?.policy?.emergency_direct) return false
+  const until = cfg.value.policy.emergency_direct_until
+  if (!until) return true
+  const ts = Date.parse(until)
+  if (Number.isNaN(ts)) return true
+  return ts > Date.now()
+})
+
+const filteredCustomPaths = computed(() => {
+  const list = cfg.value?.policy?.custom_paths || []
+  const q = pathSearch.value.trim().toLowerCase()
+  return list
+    .map((rule, index) => ({ rule, index }))
+    .filter(({ rule }) => {
+      if (!q) return true
+      return (
+        rule.name.toLowerCase().includes(q) ||
+        (rule.src_group || '').toLowerCase().includes(q) ||
+        (rule.dst_group || '').toLowerCase().includes(q) ||
+        (rule.src_cidr || '').toLowerCase().includes(q) ||
+        (rule.dst_cidr || '').toLowerCase().includes(q) ||
+        customActionLabel(rule.action).toLowerCase().includes(q)
+      )
+    })
+})
+
+const outboundMatrix = computed(() => [
+  {
+    scope: '路由器本机默认运行出站',
+    desc: 'NTP 校时、WAN 健康探测、DDNS/证书续期等系统本机发起的普通出网流量',
+    policy: cfg.value?.policy?.host_outbound === 'strict_proxy' ? '严格代理（暂不可用）' : '直连 WAN',
+    tone: 'ok' as const,
+    target: 'DNS-03',
+    targetLabel: '系统本机解析',
+  },
+  {
+    scope: '安装与更新出站',
+    desc: '系统软件包、组件仓与国内 IP 地址库在线更新拉取通道',
+    policy: cfg.value?.policy?.update_outbound === 'strict_proxy' ? '严格代理（暂不可用）' : '直连 WAN',
+    tone: 'ok' as const,
+    target: 'OBJ-08',
+    targetLabel: 'IP 地址库更新',
+  },
+  {
+    scope: '代理服务自身外层出站',
+    desc: 'Omnia/sing-box 连接上游代理节点的外层加密流量，天然绕过 TUN 防回环',
+    policy: '独立直连主备 WAN',
+    tone: 'neutral' as const,
+    target: 'POL-02',
+    targetLabel: '多 WAN 主备',
+  },
+])
+
+function customActionLabel(action?: string): string {
+  if (action === 'proxy_tun') return '交付代理'
+  if (action === 'inherit_default') return '继承默认分流'
+  return '强制直连'
+}
+
+function customActionTone(action?: string): 'ok' | 'warn' | 'info' {
+  if (action === 'proxy_tun') return 'warn'
+  if (action === 'inherit_default') return 'info'
+  return 'ok'
+}
+
 function decisionLabel(d?: string): string {
   const s = String(d || '').toUpperCase()
+  if (s === 'DIRECT_WAN_D56_FALLBACK') return '原生直连（代理未就绪/D56 回退）'
+  if (s === 'EMERGENCY_DIRECT_BYPASS') return '原生直连（应急直连生效）'
+  if (s === 'LOCAL_OR_LAN_EXEMPT') return '本机/内网豁免'
   if (s.includes('PROXY')) return '交付代理'
   if (s.includes('DIRECT')) return '原生直连'
   return d || '未知'
+}
+
+async function loadPolicyRuntime() {
+  runtimeLoading.value = true
+  try {
+    const [diag, iplist] = await Promise.allSettled([
+      apiFetch<any>('/api/v1/policy/diagnose', {
+        method: 'POST',
+        body: JSON.stringify({ dst_ip: '8.8.8.8' }),
+      }),
+      apiFetch<any>('/api/v1/objects/iplist'),
+    ])
+    if (diag.status === 'fulfilled' && diag.value) {
+      runtimeProbe.omnia_installed = Boolean(diag.value.omnia_installed)
+      runtimeProbe.omnia_running = Boolean(diag.value.omnia_running)
+      runtimeProbe.d56_fallback_direct = Boolean(diag.value.d56_fallback_direct)
+      runtimeProbe.emergency_direct = Boolean(diag.value.emergency_direct)
+    }
+    if (iplist.status === 'fulfilled' && iplist.value) {
+      const active = iplist.value.active || iplist.value.snapshot || {}
+      ipListMeta.activeVersion = active.version || iplist.value.active_version || ''
+      ipListMeta.v4Count = Number(active.v4_count ?? active.ipv4_count ?? 0)
+      ipListMeta.v6Count = Number(active.v6_count ?? active.ipv6_count ?? 0)
+    }
+  } finally {
+    runtimeLoading.value = false
+  }
 }
 
 async function load() {
@@ -318,6 +619,7 @@ async function load() {
     cfg.value = c
     version.value = res.version || c.version || 0
     pageDirty.clearDirty()
+    void loadPolicyRuntime()
   } catch (e: any) {
     loadErr.value = formatErrorMessage(e)
   } finally {
@@ -325,13 +627,59 @@ async function load() {
   }
 }
 
+function setEmergencyDurationDraft(minutes: number) {
+  if (!cfg.value) return
+  cfg.value.policy.emergency_direct = true
+  cfg.value.policy.emergency_direct_until = new Date(Date.now() + minutes * 60_000).toISOString()
+  pageDirty.markDirty()
+}
+
+function clearEmergencyDraft() {
+  if (!cfg.value) return
+  cfg.value.policy.emergency_direct = false
+  cfg.value.policy.emergency_direct_until = ''
+  pageDirty.markDirty()
+}
+
 function openPathDrawer(idx: number) {
   pathEditIdx.value = idx
   const list = cfg.value?.policy?.custom_paths || []
-  if (idx >= 0 && list[idx]) Object.assign(pathDraft, list[idx])
-  else Object.assign(pathDraft, { name: `path-${list.length + 1}`, src_cidr: '', dst_cidr: '1.1.1.0/24', action: 'direct_wan', enabled: true })
+  if (idx >= 0 && list[idx]) {
+    Object.assign(pathDraft, {
+      name: list[idx].name || '',
+      src_group: list[idx].src_group || '',
+      dst_group: list[idx].dst_group || '',
+      src_cidr: list[idx].src_cidr || '',
+      dst_cidr: list[idx].dst_cidr || '',
+      action: list[idx].action || 'direct_wan',
+      enabled: list[idx].enabled !== false,
+    })
+  } else {
+    Object.assign(pathDraft, {
+      name: `path-${list.length + 1}`,
+      src_group: '',
+      dst_group: '',
+      src_cidr: '',
+      dst_cidr: '',
+      action: 'direct_wan',
+      enabled: true,
+    })
+  }
   drawerDirty.startEdit()
   pathDrawerOpen.value = true
+}
+
+function copyPath(idx: number) {
+  const list = cfg.value?.policy?.custom_paths
+  if (!list || !list[idx]) return
+  const src = list[idx]
+  list.splice(idx + 1, 0, {
+    ...src,
+    name: `${src.name}-copy`,
+    enabled: false,
+  })
+  pageDirty.markDirty()
+  notifySuccess('已复制为未启用草稿', '请按需编辑后点击「应用」生效')
 }
 
 async function beforeClosePathDrawer(done: () => void) {
@@ -360,12 +708,29 @@ async function closePathDrawerWithGuard() {
 
 function savePathDraft() {
   if (!cfg.value) return
-  if (!pathDraft.name.trim() || !pathDraft.dst_cidr.trim()) {
-    notifyWarning('请填写规则名称和目的 CIDR')
+  const name = pathDraft.name.trim()
+  const srcGroup = (pathDraft.src_group || '').trim()
+  const dstGroup = (pathDraft.dst_group || '').trim()
+  const srcCidr = (pathDraft.src_cidr || '').trim()
+  const dstCidr = (pathDraft.dst_cidr || '').trim()
+  if (!name) {
+    notifyWarning('请填写规则名称')
+    return
+  }
+  if (!srcGroup && !dstGroup && !srcCidr && !dstCidr) {
+    notifyWarning('来源或目的至少填写一项（IP 地址组或 IP/CIDR）')
     return
   }
   cfg.value.policy.custom_paths = cfg.value.policy.custom_paths || []
-  const copy = { ...pathDraft, name: pathDraft.name.trim(), dst_cidr: pathDraft.dst_cidr.trim() }
+  const copy: CustomPathRule = {
+    name,
+    action: pathDraft.action || 'direct_wan',
+    enabled: Boolean(pathDraft.enabled),
+  }
+  if (srcGroup) copy.src_group = srcGroup
+  if (dstGroup) copy.dst_group = dstGroup
+  if (srcCidr) copy.src_cidr = srcCidr
+  if (dstCidr) copy.dst_cidr = dstCidr
   if (pathEditIdx.value >= 0) cfg.value.policy.custom_paths[pathEditIdx.value] = copy
   else cfg.value.policy.custom_paths.push(copy)
   drawerDirty.endEdit()
@@ -411,6 +776,7 @@ async function saveConfig() {
       cfg.value!.version = version.value
       pageDirty.endEdit()
       notifySuccess(`策略配置已应用并生效（v${version.value}）`)
+      void loadPolicyRuntime()
     } catch (e: any) {
       notifyError('应用策略配置失败', `${formatErrorMessage(e)}（原配置与当前编辑草稿均已保留）`)
     } finally {
@@ -429,6 +795,13 @@ async function triggerEmergencyDirect(minutes: number) {
   if (!ok) return
   cfg.value.policy.emergency_direct = true
   cfg.value.policy.emergency_direct_until = new Date(Date.now() + minutes * 60_000).toISOString()
+  await saveConfig()
+}
+
+async function cancelEmergencyDirect() {
+  if (!cfg.value) return
+  cfg.value.policy.emergency_direct = false
+  cfg.value.policy.emergency_direct_until = ''
   await saveConfig()
 }
 
@@ -502,9 +875,11 @@ async function confirmTrial(reauthPassword: string) {
 async function runDiagnose() {
   diagLoading.value = true
   try {
+    const payload: Record<string, string> = { dst_ip: diagIP.value.trim() }
+    if (diagSrcIP.value.trim()) payload.src_ip = diagSrcIP.value.trim()
     diagRes.value = await apiFetch<any>('/api/v1/policy/diagnose', {
       method: 'POST',
-      body: JSON.stringify({ dst_ip: diagIP.value }),
+      body: JSON.stringify(payload),
     })
   } catch (e: any) {
     notifyError('执行分流路径推演失败', formatErrorMessage(e))
@@ -523,6 +898,59 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.pol-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.pol-stat-card :deep(.el-card__body) {
+  padding: 14px 16px;
+}
+.pol-stat-label {
+  font-size: 12px;
+  color: var(--nx-muted);
+  margin-bottom: 6px;
+}
+.pol-stat-val {
+  margin-bottom: 6px;
+}
+.pol-stat-sub {
+  font-size: 12px;
+  color: var(--nx-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pol-match-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pol-muted {
+  color: var(--nx-muted);
+  font-size: 12px;
+}
+.pol-fallback-row {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--nx-surface-2, #f6f8fa);
+  border: 1px solid var(--nx-border, #e4e7ed);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--nx-muted);
+}
+.pol-drawer-hint {
+  font-size: 12px;
+  color: var(--nx-muted);
+  line-height: 1.5;
+}
 .hint {
   margin-left: 10px;
   color: var(--nx-muted);

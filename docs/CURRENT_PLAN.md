@@ -1,5 +1,24 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-28 POL-01～POL-06 分流策略逐字段定向整改
+
+- Antigravity 接续完成 `POL-01：一级 IP 分流`～`POL-06：分流诊断与故障处理` 逐字段核查与定向整改（依据 UI_SPECIFICATION §22～§27、PRODUCT_REQUIREMENTS §19～§25、FEATURE_MAP POL-01～06、D25～D31/D56/D79/D80 及本地爱快 V4 分流参考）。
+- 后端域模型、渲染与推演加固（`internal/domain/policy_security.go`、`internal/domain/network.go`、`internal/adapter/render.go`、`cmd/nexvia-ctl/main.go`、`internal/domain/policy_test.go`、`internal/adapter/policy_test.go`）：
+  - `POL-04：自定义分流` 补齐 `SrcGroup`/`DstGroup`（引用 `OBJ-02` IP 地址组）与第三动作 `inherit_default`（显式终止后续自定义规则并经 nftables `goto level1_mark_v4/v6` 进入默认一级国内 IP 分流），拒绝空选择器与未知 IP 组，并校验 `emergency_direct_until` 为合法 RFC3339 时间。
+  - `CanDeleteObject` 同步纳入 `Policy.CustomPaths` 的 `SrcGroup`/`DstGroup` 引用保护，删除被 `POL-04` 引用的 IP 地址组返回 HTTP 409 `object_in_use_conflict`。
+  - `expandLineCIDRs` 补齐 IPv4/IPv6 起止范围到最小 CIDR 分解（`expandRangeToCIDRs`），使 `POL-03` 引用含 IP 范围的 `OBJ-02` IP 地址组可正确生成 `systemd-networkd` 与内核 `ip rule` 规则；空 IP 组在 `POL-03` 与 `POL-04` 均严格匹配 0 流量。
+  - `policy_diagnose` 同步支持 `SrcGroup`/`DstGroup`、IP 范围匹配及 `inherit_default` 追踪链推演。
+- 前端分流策略交互升级（`web/src/core/PolicyControlPanel.vue`、`web/src/core/FullBaseNetworkPanel.vue`、`web/src/core/types.ts`、`web/src/core/objects.ts`、`web/src/App.vue`）：
+  - `POL-01` 新增实时运行状态卡片（国内双栈 IP 地址库版本与条目数、代理 TUN 交付与 D56 保护状态、双栈一级分流启停摘要、应急直连状态与快捷预设及跨页跳转）。
+  - `POL-02` 接入 `/api/v1/runtime/status` 逐 WAN 双栈实时健康状态、角色标签、单 WAN 提示及严格主备切换说明（不做负载均衡）。
+  - `POL-03` 修复原界面将 `OBJ-02` IP 地址组误写入 `src_cidr`/`dst_cidr` 导致后端校验失败的缺陷，升级为表格 + 抽屉编辑，独立绑定 `src_group`/`dst_group` 与 `src_cidr`/`dst_cidr`，补齐搜索、复制、目标 WAN 健康徽章及固定底部默认兜底行（跳 `POL-02`）。
+  - `POL-04` 顶部增加 `POL-01` 实时状态条，抽屉独立支持 `src_group`/`dst_group`、`src_cidr`/`dst_cidr` 与三项动作（强制直连 / 交付代理 / 继承默认分流），补齐搜索、复制及固定底部默认兜底行（跳 `POL-01`）。
+  - `POL-05` 保留基础版严格代理不可用诚实边界与后端拒绝，补齐本机运行、安装更新与代理外层出站职责矩阵及跨页跳转。
+  - `POL-06` 补齐应急直连状态概览与一键撤销、源 IP + 目标 IP 联合路径推演及计划动作/最终生效路径对比展示，明确与 `NET-08`/`DIA-01` 分工。
+- 独立验证与制品：全量 Go `-race ./...`（19/19 包）与 Web `typecheck`/`vite build` 通过；预检 DEB `0.23.0-base09-test8-preflight-pol1` SHA256 `354cd9bf7aee383f72ef91d1ea96d7cf7bd97cbfe04631bdf29a32964700f2d2`（无正式 ISO）。独立 Debian 13.8 KVM 实测 3 类非法配置 HTTP 400 拒绝（含 `POL-05` 严格代理、空选择器、未知组）、`POL-03` 含 IP 范围的 IP 组真实分解下发内核 `ip -4 rule`（`10.10.10.20`、`10.10.10.30/31`、`10.10.10.32/30`）、`POL-04` 组规则与 `direct_wan` 真实下发 `inet nexvia_base prerouting_divert`、`POL-06` 推演命中 `cp-inherit(inherit_default)`/`direct_wan`/`proxy_tun` D56 回退、删除被 `POL-04` 引用的 IP 组返回 HTTP 409、真实无头 Chromium 浏览器 `POL-01`～`POL-06` 全部通过且零严重控制台错误；独立来宾正常关机 `ExitCode=0`、`OOMKilled=false`。证据位于 `out/base09/test8-pol-ui/`。
+- 延期与未规划：多 WAN 负载均衡/带宽叠加、DPI 应用协议分流、本机/更新严格代理（基础版无执行面维持拒绝）按既有权威边界维持不实施/延期。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546` 容器保持独立运行，未操作 N3710/J4125，未构建正式 ISO，未提前合入 dev，未远程推送（跨电脑接力未就绪）。
+
 ## 2026-12-28 OBJ-01～OBJ-08 对象管理逐字段定向整改
 
 - Antigravity 接续完成 `OBJ-01：终端及设备组`～`OBJ-08：IP 地址库` 逐字段核查与定向整改（依据 UI_SPECIFICATION §18～§21、PRODUCT_REQUIREMENTS §17～§18、FEATURE_MAP OBJ-01～08、D23/D24/UI-D11～14 及本地爱快 V4 对象管理帮助）。

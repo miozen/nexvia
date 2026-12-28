@@ -202,6 +202,7 @@
           v-else-if="R4_POL_MENU_IDS.includes(activeId)"
           :active-id="activeId"
           :readonly="session.role === 'readonly'"
+          @navigate="onSelect"
         />
         <ComponentsExtPanel
           v-else-if="R4_COMP_MENU_IDS.includes(activeId)"

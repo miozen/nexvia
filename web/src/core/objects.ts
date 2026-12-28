@@ -84,6 +84,11 @@ export function findObjectReferences(cfg: BaseConfig | null, kind: ObjectMapKey,
         refs.push(`线路分流「${lr.name}」`)
       }
     }
+    for (const cp of cfg.policy?.custom_paths || []) {
+      if (cp.src_group === groupName || cp.dst_group === groupName) {
+        refs.push(`自定义分流「${cp.name}」`)
+      }
+    }
   }
   return refs
 }

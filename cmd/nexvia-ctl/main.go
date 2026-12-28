@@ -1273,21 +1273,20 @@ func main() {
 					matchedRule = "emergency_direct_enabled"
 				} else {
 					customMatched := false
+					inheritRule := ""
 					for _, cp := range cfg.Policy.CustomPaths {
-						if !cp.Enabled || (cp.SrcCIDR == "" && cp.DstCIDR == "") {
+						if !cp.Enabled || (cp.SrcCIDR == "" && cp.DstCIDR == "" && cp.SrcGroup == "" && cp.DstGroup == "") {
 							continue
 						}
-						if cp.SrcCIDR != "" {
-							spfx, err := netip.ParsePrefix(cp.SrcCIDR)
-							if err != nil || !hasSrc || !spfx.Contains(srcAddr) {
-								continue
-							}
+						if !matchPolicyIPSide(cp.SrcCIDR, cp.SrcGroup, cfg.Objects, srcAddr, hasSrc) {
+							continue
 						}
-						if cp.DstCIDR != "" {
-							dpfx, err := netip.ParsePrefix(cp.DstCIDR)
-							if err != nil || !dpfx.Contains(addr) {
-								continue
-							}
+						if !matchPolicyIPSide(cp.DstCIDR, cp.DstGroup, cfg.Objects, addr, true) {
+							continue
+						}
+						if cp.Action == "inherit_default" {
+							inheritRule = cp.Name
+							break
 						}
 						customMatched = true
 						matchedRule = "custom_path:" + cp.Name
@@ -1308,6 +1307,9 @@ func main() {
 						} else if inCN {
 							decision = "DIRECT_WAN"
 							matchedRule = "level1_cn_ip_hit"
+						}
+						if inheritRule != "" {
+							matchedRule = "custom_path:" + inheritRule + "(inherit_default)->" + matchedRule
 						}
 					}
 				}
@@ -2014,4 +2016,52 @@ func stopWatchdog(trialID string) {
 		unit := "nexvia-trial-" + trialID + ".timer"
 		_ = exec.Command(sc, "stop", unit).Run()
 	}
+}
+
+func matchPolicyIPSide(cidr, group string, obj domain.ObjectCatalog, addr netip.Addr, hasAddr bool) bool {
+	if cidr == "" && group == "" {
+		return true
+	}
+	var members []string
+	if cidr != "" {
+		members = append(members, cidr)
+	}
+	if group != "" {
+		members = append(members, obj.IPGroups[group]...)
+		if len(members) == 0 {
+			return false
+		}
+	}
+	if !hasAddr {
+		return false
+	}
+	for _, m := range members {
+		if matchPolicyIPMember(m, addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchPolicyIPMember(raw string, addr netip.Addr) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	if strings.Contains(s, "-") {
+		parts := strings.SplitN(s, "-", 2)
+		a1, err1 := netip.ParseAddr(strings.TrimSpace(parts[0]))
+		a2, err2 := netip.ParseAddr(strings.TrimSpace(parts[1]))
+		if err1 != nil || err2 != nil || a1.Is4() != a2.Is4() || addr.Is4() != a1.Is4() {
+			return false
+		}
+		return addr.Compare(a1) >= 0 && addr.Compare(a2) <= 0
+	}
+	if pfx, err := netip.ParsePrefix(s); err == nil {
+		return pfx.Contains(addr)
+	}
+	if a, err := netip.ParseAddr(s); err == nil {
+		return a == addr
+	}
+	return false
 }

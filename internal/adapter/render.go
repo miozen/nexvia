@@ -263,19 +263,96 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 }
 
 func expandLineCIDRs(cidr, group string, obj domain.ObjectCatalog) []string {
-	var out []string
+	var raw []string
 	if cidr != "" {
-		out = append(out, cidr)
+		raw = append(raw, cidr)
 	}
 	if group != "" {
-		out = append(out, obj.IPGroups[group]...)
-		if len(out) == 0 {
+		raw = append(raw, obj.IPGroups[group]...)
+		if len(raw) == 0 {
 			return nil // Empty group matches zero traffic (V01/L01)
 		}
-	} else if len(out) == 0 {
+	} else if len(raw) == 0 {
 		return []string{""}
 	}
+	var out []string
+	for _, item := range raw {
+		out = append(out, expandRangeToCIDRs(item)...)
+	}
 	return out
+}
+
+func expandRangeToCIDRs(item string) []string {
+	if !strings.Contains(item, "-") {
+		return []string{item}
+	}
+	parts := strings.SplitN(item, "-", 2)
+	start, err1 := netip.ParseAddr(strings.TrimSpace(parts[0]))
+	end, err2 := netip.ParseAddr(strings.TrimSpace(parts[1]))
+	if err1 != nil || err2 != nil || start.Is4() != end.Is4() || start.Compare(end) > 0 {
+		return nil
+	}
+	if start.Is4() {
+		s4 := start.As4()
+		e4 := end.As4()
+		cur := uint64(s4[0])<<24 | uint64(s4[1])<<16 | uint64(s4[2])<<8 | uint64(s4[3])
+		last := uint64(e4[0])<<24 | uint64(e4[1])<<16 | uint64(e4[2])<<8 | uint64(e4[3])
+		var out []string
+		for cur <= last {
+			maxBits := 32
+			for maxBits > 0 {
+				step := uint64(1) << (32 - (maxBits - 1))
+				if cur%step != 0 || cur+step-1 > last {
+					break
+				}
+				maxBits--
+			}
+			a := netip.AddrFrom4([4]byte{byte(cur >> 24), byte(cur >> 16), byte(cur >> 8), byte(cur)})
+			out = append(out, netip.PrefixFrom(a, maxBits).String())
+			cur += uint64(1) << (32 - maxBits)
+		}
+		return out
+	}
+	// IPv6 range: decompose up to 64 prefixes safely
+	var out []string
+	cur := start
+	for cur.Compare(end) <= 0 && len(out) < 64 {
+		best := 128
+		for bits := 127; bits >= 0; bits-- {
+			p := netip.PrefixFrom(cur, bits)
+			if p.Masked().Addr() != cur {
+				break
+			}
+			lastAddr := prefixLastAddr(p)
+			if lastAddr.Compare(end) > 0 {
+				break
+			}
+			best = bits
+		}
+		p := netip.PrefixFrom(cur, best)
+		out = append(out, p.String())
+		lastAddr := prefixLastAddr(p)
+		if lastAddr == end || !lastAddr.Next().IsValid() {
+			break
+		}
+		cur = lastAddr.Next()
+	}
+	return out
+}
+
+func prefixLastAddr(p netip.Prefix) netip.Addr {
+	b := p.Masked().Addr().As16()
+	hostBits := 128 - p.Bits()
+	for i := 15; i >= 0 && hostBits > 0; i-- {
+		if hostBits >= 8 {
+			b[i] = 0xff
+			hostBits -= 8
+		} else {
+			b[i] |= byte((1 << hostBits) - 1)
+			hostBits = 0
+		}
+	}
+	return netip.AddrFrom16(b)
 }
 
 func writeStaticRouteSection(b *strings.Builder, sr domain.StaticRoute) {
@@ -617,61 +694,12 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 	b.WriteString("        ip daddr { 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255 } accept\n")
 	b.WriteString("        ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } accept\n")
 	if !emergDirect {
-		// POL-04 custom path rules (evaluated before default Level-1 CN IP split, LAN-scoped for proxy_tun)
+		// POL-04 custom path rules (evaluated before default Level-1 CN IP split, LAN-scoped for proxy_tun/inherit_default)
 		for _, cp := range cfg.Policy.CustomPaths {
 			if !cp.Enabled {
 				continue
 			}
-			var parts []string
-			hasV4, hasV6 := false, false
-			if cp.SrcCIDR != "" {
-				if p, err := netip.ParsePrefix(cp.SrcCIDR); err == nil {
-					fam := "ip"
-					if p.Addr().Is6() {
-						fam = "ip6"
-						hasV6 = true
-					} else {
-						hasV4 = true
-					}
-					parts = append(parts, fmt.Sprintf("%s saddr %s", fam, p.String()))
-				}
-			}
-			if cp.DstCIDR != "" {
-				if p, err := netip.ParsePrefix(cp.DstCIDR); err == nil {
-					fam := "ip"
-					if p.Addr().Is6() {
-						fam = "ip6"
-						hasV6 = true
-					} else {
-						hasV4 = true
-					}
-					parts = append(parts, fmt.Sprintf("%s daddr %s", fam, p.String()))
-				}
-			}
-			if len(parts) > 0 {
-				famDeliverable := true
-				if hasV4 && !v4Deliverable {
-					famDeliverable = false
-				}
-				if hasV6 && !v6Deliverable {
-					famDeliverable = false
-				}
-				switch cp.Action {
-				case "strict_proxy":
-					if famDeliverable {
-						fmt.Fprintf(&b, "        %s%s meta mark set 0x10 accept\n", lanIifMatch, strings.Join(parts, " "))
-					} else {
-						// AUD-P1-003: strict_proxy MUST fail-closed (drop), never silently fall back to direct WAN
-						fmt.Fprintf(&b, "        %s%s drop\n", lanIifMatch, strings.Join(parts, " "))
-					}
-				case "proxy_tun":
-					if famDeliverable {
-						fmt.Fprintf(&b, "        %s%s meta mark set 0x10 accept\n", lanIifMatch, strings.Join(parts, " "))
-					}
-				default:
-					fmt.Fprintf(&b, "        %s accept\n", strings.Join(parts, " "))
-				}
-			}
+			writeCustomPathRule(&b, cp, cfg.Objects, cfg.Policy, lanIifMatch, v4Deliverable, v6Deliverable)
 		}
 		// No permissive verdict for an unmatched address. Continue the
 		// original path in this chain when the scoped lookup does not match.
@@ -795,6 +823,99 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 	b.WriteString("    }\n")
 	b.WriteString("}\n")
 	return b.String()
+}
+
+func writeCustomPathRule(b *strings.Builder, cp domain.CustomPathRule, obj domain.ObjectCatalog, pol domain.PolicyConfig, lanIifMatch string, v4Deliverable, v6Deliverable bool) {
+	var srcs []string
+	if cp.SrcCIDR != "" {
+		srcs = append(srcs, cp.SrcCIDR)
+	}
+	if cp.SrcGroup != "" {
+		srcs = append(srcs, obj.IPGroups[cp.SrcGroup]...)
+		if len(srcs) == 0 {
+			return // Empty IP group matches zero traffic
+		}
+	} else if len(srcs) == 0 {
+		srcs = []string{""}
+	}
+
+	var dsts []string
+	if cp.DstCIDR != "" {
+		dsts = append(dsts, cp.DstCIDR)
+	}
+	if cp.DstGroup != "" {
+		dsts = append(dsts, obj.IPGroups[cp.DstGroup]...)
+		if len(dsts) == 0 {
+			return // Empty IP group matches zero traffic
+		}
+	} else if len(dsts) == 0 {
+		dsts = []string{""}
+	}
+
+	for _, s := range srcs {
+		sFam := ""
+		if s != "" {
+			if strings.Contains(s, ":") {
+				sFam = "ip6"
+			} else {
+				sFam = "ip"
+			}
+		}
+		for _, d := range dsts {
+			dFam := ""
+			if d != "" {
+				if strings.Contains(d, ":") {
+					dFam = "ip6"
+				} else {
+					dFam = "ip"
+				}
+			}
+			if s == "" && d == "" {
+				continue
+			}
+			if sFam != "" && dFam != "" && sFam != dFam {
+				continue
+			}
+			fam := sFam
+			if fam == "" {
+				fam = dFam
+			}
+			var parts []string
+			if s != "" {
+				parts = append(parts, fmt.Sprintf("%s saddr %s", sFam, s))
+			}
+			if d != "" {
+				parts = append(parts, fmt.Sprintf("%s daddr %s", dFam, d))
+			}
+			famDeliverable := v4Deliverable
+			if fam == "ip6" {
+				famDeliverable = v6Deliverable
+			}
+			switch cp.Action {
+			case "strict_proxy":
+				if famDeliverable {
+					fmt.Fprintf(b, "        %s%s meta mark set 0x10 accept\n", lanIifMatch, strings.Join(parts, " "))
+				} else {
+					// AUD-P1-003: strict_proxy MUST fail-closed (drop), never silently fall back to direct WAN
+					fmt.Fprintf(b, "        %s%s drop\n", lanIifMatch, strings.Join(parts, " "))
+				}
+			case "proxy_tun":
+				if famDeliverable {
+					fmt.Fprintf(b, "        %s%s meta mark set 0x10 accept\n", lanIifMatch, strings.Join(parts, " "))
+				}
+			case "inherit_default":
+				if fam == "ip" && pol.EnableLevel1CNv4 && v4Deliverable {
+					fmt.Fprintf(b, "        %s%s goto level1_mark_v4\n", lanIifMatch, strings.Join(parts, " "))
+				} else if fam == "ip6" && pol.EnableLevel1CNv6 && v6Deliverable {
+					fmt.Fprintf(b, "        %s%s goto level1_mark_v6\n", lanIifMatch, strings.Join(parts, " "))
+				} else {
+					fmt.Fprintf(b, "        %s accept\n", strings.Join(parts, " "))
+				}
+			default:
+				fmt.Fprintf(b, "        %s accept\n", strings.Join(parts, " "))
+			}
+		}
+	}
 }
 
 func writeACLRule(b *strings.Builder, acl domain.ACLRule, obj domain.ObjectCatalog, index int) {

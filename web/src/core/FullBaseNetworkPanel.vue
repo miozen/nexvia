@@ -640,31 +640,85 @@
           <div class="nx-pagehead-sub">配置主备 WAN 切换顺序与健康探测参数（主备容灾模式，不做负载均衡）。</div>
         </div>
         <div class="nx-pagehead-actions">
+          <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
+          <el-button size="small" :loading="wanHealthLoading" @click="loadWanHealthRuntime">刷新状态</el-button>
+          <el-button size="small" plain @click="emit('navigate', 'NET-02')">管理 WAN 接口</el-button>
+          <el-button size="small" plain @click="emit('navigate', 'POL-03')">线路分流</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
       </div>
 
-      <el-card shadow="never">
-        <el-form label-width="150px" size="small" :disabled="readonly" style="margin-bottom: 16px">
+      <div v-if="cfg.wans.length <= 1" class="nx-notice-bar info" style="margin-bottom: 12px">
+        <span>ⓘ</span>
+        <div>当前仅配置 {{ cfg.wans.length }} 条 WAN。主备容灾切换将在「外网设置 (NET-02)」新增第二条 WAN 后自动生效；单 WAN 场景下仍可配置健康探测参数。</div>
+      </div>
+      <div v-if="wanPolicyError" class="nx-error-box" style="margin-bottom: 12px">
+        <span>多 WAN 策略执行异常：{{ wanPolicyError }}</span>
+      </div>
+
+      <el-card shadow="never" style="margin-bottom: 12px">
+        <template #header><span>主备切换顺序</span></template>
+        <el-form label-width="150px" size="small" :disabled="readonly" style="max-width: 680px">
           <el-form-item label="主用默认 WAN">
-            <el-select v-model="cfg.policy.default_wan" style="width: 240px">
+            <el-select v-model="cfg.policy.default_wan" style="width: 260px" @change="pageDirty.markDirty()">
               <el-option v-for="w in cfg.wans" :key="w.name" :label="`${w.name} (${w.interface})`" :value="w.name" />
             </el-select>
           </el-form-item>
           <el-form-item label="备用 WAN 切换顺序">
-            <el-select v-model="cfg.policy.backup_wans" multiple style="width: 360px">
-              <el-option v-for="w in cfg.wans" :key="w.name" :label="w.name" :value="w.name" />
+            <el-select v-model="cfg.policy.backup_wans" multiple style="width: 380px" placeholder="按优先顺序选择备用 WAN" @change="pageDirty.markDirty()">
+              <el-option
+                v-for="w in cfg.wans.filter((x) => x.name !== cfg?.policy.default_wan)"
+                :key="w.name"
+                :label="`${w.name} (${w.interface})`"
+                :value="w.name"
+              />
             </el-select>
           </el-form-item>
         </el-form>
+        <div class="hint" style="margin-left: 0">
+          主备切换按地址族（IPv4 / IPv6）独立探测与切换：默认每 10 秒探测，连续失败 3 次判定故障切往下一可用备用 WAN，恢复后按稳定窗口平滑回切，不强行中断已有健康连接。
+        </div>
+      </el-card>
+
+      <el-card shadow="never">
+        <template #header>
+          <div style="display: flex; justify-content: space-between; align-items: center">
+            <span>WAN 健康探测与实时状态</span>
+            <span class="hint" style="margin: 0">每条 WAN 拥有独立路由表，IPv4/IPv6 各自汇报健康状态</span>
+          </div>
+        </template>
         <el-table :data="cfg.wans" size="small" border>
-          <el-table-column prop="name" label="WAN" width="110" />
-          <el-table-column prop="route_table" label="路由表 ID" width="100" />
-          <el-table-column label="健康探测目标 IP">
-            <template #default="{ row }"><el-input size="small" v-model="row.health_probe_target" :disabled="readonly" placeholder="223.5.5.5" /></template>
+          <el-table-column prop="name" label="WAN" width="100" />
+          <el-table-column prop="interface" label="物理接口" width="105" />
+          <el-table-column label="角色" width="96">
+            <template #default="{ row }">
+              <StatusBadge
+                :tone="row.name === cfg.policy.default_wan ? 'ok' : (cfg.policy.backup_wans || []).includes(row.name) ? 'info' : 'neutral'"
+                :label="wanRoleLabel(row.name)"
+              />
+            </template>
           </el-table-column>
-          <el-table-column label="探测间隔（秒）" width="140">
-            <template #default="{ row }"><el-input-number size="small" v-model="row.health_interval_sec" :min="3" :max="300" :disabled="readonly" style="width: 100%" /></template>
+          <el-table-column prop="route_table" label="路由表" width="76" />
+          <el-table-column label="IPv4 健康状态" width="150">
+            <template #default="{ row }">
+              <StatusBadge :tone="wanHealthBadge(row.name, 4).tone" :label="wanHealthBadge(row.name, 4).label" />
+            </template>
+          </el-table-column>
+          <el-table-column label="IPv6 健康状态" width="150">
+            <template #default="{ row }">
+              <StatusBadge v-if="row.enable_ipv6_pd" :tone="wanHealthBadge(row.name, 6).tone" :label="wanHealthBadge(row.name, 6).label" />
+              <span v-else class="hint" style="margin: 0">未启用 IPv6-PD</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="健康探测目标 IP" min-width="150">
+            <template #default="{ row }">
+              <el-input size="small" v-model="row.health_probe_target" :disabled="readonly" placeholder="223.5.5.5" @input="pageDirty.markDirty()" />
+            </template>
+          </el-table-column>
+          <el-table-column label="探测间隔（秒）" width="130">
+            <template #default="{ row }">
+              <el-input-number size="small" v-model="row.health_interval_sec" :min="3" :max="300" :disabled="readonly" style="width: 100%" @change="pageDirty.markDirty()" />
+            </template>
           </el-table-column>
         </el-table>
       </el-card>
@@ -675,12 +729,13 @@
       <div class="nx-pagehead">
         <div>
           <h1>线路分流</h1>
-          <div class="nx-pagehead-sub">按首条匹配将指定网段流量绑定到目标 WAN；严格线路断线时保持黑洞保护不越权回退。</div>
+          <div class="nx-pagehead-sub">按首条匹配将指定来源/目的网段或 IP 地址组绑定到目标 WAN；严格线路断线时保持黑洞保护不越权回退。</div>
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
-          <el-button size="small" :disabled="readonly" @click="addLineRule">
-            <NxIcon name="plus" :size="14" style="margin-right: 4px" />新增
+          <el-button size="small" :loading="wanHealthLoading" @click="loadWanHealthRuntime">刷新线路状态</el-button>
+          <el-button size="small" type="primary" plain :disabled="readonly" @click="openLineRuleDrawer(-1)">
+            <NxIcon name="plus" :size="14" style="margin-right: 4px" />新增规则
           </el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">应用</el-button>
         </div>
@@ -688,44 +743,69 @@
 
       <el-card shadow="never">
         <div class="nx-table-toolbar">
-          <div class="nx-table-toolbar-left">
+          <div class="nx-table-toolbar-left" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+            <el-input v-model="lineRuleSearch" size="small" clearable placeholder="搜索规则名 / IP / IP 地址组 / WAN" style="width: 260px" />
+          </div>
+          <div class="nx-table-toolbar-right">
             <span style="font-size: 12px; color: var(--nx-muted)">按行顺序首条匹配生效，请通过「上移 / 下移」调整实际执行优先级</span>
           </div>
         </div>
-        <el-table :data="cfg.policy.line_rules || []" size="small" border empty-text="暂无线路分流规则">
-          <el-table-column label="顺序" width="56"><template #default="{ $index }"><span class="nx-mono">#{{ $index + 1 }}</span></template></el-table-column>
-          <el-table-column label="规则名"><template #default="{ row }"><el-input size="small" v-model="row.name" :disabled="readonly" @input="pageDirty.markDirty()" /></template></el-table-column>
-          <el-table-column label="源 CIDR / 终端">
+        <el-table :data="filteredLineRules" size="small" border empty-text="暂无线路分流规则">
+          <el-table-column label="顺序" width="60">
+            <template #default="{ row }"><span class="nx-mono">#{{ row.index + 1 }}</span></template>
+          </el-table-column>
+          <el-table-column label="规则名称" min-width="130">
+            <template #default="{ row }"><strong>{{ row.rule.name }}</strong></template>
+          </el-table-column>
+          <el-table-column label="来源（IP 组 / 终端 / CIDR）" min-width="170">
             <template #default="{ row }">
-              <el-select size="small" v-model="row.src_cidr" filterable allow-create default-first-option :disabled="readonly" placeholder="10.10.10.50/32" style="width: 100%" @change="pageDirty.markDirty()">
-                <el-option v-for="opt in objOpts.deviceOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
-                <el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
-              </el-select>
+              <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap">
+                <el-tag v-if="row.rule.src_group" size="small" type="info" effect="plain">组: {{ row.rule.src_group }}</el-tag>
+                <span v-if="row.rule.src_cidr" class="nx-mono">{{ row.rule.src_cidr }}</span>
+                <span v-if="!row.rule.src_group && !row.rule.src_cidr" class="hint" style="margin: 0">任意来源</span>
+              </div>
             </template>
           </el-table-column>
-          <el-table-column label="目的 CIDR">
+          <el-table-column label="目的（IP 组 / CIDR）" min-width="170">
             <template #default="{ row }">
-              <el-select size="small" v-model="row.dst_cidr" filterable allow-create clearable default-first-option :disabled="readonly" placeholder="可选" style="width: 100%" @change="pageDirty.markDirty()">
-                <el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
-              </el-select>
+              <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap">
+                <el-tag v-if="row.rule.dst_group" size="small" type="info" effect="plain">组: {{ row.rule.dst_group }}</el-tag>
+                <span v-if="row.rule.dst_cidr" class="nx-mono">{{ row.rule.dst_cidr }}</span>
+                <span v-if="!row.rule.dst_group && !row.rule.dst_cidr" class="hint" style="margin: 0">任意目的</span>
+              </div>
             </template>
           </el-table-column>
-          <el-table-column label="目标 WAN" width="120">
+          <el-table-column label="目标 WAN" width="160">
             <template #default="{ row }">
-              <el-select size="small" v-model="row.target_wan" :disabled="readonly" @change="pageDirty.markDirty()">
-                <el-option v-for="w in cfg.wans" :key="w.name" :label="w.name" :value="w.name" />
-              </el-select>
+              <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap">
+                <span class="nx-mono">{{ row.rule.target_wan }}</span>
+                <StatusBadge :tone="wanHealthBadge(row.rule.target_wan, 4).tone" :label="wanHealthBadge(row.rule.target_wan, 4).shortLabel" />
+              </div>
             </template>
           </el-table-column>
-          <el-table-column label="严格线路" width="88"><template #default="{ row }"><el-switch v-model="row.strict" :disabled="readonly" @change="pageDirty.markDirty()" /></template></el-table-column>
-          <el-table-column width="150" label="操作" fixed="right">
-            <template #default="{ $index, row }">
-              <el-button size="small" link :disabled="readonly || $index === 0" @click="moveRule(cfg.policy.line_rules, row, -1)">上移</el-button>
-              <el-button size="small" link :disabled="readonly || $index === (cfg.policy.line_rules?.length || 1) - 1" @click="moveRule(cfg.policy.line_rules, row, 1)">下移</el-button>
-              <el-button size="small" link type="danger" :disabled="readonly" @click="deleteLineRule($index, row.name)">删除</el-button>
+          <el-table-column label="故障策略" width="136">
+            <template #default="{ row }">
+              <StatusBadge :tone="row.rule.strict ? 'warn' : 'ok'" :label="row.rule.strict ? '严格黑洞不回退' : '故障回退主备'" />
+            </template>
+          </el-table-column>
+          <el-table-column width="235" label="操作" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" link :disabled="readonly || Boolean(lineRuleSearch.trim()) || row.index === 0" @click="moveRule(cfg.policy.line_rules, row.rule, -1)">上移</el-button>
+              <el-button size="small" link :disabled="readonly || Boolean(lineRuleSearch.trim()) || row.index === (cfg.policy.line_rules?.length || 1) - 1" @click="moveRule(cfg.policy.line_rules, row.rule, 1)">下移</el-button>
+              <el-button size="small" link :disabled="readonly" @click="copyLineRule(row.index)">复制</el-button>
+              <el-button size="small" link type="primary" :disabled="readonly" @click="openLineRuleDrawer(row.index)">编辑</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly" @click="deleteLineRule(row.index, row.rule.name)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
+
+        <div class="nx-notice-bar info" style="margin-top: 12px">
+          <span>ⓘ</span>
+          <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
+            <span>默认兜底：未命中以上线路分流规则的流量，统一交由「多 WAN 管理 (POL-02)」当前默认主用 WAN（<b>{{ cfg.policy.default_wan || '未设置' }}</b>）及备用顺序处理。</span>
+            <el-button link type="primary" size="small" @click="emit('navigate', 'POL-02')">前往 POL-02</el-button>
+          </div>
+        </div>
       </el-card>
     </template>
 
@@ -1159,6 +1239,49 @@
       </template>
     </el-drawer>
 
+    <!-- 线路分流抽屉 (POL-03) -->
+    <el-drawer v-model="lineRuleDrawerOpen" :title="lineRuleEditIdx < 0 ? '新增线路分流规则' : '编辑线路分流规则'" size="min(520px, 100vw)">
+      <el-form label-position="top" size="small" :disabled="readonly">
+        <el-form-item label="规则名称" required>
+          <el-input v-model="lineRuleDraft.name" placeholder="例如 nas-wan2" />
+        </el-form-item>
+        <el-form-item label="来源 IP 地址组（引用 OBJ-02，可选）">
+          <el-select v-model="lineRuleDraft.src_group" clearable filterable placeholder="不选则仅按下方源 CIDR 或任意来源匹配" style="width: 100%">
+            <el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="来源 IP / CIDR 或终端（可选，支持选已建终端或手填）">
+          <el-select v-model="lineRuleDraft.src_cidr" filterable allow-create clearable default-first-option placeholder="例如 10.10.10.50/32" style="width: 100%">
+            <el-option v-for="opt in objOpts.deviceOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="目的 IP 地址组（引用 OBJ-02，可选）">
+          <el-select v-model="lineRuleDraft.dst_group" clearable filterable placeholder="不选则仅按下方目的 CIDR 或任意目的匹配" style="width: 100%">
+            <el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="目的 IP / CIDR（可选，支持 IPv4 / IPv6）">
+          <el-input v-model="lineRuleDraft.dst_cidr" clearable placeholder="例如 198.51.100.0/24" />
+        </el-form-item>
+        <el-form-item label="目标 WAN" required>
+          <el-select v-model="lineRuleDraft.target_wan" style="width: 100%">
+            <el-option v-for="w in cfg?.wans || []" :key="w.name" :label="`${w.name} (${w.interface})`" :value="w.name" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="严格线路（目标 WAN 故障时黑洞丢弃，绝不回退其他 WAN）">
+          <el-switch v-model="lineRuleDraft.strict" />
+        </el-form-item>
+        <div class="nx-notice-bar info">
+          <span>ⓘ</span>
+          <div>来源与目的至少填写一项；引用空 IP 地址组时该规则匹配 0 流量，不会误匹配全网。</div>
+        </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="lineRuleDrawerOpen = false">取消</el-button>
+        <el-button type="primary" :disabled="readonly" @click="saveLineRuleDraft">确认写入草稿</el-button>
+      </template>
+    </el-drawer>
+
     <!-- ACL 抽屉 -->
     <el-drawer v-model="aclDrawerOpen" :title="aclEditIdx < 0 ? '新增 ACL 访问控制规则' : '编辑 ACL 规则'" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
@@ -1349,11 +1472,13 @@ import type {
   AccessRestriction,
   BaseConfig,
   DNSResolvePolicy,
+  LineRule,
   PortForwardRule,
   StaticNeighbor,
   StaticRoute,
   VLANConfig,
   InterfaceSnapshot,
+  WANHealthStatus,
 } from './types'
 
 const props = defineProps<{
@@ -1616,6 +1741,62 @@ const vlanDraft = reactive<VLANConfig>({ parent_iface: 'enp2s0', vid: 10, mode: 
 const srDrawerOpen = ref(false)
 const srEditIdx = ref(-1)
 const srDraft = reactive<StaticRoute>({ name: '', destination: '192.168.50.0/24', gateway: '10.10.10.254', interface: 'br_lan1', metric: 0, disabled: false, remark: '' })
+
+const lineRuleDrawerOpen = ref(false)
+const lineRuleEditIdx = ref(-1)
+const lineRuleSearch = ref('')
+const lineRuleDraft = reactive<LineRule>({ name: '', src_group: '', dst_group: '', src_cidr: '', dst_cidr: '', target_wan: '', strict: true })
+
+const wanHealthLoading = ref(false)
+const wanHealthList = ref<WANHealthStatus[]>([])
+const wanPolicyError = ref('')
+
+const filteredLineRules = computed(() => {
+  const list = cfg.value?.policy?.line_rules || []
+  const q = lineRuleSearch.value.trim().toLowerCase()
+  return list
+    .map((rule, index) => ({ rule, index }))
+    .filter(({ rule }) => {
+      if (!q) return true
+      return (
+        rule.name.toLowerCase().includes(q) ||
+        (rule.src_group || '').toLowerCase().includes(q) ||
+        (rule.dst_group || '').toLowerCase().includes(q) ||
+        (rule.src_cidr || '').toLowerCase().includes(q) ||
+        (rule.dst_cidr || '').toLowerCase().includes(q) ||
+        rule.target_wan.toLowerCase().includes(q)
+      )
+    })
+})
+
+function wanRoleLabel(wanName: string): string {
+  if (!cfg.value) return '普通'
+  if (cfg.value.policy.default_wan === wanName) return '主用默认'
+  const idx = (cfg.value.policy.backup_wans || []).indexOf(wanName)
+  if (idx >= 0) return `备用 #${idx + 1}`
+  return '未编排'
+}
+
+function wanHealthBadge(wanName: string, family: number): { tone: 'ok' | 'err' | 'warn' | 'neutral'; label: string; shortLabel: string } {
+  const st = wanHealthList.value.find((s) => s.wan_name === wanName && s.family === family)
+  if (!st) return { tone: 'neutral', label: '未采样/未知', shortLabel: '未知' }
+  if (st.state === 'HEALTHY' || st.healthy) return { tone: 'ok', label: `健康 (${st.probe_target || '已探测'})`, shortLabel: '健康' }
+  if (st.state === 'UNHEALTHY') return { tone: 'err', label: `故障 (连续失败 ${st.consec_fail})`, shortLabel: '故障' }
+  return { tone: 'warn', label: st.state || '探测中', shortLabel: st.state || '探测中' }
+}
+
+async function loadWanHealthRuntime() {
+  wanHealthLoading.value = true
+  try {
+    const r = await apiRequest<{ wan_health?: WANHealthStatus[]; wan_policy_error?: string }>('/api/v1/runtime/status')
+    wanHealthList.value = Array.isArray(r.wan_health) ? r.wan_health : []
+    wanPolicyError.value = r.wan_policy_error || ''
+  } catch {
+    // keep existing snapshot on transient error
+  } finally {
+    wanHealthLoading.value = false
+  }
+}
 
 const aclDrawerOpen = ref(false)
 const aclEditIdx = ref(-1)
@@ -1953,13 +2134,68 @@ async function loadNeighbors() {
   }
 }
 
-function addLineRule() {
-  cfg.value?.policy.line_rules?.push({
-    name: `line-${(cfg.value.policy.line_rules?.length || 0) + 1}`,
-    src_cidr: '10.10.10.0/24',
-    target_wan: cfg.value.wans[0]?.name || 'wan1',
-    strict: true,
-  })
+function openLineRuleDrawer(idx: number) {
+  lineRuleEditIdx.value = idx
+  const list = cfg.value?.policy?.line_rules || []
+  if (idx >= 0 && list[idx]) {
+    Object.assign(lineRuleDraft, {
+      name: list[idx].name || '',
+      src_group: list[idx].src_group || '',
+      dst_group: list[idx].dst_group || '',
+      src_cidr: list[idx].src_cidr || '',
+      dst_cidr: list[idx].dst_cidr || '',
+      target_wan: list[idx].target_wan || cfg.value?.wans[0]?.name || '',
+      strict: Boolean(list[idx].strict),
+    })
+  } else {
+    Object.assign(lineRuleDraft, {
+      name: `line-${list.length + 1}`,
+      src_group: '',
+      dst_group: '',
+      src_cidr: '',
+      dst_cidr: '',
+      target_wan: cfg.value?.wans[0]?.name || 'wan1',
+      strict: true,
+    })
+  }
+  lineRuleDrawerOpen.value = true
+}
+
+function saveLineRuleDraft() {
+  if (!cfg.value) return
+  const name = lineRuleDraft.name.trim()
+  const srcGroup = (lineRuleDraft.src_group || '').trim()
+  const dstGroup = (lineRuleDraft.dst_group || '').trim()
+  const srcCidr = (lineRuleDraft.src_cidr || '').trim()
+  const dstCidr = (lineRuleDraft.dst_cidr || '').trim()
+  const targetWan = lineRuleDraft.target_wan.trim()
+  if (!name || !targetWan) {
+    notifyWarning('请填写规则名称并选择目标 WAN')
+    return
+  }
+  if (!srcGroup && !dstGroup && !srcCidr && !dstCidr) {
+    notifyWarning('来源或目的至少填写一项（IP 地址组或 IP/CIDR）')
+    return
+  }
+  cfg.value.policy.line_rules = cfg.value.policy.line_rules || []
+  const copy: LineRule = { name, target_wan: targetWan, strict: Boolean(lineRuleDraft.strict) }
+  if (srcGroup) copy.src_group = srcGroup
+  if (dstGroup) copy.dst_group = dstGroup
+  if (srcCidr) copy.src_cidr = srcCidr
+  if (dstCidr) copy.dst_cidr = dstCidr
+  if (lineRuleEditIdx.value >= 0) cfg.value.policy.line_rules[lineRuleEditIdx.value] = copy
+  else cfg.value.policy.line_rules.push(copy)
+  pageDirty.markDirty()
+  lineRuleDrawerOpen.value = false
+  notifySuccess('已写入本地草稿', '请点击右上角「应用」使规则生效')
+}
+
+function copyLineRule(idx: number) {
+  const list = cfg.value?.policy?.line_rules
+  if (!list || !list[idx]) return
+  list.splice(idx + 1, 0, { ...list[idx], name: `${list[idx].name}-copy` })
+  pageDirty.markDirty()
+  notifySuccess('已复制线路分流规则', '请按需调整后点击「应用」生效')
 }
 
 // Drawer openers & savers
@@ -2442,6 +2678,7 @@ watch(
     if (props.activeId === 'NET-04') void loadIPv6Status()
     if (props.activeId === 'DNS-04') void loadDNSAssociationGate()
     if (props.activeId === 'NET-08') void loadRouteTableRuntime()
+    if (props.activeId === 'POL-02' || props.activeId === 'POL-03') void loadWanHealthRuntime()
     if (props.activeId === 'SEC-05') void loadNeighbors()
   },
 )
@@ -2453,6 +2690,7 @@ onMounted(async () => {
   if (props.activeId === 'NET-04') await loadIPv6Status()
   if (props.activeId === 'DNS-04') await loadDNSAssociationGate()
   if (props.activeId === 'NET-08') await loadRouteTableRuntime()
+  if (props.activeId === 'POL-02' || props.activeId === 'POL-03') await loadWanHealthRuntime()
   if (props.activeId === 'SEC-05') await loadNeighbors()
 })
 

@@ -95,6 +95,30 @@ export interface LineRule {
   strict: boolean
 }
 
+export interface CustomPathRule {
+  name: string
+  src_group?: string
+  dst_group?: string
+  src_cidr?: string
+  dst_cidr?: string
+  action: 'direct_wan' | 'proxy_tun' | 'inherit_default' | string
+  enabled: boolean
+}
+
+export interface WANHealthStatus {
+  wan_name: string
+  interface: string
+  family: number
+  probe_target: string
+  interval_sec: number
+  healthy: boolean
+  state: string
+  consec_fail: number
+  consec_ok?: number
+  reason?: string
+  last_probe_utc?: string
+}
+
 export interface ACLRule {
   name: string
   direction?: 'forward' | 'input'
@@ -218,7 +242,7 @@ export interface BaseConfig {
     default_wan: string
     backup_wans?: string[]
     line_rules?: LineRule[]
-    custom_paths?: Array<{ name: string; src_cidr?: string; dst_cidr: string; action: string; enabled: boolean }>
+    custom_paths?: CustomPathRule[]
     emergency_direct?: boolean
     emergency_direct_until?: string
     host_outbound?: string

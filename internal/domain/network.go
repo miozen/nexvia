@@ -434,6 +434,11 @@ func (c BaseConfig) CanDeleteObject(groupName string) error {
 			return fmt.Errorf("object %q is referenced by policy rule %q", groupName, rule.Name)
 		}
 	}
+	for _, cp := range c.Policy.CustomPaths {
+		if cp.SrcGroup == groupName || cp.DstGroup == groupName {
+			return fmt.Errorf("object %q is referenced by custom path rule %q", groupName, cp.Name)
+		}
+	}
 	return nil
 }
 

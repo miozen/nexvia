@@ -19,13 +19,15 @@ type LineRule struct {
 	Strict    bool   `json:"strict"`
 }
 
-// CustomPathRule models POL-04 custom direct/proxy routing path rules.
+// CustomPathRule models POL-04 custom direct/proxy/inherit routing path rules.
 type CustomPathRule struct {
-	Name    string `json:"name"`
-	SrcCIDR string `json:"src_cidr,omitempty"`
-	DstCIDR string `json:"dst_cidr,omitempty"`
-	Action  string `json:"action"` // direct_wan | proxy_tun
-	Enabled bool   `json:"enabled"`
+	Name     string `json:"name"`
+	SrcGroup string `json:"src_group,omitempty"`
+	DstGroup string `json:"dst_group,omitempty"`
+	SrcCIDR  string `json:"src_cidr,omitempty"`
+	DstCIDR  string `json:"dst_cidr,omitempty"`
+	Action   string `json:"action"` // direct_wan | proxy_tun | inherit_default
+	Enabled  bool   `json:"enabled"`
 }
 
 // PolicyConfig models POL-01..06.
@@ -79,18 +81,40 @@ func (p PolicyConfig) Validate(obj ObjectCatalog) error {
 			}
 		}
 	}
+	if p.EmergencyDirectUntil != "" {
+		if _, err := time.Parse(time.RFC3339, p.EmergencyDirectUntil); err != nil {
+			return fmt.Errorf("invalid emergency_direct_until %q: %w", p.EmergencyDirectUntil, err)
+		}
+	}
 	for _, cp := range p.CustomPaths {
-		if cp.Action != "direct_wan" && cp.Action != "proxy_tun" {
+		if cp.Action != "direct_wan" && cp.Action != "proxy_tun" && cp.Action != "inherit_default" {
 			return fmt.Errorf("custom path %q has invalid action %q", cp.Name, cp.Action)
+		}
+		if cp.SrcCIDR == "" && cp.DstCIDR == "" && cp.SrcGroup == "" && cp.DstGroup == "" {
+			return fmt.Errorf("custom path %q must specify at least one source or destination match", cp.Name)
 		}
 		if cp.SrcCIDR != "" {
 			if _, err := netip.ParsePrefix(cp.SrcCIDR); err != nil {
-				return fmt.Errorf("custom path %q invalid src_cidr %q: %w", cp.Name, cp.SrcCIDR, err)
+				if _, addrErr := netip.ParseAddr(cp.SrcCIDR); addrErr != nil {
+					return fmt.Errorf("custom path %q invalid src_cidr %q: %w", cp.Name, cp.SrcCIDR, err)
+				}
 			}
 		}
 		if cp.DstCIDR != "" {
 			if _, err := netip.ParsePrefix(cp.DstCIDR); err != nil {
-				return fmt.Errorf("custom path %q invalid dst_cidr %q: %w", cp.Name, cp.DstCIDR, err)
+				if _, addrErr := netip.ParseAddr(cp.DstCIDR); addrErr != nil {
+					return fmt.Errorf("custom path %q invalid dst_cidr %q: %w", cp.Name, cp.DstCIDR, err)
+				}
+			}
+		}
+		if cp.SrcGroup != "" {
+			if _, ok := obj.IPGroups[cp.SrcGroup]; !ok {
+				return fmt.Errorf("custom path %q references unknown src_group %q", cp.Name, cp.SrcGroup)
+			}
+		}
+		if cp.DstGroup != "" {
+			if _, ok := obj.IPGroups[cp.DstGroup]; !ok {
+				return fmt.Errorf("custom path %q references unknown dst_group %q", cp.Name, cp.DstGroup)
 			}
 		}
 	}
