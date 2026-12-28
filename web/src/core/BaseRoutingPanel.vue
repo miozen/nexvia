@@ -145,7 +145,7 @@
             </template>
           </el-table-column>
           <el-table-column label="实时地址" min-width="150">
-            <template #default="{ row }"><span class="nx-mono">{{ ifaceAddrs(row.interface) }}</span></template>
+            <template #default="{ row }"><span class="nx-mono">{{ ifaceAddrs(row.mode === 'pppoe' ? 'nxppp'+row.route_table : row.interface) }}</span></template>
           </el-table-column>
           <el-table-column label="MTU / MSS" width="120">
             <template #default="{ row }"><span class="nx-mono">{{ row.mtu }} / {{ row.mss_clamp }}</span></template>
@@ -610,9 +610,11 @@
     <el-drawer v-model="wanDrawerOpen" :title="wanEditIdx < 0 ? '新增 WAN 线路' : `编辑 ${wanDraft.name}`" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="线路名称"><el-input v-model="wanDraft.name" placeholder="wan1" /></el-form-item>
-        <el-form-item label="绑定物理网口">
-          <el-select v-model="wanDraft.interface" filterable allow-create style="width: 100%">
-            <el-option v-for="i in physicalNames" :key="i" :label="i" :value="i" />
+        <el-form-item label="绑定物理网口 / VLAN">
+          <el-select v-model="wanDraft.interface" filterable style="width: 100%">
+            <el-option-group label="物理网口"><el-option v-for="i in physicalNames" :key="i" :label="i" :value="i" :disabled="(cfg?.vlans || []).some(v=>!v.disabled && v.parent_iface===i)" /></el-option-group>
+            <el-option-group label="已配置的带标签 VLAN"><el-option v-for="v in wanVlanOptions" :key="v.value" :label="v.label" :value="v.value" /></el-option-group>
+            <el-option v-if="wanDraft.interface && !physicalNames.includes(wanDraft.interface) && !wanVlanOptions.some(v=>v.value===wanDraft.interface)" :label="wanDraft.interface+'（当前配置，需核查）'" :value="wanDraft.interface" />
           </el-select>
         </el-form-item>
         <el-form-item label="接入模式">
@@ -1104,6 +1106,13 @@ let timer: ReturnType<typeof setInterval> | null = null
 const physicalIfaces = computed(() => interfaces.value.filter((i) => isPhysicalInterface(i)))
 
 const physicalNames = computed(() => physicalIfaces.value.map((i) => i.name))
+const wanVlanOptions = computed(() => {
+  const vlans = cfg.value?.vlans || []
+  return vlans.filter(v => !v.disabled && !v.lan_name && v.mode !== 'access' &&
+    !vlans.some(other=>!other.disabled && other.parent_iface===v.parent_iface && other.pvid===v.vid) &&
+    !(cfg.value?.wans || []).some(w=>w.name!==wanDraft.name && w.interface===v.parent_iface+'.'+v.vid))
+    .map(v=>({value:v.parent_iface+'.'+v.vid,label:(v.name ? v.name+' · ' : '')+v.parent_iface+'.'+v.vid}))
+})
 
 const filteredWans = computed(() => {
   const list = cfg.value?.wans || []

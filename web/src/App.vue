@@ -189,6 +189,7 @@
           v-else-if="R1C_MENU_IDS.includes(activeId)"
           :active-id="activeId"
           :readonly="session.role === 'readonly'"
+        @navigate="onSelect"
         />
         <DynamicAppPanel
           v-else-if="activeId === 'EXT' || activeId.startsWith('APP:')"

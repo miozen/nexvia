@@ -854,18 +854,35 @@ func main() {
 				files["last_good.json"] = lg
 				host, _ := os.Hostname()
 				nicRoles := map[string]string{}
-				for _, w := range cfg.WANs {
-					nicRoles[w.Name] = w.Interface
+				vlanParents := map[string]string{}
+				for _, v := range cfg.VLANs {
+					vlanParents[v.InterfaceName()] = v.ParentIface
 				}
-				// AUD-P1-012: Register ALL LAN member interfaces (not only Members[0])
+				usedNICs := map[string]bool{}
+				register := func(role, iface string) {
+					if iface != "" && !usedNICs[iface] {
+						nicRoles[role] = iface
+						usedNICs[iface] = true
+					}
+				}
+				for _, w := range cfg.WANs {
+					iface := w.Interface
+					if parent := vlanParents[iface]; parent != "" {
+						iface = parent
+					}
+					register(w.Name, iface)
+				}
 				for _, l := range cfg.LANs {
 					for idx, m := range l.Members {
-						if idx == 0 {
-							nicRoles[l.Name] = m
-						} else {
-							nicRoles[fmt.Sprintf("%s:%d", l.Name, idx)] = m
+						role := l.Name
+						if idx > 0 {
+							role = fmt.Sprintf("%s:%d", l.Name, idx)
 						}
+						register(role, m)
 					}
+				}
+				for _, v := range cfg.VLANs {
+					register("vlan:"+v.ParentIface, v.ParentIface)
 				}
 				man := backup.Manifest{
 					SchemaVersion:      1,
@@ -1023,30 +1040,46 @@ func main() {
 					return nil, err
 				}
 				if len(p.NICMap) > 0 {
+					mapping := map[string]string{}
+					for key, value := range p.NICMap {
+						mapping[key] = value
+					}
+					for role, source := range man.NICRoles {
+						if target := rebound[role]; target != "" {
+							mapping[source] = target
+						}
+					}
+					for _, v := range restoredCfg.VLANs {
+						if parent := mapping[v.ParentIface]; parent != "" {
+							moved := v
+							moved.ParentIface = parent
+							mapping[v.InterfaceName()] = moved.InterfaceName()
+						}
+					}
 					for i := range restoredCfg.WANs {
-						if mapped, ok := p.NICMap[restoredCfg.WANs[i].Interface]; ok && mapped != "" {
+						if mapped, ok := mapping[restoredCfg.WANs[i].Interface]; ok && mapped != "" {
 							restoredCfg.WANs[i].Interface = mapped
 						}
 					}
 					for i := range restoredCfg.LANs {
 						for j := range restoredCfg.LANs[i].Members {
-							if mapped, ok := p.NICMap[restoredCfg.LANs[i].Members[j]]; ok && mapped != "" {
+							if mapped, ok := mapping[restoredCfg.LANs[i].Members[j]]; ok && mapped != "" {
 								restoredCfg.LANs[i].Members[j] = mapped
 							}
 						}
 					}
 					for i := range restoredCfg.VLANs {
-						if mapped := p.NICMap[restoredCfg.VLANs[i].ParentIface]; mapped != "" {
+						if mapped := mapping[restoredCfg.VLANs[i].ParentIface]; mapped != "" {
 							restoredCfg.VLANs[i].ParentIface = mapped
 						}
 					}
 					for i := range restoredCfg.StaticRoutes {
-						if mapped := p.NICMap[restoredCfg.StaticRoutes[i].Interface]; mapped != "" {
+						if mapped := mapping[restoredCfg.StaticRoutes[i].Interface]; mapped != "" {
 							restoredCfg.StaticRoutes[i].Interface = mapped
 						}
 					}
 					for i := range restoredCfg.Security.StaticNeighbors {
-						if mapped := p.NICMap[restoredCfg.Security.StaticNeighbors[i].Interface]; mapped != "" {
+						if mapped := mapping[restoredCfg.Security.StaticNeighbors[i].Interface]; mapped != "" {
 							restoredCfg.Security.StaticNeighbors[i].Interface = mapped
 						}
 					}
@@ -1718,6 +1751,9 @@ func main() {
 					return nil, err
 				}
 				if *applySystem {
+					if err := validateVLANParents(prevCfg, p.Config); err != nil {
+						return nil, err
+					}
 					if err := validateDHCPReservations(prevCfg, p.Config); err != nil {
 						return nil, err
 					}
@@ -1784,6 +1820,9 @@ func main() {
 					return nil, err
 				}
 				if *applySystem {
+					if err := validateVLANParents(prevCfg, p.Config); err != nil {
+						return nil, err
+					}
 					if err := validateDHCPReservations(prevCfg, p.Config); err != nil {
 						return nil, err
 					}

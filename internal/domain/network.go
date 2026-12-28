@@ -103,6 +103,9 @@ type LANConfig struct {
 
 // VLANConfig models NET-06.
 type VLANConfig struct {
+	Name        string `json:"name,omitempty"`
+	Remark      string `json:"remark,omitempty"`
+	Disabled    bool   `json:"disabled,omitempty"`
 	ParentIface string `json:"parent_iface"`
 	VID         int    `json:"vid"`
 	Mode        string `json:"mode"` // access | trunk
@@ -330,63 +333,8 @@ func (c BaseConfig) Validate() error {
 		return errors.New("anti-lockout violation: at least one LAN must remain marked is_management")
 	}
 
-	seenVLAN := map[string]bool{}
-	parentPVID := map[string]int{}
-	for _, v := range c.VLANs {
-		if !ifaceNameRe.MatchString(v.ParentIface) {
-			return fmt.Errorf("invalid VLAN parent interface %q", v.ParentIface)
-		}
-		if wName, usedByWAN := wanIfaces[v.ParentIface]; usedByWAN {
-			return fmt.Errorf("VLAN conflict: parent interface %q is already assigned to WAN %q", v.ParentIface, wName)
-		}
-		if v.VID < 1 || v.VID > 4094 {
-			return fmt.Errorf("invalid VLAN VID %d", v.VID)
-		}
-		if v.Mode != "" && v.Mode != "access" && v.Mode != "trunk" {
-			return fmt.Errorf("invalid VLAN mode %q (must be access or trunk)", v.Mode)
-		}
-		if v.LANName != "" && !lanByName[v.LANName] {
-			return fmt.Errorf("VLAN %s.%d references unknown LAN %q", v.ParentIface, v.VID, v.LANName)
-		}
-		effPVID := v.PVID
-		if v.Mode == "access" && effPVID == 0 {
-			effPVID = v.VID
-		}
-		if v.Mode == "access" && effPVID != v.VID {
-			return fmt.Errorf("access VLAN %s.%d must use its VID as PVID", v.ParentIface, v.VID)
-		}
-		if effPVID != 0 {
-			if effPVID < 1 || effPVID > 4094 {
-				return fmt.Errorf("invalid VLAN PVID %d on %s", effPVID, v.ParentIface)
-			}
-			if prev, exists := parentPVID[v.ParentIface]; exists && prev != effPVID {
-				return fmt.Errorf("VLAN PVID conflict on %s: %d vs %d", v.ParentIface, prev, effPVID)
-			}
-			parentPVID[v.ParentIface] = effPVID
-		}
-		key := fmt.Sprintf("%s.%d", v.ParentIface, v.VID)
-		if seenVLAN[key] {
-			return fmt.Errorf("duplicate VLAN %s", key)
-		}
-		seenVLAN[key] = true
-	}
-	for parent, vid := range parentPVID {
-		found := false
-		for _, v := range c.VLANs {
-			if v.ParentIface != parent || v.VID != vid {
-				continue
-			}
-			if v.LANName == "" {
-				return fmt.Errorf("native VLAN %s.%d requires a LAN", parent, vid)
-			}
-			if memberLAN := lanMemberOwner[parent]; memberLAN != "" && memberLAN != v.LANName {
-				return fmt.Errorf("native VLAN %s.%d conflicts with LAN %q", parent, vid, memberLAN)
-			}
-			found = true
-		}
-		if !found {
-			return fmt.Errorf("PVID %d on %s has no VLAN mapping", vid, parent)
-		}
+	if err := c.validateVLANs(wanIfaces, lanByName, lanBridges, lanMemberOwner); err != nil {
+		return err
 	}
 
 	// L01: Validate policy WAN references when WANs are configured
@@ -520,6 +468,9 @@ func IsHighRiskChange(prev, next BaseConfig) (bool, string) {
 	if pOK && nOK {
 		if pMgmt.DHCPAccessMode != nMgmt.DHCPAccessMode || strings.Join(pMgmt.DHCPMacAllow, ",") != strings.Join(nMgmt.DHCPMacAllow, ",") || strings.Join(pMgmt.DHCPMacDeny, ",") != strings.Join(nMgmt.DHCPMacDeny, ",") {
 			return true, "management LAN DHCP access control changed"
+		}
+		if managementVLANChanged(prev, next, pMgmt, nMgmt) {
+			return true, "management LAN VLAN topology changed"
 		}
 		if pMgmt.CIDR != nMgmt.CIDR {
 			return true, "management LAN CIDR changed"

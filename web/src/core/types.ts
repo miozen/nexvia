@@ -65,6 +65,9 @@ export interface LANConfig {
 }
 
 export interface VLANConfig {
+  name?: string
+  remark?: string
+  disabled?: boolean
   parent_iface: string
   vid: number
   mode: 'access' | 'trunk'
@@ -247,6 +250,13 @@ export interface BaseConfig {
 }
 
 export interface InterfaceSnapshot {
+  topology_known?: boolean
+  kind?: string
+  parent?: string
+  master?: string
+  vlan_id?: number
+  vlan_filtering?: number
+
   name: string
   mac?: string
   up: boolean

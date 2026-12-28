@@ -28,12 +28,34 @@ func canonicalLineCIDR(value string) string {
 		return ""
 	}
 	if prefix, err := netip.ParsePrefix(value); err == nil {
+		if prefix.Bits() == 0 {
+			return ""
+		}
 		return prefix.Masked().String()
 	}
 	if addr, err := netip.ParseAddr(value); err == nil {
 		return netip.PrefixFrom(addr, addr.BitLen()).String()
 	}
 	return value
+}
+
+// iproute2 -N -j reports a non-host selector as an address and a
+// separate prefix length (e.g. src:10.10.30.0, srclen:24).
+func lineRuleSelector(value string, length *int) (string, error) {
+	if value == "" || value == "all" {
+		return "", nil
+	}
+	if length == nil {
+		return canonicalLineCIDR(value), nil
+	}
+	addr, err := netip.ParseAddr(value)
+	if err != nil || *length < 0 || *length > addr.BitLen() {
+		return "", fmt.Errorf("invalid line health selector %q/%d", value, *length)
+	}
+	if *length == 0 {
+		return "", nil
+	}
+	return netip.PrefixFrom(addr, *length).Masked().String(), nil
 }
 
 // Each selector reserves three priorities: health decision, configured
@@ -160,7 +182,9 @@ func reconcileLineHealth(ctx context.Context, runner CommandRunner, family strin
 		Priority int    `json:"priority"`
 		IIF      string `json:"iif"`
 		Src      string `json:"src"`
+		SrcLen   *int   `json:"srclen"`
 		Dst      string `json:"dst"`
+		DstLen   *int   `json:"dstlen"`
 		Target   int    `json:"goto"`
 		Action   string `json:"action"`
 		Protocol string `json:"protocol"`
@@ -175,7 +199,19 @@ func reconcileLineHealth(ctx context.Context, runner CommandRunner, family strin
 		if r.Priority < lineRuleBase || r.Priority >= proxyRulePriority || r.IIF == "" || (r.Target != proxyRulePriority && r.Action != "6") {
 			return fmt.Errorf("unexpected owned line health rule at %d", r.Priority)
 		}
-		entry := lineHealthRule{r.Priority, r.IIF, canonicalLineCIDR(r.Src), canonicalLineCIDR(r.Dst), r.Target, r.Action}
+		src, err := lineRuleSelector(r.Src, r.SrcLen)
+		if err != nil {
+			return err
+		}
+		dst, err := lineRuleSelector(r.Dst, r.DstLen)
+		if err != nil {
+			return err
+		}
+		action := r.Action
+		if r.Target != 0 {
+			action = ""
+		}
+		entry := lineHealthRule{r.Priority, r.IIF, src, dst, r.Target, action}
 		if want[entry] {
 			delete(want, entry)
 			continue

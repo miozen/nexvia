@@ -78,50 +78,77 @@
       </el-tabs>
     </template>
 
-    <!-- NET-06 VLAN 管理（双页签 + 抽屉） -->
+    <!-- NET-06 VLAN 管理 -->
     <template v-else-if="activeId === 'NET-06' && cfg">
       <div class="nx-pagehead">
         <div>
           <h1>VLAN 管理</h1>
-          <div class="nx-pagehead-sub">管理 802.1Q VLAN 子接口（Access / Trunk 模式）及其逻辑 LAN 网桥归属。</div>
+          <div class="nx-pagehead-sub">管理物理端口的 802.1Q 标记与原生接入；网络地址和业务策略由对应 LAN / WAN 配置管理。</div>
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
-          <el-button size="small" :disabled="readonly" @click="openVlanDrawer(-1)">
-            <NxIcon name="plus" :size="14" style="margin-right: 4px" />新增
-          </el-button>
+          <el-button size="small" @click="loadVlanRuntime">刷新状态</el-button>
+          <el-button size="small" :disabled="readonly" @click="openVlanDrawer(-1)">新增</el-button>
           <el-button size="small" type="warning" :disabled="readonly" :loading="saving" @click="startTrialApply">120 秒试生效</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">应用</el-button>
         </div>
       </div>
-
+      <el-alert v-if="vlanRuntimeError" :title="vlanRuntimeError" type="warning" :closable="false" />
+      <div class="muted">实际状态采样 {{ vlanSample || '未知' }}。交换机/AP 端口须同步配置对应 VID。跨 LAN 访问依安全配置执行。</div>
       <el-tabs v-model="vlanTab" type="border-card">
         <el-tab-pane label="VLAN 列表" name="list">
-          <el-table :data="cfg.vlans || []" size="small" border empty-text="当前未配置额外 802.1Q VLAN">
-            <el-table-column label="父物理接口" width="140"><template #default="{ row }"><span class="nx-mono">{{ row.parent_iface }}</span></template></el-table-column>
-            <el-table-column label="VLAN ID" width="110"><template #default="{ row }"><span class="nx-mono">{{ row.vid }}</span></template></el-table-column>
-            <el-table-column label="端口模式" width="110"><template #default="{ row }"><StatusBadge tone="info" :label="row.mode === 'access' ? 'Access' : 'Trunk'" /></template></el-table-column>
-            <el-table-column prop="lan_name" label="归属 LAN" width="130" />
-            <el-table-column label="操作" width="130" fixed="right">
-              <template #default="{ $index, row }">
-                <el-button size="small" link type="primary" :disabled="readonly" @click="openVlanDrawer($index)">编辑</el-button>
-                <el-button size="small" link type="danger" :disabled="readonly" @click="deleteVlan($index, `${row.parent_iface}.${row.vid}`)">删除</el-button>
-              </template>
-            </el-table-column>
+          <div class="nx-toolbar">
+            <el-input v-model="vlanSearch" clearable size="small" placeholder="名称、VID、父口、归属" style="width:230px" />
+            <el-select v-model="vlanStateFilter" clearable size="small" placeholder="全部配置状态" style="width:150px">
+              <el-option label="启用" value="enabled"/><el-option label="停用" value="disabled"/><el-option label="未绑定" value="unbound"/>
+            </el-select>
+            <el-button size="small" :disabled="readonly" @click="vlanImportOpen=true">导入预览</el-button>
+            <el-button size="small" @click="exportVlans">导出筛选结果</el-button>
+          </div>
+          <div v-if="selectedVlans.length" class="nx-toolbar">
+            <span>已选 {{ selectedVlans.length }} 条</span>
+            <el-button size="small" :disabled="readonly" @click="batchVlan('enable')">批量启用</el-button>
+            <el-button size="small" :disabled="readonly" @click="batchVlan('disable')">批量停用</el-button>
+            <el-button size="small" type="danger" :disabled="readonly" @click="batchVlan('delete')">批量删除</el-button>
+          </div>
+          <el-table :data="vlanPager.pagedItems.value" size="small" border row-key="key" @selection-change="selectedVlans=$event" empty-text="当前无符合条件的 VLAN">
+            <el-table-column type="selection" width="48"/>
+            <el-table-column label="名称 / VID / 备注" min-width="130"><template #default="{row}"><div>{{row.name || 'VLAN '+row.vid}}</div><span class="muted nx-mono">{{row.vid}}</span><div v-if="row.remark" class="muted">{{row.remark}}</div></template></el-table-column>
+            <el-table-column label="物理口 / 逻辑接口" min-width="140"><template #default="{row}"><div>{{row.parent_iface}}</div><span class="muted nx-mono">{{vlanNative(row)?'原生物理口':row.key}}</span></template></el-table-column>
+            <el-table-column label="标记 / PVID" min-width="100"><template #default="{row}">{{vlanNative(row)?'Untagged / '+row.vid:'Tagged'}}<div class="muted">{{row.mode==='access'?'Access':'Trunk'}}</div></template></el-table-column>
+            <el-table-column label="业务归属及地址" min-width="240"><template #default="{row}">
+              <div v-if="vlanWan(row)">{{vlanWan(row)?.name}} · {{vlanWan(row)?.mode}} <el-button link size="small" @click="emit('navigate','NET-02')">外网设置</el-button><div class="muted">实际地址 {{vlanBusinessAddresses(row)}}</div></div>
+              <div v-else-if="vlanLan(row)">{{vlanLan(row)?.name}} <el-button link size="small" @click="emit('navigate','NET-03')">内网设置</el-button><div>配置 {{[vlanLan(row)?.cidr,...(vlanLan(row)?.extra_cidrs||[])].join(', ')}}</div><div class="muted">实际地址 {{vlanBusinessAddresses(row)}}</div><div class="muted">DHCP {{vlanLan(row)?.dhcp_enabled?'启用配置':'关闭'}} · RA {{vlanLan(row)?.enable_ipv6_ra?'启用配置':'关闭'}} · 跨 LAN {{cfg.security.cross_lan_isolated?'隔离':'按 ACL 策略'}}</div></div>
+              <div v-else>未绑定 <el-button link size="small" v-if="!row.disabled && !vlanNative(row)" @click="emit('navigate','NET-02')">绑定 WAN</el-button></div>
+            </template></el-table-column>
+            <el-table-column label="配置 / 实际状态" min-width="140"><template #default="{row}"><div>{{row.disabled?'停用':'启用'}}</div><span class="muted">{{vlanRuntimeState(row)}}</span></template></el-table-column>
+            <el-table-column label="实际 MAC" min-width="130"><template #default="{row}">{{vlanActual(row)?.mac || '未知'}}</template></el-table-column>
+            <el-table-column label="操作" width="164" fixed="right"><template #default="{row}">
+              <el-button size="small" link type="primary" :disabled="readonly" @click="openVlanDrawer(row.index)">编辑</el-button>
+              <el-button size="small" link :disabled="readonly" @click="changeVlans([row],row.disabled?'enable':'disable')">{{row.disabled?'启用':'停用'}}</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly" @click="changeVlans([row],'delete')">删除</el-button>
+            </template></el-table-column>
           </el-table>
+          <div class="nx-table-footer"><el-pagination v-model:current-page="vlanPager.page.value" v-model:page-size="vlanPager.pageSize.value" :page-sizes="vlanPager.pageSizes" :total="vlanPager.total.value" layout="total,sizes,prev,pager,next" size="small"/></div>
         </el-tab-pane>
-
         <el-tab-pane label="端口成员视图" name="matrix">
-          <el-table :data="vlanPortMatrix" size="small" border empty-text="尚未在物理口上挂载 VLAN">
-            <el-table-column prop="iface" label="父物理接口" width="150" />
-            <el-table-column label="已挂载 VLAN">
-              <template #default="{ row }">
-                <el-tag v-for="item in row.tags" :key="item" size="small" style="margin-right: 6px">{{ item }}</el-tag>
-              </template>
-            </el-table-column>
+          <el-table :data="vlanPortMatrix" size="small" border empty-text="暂无物理接口信息">
+            <el-table-column prop="iface" label="物理接口" width="130"/>
+            <el-table-column prop="native" label="配置原生接入 / PVID" min-width="145"/>
+            <el-table-column prop="actual" label="实际原生桥 / 链路" min-width="160"/>
+            <el-table-column label="Tagged 成员" min-width="220"><template #default="{row}"><el-tag v-for="item in row.tags" :key="item" size="small" style="margin:3px">{{item}}</el-tag><span v-if="!row.tags.length" class="muted">无</span></template></el-table-column>
+            <el-table-column prop="nonmembers" label="其他 VID（非成员）" min-width="150"/>
+            <el-table-column prop="filtering" label="实际网桥 VLAN Filtering" min-width="160"/>
           </el-table>
+          <div class="muted">现行方案通过内核 VLAN 子接口解封装，原生口承载未标记流量，残余标签由基础二层规则丢弃。网桥 Filtering 与子接口分离，暂不提供独立修改。</div>
         </el-tab-pane>
       </el-tabs>
+      <el-dialog v-model="vlanImportOpen" title="导入 VLAN 配置预览" width="min(680px, 95vw)">
+        <p class="muted">粘贴 NexVia 导出的 JSON。仅追加配置草稿，保留现有记录；应用时再执行后端完整校验。</p>
+        <el-input v-model="vlanImportText" type="textarea" :rows="12"/>
+        <el-alert v-if="vlanImportError" :title="vlanImportError" type="error" :closable="false"/>
+        <template #footer><el-button @click="vlanImportOpen=false">取消</el-button><el-button type="primary" @click="importVlans">预览并追加</el-button></template>
+      </el-dialog>
     </template>
 
     <!-- NET-07 静态路由（双栈 + 抽屉） -->
@@ -663,19 +690,22 @@
     <!-- VLAN 抽屉 -->
     <el-drawer v-model="vlanDrawerOpen" :title="vlanEditIdx < 0 ? '新增 802.1Q VLAN' : '编辑 VLAN'" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
-        <el-form-item label="父物理接口"><el-input v-model="vlanDraft.parent_iface" placeholder="enp2s0" /></el-form-item>
-        <el-form-item label="VLAN ID (1–4094)"><el-input-number v-model="vlanDraft.vid" :min="1" :max="4094" style="width: 100%" /></el-form-item>
-        <el-form-item label="端口模式">
-          <el-select v-model="vlanDraft.mode" style="width: 100%">
-            <el-option label="Trunk (带标签)" value="trunk" />
-            <el-option label="Access (无标签接入)" value="access" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="归属 LAN">
-          <el-select v-model="vlanDraft.lan_name" style="width: 100%">
-            <el-option v-for="l in cfg?.lans || []" :key="l.name" :label="l.name" :value="l.name" />
-          </el-select>
-        </el-form-item>
+        <el-form-item label="名称（显示别名）"><el-input v-model="vlanDraft.name" maxlength="64" /></el-form-item>
+        <el-form-item label="父物理接口"><el-select v-model="vlanDraft.parent_iface" filterable style="width:100%">
+          <el-option v-for="i in vlanParentOptions" :key="i.name" :label="i.label" :value="i.name" :disabled="!i.available && i.name!==vlanDraft.parent_iface"/>
+        </el-select></el-form-item>
+        <el-form-item label="VLAN ID (1–4094)"><el-input-number v-model="vlanDraft.vid" :min="1" :max="4094" style="width:100%" /></el-form-item>
+        <el-form-item label="启用"><el-switch :model-value="!vlanDraft.disabled" @update:model-value="vlanDraft.disabled=!$event" /></el-form-item>
+        <el-form-item label="端口模式"><el-select v-model="vlanDraft.mode" style="width:100%" @change="vlanDraft.pvid=0">
+          <el-option label="Trunk（带标签或明确 Native）" value="trunk"/><el-option label="Access（原生无标签）" value="access"/>
+        </el-select></el-form-item>
+        <el-form-item v-if="vlanDraft.mode==='trunk'" label="PVID（0 = 不由本条指定 Native）"><el-input-number v-model="vlanDraft.pvid" :min="0" :max="4094" style="width:100%" /></el-form-item>
+        <div class="muted">Access 的 PVID 自动等于 VID。每个物理口最多一个 Native VLAN。已指定的 PVID 必须关联启用的 LAN VLAN；未绑定的 Tagged VLAN 可由外网设置引用。</div>
+        <el-form-item label="归属 LAN"><el-select v-model="vlanDraft.lan_name" style="width:100%">
+          <el-option label="未绑定（可供 WAN 使用）" value=""/>
+          <el-option v-for="l in cfg?.lans || []" :key="l.name" :label="l.name+' · '+l.cidr" :value="l.name"/>
+        </el-select></el-form-item>
+        <el-form-item label="备注"><el-input v-model="vlanDraft.remark" type="textarea" maxlength="256" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="vlanDrawerOpen = false">取消</el-button>
@@ -872,6 +902,7 @@ import type {
   StaticNeighbor,
   StaticRoute,
   VLANConfig,
+  InterfaceSnapshot,
 } from './types'
 
 const props = defineProps<{
@@ -879,6 +910,7 @@ const props = defineProps<{
   readonly: boolean
 }>()
 
+const emit = defineEmits<{(e:'navigate',id:string):void}>()
 const loading = ref(false)
 const saving = ref(false)
 const loadErr = ref('')
@@ -939,6 +971,113 @@ async function loadDNSAssociationGate() {
   } catch { dnsAssociationGate.value = 'UNKNOWN' }
 }
 const vlanTab = ref('list')
+const vlanSearch=ref('')
+const vlanStateFilter=ref('')
+const vlanInterfaces=ref<InterfaceSnapshot[]>([])
+const vlanSample=ref('')
+const vlanRuntimeError=ref('')
+const appliedVlans=ref<VLANConfig[]>([])
+const vlanImportOpen=ref(false)
+const vlanImportText=ref('')
+const vlanImportError=ref('')
+type VlanRow=VLANConfig & {key:string;index:number}
+const selectedVlans=ref<VlanRow[]>([])
+const vlanRows=computed<VlanRow[]>(()=> (cfg.value?.vlans||[]).map((v,index)=>({...v,key:vlanKey(v),index})))
+const filteredVlans=computed(()=>vlanRows.value.filter(v=>{
+  const q=vlanSearch.value.trim().toLowerCase()
+  const filter=vlanStateFilter.value
+  return (!q||[v.name,v.key,v.lan_name,vlanWan(v)?.name,v.remark].some(t=>(t||'').toLowerCase().includes(q))) &&
+    (!filter || (filter==='enabled'&&!v.disabled) || (filter==='disabled'&&v.disabled) || (filter==='unbound'&&!v.lan_name&&!vlanWan(v)))
+}))
+const vlanPager=usePagination(filteredVlans,20)
+function vlanKey(v:VLANConfig){return v.parent_iface+'.'+v.vid}
+function vlanWan(v:VLANConfig){return cfg.value?.wans.find(w=>w.interface===vlanKey(v))}
+function vlanLan(v:VLANConfig){return cfg.value?.lans.find(l=>l.name===v.lan_name)}
+function vlanBusinessAddresses(v:VLANConfig){
+  const wan=vlanWan(v),lan=vlanLan(v)
+  const name=lan?.bridge_name || (wan?.mode==='pppoe'?'nxppp'+wan.route_table:wan?.interface)
+  if(!vlanSample.value||!name)return '未知'
+  const iface=vlanInterfaces.value.find(i=>i.name===name)
+  return iface ? (iface.addrs.join(', ')||'暂无地址') : '接口未就绪'
+}
+function vlanNative(v:VLANConfig, list=cfg.value?.vlans||[]){
+  return list.some(p=>!p.disabled&&p.parent_iface===v.parent_iface&&(p.pvid===v.vid||(p.mode==='access'&&p.vid===v.vid)))
+}
+function vlanActual(v:VLANConfig){return vlanInterfaces.value.find(i=>i.name===(vlanNative(v,appliedVlans.value)?v.parent_iface:vlanKey(v)))}
+function vlanRuntimeState(v:VLANConfig){
+  if(!vlanSample.value)return '未知'
+  const saved=appliedVlans.value.find(p=>vlanKey(p)===vlanKey(v))
+  if(!saved || !!saved.disabled!==!!v.disabled || saved.lan_name!==v.lan_name || vlanNative(saved,appliedVlans.value)!==vlanNative(v))return '待应用'
+  const parent=vlanInterfaces.value.find(i=>i.name===v.parent_iface)
+  const iface=vlanActual(v)
+  if(v.disabled){
+    if(iface?.kind==='vlan'&&iface.name===vlanKey(v))return '停用异常：子接口仍存在'
+    if(cfg.value?.lans.some(l=>l.members.includes(v.parent_iface))&&(v.mode==='access'||v.pvid===v.vid))return '已停用（独立原生 LAN 保留）'
+    return '已停用'
+  }
+  if(!parent)return '物理口缺失'
+  if(!parent.topology_known||!iface?.topology_known)return iface?'拓扑未知':'接口缺失'
+  if(!vlanNative(v)&&(iface.kind!=='vlan'||iface.vlan_id!==v.vid||iface.parent!==v.parent_iface))return '标签或父口不匹配'
+  const lan=vlanLan(v)
+  if(lan&&iface.master!==lan.bridge_name)return '网桥成员不匹配'
+  if(!lan && !vlanWan(v))return '未绑定'
+  return parent.carrier && iface.up?'接口就绪':'链路未就绪'
+}
+const vlanParentOptions=computed(()=>{
+  const options=vlanInterfaces.value.filter(i=>i.is_physical).map(i=>({name:i.name,label:i.name+(i.carrier?' · 已连接':' · 未连接')+(cfg.value?.wans.some(w=>w.interface===i.name)?' · 已绑定原生 WAN':''),available:!cfg.value?.wans.some(w=>w.interface===i.name)}))
+  if(vlanDraft.parent_iface&&!options.some(i=>i.name===vlanDraft.parent_iface))options.push({name:vlanDraft.parent_iface,label:vlanDraft.parent_iface+' · 未检测到',available:false})
+  return options
+})
+async function loadVlanRuntime(){
+  vlanRuntimeError.value='';vlanSample.value='';vlanInterfaces.value=[]
+  try{
+    const r=await apiRequest<{runtime?:{interfaces?:InterfaceSnapshot[];sampled_at_utc?:string}}>('/api/v1/runtime/status')
+    vlanInterfaces.value=r.runtime?.interfaces||[]
+    vlanSample.value=r.runtime?.sampled_at_utc||''
+  }catch(e:any){vlanRuntimeError.value='读取实际接口失败：'+formatErrorMessage(e)}
+}
+function vlanExternalReference(v:VLANConfig){
+  if(vlanWan(v))return 'WAN '+vlanWan(v)?.name
+  if(cfg.value?.static_routes?.some(r=>r.interface===vlanKey(v)))return '静态路由'
+  if(cfg.value?.security.static_neighbors?.some(n=>n.interface===vlanKey(v)))return '静态邻居'
+  return ''
+}
+async function changeVlans(rows:VlanRow[],action:'enable'|'disable'|'delete'){
+  if(!cfg.value||!rows.length)return
+  if(action!=='enable'){
+    const blocked=rows.find(v=>vlanExternalReference(v))
+    if(blocked){notifyError('VLAN 仍被引用',vlanKey(blocked)+' · '+vlanExternalReference(blocked));return}
+  }
+  const verb={enable:'启用',disable:'停用',delete:'删除'}[action]
+  if(!await confirmDanger({title:verb+' VLAN',message:verb+' '+rows.length+' 条记录并写入草稿。应用可能中断该 VLAN 业务，涉及管理路径须试生效。',confirmText:'确认'+verb}))return
+  const keys=new Set(rows.map(vlanKey))
+  if(action==='delete')cfg.value.vlans=(cfg.value.vlans||[]).filter(v=>!keys.has(vlanKey(v)))
+  else for(const v of cfg.value.vlans||[])if(keys.has(vlanKey(v)))v.disabled=action==='disable'
+  selectedVlans.value=[]
+  pageDirty.markDirty()
+}
+function batchVlan(action:'enable'|'disable'|'delete'){return changeVlans(selectedVlans.value,action)}
+function exportVlans(){
+  const rows=filteredVlans.value.map(({index,key,...v})=>v)
+  const url=URL.createObjectURL(new Blob([JSON.stringify({format:'nexvia-vlan-v1',vlans:rows},null,2)],{type:'application/json'}))
+  const a=document.createElement('a');a.href=url;a.download='nexvia-vlan.json';a.click();URL.revokeObjectURL(url)
+}
+async function importVlans(){
+  if(!cfg.value)return
+  vlanImportError.value=''
+  try{
+    const data=JSON.parse(vlanImportText.value)
+    if(data.format!=='nexvia-vlan-v1'||!Array.isArray(data.vlans)||!data.vlans.length||data.vlans.length>1000)throw Error('格式错误或条目数超限')
+    const list=[...(cfg.value.vlans||[])]
+    for(const [i,v] of data.vlans.entries()){
+      if(typeof v.parent_iface!=='string'||!Number.isInteger(v.vid)||v.vid<1||v.vid>4094||vlanKey(v).length>15||!['access','trunk',''].includes(v.mode||'')||list.some(p=>vlanKey(p)===vlanKey(v)))throw Error('第 '+(i+1)+' 条 VLAN 无效或重复')
+      if(v.lan_name&&!cfg.value.lans.some(l=>l.name===v.lan_name))throw Error('第 '+(i+1)+' 条引用未知 LAN')
+      list.push(v)
+    }
+    if(!await confirmDanger({title:'追加 VLAN 配置草稿',message:'新增 '+data.vlans.length+' 条，保留已有记录，后端应用时完整校验。',confirmText:'追加草稿'}))return
+    cfg.value.vlans=list;pageDirty.markDirty();vlanImportOpen.value=false
+  }catch(e:any){vlanImportError.value=e?.message||'导入失败'}
+}
 const routeTab = ref('v4')
 const routeAdvanced = ref(false)
 const routeSearch = ref('')
@@ -994,14 +1133,20 @@ const rebindProt = computed({
 })
 
 const vlanPortMatrix = computed(() => {
-  const map = new Map<string, string[]>()
-  for (const v of cfg.value?.vlans || []) {
-    const key = v.parent_iface || 'unknown'
-    const list = map.get(key) || []
-    list.push(`VID ${v.vid} (${v.mode} → ${v.lan_name})`)
-    map.set(key, list)
-  }
-  return Array.from(map.entries()).map(([iface, tags]) => ({ iface, tags }))
+  const vs=cfg.value?.vlans||[]
+  const ports=[...new Set([...vlanInterfaces.value.filter(i=>i.is_physical).map(i=>i.name),...vs.map(v=>v.parent_iface)])]
+  const vids=[...new Set(vs.map(v=>v.vid))].sort((a,b)=>a-b)
+  return ports.map(iface=>{
+    const physical=vlanInterfaces.value.find(i=>i.name===iface)
+    const native=vs.find(v=>!v.disabled&&v.parent_iface===iface&&vlanNative(v))
+    const lan=cfg.value?.lans.find(l=>l.members.includes(iface))
+    const bridge=vlanInterfaces.value.find(i=>i.name===physical?.master)
+    const tags=vs.filter(v=>!v.disabled&&v.parent_iface===iface&&!vlanNative(v)).map(v=>v.vid+' · '+vlanRuntimeState(v))
+    for(const actual of vlanInterfaces.value.filter(i=>i.kind==='vlan'&&i.parent===iface&&!vs.some(v=>!v.disabled&&vlanKey(v)===i.name)))tags.push((actual.vlan_id||actual.name)+' · 未登记')
+    return {iface,native:native?native.vid+' → '+native.lan_name:lan?lan.name+'（原生 LAN）':'无',actual:physical?.topology_known?(physical.master||'无桥')+' · '+(physical.carrier?'已连接':'未连接'):'未知',tags,
+      nonmembers:vids.filter(id=>!vs.some(v=>!v.disabled&&v.parent_iface===iface&&v.vid===id)).join(', ')||'无',
+      filtering:bridge?.vlan_filtering===undefined?'未知 / 无桥':bridge.vlan_filtering?'启用':'关闭（标签子接口）'}
+  })
 })
 
 const filteredV4Routes = computed(() => {
@@ -1066,7 +1211,6 @@ async function confirmAndSplice<T>(arr: T[] | undefined, idx: number, title: str
   pageDirty.markDirty()
 }
 
-const deleteVlan = (idx: number, label: string) => confirmAndSplice(cfg.value?.vlans, idx, '删除 VLAN 配置', label)
 const deleteStaticRoute = (idx: number, label: string) => confirmAndSplice(cfg.value?.static_routes, idx, '删除静态路由', label)
 const deleteLineRule = (idx: number, label: string) => confirmAndSplice(cfg.value?.policy.line_rules, idx, '删除线路分流规则', label)
 const deleteAclRule = (idx: number, label: string) => confirmAndSplice(cfg.value?.security.acl_rules, idx, '删除 ACL 规则', label)
@@ -1095,6 +1239,7 @@ async function loadConfig() {
       c.security.conn_limit_per_ip = c.security.conn_limit_per_ip || 0
       c.dns.resolve_policies = c.dns.resolve_policies || []
       cfg.value = c
+      appliedVlans.value=JSON.parse(JSON.stringify(c.vlans||[]))
     }
   } catch (e: any) {
     loadErr.value = e?.message || '加载配置失败'
@@ -1134,21 +1279,28 @@ function addLineRule() {
 }
 
 // Drawer openers & savers
-function openVlanDrawer(idx: number) {
-  vlanEditIdx.value = idx
-  const list = cfg.value?.vlans || []
-  if (idx >= 0 && list[idx]) Object.assign(vlanDraft, list[idx])
-  else Object.assign(vlanDraft, { parent_iface: 'enp2s0', vid: 10, mode: 'trunk', lan_name: cfg.value?.lans[0]?.name || 'lan1' })
-  vlanDrawerOpen.value = true
+function openVlanDrawer(idx:number){
+  vlanEditIdx.value=idx
+  const list=cfg.value?.vlans||[]
+  Object.assign(vlanDraft,{name:'',remark:'',disabled:false,parent_iface:vlanInterfaces.value.find(i=>i.is_physical&&!cfg.value?.wans.some(w=>w.interface===i.name))?.name||'',vid:10,mode:'trunk',pvid:0,lan_name:''},idx>=0?list[idx]:{})
+  if(!vlanDraft.mode)vlanDraft.mode='trunk'
+  vlanDrawerOpen.value=true
 }
-
-function saveVlanDraft() {
-  if (!cfg.value) return
-  cfg.value.vlans = cfg.value.vlans || []
-  const copy = { ...vlanDraft }
-  if (vlanEditIdx.value >= 0) cfg.value.vlans[vlanEditIdx.value] = copy
+function saveVlanDraft(){
+  if(!cfg.value)return
+  cfg.value.vlans=cfg.value.vlans||[]
+  const copy={...vlanDraft}
+  const prev=cfg.value.vlans[vlanEditIdx.value]
+  if(prev&&vlanExternalReference(prev)&&(vlanKey(prev)!==vlanKey(copy)||copy.disabled||copy.lan_name||copy.mode==='access'||copy.pvid===copy.vid)){
+    notifyError('VLAN 仍被引用',vlanExternalReference(prev));return
+  }
+  if(!copy.parent_iface||vlanKey(copy).length>15||!Number.isInteger(copy.vid)||copy.vid<1||copy.vid>4094||cfg.value.vlans.some((v,i)=>i!==vlanEditIdx.value&&vlanKey(v)===vlanKey(copy))){
+    notifyError('VLAN 参数错误','检查父口、VID 范围、接口长度及重复配置');return
+  }
+  if(vlanEditIdx.value>=0)cfg.value.vlans[vlanEditIdx.value]=copy
   else cfg.value.vlans.push(copy)
-  vlanDrawerOpen.value = false
+  pageDirty.markDirty()
+  vlanDrawerOpen.value=false
 }
 
 function openStaticRouteDrawer(idx: number) {
@@ -1273,6 +1425,8 @@ async function commitConfig() {
       })
       cfg.value!.version = res.version
       pageDirty.endEdit()
+      appliedVlans.value=JSON.parse(JSON.stringify(cfg.value!.vlans||[]))
+      if(props.activeId==='NET-06')await loadVlanRuntime()
       notifySuccess(`配置已应用并生效（v${res.version}）`, '最近有效恢复点已同步更新')
     } catch (e: any) {
       notifyError('提交配置失败', `${formatErrorMessage(e)}（原有恢复点与当前编辑草稿均已保留）`)
@@ -1340,6 +1494,7 @@ async function confirmTrial(reauthPassword: string) {
       trialDialog.value = false
       pageDirty.endEdit()
       await loadConfig()
+      if(props.activeId==='NET-06')await loadVlanRuntime()
       notifySuccess('试生效已确认并固化', '新配置已写入最近有效恢复点')
     } catch (e: any) {
       notifyError('试生效确认失败', formatErrorMessage(e))
@@ -1352,6 +1507,7 @@ async function confirmTrial(reauthPassword: string) {
 watch(
   () => props.activeId,
   () => {
+    if (props.activeId === 'NET-06') void loadVlanRuntime()
     if (props.activeId === 'NET-04') void loadIPv6Status()
     if (props.activeId === 'DNS-04') void loadDNSAssociationGate()
     if (props.activeId === 'NET-08') void loadRoutes()
@@ -1361,6 +1517,7 @@ watch(
 
 onMounted(async () => {
   await loadConfig()
+  if (props.activeId === 'NET-06') await loadVlanRuntime()
   if (props.activeId === 'NET-04') await loadIPv6Status()
   if (props.activeId === 'DNS-04') await loadDNSAssociationGate()
   if (props.activeId === 'NET-08') await loadRoutes()

@@ -1018,13 +1018,19 @@ func safeJoin(dir, name string) (string, error) {
 
 // InterfaceSnapshot reports real Linux network interface state (never fabricated).
 type InterfaceSnapshot struct {
-	Name       string   `json:"name"`
-	MAC        string   `json:"mac,omitempty"`
-	Up         bool     `json:"up"`
-	Carrier    bool     `json:"carrier"`
-	SpeedMbps  int      `json:"speed_mbps,omitempty"`
-	IsPhysical bool     `json:"is_physical"`
-	Addrs      []string `json:"addrs"`
+	TopologyKnown bool     `json:"topology_known"`
+	Kind          string   `json:"kind,omitempty"`
+	Parent        string   `json:"parent,omitempty"`
+	Master        string   `json:"master,omitempty"`
+	VLANID        *int     `json:"vlan_id,omitempty"`
+	VLANFiltering *int     `json:"vlan_filtering,omitempty"`
+	Name          string   `json:"name"`
+	MAC           string   `json:"mac,omitempty"`
+	Up            bool     `json:"up"`
+	Carrier       bool     `json:"carrier"`
+	SpeedMbps     int      `json:"speed_mbps,omitempty"`
+	IsPhysical    bool     `json:"is_physical"`
+	Addrs         []string `json:"addrs"`
 }
 
 // IsPhysicalNIC returns true only for real physical Ethernet NICs (backed by a
@@ -1172,6 +1178,8 @@ func ReadRuntimeState(ctx context.Context, runner CommandRunner) RuntimeState {
 			st.Interfaces = append(st.Interfaces, snap)
 		}
 	}
+
+	readInterfaceTopology(ctx, runner, st.Interfaces)
 
 	// N03: Read live kernel IPv6 prefix lifetimes & deprecated status via ip -6 -j addr show
 	st.IPv6Prefixes = readIPv6Prefixes(ctx, runner)

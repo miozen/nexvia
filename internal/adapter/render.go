@@ -64,16 +64,15 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 	}
 	// A native VLAN is represented by the physical port itself. Tagged
 	// VLANs are terminated on Linux VLAN devices before joining their LAN.
-	nativeVID := map[string]int{}
-	for _, v := range cfg.VLANs {
-		if v.Mode == "access" {
-			nativeVID[v.ParentIface] = v.VID
-		}
-		if v.PVID != 0 {
-			nativeVID[v.ParentIface] = v.PVID
-		}
+	nativeVID := cfg.NativeVLANs()
+	wanVLANs := map[string]bool{}
+	for _, w := range cfg.WANs {
+		wanVLANs[w.Interface] = true
 	}
 	for _, v := range cfg.VLANs {
+		if v.Disabled {
+			continue
+		}
 		pp := getPlan(v.ParentIface)
 		if nativeVID[v.ParentIface] == v.VID {
 			pp.nativeBridge = lanBridgeByName[v.LANName]
@@ -86,6 +85,10 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		if br := lanBridgeByName[v.LANName]; br != "" {
 			files[fmt.Sprintf("16-nexvia-vlan-%s-%d.network", v.ParentIface, v.VID)] = fmt.Sprintf(
 				"[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nBridge=%s\n", vlanIf, br)
+		} else if !wanVLANs[vlanIf] {
+			// An unbound tag is a layer-2 device, never an implicit routed WAN.
+			files[fmt.Sprintf("16-nexvia-vlan-%s-%d.network", v.ParentIface, v.VID)] = fmt.Sprintf(
+				"[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nDHCP=no\nIPv6AcceptRA=no\nLinkLocalAddressing=no\n", vlanIf)
 		}
 	}
 
@@ -160,6 +163,10 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		fmt.Fprintf(&pb, "[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\n", iface)
 		if pp.nativeBridge != "" {
 			fmt.Fprintf(&pb, "Bridge=%s\n", pp.nativeBridge)
+		} else {
+			// A tag-only physical parent must not acquire untagged RA,
+			// DHCP addresses, or routes competing with the VLAN child.
+			pb.WriteString("DHCP=no\nIPv6AcceptRA=no\nLinkLocalAddressing=no\n")
 		}
 		for _, vif := range pp.vlanSubIfs {
 			fmt.Fprintf(&pb, "VLAN=%s\n", vif)
@@ -201,7 +208,7 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 				fmt.Fprintf(&b, "\n[Route]\nGateway=%s\nTable=%d\n", w.Gateway, w.RouteTable)
 			}
 		case domain.WANModePPPoE:
-			b.WriteString("DHCP=no\nLinkLocalAddressing=no\n")
+			b.WriteString("DHCP=no\nIPv6AcceptRA=no\nLinkLocalAddressing=no\n")
 			if w.ModemMgmtCIDR != "" {
 				fmt.Fprintf(&b, "Address=%s\n", w.ModemMgmtCIDR)
 			}
