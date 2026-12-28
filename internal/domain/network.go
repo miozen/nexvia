@@ -115,10 +115,13 @@ type VLANConfig struct {
 
 // StaticRoute models NET-07.
 type StaticRoute struct {
+	Name        string `json:"name,omitempty"`
 	Destination string `json:"destination"`
 	Gateway     string `json:"gateway,omitempty"`
 	Interface   string `json:"interface"`
 	Metric      int    `json:"metric"`
+	Disabled    bool   `json:"disabled,omitempty"`
+	Remark      string `json:"remark,omitempty"`
 }
 
 // SystemSettings models SYS-01 base host settings (hostname, timezone, chrony NTP).
@@ -151,9 +154,11 @@ func (c BaseConfig) Validate() error {
 	hasMgmt := false
 	seenPrefixes := make([]netip.Prefix, 0, len(c.LANs)+len(c.WANs))
 	wanByName := map[string]bool{}
+	wanCfgByName := map[string]WANConfig{}
 	wanTables := map[int]string{}
 	wanIfaces := map[string]string{}
 	lanByName := map[string]bool{}
+	lanByBridge := map[string]LANConfig{}
 	lanMemberOwner := map[string]string{}
 
 	for _, w := range c.WANs {
@@ -168,6 +173,7 @@ func (c BaseConfig) Validate() error {
 			return fmt.Errorf("invalid or duplicate WAN name %q", w.Name)
 		}
 		wanByName[w.Name] = true
+		wanCfgByName[w.Name] = w
 		if w.Mode != WANModeDHCP && w.Mode != WANModePPPoE && w.Mode != WANModeStatic {
 			return fmt.Errorf("invalid WAN mode %q", w.Mode)
 		}
@@ -254,6 +260,7 @@ func (c BaseConfig) Validate() error {
 			return fmt.Errorf("invalid LAN bridge %q", l.BridgeName)
 		}
 		lanBridges[l.BridgeName] = true
+		lanByBridge[l.BridgeName] = l
 		if l.IPv6SubnetID != "" && l.IPv6SubnetID != "auto" {
 			id, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(l.IPv6SubnetID), "0x"), 16, 63)
 			if err != nil {
@@ -354,19 +361,8 @@ func (c BaseConfig) Validate() error {
 		}
 	}
 
-	for _, r := range c.StaticRoutes {
-		pfx, err := netip.ParsePrefix(r.Destination)
-		if err != nil {
-			return fmt.Errorf("invalid static route destination %q", r.Destination)
-		}
-		if pfx.Bits() == 0 && c.Policy.DefaultWAN != "" {
-			return fmt.Errorf("D79/R08 conflict: manual default route %q conflicts with policy default_wan %q", r.Destination, c.Policy.DefaultWAN)
-		}
-		if r.Gateway != "" {
-			if a, err := netip.ParseAddr(r.Gateway); err != nil || a.Is4() != pfx.Addr().Is4() {
-				return fmt.Errorf("invalid static route gateway %q for %q", r.Gateway, r.Destination)
-			}
-		}
+	if err := c.validateStaticRoutes(wanCfgByName, wanIfaces, lanByBridge); err != nil {
+		return err
 	}
 
 	if c.System.Hostname != "" && !ifaceNameRe.MatchString(c.System.Hostname) {
@@ -471,6 +467,9 @@ func IsHighRiskChange(prev, next BaseConfig) (bool, string) {
 		}
 		if managementVLANChanged(prev, next, pMgmt, nMgmt) {
 			return true, "management LAN VLAN topology changed"
+		}
+		if managementStaticRouteChanged(prev, next, pMgmt, nMgmt) {
+			return true, "management LAN static route changed"
 		}
 		if pMgmt.CIDR != nMgmt.CIDR {
 			return true, "management LAN CIDR changed"

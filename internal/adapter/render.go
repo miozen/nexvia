@@ -37,9 +37,10 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 	// Group static routes & static neighbors by interface
 	routesByIface := map[string][]domain.StaticRoute{}
 	for _, sr := range cfg.StaticRoutes {
-		if sr.Interface != "" {
-			routesByIface[sr.Interface] = append(routesByIface[sr.Interface], sr)
+		if sr.Disabled || sr.Interface == "" {
+			continue
 		}
+		routesByIface[sr.Interface] = append(routesByIface[sr.Interface], sr)
 	}
 	neighByIface := map[string][]domain.StaticNeighbor{}
 	for _, sn := range cfg.Security.StaticNeighbors {
@@ -221,6 +222,9 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 			if w.EnableIPv6PD {
 				writeWANPD(&ppp, w)
 			}
+			for _, sr := range routesByIface[wanSessionInterface(w)] {
+				writeStaticRouteSection(&ppp, sr)
+			}
 			files[fmt.Sprintf("26-nexvia-ppp-%s.network", w.Name)] = ppp.String()
 		}
 		if w.Mode != domain.WANModePPPoE {
@@ -278,6 +282,8 @@ func writeStaticRouteSection(b *strings.Builder, sr domain.StaticRoute) {
 	fmt.Fprintf(b, "\n[Route]\nDestination=%s\n", sr.Destination)
 	if sr.Gateway != "" {
 		fmt.Fprintf(b, "Gateway=%s\n", sr.Gateway)
+	} else if p, err := netip.ParsePrefix(sr.Destination); err == nil && p.Addr().Is4() {
+		b.WriteString("Scope=link\n")
 	}
 	if sr.Metric > 0 {
 		fmt.Fprintf(b, "Metric=%d\n", sr.Metric)

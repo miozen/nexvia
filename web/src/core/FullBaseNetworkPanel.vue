@@ -151,37 +151,146 @@
       </el-dialog>
     </template>
 
-    <!-- NET-07 静态路由（双栈 + 抽屉） -->
+    <!-- NET-07 静态路由（双栈 + 实时状态 + 批量/导入导出 + 抽屉） -->
     <template v-else-if="activeId === 'NET-07' && cfg">
       <div class="nx-pagehead">
         <div>
           <h1>静态路由</h1>
-          <div class="nx-pagehead-sub">配置自定义 IPv4 / IPv6 静态路由条目，系统自动校验避免与默认 WAN 路由冲突。</div>
+          <div class="nx-pagehead-sub">管理用户自建 IPv4 / IPv6 静态路由。最长前缀优先，同前缀按 Metric（越小越优先）；系统直连/WAN/PD/TUN 路由请在「路由表」查看。</div>
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
+          <el-button size="small" :loading="srRuntimeLoading" @click="loadStaticRouteRuntime">刷新状态</el-button>
           <el-button size="small" :disabled="readonly" @click="openStaticRouteDrawer(-1)">
             <NxIcon name="plus" :size="14" style="margin-right: 4px" />新增
           </el-button>
+          <el-button size="small" type="warning" :disabled="readonly" :loading="saving" @click="startTrialApply">120 秒试生效</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">应用</el-button>
         </div>
       </div>
 
+      <el-alert v-if="routes.error" :title="'内核路由读取失败：' + routes.error" type="warning" :closable="false" style="margin-bottom: 10px" />
+
+      <div class="nx-notice-bar" style="margin-bottom: 10px">
+        <span>摘要</span>
+        <div>
+          总数 <b>{{ srSummary.total }}</b> ·
+          已启用 <b>{{ srSummary.enabled }}</b> ·
+          实际已安装 <b>{{ srSummary.installed === null ? '未知' : srSummary.installed }}</b> ·
+          未生效/异常 <b>{{ srSummary.abnormal === null ? '未知' : srSummary.abnormal }}</b>
+          <span class="muted"> · 采样 {{ routes.sampledAt || '未知' }}</span>
+        </div>
+        <div style="margin-left: auto; display: flex; gap: 8px">
+          <el-button link size="small" type="primary" @click="emit('navigate', 'NET-08')">查看实时路由表 (NET-08)</el-button>
+          <el-button link size="small" @click="emit('navigate', 'POL-06')">路径诊断 (POL-06)</el-button>
+        </div>
+      </div>
+
       <el-card shadow="never">
-        <el-table :data="srPager.pagedItems.value" size="small" border empty-text="暂无自定义静态路由">
-          <el-table-column label="地址族" width="90">
+        <div class="nx-toolbar">
+          <el-radio-group v-model="srFamilyFilter" size="small">
+            <el-radio-button value="all">全部</el-radio-button>
+            <el-radio-button value="v4">IPv4</el-radio-button>
+            <el-radio-button value="v6">IPv6</el-radio-button>
+          </el-radio-group>
+          <el-input v-model="srSearch" size="small" clearable placeholder="搜索名称 / 目的 CIDR / 下一跳 / 备注" style="width: 240px" />
+          <el-select v-model="srIfaceFilter" size="small" clearable placeholder="全部出接口" style="width: 170px">
+            <el-option v-for="opt in srIfaceOptions" :key="opt.value" :label="opt.logicalName + ' (' + opt.value + ')'" :value="opt.value" />
+          </el-select>
+          <el-select v-model="srStatusFilter" size="small" clearable placeholder="全部安装状态" style="width: 140px">
+            <el-option label="已安装" value="installed" />
+            <el-option label="未生效/异常" value="abnormal" />
+            <el-option label="待应用" value="pending" />
+            <el-option label="已停用" value="disabled" />
+          </el-select>
+          <el-button size="small" :disabled="readonly" @click="openSrImport">导入预览</el-button>
+          <el-button size="small" @click="exportStaticRoutes">导出筛选结果</el-button>
+        </div>
+
+        <div v-if="selectedSrRows.length" class="nx-toolbar">
+          <span>已选 {{ selectedSrRows.length }} 条</span>
+          <el-button size="small" :disabled="readonly" @click="batchStaticRoutes('enable')">批量启用</el-button>
+          <el-button size="small" :disabled="readonly" @click="batchStaticRoutes('disable')">批量停用</el-button>
+          <el-button size="small" type="danger" :disabled="readonly" @click="batchStaticRoutes('delete')">批量删除</el-button>
+        </div>
+
+        <el-table :data="srPager.pagedItems.value" size="small" border row-key="rowKey" @selection-change="selectedSrRows = $event" empty-text="暂无符合条件的静态路由">
+          <el-table-column type="selection" width="44" />
+          <el-table-column type="expand" width="38">
             <template #default="{ row }">
-              <StatusBadge tone="info" :label="String(row.destination || '').includes(':') ? 'IPv6' : 'IPv4'" />
+              <div class="sr-expand-box">
+                <div><b>实际状态说明：</b>{{ row.runtime.reason }}</div>
+                <div v-if="row.runtime.actual" class="muted" style="margin-top: 4px">
+                  内核路由表：<span class="nx-mono">{{ row.runtime.actual.table }}</span> ·
+                  协议来源：<span class="nx-mono">{{ row.runtime.actual.protocol }}</span> ·
+                  实际目的：<span class="nx-mono">{{ row.runtime.actual.dst }}</span> ·
+                  实际下一跳：<span class="nx-mono">{{ row.runtime.actual.gateway || '直连（链路上）' }}</span> ·
+                  实际出接口：<span class="nx-mono">{{ row.runtime.actual.dev }}</span> ·
+                  实际 Metric：<span class="nx-mono">{{ row.runtime.actual.metric }}</span>
+                </div>
+                <div class="muted" style="margin-top: 4px">
+                  最近同步采样：{{ routes.sampledAt || '未知' }} ·
+                  私网/明确专网静态路由优先于 TUN；普通公网例外请前往「策略中心 → 自定义路径 (POL-04)」，对端须具备回程路由且不自动创建 ACL/NAT。
+                  <el-button link size="small" type="primary" @click="emit('navigate', 'NET-08')">打开 NET-08</el-button>
+                  <el-button link size="small" @click="emit('navigate', 'SEC-02')">检查 ACL</el-button>
+                </div>
+              </div>
             </template>
           </el-table-column>
-          <el-table-column label="目的网段 CIDR"><template #default="{ row }"><span class="nx-mono">{{ row.destination }}</span></template></el-table-column>
-          <el-table-column label="下一跳网关"><template #default="{ row }"><span class="nx-mono">{{ row.gateway || '-' }}</span></template></el-table-column>
-          <el-table-column label="出接口" width="120"><template #default="{ row }"><span class="nx-mono">{{ row.interface }}</span></template></el-table-column>
-          <el-table-column label="跃点数 (Metric)" width="120"><template #default="{ row }"><span class="nx-mono">{{ row.metric }}</span></template></el-table-column>
-          <el-table-column label="操作" width="130" fixed="right">
+          <el-table-column label="名称" min-width="115">
             <template #default="{ row }">
-              <el-button size="small" link type="primary" :disabled="readonly" @click="openStaticRouteDrawer((cfg.static_routes || []).indexOf(row))">编辑</el-button>
-              <el-button size="small" link type="danger" :disabled="readonly" @click="deleteStaticRoute((cfg.static_routes || []).indexOf(row), row.destination)">删除</el-button>
+              <div>{{ row.name || '静态路由 #' + (row.index + 1) }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="地址族" width="76">
+            <template #default="{ row }">
+              <StatusBadge tone="info" :label="row.family" />
+            </template>
+          </el-table-column>
+          <el-table-column label="目的 CIDR" min-width="155">
+            <template #default="{ row }">
+              <span class="nx-mono">{{ row.destination }}</span>
+              <el-button link size="small" @click="copyText(row.destination, '目的 CIDR')"><NxIcon name="copy" :size="12" /></el-button>
+            </template>
+          </el-table-column>
+          <el-table-column label="下一跳" min-width="135">
+            <template #default="{ row }">
+              <span class="nx-mono">{{ row.gateway || '直连（链路上）' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="逻辑出接口" min-width="135">
+            <template #default="{ row }">
+              <div>{{ srInterfaceLabel(row.interface) }}</div>
+              <span class="muted nx-mono">{{ row.interface }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="Metric" width="95">
+            <template #default="{ row }">
+              <span class="nx-mono">{{ row.metric > 0 ? row.metric : '默认' }}</span>
+              <div v-if="row.metric === 0 && row.runtime.actual" class="muted nx-mono">实际 {{ row.runtime.actual.metric }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="启用配置" width="84">
+            <template #default="{ row }">
+              <StatusBadge :tone="row.disabled ? 'neutral' : 'ok'" :label="row.disabled ? '停用' : '启用'" />
+            </template>
+          </el-table-column>
+          <el-table-column label="实际安装状态" width="112">
+            <template #default="{ row }">
+              <StatusBadge :tone="row.runtime.tone" :label="row.runtime.label" />
+            </template>
+          </el-table-column>
+          <el-table-column label="备注" min-width="120" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span class="muted">{{ row.remark || '-' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="205" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" link type="primary" :disabled="readonly" @click="openStaticRouteDrawer(row.index)">编辑</el-button>
+              <el-button size="small" link :disabled="readonly" @click="copyStaticRoute(row.index)">复制</el-button>
+              <el-button size="small" link :disabled="readonly" @click="changeStaticRoutes([row], row.disabled ? 'enable' : 'disable')">{{ row.disabled ? '启用' : '停用' }}</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly" @click="changeStaticRoutes([row], 'delete')">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -196,6 +305,21 @@
           />
         </div>
       </el-card>
+
+      <el-dialog v-model="srImportOpen" title="导入静态路由预览" width="min(700px, 95vw)">
+        <p class="muted">粘贴 NexVia 导出的 JSON（<code>format: "nexvia-static-route-v1"</code>）。仅预检并追加至当前草稿，保留既有路由，不静默覆盖；应用时再执行后端完整校验。</p>
+        <el-input v-model="srImportText" type="textarea" :rows="10" placeholder='{"format":"nexvia-static-route-v1","static_routes":[...]}' />
+        <div v-if="srImportPreview" class="sr-import-summary">
+          新增 <b>{{ srImportPreview.valid.length }}</b> 条 · 冲突 <b>{{ srImportPreview.conflicts.length }}</b> 条 · 无效 <b>{{ srImportPreview.invalid.length }}</b> 条
+          <div v-for="(msg, i) in [...srImportPreview.conflicts, ...srImportPreview.invalid].slice(0, 6)" :key="i" class="muted" style="color: var(--nx-err, #c45656)">• {{ msg }}</div>
+        </div>
+        <el-alert v-if="srImportError" :title="srImportError" type="error" :closable="false" style="margin-top: 8px" />
+        <template #footer>
+          <el-button @click="srImportOpen = false">取消</el-button>
+          <el-button @click="previewSrImport">预检</el-button>
+          <el-button type="primary" :disabled="!srImportPreview || !srImportPreview.valid.length" @click="applySrImport">追加有效条目到草稿</el-button>
+        </template>
+      </el-dialog>
     </template>
 
     <!-- NET-08 路由表（三页签 + 搜索 + 简洁/高级切换） -->
@@ -714,12 +838,88 @@
     </el-drawer>
 
     <!-- 静态路由抽屉 -->
-    <el-drawer v-model="srDrawerOpen" :title="srEditIdx < 0 ? '新增静态路由' : '编辑静态路由'" size="min(500px, 100vw)">
+    <el-drawer v-model="srDrawerOpen" :title="srEditIdx < 0 ? '新增静态路由' : '编辑静态路由'" size="min(560px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
-        <el-form-item label="目的网段 CIDR（支持 IPv4 / IPv6）"><el-input v-model="srDraft.destination" placeholder="192.168.50.0/24" /></el-form-item>
-        <el-form-item label="下一跳网关"><el-input v-model="srDraft.gateway" placeholder="10.10.10.254" /></el-form-item>
-        <el-form-item label="出接口"><el-input v-model="srDraft.interface" placeholder="br_lan1" /></el-form-item>
-        <el-form-item label="跃点数 (Metric)"><el-input-number v-model="srDraft.metric" :min="0" :max="65535" style="width: 100%" /></el-form-item>
+        <el-row :gutter="12">
+          <el-col :span="14">
+            <el-form-item label="名称（显示标识）"><el-input v-model="srDraft.name" maxlength="64" placeholder="如：下级子网 / 专线路由" /></el-form-item>
+          </el-col>
+          <el-col :span="10">
+            <el-form-item label="地址族（单规则单族）">
+              <el-radio-group v-model="srDraftFamily" @change="onSrFamilyChange">
+                <el-radio-button value="v4">IPv4</el-radio-button>
+                <el-radio-button value="v6">IPv6</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+          </el-col>
+        </el-row>
+
+        <el-row v-if="srDraftFamily === 'v4'" :gutter="12">
+          <el-col :span="14">
+            <el-form-item label="目的地址 / CIDR" required>
+              <el-input v-model="srDraftDestInput" placeholder="192.168.50.0/24 或 192.168.50.0" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="10">
+            <el-form-item label="子网掩码（未写 /长度时生效）">
+              <el-select v-model="srDraftV4Mask" filterable allow-create :disabled="srDraftDestInput.includes('/')" style="width: 100%">
+                <el-option v-for="m in COMMON_IPV4_MASKS" :key="m.value" :label="m.label" :value="m.value" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item v-else label="目的 IPv6 CIDR" required>
+          <el-input v-model="srDraftDestInput" placeholder="fd00:50::/64" />
+        </el-form-item>
+        <div class="muted" style="margin: -8px 0 10px">
+          <span v-if="srNormalizedPreview.error" style="color: var(--nx-err, #c45656)">{{ srNormalizedPreview.error }}</span>
+          <span v-else>规范化目的 CIDR：<span class="nx-mono">{{ srNormalizedPreview.cidr }}</span><span v-if="srNormalizedPreview.normalized">（保存时将自动归整网络位）</span></span>
+        </div>
+
+        <el-form-item label="下一跳类型">
+          <el-radio-group v-model="srDraftNextHopMode" @change="srDraftNextHopMode === 'direct' && (srDraft.gateway = '')">
+            <el-radio-button value="gateway">指定网关 IP</el-radio-button>
+            <el-radio-button value="direct">直连接口（链路上）</el-radio-button>
+          </el-radio-group>
+          <div class="muted" style="width: 100%; margin-top: 4px">「直连接口」仅表示该目的网段直接位于所选链路上，不等同于「策略中心 → 自定义路径」的公网直连分流。</div>
+        </el-form-item>
+
+        <el-form-item v-if="srDraftNextHopMode === 'gateway'" :label="srDraftFamily === 'v6' ? '下一跳 IPv6 网关（fe80:: 链路本地地址须明确指定接口）' : '下一跳 IPv4 网关'" required>
+          <el-input v-model="srDraft.gateway" :placeholder="srDraftFamily === 'v6' ? 'fe80::1 或 fd00:10::254' : '10.10.10.254'" />
+        </el-form-item>
+
+        <el-form-item label="逻辑出接口（须明确指定，禁止自动猜测）" required>
+          <el-select v-model="srDraft.interface" filterable style="width: 100%" placeholder="选择 LAN / WAN 出接口">
+            <el-option v-for="opt in srIfaceOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+          </el-select>
+        </el-form-item>
+
+        <el-row :gutter="12">
+          <el-col :span="14">
+            <el-form-item label="跃点数 Metric（0 = 系统默认；同目的越小越优先）">
+              <el-input-number v-model="srDraft.metric" :min="0" :max="65535" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="10">
+            <el-form-item label="启用配置">
+              <el-switch :model-value="!srDraft.disabled" @update:model-value="srDraft.disabled = !$event" active-text="启用" inactive-text="停用" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+
+        <el-form-item label="高级：允许配置手动默认路由（0.0.0.0/0 或 ::/0）">
+          <el-switch v-model="srAllowManualDefault" />
+          <span class="hint">默认 WAN 由「多 WAN 管理 (POL-02)」接管；存在默认 WAN 时手动默认路由将被拒绝。</span>
+        </el-form-item>
+
+        <el-form-item label="备注">
+          <el-input v-model="srDraft.remark" type="textarea" :rows="2" maxlength="256" show-word-limit placeholder="说明用途及对端回程信息（不参与转发）" />
+        </el-form-item>
+
+        <div class="nx-notice-bar">
+          <span>ⓘ</span>
+          <div>静态路由仅决定本机去程，不自动创建 NAT 或 ACL；访问远端网段需确保对端存在回程路由。涉及管理网段的路由变更将强制启用 120 秒试生效保护。</div>
+        </div>
       </el-form>
       <template #footer>
         <el-button @click="srDrawerOpen = false">取消</el-button>
@@ -893,6 +1093,17 @@ import NxIcon from './NxIcon.vue'
 import StatusBadge from './StatusBadge.vue'
 import TrialConfirmDialog from './TrialConfirmDialog.vue'
 import { formatLanPortSummary, formatLogicalName } from './nic'
+import {
+  COMMON_IPV4_MASKS,
+  buildStaticRouteInterfaceOptions,
+  isIPv6String,
+  matchKernelStaticRoute,
+  normalizeIPv4CIDR,
+  normalizeIPv6CIDR,
+  staticRouteKey,
+  type LiveRoutesState,
+  type StaticRouteRuntimeStatus,
+} from './staticRoute'
 import type {
   ACLRule,
   AccessRestriction,
@@ -1088,12 +1299,32 @@ const advSecTab = ref('connlimit')
 const aclActionFilter = ref('all')
 const aclSearch = ref('')
 
-const routes = reactive<{ ipv4_routes: any[]; ipv6_routes: any[]; ipv4_rules: any[] }>({
+const routes = reactive<LiveRoutesState>({
+  loaded: false,
+  error: '',
+  sampledAt: '',
   ipv4_routes: [],
   ipv6_routes: [],
   ipv4_rules: [],
+  ipv6_rules: [],
 })
 const neighbors = reactive<{ arp: any[]; ndp: any[] }>({ arp: [], ndp: [] })
+const appliedStaticRoutes = ref<StaticRoute[]>([])
+const srRuntimeLoading = ref(false)
+const srFamilyFilter = ref<'all' | 'v4' | 'v6'>('all')
+const srSearch = ref('')
+const srIfaceFilter = ref('')
+const srStatusFilter = ref('')
+const selectedSrRows = ref<any[]>([])
+const srImportOpen = ref(false)
+const srImportText = ref('')
+const srImportError = ref('')
+const srImportPreview = ref<{ valid: StaticRoute[]; conflicts: string[]; invalid: string[] } | null>(null)
+const srDraftFamily = ref<'v4' | 'v6'>('v4')
+const srDraftDestInput = ref('')
+const srDraftV4Mask = ref('24')
+const srDraftNextHopMode = ref<'gateway' | 'direct'>('gateway')
+const srAllowManualDefault = ref(false)
 
 // Drawers
 const vlanDrawerOpen = ref(false)
@@ -1102,7 +1333,7 @@ const vlanDraft = reactive<VLANConfig>({ parent_iface: 'enp2s0', vid: 10, mode: 
 
 const srDrawerOpen = ref(false)
 const srEditIdx = ref(-1)
-const srDraft = reactive<StaticRoute>({ destination: '192.168.50.0/24', gateway: '10.10.10.254', interface: 'br_lan1', metric: 100 })
+const srDraft = reactive<StaticRoute>({ name: '', destination: '192.168.50.0/24', gateway: '10.10.10.254', interface: 'br_lan1', metric: 0, disabled: false, remark: '' })
 
 const aclDrawerOpen = ref(false)
 const aclEditIdx = ref(-1)
@@ -1163,8 +1394,67 @@ const filteredV6Routes = computed(() => {
 })
 const v6RoutePager = usePagination(filteredV6Routes, 20)
 
-const staticRoutesList = computed(() => cfg.value?.static_routes || [])
-const srPager = usePagination(staticRoutesList, 20)
+const srIfaceOptions = computed(() => buildStaticRouteInterfaceOptions(cfg.value, vlanInterfaces.value))
+
+function srInterfaceLabel(iface: string): string {
+  const opt = srIfaceOptions.value.find((o) => o.value === iface)
+  return opt ? opt.logicalName : iface || '-'
+}
+
+const srNormalizedPreview = computed(() => {
+  if (srDraftFamily.value === 'v6') return normalizeIPv6CIDR(srDraftDestInput.value)
+  return normalizeIPv4CIDR(srDraftDestInput.value, srDraftV4Mask.value)
+})
+
+const staticRouteRows = computed(() => {
+  const list = cfg.value?.static_routes || []
+  const appliedKeys = new Set(appliedStaticRoutes.value.map(staticRouteKey))
+  return list.map((r, index) => {
+    const applied = appliedKeys.has(staticRouteKey(r))
+    const runtime: StaticRouteRuntimeStatus = matchKernelStaticRoute(r, routes, vlanInterfaces.value, applied)
+    return {
+      ...r,
+      index,
+      rowKey: `${index}|${staticRouteKey(r)}`,
+      family: isIPv6String(r.destination) ? 'IPv6' : 'IPv4',
+      runtime,
+    }
+  })
+})
+
+const srSummary = computed(() => {
+  const rows = staticRouteRows.value
+  const total = rows.length
+  const enabled = rows.filter((r) => !r.disabled).length
+  if (!routes.loaded || routes.error) {
+    return { total, enabled, installed: null as number | null, abnormal: null as number | null }
+  }
+  const installed = rows.filter((r) => r.runtime.state === 'installed').length
+  const abnormal = rows.filter((r) => r.runtime.state === 'missing' || r.runtime.state === 'linkdown').length
+  return { total, enabled, installed, abnormal }
+})
+
+const filteredStaticRoutes = computed(() => {
+  const q = srSearch.value.trim().toLowerCase()
+  return staticRouteRows.value.filter((r) => {
+    if (srFamilyFilter.value === 'v4' && r.family !== 'IPv4') return false
+    if (srFamilyFilter.value === 'v6' && r.family !== 'IPv6') return false
+    if (srIfaceFilter.value && r.interface !== srIfaceFilter.value) return false
+    if (srStatusFilter.value === 'installed' && r.runtime.state !== 'installed') return false
+    if (srStatusFilter.value === 'abnormal' && r.runtime.state !== 'missing' && r.runtime.state !== 'linkdown') return false
+    if (srStatusFilter.value === 'pending' && r.runtime.state !== 'pending') return false
+    if (srStatusFilter.value === 'disabled' && r.runtime.state !== 'disabled') return false
+    if (!q) return true
+    return (
+      (r.name || '').toLowerCase().includes(q) ||
+      (r.destination || '').toLowerCase().includes(q) ||
+      (r.gateway || '').toLowerCase().includes(q) ||
+      (r.interface || '').toLowerCase().includes(q) ||
+      (r.remark || '').toLowerCase().includes(q)
+    )
+  })
+})
+const srPager = usePagination(filteredStaticRoutes, 20)
 
 const filteredAcls = computed(() => {
   const list = cfg.value?.security.acl_rules || []
@@ -1211,7 +1501,6 @@ async function confirmAndSplice<T>(arr: T[] | undefined, idx: number, title: str
   pageDirty.markDirty()
 }
 
-const deleteStaticRoute = (idx: number, label: string) => confirmAndSplice(cfg.value?.static_routes, idx, '删除静态路由', label)
 const deleteLineRule = (idx: number, label: string) => confirmAndSplice(cfg.value?.policy.line_rules, idx, '删除线路分流规则', label)
 const deleteAclRule = (idx: number, label: string) => confirmAndSplice(cfg.value?.security.acl_rules, idx, '删除 ACL 规则', label)
 const deletePfRule = (idx: number, label: string) => confirmAndSplice(cfg.value?.security.port_forwards, idx, '删除端口映射', label)
@@ -1240,6 +1529,7 @@ async function loadConfig() {
       c.dns.resolve_policies = c.dns.resolve_policies || []
       cfg.value = c
       appliedVlans.value=JSON.parse(JSON.stringify(c.vlans||[]))
+      appliedStaticRoutes.value=JSON.parse(JSON.stringify(c.static_routes||[]))
     }
   } catch (e: any) {
     loadErr.value = e?.message || '加载配置失败'
@@ -1254,8 +1544,23 @@ async function loadRoutes() {
     routes.ipv4_routes = Array.isArray(r.ipv4_routes) ? r.ipv4_routes : []
     routes.ipv6_routes = Array.isArray(r.ipv6_routes) ? r.ipv6_routes : []
     routes.ipv4_rules = Array.isArray(r.ipv4_rules) ? r.ipv4_rules : []
+    routes.ipv6_rules = Array.isArray(r.ipv6_rules) ? r.ipv6_rules : []
+    routes.sampledAt = typeof r.sampled_at_utc === 'string' && r.sampled_at_utc ? r.sampled_at_utc : new Date().toISOString()
+    routes.error = typeof r.error === 'string' ? r.error : ''
+    routes.loaded = true
   } catch (e: any) {
-    loadErr.value = e?.message || '读取路由表失败'
+    routes.loaded = false
+    routes.error = e?.message || '读取路由表失败'
+    if (props.activeId === 'NET-08') loadErr.value = routes.error
+  }
+}
+
+async function loadStaticRouteRuntime() {
+  srRuntimeLoading.value = true
+  try {
+    await Promise.all([loadRoutes(), loadVlanRuntime()])
+  } finally {
+    srRuntimeLoading.value = false
   }
 }
 
@@ -1303,21 +1608,247 @@ function saveVlanDraft(){
   vlanDrawerOpen.value=false
 }
 
+function onSrFamilyChange() {
+  if (srDraftFamily.value === 'v6') {
+    if (!srDraftDestInput.value || !srDraftDestInput.value.includes(':')) srDraftDestInput.value = 'fd00:50::/64'
+    if (srDraft.gateway && !srDraft.gateway.includes(':')) srDraft.gateway = ''
+  } else {
+    if (!srDraftDestInput.value || srDraftDestInput.value.includes(':')) srDraftDestInput.value = '192.168.50.0/24'
+    if (srDraft.gateway && srDraft.gateway.includes(':')) srDraft.gateway = ''
+  }
+}
+
 function openStaticRouteDrawer(idx: number) {
   srEditIdx.value = idx
   const list = cfg.value?.static_routes || []
-  if (idx >= 0 && list[idx]) Object.assign(srDraft, { gateway: '', ...list[idx] })
-  else Object.assign(srDraft, { destination: '192.168.50.0/24', gateway: '10.10.10.254', interface: 'br_lan1', metric: 100 })
+  const defaultIface = srIfaceOptions.value[0]?.value || cfg.value?.lans?.[0]?.bridge_name || 'br_lan1'
+  if (idx >= 0 && list[idx]) {
+    const item = list[idx]
+    Object.assign(srDraft, { name: '', gateway: '', disabled: false, remark: '', ...item, metric: item.metric || 0 })
+    srDraftFamily.value = isIPv6String(item.destination) ? 'v6' : 'v4'
+    srDraftDestInput.value = item.destination || ''
+    srDraftV4Mask.value = '24'
+    srDraftNextHopMode.value = item.gateway ? 'gateway' : 'direct'
+    srAllowManualDefault.value = item.destination === '0.0.0.0/0' || item.destination === '::/0'
+  } else {
+    Object.assign(srDraft, { name: '', destination: '192.168.50.0/24', gateway: '', interface: defaultIface, metric: 0, disabled: false, remark: '' })
+    srDraftFamily.value = 'v4'
+    srDraftDestInput.value = '192.168.50.0/24'
+    srDraftV4Mask.value = '24'
+    srDraftNextHopMode.value = 'gateway'
+    srAllowManualDefault.value = false
+  }
+  srDrawerOpen.value = true
+}
+
+function copyStaticRoute(idx: number) {
+  const list = cfg.value?.static_routes || []
+  if (idx < 0 || !list[idx]) return
+  const src = list[idx]
+  srEditIdx.value = -1
+  Object.assign(srDraft, {
+    name: src.name ? `${src.name}-copy` : '',
+    destination: src.destination,
+    gateway: src.gateway || '',
+    interface: src.interface,
+    metric: src.metric > 0 ? Math.min(65535, src.metric + 10) : 100,
+    disabled: !!src.disabled,
+    remark: src.remark || '',
+  })
+  srDraftFamily.value = isIPv6String(src.destination) ? 'v6' : 'v4'
+  srDraftDestInput.value = src.destination || ''
+  srDraftV4Mask.value = '24'
+  srDraftNextHopMode.value = src.gateway ? 'gateway' : 'direct'
+  srAllowManualDefault.value = src.destination === '0.0.0.0/0' || src.destination === '::/0'
   srDrawerOpen.value = true
 }
 
 function saveSrDraft() {
   if (!cfg.value) return
+  const norm = srNormalizedPreview.value
+  if (norm.error || !norm.cidr) {
+    notifyError('目的地址无效', norm.error || '请输入合法的目的 CIDR')
+    return
+  }
+  if ((norm.cidr === '0.0.0.0/0' || norm.cidr === '::/0') && !srAllowManualDefault.value) {
+    notifyError('默认路由受保护', '默认路由由 POL-02 管理；如需测试手动默认路由请开启高级开关')
+    return
+  }
+  if (!srDraft.interface) {
+    notifyError('缺少出接口', '必须明确选择逻辑出接口，不支持自动猜测')
+    return
+  }
+  const gw = srDraftNextHopMode.value === 'direct' ? '' : (srDraft.gateway || '').trim()
+  if (srDraftNextHopMode.value === 'gateway' && !gw) {
+    notifyError('缺少下一跳网关', '指定网关模式下必须填写下一跳 IP，或切换为直连接口')
+    return
+  }
+  if (gw && isIPv6String(gw) !== (srDraftFamily.value === 'v6')) {
+    notifyError('地址族不匹配', '下一跳网关地址族须与目的地址一致')
+    return
+  }
+  const metric = Number.isInteger(srDraft.metric) ? srDraft.metric : 0
+  if (metric < 0 || metric > 65535) {
+    notifyError('Metric 无效', '跃点数范围须在 0–65535 之间')
+    return
+  }
+  const copy: StaticRoute = {
+    name: (srDraft.name || '').trim() || undefined,
+    destination: norm.cidr,
+    gateway: gw || undefined,
+    interface: srDraft.interface,
+    metric,
+    disabled: !!srDraft.disabled || undefined,
+    remark: (srDraft.remark || '').trim() || undefined,
+  }
   cfg.value.static_routes = cfg.value.static_routes || []
-  const copy = { ...srDraft }
+  const effMetric = copy.metric || 1024
+  for (let i = 0; i < cfg.value.static_routes.length; i++) {
+    if (i === srEditIdx.value) continue
+    const other = cfg.value.static_routes[i]
+    if (other.destination === copy.destination && (other.gateway || '') === (copy.gateway || '') && other.interface === copy.interface && (other.metric || 0) === copy.metric) {
+      notifyError('重复静态路由', `已存在完全相同的静态路由（${copy.destination}）`)
+      return
+    }
+    if (!copy.disabled && !other.disabled && other.destination === copy.destination && (other.metric || 1024) === effMetric) {
+      notifyError('同目的优先级冲突', `已存在相同目的 ${copy.destination} 且等效 Metric=${effMetric} 的启用路由（不支持 ECMP，请设置不同 Metric）`)
+      return
+    }
+  }
   if (srEditIdx.value >= 0) cfg.value.static_routes[srEditIdx.value] = copy
   else cfg.value.static_routes.push(copy)
+  pageDirty.markDirty()
   srDrawerOpen.value = false
+}
+
+async function changeStaticRoutes(rows: Array<{ index: number; destination: string; name?: string }>, action: 'enable' | 'disable' | 'delete') {
+  if (!cfg.value || !rows.length) return
+  const verb = { enable: '启用', disable: '停用', delete: '删除' }[action]
+  const ok = await confirmDanger({
+    title: `${verb}静态路由`,
+    message: `确认${verb}选中的 ${rows.length} 条静态路由并写入草稿吗？应用后将同步更新内核路由表，涉及管理网段须使用 120 秒试生效。`,
+    confirmText: `确认${verb}`,
+  })
+  if (!ok) return
+  const idxSet = new Set(rows.map((r) => r.index))
+  const list = cfg.value.static_routes || []
+  if (action === 'delete') {
+    cfg.value.static_routes = list.filter((_, i) => !idxSet.has(i))
+  } else {
+    for (let i = 0; i < list.length; i++) {
+      if (idxSet.has(i)) list[i].disabled = action === 'disable' ? true : undefined
+    }
+  }
+  selectedSrRows.value = []
+  pageDirty.markDirty()
+}
+
+function batchStaticRoutes(action: 'enable' | 'disable' | 'delete') {
+  return changeStaticRoutes(selectedSrRows.value, action)
+}
+
+function exportStaticRoutes() {
+  const rows: StaticRoute[] = filteredStaticRoutes.value.map((r) => ({
+    name: r.name || undefined,
+    destination: r.destination,
+    gateway: r.gateway || undefined,
+    interface: r.interface,
+    metric: r.metric || 0,
+    disabled: r.disabled || undefined,
+    remark: r.remark || undefined,
+  }))
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ format: 'nexvia-static-route-v1', static_routes: rows }, null, 2)], { type: 'application/json' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'nexvia-static-routes.json'
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+function openSrImport() {
+  srImportError.value = ''
+  srImportPreview.value = null
+  srImportOpen.value = true
+}
+
+function previewSrImport() {
+  srImportError.value = ''
+  srImportPreview.value = null
+  if (!cfg.value) return
+  try {
+    const data = JSON.parse(srImportText.value)
+    if (data.format !== 'nexvia-static-route-v1' || !Array.isArray(data.static_routes) || !data.static_routes.length || data.static_routes.length > 1000) {
+      throw new Error('JSON 格式无效或条目数超出 1–1000 范围')
+    }
+    const knownIfaces = new Set(srIfaceOptions.value.map((o) => o.value))
+    const existing = [...(cfg.value.static_routes || [])]
+    const valid: StaticRoute[] = []
+    const conflicts: string[] = []
+    const invalid: string[] = []
+    for (const [idx, raw] of data.static_routes.entries()) {
+      const n = idx + 1
+      const dstRaw = String(raw?.destination || '').trim()
+      const norm = isIPv6String(dstRaw) ? normalizeIPv6CIDR(dstRaw) : normalizeIPv4CIDR(dstRaw)
+      if (norm.error || !norm.cidr) {
+        invalid.push(`第 ${n} 条：目的 CIDR 无效 (${dstRaw})`)
+        continue
+      }
+      const iface = String(raw?.interface || '').trim()
+      if (!iface || !knownIfaces.has(iface)) {
+        invalid.push(`第 ${n} 条：未知出接口 (${iface || '空'})`)
+        continue
+      }
+      const gw = String(raw?.gateway || '').trim()
+      if (gw && isIPv6String(gw) !== isIPv6String(norm.cidr)) {
+        invalid.push(`第 ${n} 条：下一跳地址族不匹配 (${gw})`)
+        continue
+      }
+      const metric = Number.isInteger(raw?.metric) ? raw.metric : 0
+      if (metric < 0 || metric > 65535) {
+        invalid.push(`第 ${n} 条：Metric 超出范围 (${raw?.metric})`)
+        continue
+      }
+      const item: StaticRoute = {
+        name: raw?.name ? String(raw.name).trim().slice(0, 64) : undefined,
+        destination: norm.cidr,
+        gateway: gw || undefined,
+        interface: iface,
+        metric,
+        disabled: raw?.disabled ? true : undefined,
+        remark: raw?.remark ? String(raw.remark).trim().slice(0, 256) : undefined,
+      }
+      const effMetric = item.metric || 1024
+      const all = [...existing, ...valid]
+      const dup = all.some((o) => o.destination === item.destination && (o.gateway || '') === (item.gateway || '') && o.interface === item.interface && (o.metric || 0) === item.metric)
+      if (dup) {
+        conflicts.push(`第 ${n} 条：重复路由 ${item.destination}`)
+        continue
+      }
+      const metricConflict = !item.disabled && all.some((o) => !o.disabled && o.destination === item.destination && (o.metric || 1024) === effMetric)
+      if (metricConflict) {
+        conflicts.push(`第 ${n} 条：同目的同 Metric 冲突 ${item.destination} (metric=${effMetric})`)
+        continue
+      }
+      valid.push(item)
+    }
+    srImportPreview.value = { valid, conflicts, invalid }
+  } catch (e: any) {
+    srImportError.value = e?.message || '解析导入 JSON 失败'
+  }
+}
+
+async function applySrImport() {
+  if (!cfg.value || !srImportPreview.value?.valid.length) return
+  const ok = await confirmDanger({
+    title: '追加静态路由草稿',
+    message: `将追加 ${srImportPreview.value.valid.length} 条有效静态路由到当前草稿（保留既有路由，忽略冲突/无效项），点击「应用」时执行后端完整校验。`,
+    confirmText: '确认追加',
+  })
+  if (!ok) return
+  cfg.value.static_routes = [...(cfg.value.static_routes || []), ...srImportPreview.value.valid]
+  pageDirty.markDirty()
+  srImportOpen.value = false
+  srImportPreview.value = null
 }
 
 function openAclDrawer(idx: number) {
@@ -1426,7 +1957,9 @@ async function commitConfig() {
       cfg.value!.version = res.version
       pageDirty.endEdit()
       appliedVlans.value=JSON.parse(JSON.stringify(cfg.value!.vlans||[]))
+      appliedStaticRoutes.value=JSON.parse(JSON.stringify(cfg.value!.static_routes||[]))
       if(props.activeId==='NET-06')await loadVlanRuntime()
+      if(props.activeId==='NET-07')await loadStaticRouteRuntime()
       notifySuccess(`配置已应用并生效（v${res.version}）`, '最近有效恢复点已同步更新')
     } catch (e: any) {
       notifyError('提交配置失败', `${formatErrorMessage(e)}（原有恢复点与当前编辑草稿均已保留）`)
@@ -1495,6 +2028,7 @@ async function confirmTrial(reauthPassword: string) {
       pageDirty.endEdit()
       await loadConfig()
       if(props.activeId==='NET-06')await loadVlanRuntime()
+      if(props.activeId==='NET-07')await loadStaticRouteRuntime()
       notifySuccess('试生效已确认并固化', '新配置已写入最近有效恢复点')
     } catch (e: any) {
       notifyError('试生效确认失败', formatErrorMessage(e))
@@ -1508,6 +2042,7 @@ watch(
   () => props.activeId,
   () => {
     if (props.activeId === 'NET-06') void loadVlanRuntime()
+    if (props.activeId === 'NET-07') void loadStaticRouteRuntime()
     if (props.activeId === 'NET-04') void loadIPv6Status()
     if (props.activeId === 'DNS-04') void loadDNSAssociationGate()
     if (props.activeId === 'NET-08') void loadRoutes()
@@ -1518,6 +2053,7 @@ watch(
 onMounted(async () => {
   await loadConfig()
   if (props.activeId === 'NET-06') await loadVlanRuntime()
+  if (props.activeId === 'NET-07') await loadStaticRouteRuntime()
   if (props.activeId === 'NET-04') await loadIPv6Status()
   if (props.activeId === 'DNS-04') await loadDNSAssociationGate()
   if (props.activeId === 'NET-08') await loadRoutes()
@@ -1538,6 +2074,20 @@ onBeforeUnmount(() => {
 
 .muted {
   color: var(--nx-muted);
+  font-size: 12px;
+}
+
+.sr-expand-box {
+  padding: 8px 16px;
+  background: var(--nx-surface-alt, #f8fafc);
+  font-size: 12px;
+}
+
+.sr-import-summary {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: var(--nx-surface-alt, #f8fafc);
   font-size: 12px;
 }
 </style>

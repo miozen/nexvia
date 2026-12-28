@@ -1,5 +1,13 @@
 # NexVia — HANDOFF
 
+## 2026-12-28 NET-07：静态路由完成检查点（Antigravity）
+
+- 已完成 `NET-07：静态路由` 逐字段核对、后端模型/校验/渲染/状态回读、Web 交互界面整改及独立 Debian 13.8 KVM 真实数据面与真实 Chromium 浏览器端到端验证。保留此前 `NET-05：DHCP 服务`（`a9162cf`）与 `NET-06：VLAN 管理`（`fe98378`）全部成果。
+- 分支 `feature/base-09-system-integration`，本地领先远程跟踪分支（未推送，未获远程推送授权，跨电脑接力就绪：否）；保留本地未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`，不纳入提交。最新本地检查点以 `git log -1` 为准。
+- 预检 DEB `0.23.0-base09-test8-preflight-staticroute1` SHA256 `085c169e0730a0084a2835f3342985c6b639eb195fd8ad6e40872813dbcf7b99`（仅开发预检，未替换正式 test8 制品，未构建正式 ISO）。验证证据位于 `out/base09/test8-static-route-ui/`：`install.log`、`dataplane-regression.log`、`final-services.log`、`browser/verify.log`、`browser/nexvia-static-routes.json`、`browser/sr-list-initial.png`、`browser/sr-after-import.png`、`browser/sr-jump-net08.png`。全量 Go `-race ./...`（19/19）与 Web `typecheck`/`vite build` 通过；独立来宾最终 8 核心服务 active、正常关机 `ExitCode=0`、`OOMKilled=false`。
+- 延期项：黑洞/拒绝路由、OSPF/BGP、ECMP、自定义路由表编辑、CSV/TXT 爱快格式及 IPv6 动态前缀联动维持原权威边界不实施。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546` 容器独立运行中，只读最新采样 UTC `2026-12-28T11:38:09Z`（elapsed 175290.88s）、IPv4 `ISP-1`、IPv6 `ISP6-1`、DNS `8.8.4.11`、8 项核心服务 active，72h 未结束。未操作 `BASE-10：N3710 实机测试及长稳` 或 J4125，未合入 dev。当前停在 `NET-07：静态路由` 完成后，等待用户确认下一页面（按网络配置顺序建议 `NET-08：路由表`）。
+
 ## 2026-12-28 Antigravity 接力：NET-07：静态路由
 
 - 用户明确仅完善原文档确定的功能的设置、字段、显示、校验与运行状态；逐字段参考爱快帮助，按权威产品范围决定是否实施。保留现有代码和已验证成果。Codex 此轮只整理交接，不执行下一页面。

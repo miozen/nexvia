@@ -1,5 +1,15 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-28 NET-07：静态路由逐字段定向整改
+
+- Antigravity 接续完成 `NET-07：静态路由` 逐字段核查与定向整改（依据 UI_SPECIFICATION §16、PRODUCT_REQUIREMENTS §15/§72、FEATURE_MAP NET-07、D21/D79/D80/UI-D09 及爱快 V4 静态路由本地帮助 1.1～2.14 / Q1～Q10）。
+- 模型与后端校验（`internal/domain/static_route.go`、`internal/domain/network.go`）：`StaticRoute` 扩展 `name`、`disabled`、`remark`（保持向后兼容）；严格校验目的 CIDR 归整（拒绝主机位未清零）、保留地址拒绝、显式逻辑出接口（禁止自动猜测并阻止删除被静态路由引用的 LAN/WAN）、PPPoE 承载口与会话接口 `nxppp<RouteTable>` 区分、Metric 范围（0–65535，0 为系统默认）、下一跳地址族/自环 IP/同网段可达性/IPv6 link-local 接口校验、本地直连子网重复拒绝、完全重复与同目的同等效 Metric（ECMP）冲突拒绝（允许合法最长前缀重叠与同目的不同 Metric 择优）、手动默认路由 `0.0.0.0/0` 与 `::/0` 对 `policy.default_wan`/WAN 默认选路的 D79/R08 冲突拒绝；新增管理网段重叠静态路由变更检测并接入现有 120 秒独立试生效看门狗。
+- 执行与运行态回读（`internal/adapter/render.go`、`internal/adapter/exec.go`）：跳过停用静态路由；为 IPv4 直连无网关路由生成 `Scope=link`；为 PPPoE 会话接口 `nxppp<RouteTable>` 渲染静态路由；保留既有一级分流与策略路由边界（私网/ULA 静态路由走 `main` 表优先于 TUN，普通公网静态路由不绕过 `POL-01`）；`ReadRoutes` 增加 `sampled_at_utc` 与显式 `error` 语义以区分“未知”与“0”。
+- Web 界面（`web/src/core/staticRoute.ts`、`web/src/core/FullBaseNetworkPanel.vue`、`web/src/core/types.ts`）：双栈统一列表与全部/IPv4/IPv6、接口、安装状态、关键字筛选；独立摘要计数（总数/已启用/实际已安装/未生效或异常，未知不显示为 0）与采样时间；行展开展示真实内核表/协议/目的/下一跳/接口/Metric/状态原因及跳转 `NET-08：路由表`/`POL-06：分流诊断`/`SEC-02：ACL`；宽抽屉支持名称、单族切换、IPv4 地址+掩码与实时归整 CIDR 预览、指定网关/直连接口切换、明确逻辑出接口下拉（含 UP/DOWN）、Metric、启停、备注及折叠高级手动默认路由开关；支持复制派生、批量启停/删除、JSON 导出与带新增/冲突/无效明细预检的追加导入。
+- 独立验证与制品：全量 Go `-race ./...`（19/19 包）与 Web `typecheck`/`vite build` 通过；独立预检 DEB `0.23.0-base09-test8-preflight-staticroute1` SHA256 `085c169e0730a0084a2835f3342985c6b639eb195fd8ad6e40872813dbcf7b99`（无正式 ISO）。独立 Debian 13.8 KVM 实测通过 10 类非法/冲突拒绝（含 D79/R08 默认路由冲突、ECMP 冲突、自环网关、跨子网网关、主机位未清零等）、6 条双栈启用路由内核安装与 1 条停用路由缺席、真实 LAN 客户端经路由器转发的 IPv4 Metric 100 主路由 / `/25` 最长前缀重叠 / IPv4 直连 `Scope=link` / IPv6 `fe80::250` link-local 网关 HTTP 流量、停用主路由后内核清除并自动切至 Metric 200 备用、删除路由内核清除、以及管理网段重叠路由（`10.10.10.128/25`）直提被拒（HTTP 409）且 120 秒独立试生效看门狗在 128.27s 自动回退恢复原版本与内核表。真实无头 Chromium 浏览器端到端完成登录、摘要与真实状态、行展开、协议族筛选、新增归整预览与生效、刷新持久化、复制派生直连路由、JSON 导出、导入预检（1 有效/1 冲突/1 无效）追加生效、批量停用/删除与跳转 `NET-08` 全部通过。最终 8 项核心服务 active，独立来宾正常关机退出 0、无 OOM。证据位于 `out/base09/test8-static-route-ui/`（`install.log`、`dataplane-regression.log`、`final-services.log`、`browser/verify.log` 及截图）。
+- 延期与未规划：黑洞/拒绝路由、OSPF/BGP 动态路由、ECMP 多路径等价路由、用户自定义路由表编辑、CSV/TXT 爱快专有格式导入导出及 IPv6 动态前缀引用联动按既有权威规划保留延期/预留，不纳入本轮实施。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546` 容器保持独立运行，只读最新采样 UTC `2026-12-28T11:38:09Z`（elapsed 175290.88s，约 48h41m31s）、单一 Boot ID `05bc8a5f-a60e-41ea-a5dc-9177f5727ad4`、IPv4 `ISP-1`、IPv6 `ISP6-1`、DNS `8.8.4.11`、8 项核心服务 active，72h 尚未结束。未操作 N3710/J4125，未构建正式 ISO，未提前合入 dev，未执行远程推送（跨电脑接力未就绪）。完成本页面后停止，等待用户确认下一任务。
+
 ## 2026-12-28 逐页面配置完善范围与 Antigravity 接力
 
 - 用户明确下一轮目标为完善原权威文档已经确定的 NexVia 功能的设置、字段、显示与真实运行状态。爱快帮助文档作为逐字段交互参考，功能范围仍以现行权威文档为准；未确认功能、延期功能及未来规划维持原范围。详见 DEVELOPMENT §4。

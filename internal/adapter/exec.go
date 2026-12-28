@@ -1237,31 +1237,40 @@ func ReadRuntimeState(ctx context.Context, runner CommandRunner) RuntimeState {
 	return st
 }
 
-// ReadRoutes queries live IPv4/IPv6 routes and policy rules via iproute2 JSON (NET-08).
+// ReadRoutes queries live IPv4/IPv6 routes and policy rules via iproute2 JSON (NET-07 / NET-08).
 func ReadRoutes(ctx context.Context, runner CommandRunner) map[string]any {
 	if runner == nil {
 		runner = OSRunner{}
 	}
-	query := func(args ...string) any {
+	var errs []string
+	query := func(label string, args ...string) any {
 		if _, err := runner.LookPath("ip"); err != nil {
+			errs = append(errs, label+": ip not found")
 			return []any{}
 		}
 		out, err := runner.Run(ctx, "ip", args...)
 		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", label, err))
 			return []any{}
 		}
 		var parsed any
 		if err := json.Unmarshal(out, &parsed); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: parse error", label))
 			return []any{}
 		}
 		return parsed
 	}
-	return map[string]any{
-		"ipv4_routes": query("-j", "route", "show", "table", "all"),
-		"ipv6_routes": query("-6", "-j", "route", "show", "table", "all"),
-		"ipv4_rules":  query("-j", "rule", "show"),
-		"ipv6_rules":  query("-6", "-j", "rule", "show"),
+	res := map[string]any{
+		"ipv4_routes":    query("ipv4_routes", "-j", "route", "show", "table", "all"),
+		"ipv6_routes":    query("ipv6_routes", "-6", "-j", "route", "show", "table", "all"),
+		"ipv4_rules":     query("ipv4_rules", "-j", "rule", "show"),
+		"ipv6_rules":     query("ipv6_rules", "-6", "-j", "rule", "show"),
+		"sampled_at_utc": time.Now().UTC().Format(time.RFC3339),
 	}
+	if len(errs) > 0 {
+		res["error"] = strings.Join(errs, "; ")
+	}
+	return res
 }
 
 // ReadNeighbors queries live IPv4 ARP and IPv6 NDP neighbor tables via iproute2 JSON (SEC-05).

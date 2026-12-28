@@ -76,10 +76,13 @@ export interface VLANConfig {
 }
 
 export interface StaticRoute {
+  name?: string
   destination: string
   gateway?: string
   interface: string
   metric: number
+  disabled?: boolean
+  remark?: string
 }
 
 export interface LineRule {
