@@ -68,6 +68,10 @@
           </template>
 
           <template v-else-if="compID === 'paopaodns'">
+            <div class="nx-notice-bar info" style="margin-bottom: 12px">
+              <span>ⓘ</span>
+              <div>PaoPaoDNS 为独立可选递归解析组件，默认绑定本地回环端点（127.0.0.1:5353），不抢占 LAN :53 端口，安装后不会自动切换系统默认 DNS；可由「系统上游 DNS (DNS-03)」或独立代理组件（Omnia）显式引用。</div>
+            </div>
             <el-form-item label="本地监听地址">
               <el-input v-model="form.settings.listen" placeholder="127.0.0.1:5353" :disabled="!isSuperAdmin" />
             </el-form-item>

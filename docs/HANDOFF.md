@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-29 DNS-01～DNS-07 DNS 服务完成检查点（Antigravity）
+
+- 已完成 `DNS-01：基础设置`～`DNS-07：DNS 诊断` 逐字段核查、后端域名/重复上游/CNAME 互斥校验加固、前端七页交互升级及独立 Debian 13.8 KVM 真实本地 DNS 解析与 Chromium 浏览器端到端全量验证。
+- 分支 `feature/base-09-system-integration`，本地领先远程跟踪分支（未推送，未获远程推送授权，跨电脑接力就绪：否）；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`。最新本地检查点以 `git log -1` 为准。
+- 预检 DEB `0.23.0-base09-test8-preflight-dns1` SHA256 `56c28b1728af3d6f67cca92390be559aed5b9dbb589d5406e2acc1257b18f2f1`（仅开发预检，未构建正式 ISO）。证据位于 `out/base09/test8-dns-ui/`（`verify-dns-report.json` 及 `dns01.png`～`dns07.png` 7 张截图）。独立来宾正常关机 `ExitCode=0`、`OOMKilled=false`。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器保持独立运行，未操作 N3710/J4125，未合入 dev。核心基础业务页面（`NET`/`OBJ`/`POL`/`SEC`/`DNS`）本轮逐页整改已全部完成，等待用户确认下一模块（如 `MON` 监控 / `DIA` 诊断 / `LOG` 日志 / `SYS` 系统运维，或整体内置浏览器复核）。
+
 ## 2026-12-29 SEC-01～SEC-07 安全设置完成检查点（Antigravity）
 
 - 已完成 `SEC-01：基础防火墙`～`SEC-07：高级安全` 逐字段核查、后端校验/引用保护/nftables 渲染升级、前端七页交互完善（含 `SEC-04` IPv6 原生入站双页签、`SEC-02` 对象组与启停、`SEC-05` 一键转静态绑定）及独立 Debian 13.8 KVM + 真实 Chromium 浏览器全量验证。

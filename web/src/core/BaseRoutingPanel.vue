@@ -712,10 +712,38 @@
       <div class="nx-pagehead">
         <div>
           <h1>DNS 基础设置</h1>
-          <div class="nx-pagehead-sub">本地与公网 DNS 分支解析，基础联网独立运行。</div>
+          <div class="nx-pagehead-sub">本地与公网 DNS 分支解析，基础联网独立运行，不依赖任何可选组件。</div>
         </div>
         <div class="nx-pagehead-actions">
+          <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
+          <el-button size="small" plain @click="emit('navigate', 'DNS-03')">上游 DNS</el-button>
+          <el-button size="small" plain @click="emit('navigate', 'DNS-07')">DNS 诊断</el-button>
+          <el-button size="small" type="warning" :disabled="readonly" :loading="saving" @click="startTrialApply">120 秒试生效</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
+        </div>
+      </div>
+
+      <div class="nx-kpi-grid" style="margin-bottom: 12px">
+        <div class="nx-kpi-card">
+          <div class="nx-kpi-label">LAN 监听地址数</div>
+          <div class="nx-kpi-val">{{ (cfg.dns.listen_addrs || []).length }}</div>
+        </div>
+        <div class="nx-kpi-card">
+          <div class="nx-kpi-label">当前活动上游方案</div>
+          <div style="margin-top: 4px">
+            <span class="nx-badge info">{{ activeUpstreamGroup === 'default' ? '默认方案' : activeUpstreamGroup }}</span>
+            <span class="muted" style="margin-left: 6px">{{ cfg.dns.upstreams.filter((u) => !u.disabled && (u.group || 'default') === activeUpstreamGroup).length }} 台启用</span>
+          </div>
+        </div>
+        <div class="nx-kpi-card">
+          <div class="nx-kpi-label">防明文降级</div>
+          <div style="margin-top: 4px"><StatusBadge :tone="cfg.dns.no_plaintext_fallback ? 'ok' : 'warn'" :label="cfg.dns.no_plaintext_fallback ? '严格加密（不降级）' : '允许明文上游'" /></div>
+        </div>
+        <div class="nx-kpi-card">
+          <div class="nx-kpi-label">DNS 安全基线</div>
+          <div style="margin-top: 4px">
+            <StatusBadge :tone="cfg.dns.rebind_protection !== false ? 'ok' : 'warn'" :label="cfg.dns.rebind_protection !== false ? '重绑定保护开' : '重绑定保护关'" />
+          </div>
         </div>
       </div>
 
@@ -732,20 +760,59 @@
         <div class="nx-flow-step"><b>上游调度 (dnsdist :5354)</b><span>主备健康检查、UDP/TCP/DoT/DoH</span></div>
       </div>
 
-      <el-card shadow="never">
+      <el-card shadow="never" style="margin-bottom: 12px">
+        <template #header><span>基础入口参数</span></template>
         <el-form label-width="190px" size="small" :disabled="readonly">
           <el-form-item label="本地域名后缀">
             <el-input v-model="cfg.dns.local_domain" placeholder="home.arpa" style="max-width: 280px" />
+            <span class="hint">默认 home.arpa，避免使用 .local 冲突 mDNS</span>
           </el-form-item>
           <el-form-item label="LAN 监听地址（逗号分隔）">
             <el-input v-model="listenAddrsText" placeholder="10.10.10.1" style="max-width: 360px" />
-            <span class="hint">严禁填写 0.0.0.0 或 ::，防止对外网开放递归解析</span>
+            <span class="hint">严禁填写 0.0.0.0 或 ::，防止对外网开放递归解析（修改监听地址建议走 120 秒试生效）</span>
           </el-form-item>
           <el-form-item label="严格禁止明文降级">
             <el-switch v-model="cfg.dns.no_plaintext_fallback" />
             <span class="hint">上游加密解析不可达时保持明确失败，不自动回落明文 53</span>
           </el-form-item>
         </el-form>
+      </el-card>
+
+      <el-card shadow="never">
+        <template #header>
+          <div style="display: flex; justify-content: space-between; align-items: center">
+            <span>各逻辑 LAN 服务入口与 DHCP / RA 下发摘要</span>
+            <span class="hint" style="margin: 0">逐 LAN 下发在 NET-05 / NET-04 管理，此处只读汇总</span>
+          </div>
+        </template>
+        <el-table :data="cfg.lans" size="small" border empty-text="暂无 LAN 网络">
+          <el-table-column prop="name" label="LAN" width="100" />
+          <el-table-column label="网段" width="145"><template #default="{ row }"><span class="nx-mono">{{ row.cidr }}</span></template></el-table-column>
+          <el-table-column label="入口监听状态" width="120">
+            <template #default="{ row }">
+              <StatusBadge
+                :tone="(cfg.dns.listen_addrs || []).includes((row.cidr || '').split('/')[0]) ? 'ok' : 'neutral'"
+                :label="(cfg.dns.listen_addrs || []).includes((row.cidr || '').split('/')[0]) ? '已绑定 :53' : '未单独监听'"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column label="IPv4 DHCP DNS 下发">
+            <template #default="{ row }">
+              <span class="nx-mono">{{ (row.dhcp_dns_servers || []).length ? row.dhcp_dns_servers.join(', ') : `本机默认 (${(row.cidr || '').split('/')[0]})` }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="IPv6 RDNSS 下发">
+            <template #default="{ row }">
+              <span class="nx-mono">{{ (row.ipv6_dns_servers || []).length ? row.ipv6_dns_servers.join(', ') : '自动 (_link_local)' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="归属设置" width="140">
+            <template #default>
+              <el-button link type="primary" size="small" @click="emit('navigate', 'NET-05')">DHCP</el-button>
+              <el-button link type="primary" size="small" @click="emit('navigate', 'NET-04')">IPv6</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
       </el-card>
     </template>
 
@@ -754,9 +821,11 @@
       <div class="nx-pagehead">
         <div>
           <h1>系统上游 DNS</h1>
-          <div class="nx-pagehead-sub">配置系统主备上游，健康状态来自当前运行进程的最近探测记录。</div>
+          <div class="nx-pagehead-sub">配置系统主备上游（UDP/TCP/DoT/DoH 及可选 PaoPaoDNS 端点），健康状态来自当前运行进程的最近探测记录。</div>
         </div>
         <div class="nx-pagehead-actions">
+          <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
+          <el-button size="small" plain @click="emit('navigate', 'DNS-07')">查询诊断</el-button>
           <el-button size="small" @click="reloadDNSHealth" :loading="dnsHealthLoading">刷新健康状态</el-button>
           <el-button size="small" :disabled="readonly" @click="openUpstreamDrawer(-1)">＋ 新增上游</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
@@ -764,19 +833,29 @@
       </div>
 
       <el-card shadow="never">
-        <div class="nx-toolbar">
-          <span>当前上游方案</span>
-          <el-select v-model="activeUpstreamGroup" :disabled="readonly" style="width: 200px">
-            <el-option v-for="group in upstreamGroups" :key="group" :label="group === 'default' ? '默认方案' : group" :value="group" />
-          </el-select>
+        <div class="nx-toolbar" style="flex-wrap: wrap">
+          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+            <span>当前上游方案</span>
+            <el-select v-model="activeUpstreamGroup" :disabled="readonly" size="small" style="width: 170px">
+              <el-option v-for="group in upstreamGroups" :key="group" :label="group === 'default' ? '默认方案' : group" :value="group" />
+            </el-select>
+            <el-button size="small" plain :disabled="readonly" @click="quickAddDotPreset('alidns-dot', '223.5.5.5', 'dns.alidns.com')">＋ 阿里 DoT</el-button>
+            <el-button size="small" plain :disabled="readonly" @click="quickAddDotPreset('dnspod-dot', '1.12.12.12', 'dot.pub')">＋ 腾讯 DoT</el-button>
+            <el-button size="small" plain :disabled="readonly" @click="quickAddDotPreset('cf-dot', '1.1.1.1', 'cloudflare-dns.com')">＋ Cloudflare DoT</el-button>
+          </div>
           <span class="muted">故障切换仅在当前方案的授权上游之间执行。</span>
         </div>
         <el-table :data="cfg.dns.upstreams" size="small" border>
-          <el-table-column prop="name" label="名称" width="140" />
-          <el-table-column label="方案" width="110"><template #default="{ row }">{{ row.group || 'default' }}</template></el-table-column>
-          <el-table-column label="服务器地址" width="170"><template #default="{ row }"><span class="nx-mono">{{ row.address }}</span></template></el-table-column>
-          <el-table-column label="端口" width="85"><template #default="{ row }"><span class="nx-mono">{{ row.port }}</span></template></el-table-column>
-          <el-table-column label="协议" width="110">
+          <el-table-column label="启用" width="66">
+            <template #default="{ row }">
+              <el-switch :model-value="!row.disabled" :disabled="readonly" @change="(v: any) => { row.disabled = !v }" />
+            </template>
+          </el-table-column>
+          <el-table-column prop="name" label="名称" width="135" />
+          <el-table-column label="方案" width="100"><template #default="{ row }">{{ row.group || 'default' }}</template></el-table-column>
+          <el-table-column label="服务器地址" width="160"><template #default="{ row }"><span class="nx-mono">{{ row.address }}</span></template></el-table-column>
+          <el-table-column label="端口" width="76"><template #default="{ row }"><span class="nx-mono">{{ row.port }}</span></template></el-table-column>
+          <el-table-column label="协议" width="120">
             <template #default="{ row }">
               <span class="nx-badge" :class="isEncryptedUpstream(row) ? 'ok' : 'warn'">{{ upstreamProtocol(row).toUpperCase() }}</span>
               <span v-if="(row.group || 'default') !== activeUpstreamGroup" class="muted"> 未选用</span>
@@ -784,14 +863,14 @@
               <span v-else-if="cfg.dns.no_plaintext_fallback && !isEncryptedUpstream(row)" class="muted"> 严格策略排除</span>
             </template>
           </el-table-column>
-          <el-table-column label="TLS 域名 / DoH URL" min-width="180"><template #default="{ row }"><span class="nx-mono">{{ row.doh_url || row.tls_name || '-' }}</span></template></el-table-column>
+          <el-table-column label="TLS 域名 / DoH URL" min-width="175"><template #default="{ row }"><span class="nx-mono">{{ row.doh_url || row.tls_name || '-' }}</span></template></el-table-column>
           <el-table-column label="优先级" width="90">
             <template #default="{ row, $index }"><span class="nx-badge" :class="row.is_primary ? 'info' : ''">{{ upstreamPriority($index) }} · {{ row.is_primary ? '主用' : '备用' }}</span></template>
           </el-table-column>
-          <el-table-column label="最近探测" width="105">
+          <el-table-column label="最近探测" width="100">
             <template #default="{ row }">{{ upstreamHealth(row) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="190">
+          <el-table-column label="操作" width="215" fixed="right">
             <template #default="{ $index, row }">
               <el-button size="small" link :disabled="readonly || $index === 0" @click="moveUpstream($index, -1)">上移</el-button>
               <el-button size="small" link :disabled="readonly || $index === cfg.dns.upstreams.length - 1" @click="moveUpstream($index, 1)">下移</el-button>
@@ -808,25 +887,40 @@
       <div class="nx-pagehead">
         <div>
           <h1>本地 DNS</h1>
-          <div class="nx-pagehead-sub">管理内网 A / AAAA / CNAME 本地静态域名解析记录，不向上游泄露内网查询。</div>
+          <div class="nx-pagehead-sub">管理内网 A / AAAA / CNAME 本地静态记录与 Split DNS；私有域查询仅在本地响应，不向上游泄露。</div>
         </div>
         <div class="nx-pagehead-actions">
+          <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
           <el-button size="small" :disabled="readonly" @click="openLocalDnsDrawer(-1)">＋ 新增记录</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
       </div>
 
+      <div class="nx-notice-bar info" style="margin-bottom: 12px">
+        <span>ⓘ</span>
+        <div>当前本地域：<b class="nx-mono">{{ cfg.dns.local_domain || 'home.arpa' }}</b> · 同名支持多条 A/AAAA 记录，CNAME 与同主机名 A/AAAA 互斥；Split DNS 仅改变解析结果，不绕过安全 ACL（SEC-02）。</div>
+      </div>
+
       <el-card shadow="never">
         <div class="nx-toolbar">
-          <el-input v-model="localDnsSearch" size="small" placeholder="搜索域名或目标地址" clearable style="max-width: 260px" />
-          <span class="muted">共 {{ filteredLocalRecords.length }} 条本地记录</span>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap">
+            <el-select v-model="localDnsTypeFilter" size="small" style="width: 115px">
+              <el-option label="全部类型" value="all" />
+              <el-option label="A (IPv4)" value="A" />
+              <el-option label="AAAA (IPv6)" value="AAAA" />
+              <el-option label="CNAME" value="CNAME" />
+            </el-select>
+            <el-input v-model="localDnsSearch" size="small" placeholder="搜索域名或目标地址" clearable style="width: 240px" />
+          </div>
+          <span class="muted">共 {{ filteredLocalRecords.length }} / {{ (cfg.dns.local_records || []).length }} 条本地记录</span>
         </div>
         <el-table :data="filteredLocalRecords" size="small" border empty-text="暂无本地 DNS 记录">
           <el-table-column label="域名"><template #default="{ row }"><span class="nx-mono">{{ row.name }}</span></template></el-table-column>
           <el-table-column label="记录类型" width="100"><template #default="{ row }"><span class="nx-badge info">{{ row.type || 'A' }}</span></template></el-table-column>
           <el-table-column label="解析目标"><template #default="{ row }"><span class="nx-mono">{{ row.value }}</span></template></el-table-column>
-          <el-table-column label="操作" width="130">
+          <el-table-column label="操作" width="175" fixed="right">
             <template #default="{ row }">
+              <el-button size="small" link :disabled="readonly" @click="copyLocalDns((cfg.dns.local_records || []).indexOf(row))">复制</el-button>
               <el-button size="small" link type="primary" :disabled="readonly" @click="openLocalDnsDrawer((cfg.dns.local_records || []).indexOf(row))">编辑</el-button>
               <el-button size="small" link type="danger" :disabled="readonly" @click="removeLocalDns((cfg.dns.local_records || []).indexOf(row), row.name)">删除</el-button>
             </template>
@@ -1288,6 +1382,7 @@ const wanModeFilter = ref('')
 const lanSearch = ref('')
 const leaseSearch = ref('')
 const localDnsSearch = ref('')
+const localDnsTypeFilter = ref('all')
 const selectedDhcpLanIdx = ref(0)
 const runtimeSampledAt = ref('')
 const lastLocateMsg = ref('')
@@ -1464,9 +1559,40 @@ const leasePager = usePagination(filteredLeases, 20)
 const filteredLocalRecords = computed(() => {
   const list = cfg.value?.dns.local_records || []
   const q = localDnsSearch.value.trim().toLowerCase()
-  if (!q) return list
-  return list.filter((r) => r.name.toLowerCase().includes(q) || r.value.toLowerCase().includes(q))
+  return list.filter((r) => {
+    const typ = (r.type || (r.value.includes(':') ? 'AAAA' : 'A')).toUpperCase()
+    if (localDnsTypeFilter.value !== 'all' && typ !== localDnsTypeFilter.value) return false
+    if (!q) return true
+    return r.name.toLowerCase().includes(q) || r.value.toLowerCase().includes(q)
+  })
 })
+
+function quickAddDotPreset(name: string, address: string, tlsName: string) {
+  if (!cfg.value) return
+  const group = activeUpstreamGroup.value || 'default'
+  if (cfg.value.dns.upstreams.some((u) => (u.group || 'default') === group && u.address === address && u.port === 853)) {
+    notifyWarning('该加密上游已存在于当前方案', `${address}:853`)
+    return
+  }
+  cfg.value.dns.upstreams.push({
+    name,
+    group: group === 'default' ? '' : group,
+    address,
+    port: 853,
+    dot: true,
+    protocol: 'dot',
+    tls_name: tlsName,
+    is_primary: cfg.value.dns.upstreams.length === 0,
+  })
+  notifySuccess(`已添加 ${name} (${address}:853) 到草稿`, '请点击「保存并应用」生效')
+}
+
+function copyLocalDns(idx: number) {
+  const list = cfg.value?.dns.local_records
+  if (!list || !list[idx]) return
+  list.splice(idx + 1, 0, { ...list[idx], name: `copy-${list[idx].name}` })
+  notifySuccess('已复制本地 DNS 记录草稿', '请修改域名后点击「保存并应用」')
+}
 
 const autoNAT = computed({
   get: () => cfg.value?.security.auto_ipv4_nat !== false,

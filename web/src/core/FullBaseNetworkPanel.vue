@@ -1190,36 +1190,49 @@
       <div class="nx-pagehead">
         <div>
           <h1>系统解析策略</h1>
-          <div class="nx-pagehead-sub">为域名指定专用上游 DNS，或根据客户端实际响应与 TTL 派生直连授权。共享地址存在冲突时保持默认路径。</div>
+          <div class="nx-pagehead-sub">按顺序首条匹配为指定域名配置专用上游 DNS，或根据客户端实际响应与 TTL 派生直连授权；共享地址存在冲突时保持默认路径。</div>
         </div>
         <div class="nx-pagehead-actions">
+          <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
+          <el-button size="small" plain @click="emit('navigate', 'DNS-03')">默认上游 (DNS-03)</el-button>
           <el-button size="small" :disabled="readonly" @click="openDnsPolDrawer(-1)">＋ 新增解析策略</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
       </div>
 
       <el-card shadow="never">
-        <div class="nx-toolbar">
-          <span class="muted">域名派生授权门 · {{ dnsAssociationGateLabel }}</span>
+        <div class="nx-toolbar" style="flex-wrap: wrap">
+          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+            <el-input v-model="dnsPolSearch" size="small" clearable placeholder="搜索策略名 / 域名 / 上游" style="width: 240px" />
+            <span class="muted">域名派生授权门 · {{ dnsAssociationGateLabel }}</span>
+          </div>
           <el-button size="small" @click="loadDNSAssociationGate">刷新状态</el-button>
         </div>
-        <el-table :data="cfg.dns.resolve_policies || []" size="small" border empty-text="暂无自定义域名解析策略">
-          <el-table-column label="顺序" width="60"><template #default="{ $index }"><span class="nx-mono">#{{ $index + 1 }}</span></template></el-table-column>
-          <el-table-column prop="name" label="策略名称" width="150" />
-          <el-table-column label="匹配域名"><template #default="{ row }"><span class="nx-mono">{{ row.domain }}</span></template></el-table-column>
-          <el-table-column label="指定上游"><template #default="{ row }"><span class="nx-mono">{{ row.upstream || '跟随系统默认上游' }}</span></template></el-table-column>
+        <el-table :data="filteredDnsPolicies" size="small" border empty-text="暂无自定义域名解析策略">
+          <el-table-column label="顺序" width="60"><template #default="{ row }"><span class="nx-mono">#{{ row.index + 1 }}</span></template></el-table-column>
+          <el-table-column label="策略名称" width="150"><template #default="{ row }"><strong>{{ row.rule.name }}</strong></template></el-table-column>
+          <el-table-column label="匹配域名"><template #default="{ row }"><span class="nx-mono">{{ row.rule.domain }}</span></template></el-table-column>
+          <el-table-column label="指定上游"><template #default="{ row }"><span class="nx-mono">{{ row.rule.upstream || '跟随系统默认上游' }}</span></template></el-table-column>
           <el-table-column label="直连关联配置" width="120">
-            <template #default="{ row }"><span class="nx-badge" :class="row.direct_nftset ? 'ok' : ''">{{ row.direct_nftset ? '启用' : '关闭' }}</span></template>
+            <template #default="{ row }"><StatusBadge :tone="row.rule.direct_nftset ? 'ok' : 'neutral'" :label="row.rule.direct_nftset ? '已启用' : '关闭'" /></template>
           </el-table-column>
-          <el-table-column label="操作" width="180" fixed="right">
-            <template #default="{ row, $index }">
-              <el-button size="small" link :disabled="readonly" @click="moveRule(cfg.dns.resolve_policies, row, -1)">上移</el-button>
-              <el-button size="small" link :disabled="readonly" @click="moveRule(cfg.dns.resolve_policies, row, 1)">下移</el-button>
-              <el-button size="small" link type="primary" :disabled="readonly" @click="openDnsPolDrawer($index)">编辑</el-button>
-              <el-button size="small" link type="danger" :disabled="readonly" @click="deleteDnsPol($index, row.name)">删除</el-button>
+          <el-table-column label="操作" width="220" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" link :disabled="readonly || Boolean(dnsPolSearch.trim()) || row.index === 0" @click="moveRule(cfg.dns.resolve_policies, row.rule, -1)">上移</el-button>
+              <el-button size="small" link :disabled="readonly || Boolean(dnsPolSearch.trim()) || row.index === (cfg.dns.resolve_policies?.length || 1) - 1" @click="moveRule(cfg.dns.resolve_policies, row.rule, 1)">下移</el-button>
+              <el-button size="small" link :disabled="readonly" @click="copyDnsPol(row.index)">复制</el-button>
+              <el-button size="small" link type="primary" :disabled="readonly" @click="openDnsPolDrawer(row.index)">编辑</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly" @click="deleteDnsPol(row.index, row.rule.name)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
+        <div class="nx-notice-bar info" style="margin-top: 12px">
+          <span>ⓘ</span>
+          <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
+            <span>默认兜底：未命中以上域名规则的公网解析，统一交由「系统上游 DNS (DNS-03)」当前活动方案（<b>{{ cfg.dns.active_upstream_group || 'default' }}</b>）执行。</span>
+            <el-button link type="primary" size="small" @click="emit('navigate', 'DNS-03')">前往 DNS-03</el-button>
+          </div>
+        </div>
       </el-card>
     </template>
 
@@ -1228,14 +1241,25 @@
       <div class="nx-pagehead">
         <div>
           <h1>DNS 安全</h1>
-          <div class="nx-pagehead-sub">管理防 DNS 重绑定、DNSSEC 校验、明文降级禁止及局域网直连外部 53 端口防护。</div>
+          <div class="nx-pagehead-sub">管理防 DNS 重绑定、DNSSEC 校验、明文降级禁止、外部 53 端口阻断，并与 SEC-06 共享域名拦截配置。</div>
         </div>
         <div class="nx-pagehead-actions">
+          <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
+          <el-button size="small" plain @click="emit('navigate', 'SEC-06')">访问限制 (SEC-06)</el-button>
+          <el-button size="small" plain @click="emit('navigate', 'DNS-07')">DNS 诊断</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
       </div>
 
-      <el-card shadow="never">
+      <div class="nx-kpi-grid" style="margin-bottom: 12px">
+        <div class="nx-kpi-card"><div class="nx-kpi-label">重绑定保护</div><div style="margin-top: 4px"><StatusBadge :tone="rebindProt ? 'ok' : 'warn'" :label="rebindProt ? '已开启' : '已关闭'" /></div></div>
+        <div class="nx-kpi-card"><div class="nx-kpi-label">DNSSEC 校验</div><div style="margin-top: 4px"><StatusBadge :tone="cfg.dns.enable_dnssec ? 'ok' : 'neutral'" :label="cfg.dns.enable_dnssec ? '已开启' : '未开启'" /></div></div>
+        <div class="nx-kpi-card"><div class="nx-kpi-label">防明文降级</div><div style="margin-top: 4px"><StatusBadge :tone="cfg.dns.no_plaintext_fallback ? 'ok' : 'warn'" :label="cfg.dns.no_plaintext_fallback ? '严格禁止' : '允许明文'" /></div></div>
+        <div class="nx-kpi-card"><div class="nx-kpi-label">阻断外部 53</div><div style="margin-top: 4px"><StatusBadge :tone="cfg.dns.block_external_dns53 ? 'ok' : 'neutral'" :label="cfg.dns.block_external_dns53 ? '已强制拦截' : '默认允许'" /></div></div>
+      </div>
+
+      <el-card shadow="never" style="margin-bottom: 12px">
+        <template #header><span>DNS 安全基线开关</span></template>
         <el-form label-width="220px" size="small" :disabled="readonly">
           <el-form-item label="DNS 重绑定保护">
             <el-switch v-model="rebindProt" />
@@ -1254,6 +1278,23 @@
             <span class="hint">默认关闭；开启后强制局域网终端仅通过本机 DNS 解析，防止绕过</span>
           </el-form-item>
         </el-form>
+      </el-card>
+
+      <el-card shadow="never">
+        <template #header>
+          <div style="display: flex; justify-content: space-between; align-items: center">
+            <span>共享域名拦截列表（与 SEC-06 共享同一配置）</span>
+            <el-button link type="primary" size="small" @click="emit('navigate', 'SEC-06')">前往 SEC-06 编辑</el-button>
+          </div>
+        </template>
+        <el-table :data="(cfg.security.access_restrictions || []).filter((r) => (r.block_domains || []).length > 0)" size="small" border empty-text="当前未配置域名拦截规则">
+          <el-table-column prop="name" label="规则名称" width="150" />
+          <el-table-column label="作用终端 IP" width="150"><template #default="{ row }"><span class="nx-mono">{{ row.client_ip || '全部' }}</span></template></el-table-column>
+          <el-table-column label="拦截域名"><template #default="{ row }"><span class="nx-mono">{{ (row.block_domains || []).join(', ') }}</span></template></el-table-column>
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }"><StatusBadge :tone="row.enabled ? 'ok' : 'neutral'" :label="row.enabled ? '已启用' : '已停用'" /></template>
+          </el-table-column>
+        </el-table>
       </el-card>
     </template>
 
@@ -2209,6 +2250,27 @@ const srPager = usePagination(filteredStaticRoutes, 20)
 
 const aclDirFilter = ref('all')
 const restSearch = ref('')
+const dnsPolSearch = ref('')
+const filteredDnsPolicies = computed(() => {
+  const list = cfg.value?.dns?.resolve_policies || []
+  const q = dnsPolSearch.value.trim().toLowerCase()
+  return list
+    .map((rule, index) => ({ rule, index }))
+    .filter(({ rule }) => {
+      if (!q) return true
+      return (
+        (rule.name || '').toLowerCase().includes(q) ||
+        (rule.domain || '').toLowerCase().includes(q) ||
+        (rule.upstream || '').toLowerCase().includes(q)
+      )
+    })
+})
+function copyDnsPol(idx: number) {
+  const list = cfg.value?.dns?.resolve_policies
+  if (!list || !list[idx]) return
+  list.splice(idx + 1, 0, { ...list[idx], name: `${list[idx].name}-copy` })
+  notifySuccess('已复制解析策略草稿')
+}
 const aclFilterActive = computed(() => aclDirFilter.value !== 'all' || aclActionFilter.value !== 'all' || Boolean(aclSearch.value.trim()))
 
 const filteredAcls = computed(() => {

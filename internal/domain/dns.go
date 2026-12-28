@@ -164,6 +164,9 @@ func (d BaseDNSConfig) validateForwardingEndpoints(local []netip.Addr) error {
 }
 
 func (d BaseDNSConfig) Validate() error {
+	if d.LocalDomain != "" && !validDNSName(d.LocalDomain) {
+		return fmt.Errorf("invalid local_domain %q", d.LocalDomain)
+	}
 	if len(d.ListenAddrs) == 0 {
 		return errors.New("dns listen_addrs must specify explicit LAN addresses")
 	}
@@ -180,6 +183,7 @@ func (d BaseDNSConfig) Validate() error {
 	}
 	hasEncrypted := false
 	hasEnabled := false
+	seenUpstream := map[string]bool{}
 	for _, u := range d.Upstreams {
 		if !isSafeToken(u.EffectiveGroup()) || strings.TrimSpace(u.Group) != u.Group || len(u.Group) > 64 {
 			return fmt.Errorf("invalid DNS upstream group %q", u.Group)
@@ -195,6 +199,11 @@ func (d BaseDNSConfig) Validate() error {
 		default:
 			return fmt.Errorf("unsupported DNS upstream protocol %q", u.Protocol)
 		}
+		ukey := fmt.Sprintf("%s|%s|%d|%s|%s", u.EffectiveGroup(), u.Address, u.Port, u.EffectiveProtocol(), u.DoHURL)
+		if seenUpstream[ukey] {
+			return fmt.Errorf("duplicate DNS upstream %q (%s:%d %s) in group %q", u.Name, u.Address, u.Port, u.EffectiveProtocol(), u.EffectiveGroup())
+		}
+		seenUpstream[ukey] = true
 		if u.Service != "" && u.Service != "paopaodns" {
 			return fmt.Errorf("unknown DNS service reference %q", u.Service)
 		}
@@ -235,23 +244,48 @@ func (d BaseDNSConfig) Validate() error {
 			return fmt.Errorf("invalid direct DNS domain %q", name)
 		}
 	}
+	seenRec := map[string]bool{}
+	cnameNames := map[string]bool{}
+	addrNames := map[string]bool{}
 	for _, rec := range d.LocalRecords {
 		if !validDNSName(rec.Name) {
 			return fmt.Errorf("invalid local DNS name %q", rec.Name)
 		}
-		switch strings.ToUpper(rec.Type) {
+		normName := strings.TrimSuffix(strings.ToLower(rec.Name), ".")
+		typ := strings.ToUpper(rec.Type)
+		if typ == "" {
+			if strings.Contains(rec.Value, ":") {
+				typ = "AAAA"
+			} else {
+				typ = "A"
+			}
+		}
+		switch typ {
 		case "CNAME":
 			if !validDNSName(rec.Value) {
 				return fmt.Errorf("invalid CNAME target %q", rec.Value)
 			}
-		case "", "A", "AAAA":
+			if addrNames[normName] || cnameNames[normName] {
+				return fmt.Errorf("local DNS CNAME %q conflicts with another record of the same name", rec.Name)
+			}
+			cnameNames[normName] = true
+		case "A", "AAAA":
 			a, err := netip.ParseAddr(rec.Value)
-			if err != nil || (strings.EqualFold(rec.Type, "A") && !a.Is4()) || (strings.EqualFold(rec.Type, "AAAA") && !a.Is6()) {
+			if err != nil || (typ == "A" && !a.Is4()) || (typ == "AAAA" && !a.Is6()) {
 				return fmt.Errorf("invalid local DNS address %q", rec.Value)
 			}
+			if cnameNames[normName] {
+				return fmt.Errorf("local DNS record %q conflicts with an existing CNAME", rec.Name)
+			}
+			addrNames[normName] = true
 		default:
 			return fmt.Errorf("unsupported local DNS record type %q", rec.Type)
 		}
+		rkey := fmt.Sprintf("%s|%s|%s", normName, typ, strings.ToLower(strings.TrimSpace(rec.Value)))
+		if seenRec[rkey] {
+			return fmt.Errorf("duplicate local DNS record %s %s %s", rec.Name, typ, rec.Value)
+		}
+		seenRec[rkey] = true
 	}
 	if !hasEnabled {
 		return errors.New("at least one DNS upstream in the active group must be enabled")

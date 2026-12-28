@@ -42,20 +42,33 @@
       <div class="nx-pagehead">
         <div>
           <h1>DNS 查询诊断</h1>
-          <div class="nx-pagehead-sub">执行真实域名解析测试，展示解析结果、耗时与状态分类（成功 / 否定应答 / 超时 / 拒绝）。</div>
+          <div class="nx-pagehead-sub">执行真实域名解析测试，展示解析结果、耗时与状态分类（成功 / 否定应答 / 超时 / 拒绝）；本页仅测试 DNS 解析，不替代 POL-06 流量路径推演。</div>
         </div>
       </div>
       <el-card shadow="never">
+        <div style="display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; align-items: center">
+          <span style="font-size: 12px; color: var(--nx-muted)">快捷测试：</span>
+          <el-button size="small" plain @click="dnsForm.domain = 'example.com'; dnsForm.type = 'A'">example.com (A)</el-button>
+          <el-button size="small" plain @click="dnsForm.domain = 'baidu.com'; dnsForm.type = 'A'">baidu.com (A)</el-button>
+          <el-button size="small" plain @click="dnsForm.domain = 'cloudflare.com'; dnsForm.type = 'AAAA'">cloudflare.com (AAAA)</el-button>
+          <el-button size="small" plain @click="dnsForm.domain = 'router.home.arpa'; dnsForm.type = 'A'">router.home.arpa (本地)</el-button>
+        </div>
         <el-form :inline="true" size="small" @submit.prevent="runDNS">
           <el-form-item label="域名"><el-input v-model="dnsForm.domain" placeholder="example.com" /></el-form-item>
-          <el-form-item label="服务器（可选）"><el-input v-model="dnsForm.server" placeholder="127.0.0.1:53" /></el-form-item>
+          <el-form-item label="服务器（可选）"><el-input v-model="dnsForm.server" placeholder="默认本机入口 (:53)" /></el-form-item>
           <el-form-item label="类型">
-            <el-select v-model="dnsForm.type" style="width: 90px">
-              <el-option label="A" value="A" /><el-option label="AAAA" value="AAAA" /><el-option label="CNAME" value="CNAME" /><el-option label="TXT" value="TXT" />
+            <el-select v-model="dnsForm.type" style="width: 96px">
+              <el-option label="A" value="A" /><el-option label="AAAA" value="AAAA" /><el-option label="CNAME" value="CNAME" />
+              <el-option label="TXT" value="TXT" /><el-option label="NS" value="NS" /><el-option label="MX" value="MX" /><el-option label="PTR" value="PTR" />
             </el-select>
           </el-form-item>
-          <el-form-item><el-button type="primary" native-type="submit" :disabled="readonly" :loading="busy">查询</el-button></el-form-item>
+          <el-form-item><el-button type="primary" native-type="submit" :disabled="readonly" :loading="busy">执行查询</el-button></el-form-item>
         </el-form>
+        <div v-if="output" style="display: flex; justify-content: flex-end; margin-top: 8px">
+          <el-button size="small" link @click="copyText(output, 'DNS 诊断输出')">
+            <NxIcon name="copy" :size="13" style="margin-right: 4px" />复制结果
+          </el-button>
+        </div>
         <pre class="mono-box" v-if="output">{{ output }}</pre>
       </el-card>
     </template>

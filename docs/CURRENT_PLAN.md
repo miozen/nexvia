@@ -1,5 +1,20 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-29 DNS-01～DNS-07 DNS 服务逐字段定向整改
+
+- Antigravity 接续完成 `DNS-01：基础设置`～`DNS-07：DNS 诊断` 逐字段核查、后端校验加固与前端七页交互完善（依据 UI_SPECIFICATION §36～§43、PRODUCT_REQUIREMENTS §34～§40、FEATURE_MAP DNS-01～07 及既有 DNS 第二阶段已验证管道 `dnsdist :53 → dnsmasq :1053 / Unbound :5335 → dnsdist :5354`）。
+- 后端校验加固（`internal/domain/dns.go`、`internal/domain/dns_refine_test.go`）：校验 `local_domain` 合法域名格式（防指令注入）；拒绝同方案内重复 `(address, port, protocol, doh_url)` 上游；拒绝本地记录精确重复及 `CNAME` 与同名 `A`/`AAAA` 记录冲突（保留同名合法多条 `A`/`AAAA`）。
+- 前端七页交互升级（`web/src/core/BaseRoutingPanel.vue`、`web/src/core/FullBaseNetworkPanel.vue`、`web/src/core/ComponentsExtPanel.vue`、`web/src/core/DiagnosticsPanel.vue`）：
+  - `DNS-01` 补齐脏状态提示、120 秒试生效按钮、顶部 4 项实时状态 KPI（监听地址数、活动上游方案与启用数、防明文降级、重绑定保护）及逐 LAN 服务入口与 DHCP/RA 下发只读摘要表（附跳转 `NET-05`/`NET-04`/`DNS-03`/`DNS-07`）。
+  - `DNS-02` 在 PaoPaoDNS 页面补充独立可选组件边界提示（默认 `127.0.0.1:5353`，不抢占 LAN `:53`，安装不自动切换默认 DNS）。
+  - `DNS-03` 补齐脏状态提示、公共 DoT 快捷预设（阿里/腾讯/Cloudflare）、行内启停开关与跳转 `DNS-07`。
+  - `DNS-04` 补齐脏状态提示、搜索、复制策略、排序防误排保护及底部默认兜底行（跳 `DNS-03`）。
+  - `DNS-05` 补齐脏状态提示、记录类型筛选（全部/A/AAAA/CNAME）、复制记录与本地域/Split DNS 边界提示。
+  - `DNS-06` 补齐脏状态提示、4 项 DNS 安全 KPI 及与 `SEC-06` 共享的只读域名拦截列表（附跳 `SEC-06` 编辑，无重复存储）。
+  - `DNS-07` 补齐快捷测试域名按钮、`NS`/`MX`/`PTR` 记录类型、一键复制输出与职责区分说明。
+- 独立验证与制品：Go `-race`（`internal/domain`、`internal/adapter`、`internal/adapter/dnsassociation`、`cmd/nexvia-api`）与 Web `typecheck`/`vite build` 通过；预检 DEB `0.23.0-base09-test8-preflight-dns1` SHA256 `56c28b1728af3d6f67cca92390be559aed5b9dbb589d5406e2acc1257b18f2f1`（无正式 ISO）。独立 Debian 13.8 KVM 实测 3 类非法/冲突配置拒绝（重复上游、CNAME 与 A 冲突、非法 `local_domain`）、全套 `DNS-01`～`DNS-06` 下发、`nexvia-ctl`/`nexvia-api`/`dnsdist`/`unbound`/`nexvia-dnsmasq` 全部 active、`POST /api/v1/ops/diagnostics/dns` 实测解析 `nas.home.arpa -> 10.10.10.80`、无头 Chromium 浏览器 `DNS-01`～`DNS-07` 全 7 页通过且零严重控制台错误；独立来宾正常关机 `ExitCode=0`、`OOMKilled=false`。证据位于 `out/base09/test8-dns-ui/`（`verify-dns-report.json` 及 `dns01.png`～`dns07.png`）。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器保持独立运行，未操作 N3710/J4125，未构建正式 ISO，未提前合入 dev，未远程推送（跨电脑接力未就绪）。至此基础软路由核心业务页（`NET-01`～`08`、`OBJ-01`～`08`、`POL-01`～`06`、`SEC-01`～`07`、`DNS-01`～`07`）全部完成本轮逐字段定向整改。
+
 ## 2026-12-29 SEC-01～SEC-07 安全设置逐字段定向整改
 
 - Antigravity 接续完成 `SEC-01：基础防火墙`～`SEC-07：高级安全` 逐字段核查、后端校验/渲染加固与 Web 交互升级（依据 UI_SPECIFICATION §28～§35、PRODUCT_REQUIREMENTS §27～§33、FEATURE_MAP SEC-01～07 及安全基线契约）。
