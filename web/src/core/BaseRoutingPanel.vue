@@ -214,24 +214,55 @@
       <div class="nx-pagehead">
         <div>
           <h1>DHCP 服务</h1>
-          <div class="nx-pagehead-sub">按 LAN 网段管理地址池、静态 IP 保留绑定并查看实时活跃租约。</div>
+          <div class="nx-pagehead-sub">按 LAN 网段管理地址池、静态 IP 保留绑定并查看客户端租约。</div>
         </div>
         <div class="nx-pagehead-actions">
-          <el-button size="small" @click="loadLeases">刷新活跃租约</el-button>
+          <el-button size="small" @click="loadLeases">刷新运行状态</el-button>
+          <el-button size="small" type="warning" :disabled="readonly" :loading="saving" @click="startTrialApply">120 秒试生效</el-button>
+          <el-button size="small" :disabled="readonly" :loading="dhcpRestarting" @click="restartDHCP">重启 DHCP 服务</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
       </div>
 
+      <el-alert :title="dhcpService || '服务运行状态未知'" :type="dhcpService.includes('ActiveState=active') ? 'success' : 'warning'" :closable="false" />
+      <div class="muted">已提交配置及租约采样：{{ dhcpSample || '未知' }}。租约有效不代表客户端在线。</div>
+      <div class="nx-toolbar">
+        <el-select v-model="selectedDhcpLanIdx" size="small" style="width:200px"><el-option v-for="(l,idx) in cfg.lans" :key="l.name" :label="l.name" :value="idx" /></el-select>
+        <el-button size="small" @click="exportDhcp">导出所选 LAN 地址池及静态分配</el-button>
+        <el-button size="small" :disabled="readonly" @click="dhcpImportOpen=true">导入预览</el-button>
+      </div>
+      <el-dialog v-model="dhcpImportOpen" title="导入 DHCP 地址池及静态分配" width="600px">
+        <div class="muted">仅追加所选 LAN 的记录。现有地址池和静态分配保留。修改写入草稿，应用时由后端完整校验。</div>
+        <el-input v-model="dhcpImportText" type="textarea" :rows="10" placeholder="粘贴 NexVia DHCP JSON" />
+        <el-alert v-if="dhcpImportError" :title="dhcpImportError" type="error" :closable="false" />
+        <template #footer><el-button @click="dhcpImportOpen=false">取消</el-button><el-button type="primary" @click="importDhcp">预览并追加草稿</el-button></template>
+      </el-dialog>
       <el-tabs v-model="dhcpTab" type="border-card">
         <el-tab-pane label="地址池配置" name="pools">
-          <el-table :data="cfg.lans" size="small" border>
+          <el-input v-model="dhcpPoolSearch" clearable size="small" placeholder="搜索 LAN、池名称或网段" style="max-width:280px;margin-bottom:8px" />
+          <el-select v-model="poolLanFilter" size="small" clearable placeholder="全部 LAN" style="width:150px;margin:0 0 8px 8px"><el-option v-for="l in cfg.lans" :key="l.name" :label="l.name" :value="l.name"/></el-select>
+          <el-table :data="dhcpPoolPager.pagedItems.value" size="small" border default-expand-all>
+            <el-table-column type="expand">
+              <template #default="{ row }">
+                <el-table :data="dhcpRows(row)" size="small">
+                  <el-table-column prop="name" label="池名称" />
+                  <el-table-column prop="range" label="范围" min-width="160" />
+                  <el-table-column prop="subnet" label="网段 / 网关" />
+                  <el-table-column prop="dns" label="DNS" />
+                  <el-table-column prop="state" label="配置状态" />
+                  <el-table-column prop="runtime" label="实际状态" />
+                  <el-table-column prop="lease" label="租期" />
+                  <el-table-column prop="capacity" label="已提交池容量（总/保留/已用/可用）" min-width="150" />
+                </el-table>
+              </template>
+            </el-table-column>
             <el-table-column prop="name" label="LAN" width="100" />
             <el-table-column label="网段" width="150">
               <template #default="{ row }"><span class="nx-mono">{{ row.cidr }}</span></template>
             </el-table-column>
             <el-table-column label="DHCP 状态" width="120">
               <template #default="{ row }">
-                <el-switch v-model="row.dhcp_enabled" :disabled="readonly" />
+                <el-switch v-model="row.dhcp_enabled" :disabled="readonly" @change="pageDirty.markDirty()" />
               </template>
             </el-table-column>
             <el-table-column label="分配范围" min-width="200">
@@ -248,12 +279,13 @@
             <el-table-column label="IPv6 DNS (RDNSS)" min-width="160">
               <template #default="{ row }">{{ row.enable_ipv6_ra ? ((row.ipv6_dns_servers || []).join(', ') || '路由器链路本地地址') : '未启用 RA' }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="100">
-              <template #default="{ $index }">
-                <el-button size="small" link type="primary" :disabled="readonly" @click="openDhcpPoolDrawer($index)">编辑池</el-button>
+            <el-table-column label="操作" width="120">
+              <template #default="{ row }">
+                <el-button size="small" link type="primary" :disabled="readonly" @click="openDhcpPoolDrawer(cfg.lans.findIndex(l=>l.name===row.name))">管理地址池</el-button>
               </template>
             </el-table-column>
           </el-table>
+          <div class="nx-table-footer"><el-pagination v-model:current-page="dhcpPoolPager.page.value" v-model:page-size="dhcpPoolPager.pageSize.value" :page-sizes="dhcpPoolPager.pageSizes" :total="dhcpPoolPager.total.value" layout="total,sizes,prev,pager,next" size="small"/></div>
         </el-tab-pane>
 
         <el-tab-pane label="静态 IP 保留" name="static">
@@ -271,25 +303,38 @@
               <template #default="{ row }"><span class="nx-mono">{{ row.ip }}</span></template>
             </el-table-column>
             <el-table-column prop="hostname" label="主机名" />
+            <el-table-column prop="name" label="名称" />
+            <el-table-column label="配置状态"><template #default="{row}">{{ row.disabled ? '停用' : '启用' }}</template></el-table-column>
+            <el-table-column label="实际租约"><template #default="{row}">{{ staticLeaseRuntime(row) }}</template></el-table-column>
+            <el-table-column prop="remark" label="备注" />
             <el-table-column label="操作" width="130">
               <template #default="{ $index, row }">
                 <el-button size="small" link type="primary" :disabled="readonly" @click="openStaticLeaseDrawer($index)">编辑</el-button>
-                <el-button size="small" link type="danger" :disabled="readonly" @click="removeStaticLease($index, row.ip || row.mac)">删除</el-button>
+                <el-button size="small" link type="danger" :disabled="readonly" @click="removeStaticLease($index, row.ip || row.mac)">删除</el-button><el-button size="small" link :disabled="readonly || row.disabled" @click="addDhcpNeighbor(row)">绑定 ARP</el-button>
               </template>
             </el-table-column>
           </el-table>
         </el-tab-pane>
 
-        <el-tab-pane label="实时活跃租约" name="leases">
+        <el-tab-pane label="客户端租约" name="leases">
           <div class="nx-toolbar">
             <el-input v-model="leaseSearch" size="small" placeholder="搜索 IP、MAC 或主机名" clearable style="max-width: 260px" />
+            <el-select v-model="leaseLanFilter" size="small" clearable placeholder="全部 LAN" style="width:120px"><el-option v-for="l in cfg.lans" :key="l.name" :label="l.name" :value="l.name" /></el-select>
+            <el-select v-model="leaseStatusFilter" size="small" clearable placeholder="全部类型" style="width:130px"><el-option label="动态" value="dynamic"/><el-option label="静态" value="static"/><el-option label="过期" value="expired"/></el-select>
             <span class="muted">实时读取系统 DHCP 租约文件 · 共 {{ filteredLeases.length }} 条</span>
           </div>
           <el-alert v-if="leaseErr" :title="leaseErr" type="error" :closable="false" style="margin-bottom: 10px" />
-          <el-table :data="leasePager.pagedItems.value" size="small" border empty-text="当前无活跃 DHCP 租约">
+          <el-table :data="leasePager.pagedItems.value" size="small" border empty-text="当前无 DHCP 租约记录">
             <el-table-column label="IP 地址" width="150"><template #default="{ row }"><span class="nx-mono">{{ row.ip }}</span></template></el-table-column>
             <el-table-column label="MAC 地址" width="170"><template #default="{ row }"><span class="nx-mono">{{ row.mac }}</span></template></el-table-column>
             <el-table-column prop="hostname" label="主机名" />
+            <el-table-column prop="lan" label="LAN" />
+            <el-table-column prop="pool" label="地址池" />
+            <el-table-column prop="status" label="租约类型" />
+            <el-table-column label="终端档案"><template #default="{row}">{{ dhcpDeviceName(row.mac) }}</template></el-table-column>
+            <el-table-column prop="client_id" label="客户端标识" />
+            <el-table-column label="剩余秒数"><template #default="{row}">{{ row.remaining_seconds ?? '永久/未知' }}</template></el-table-column>
+            <el-table-column label="操作"><template #default="{row}"><el-button link :disabled="readonly || !row.lan" @click="leaseToStatic(row)">转静态</el-button><el-button link :disabled="readonly || !row.lan" @click="leaseToDeny(row)">加入拒绝名单</el-button><el-button link :disabled="readonly || !row.lan" @click="leaseToAllow(row)">加入允许名单</el-button></template></el-table-column>
             <el-table-column label="到期时间" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.expires_at) }}</span></template></el-table-column>
           </el-table>
           <div class="nx-table-footer">
@@ -304,7 +349,22 @@
           </div>
         </el-tab-pane>
 
-        <el-tab-pane label="高级选项说明" name="advanced">
+        <el-tab-pane label="DHCP 接入控制" name="advanced">
+          <el-select v-model="selectedDhcpLanIdx" size="small" style="width:200px"><el-option v-for="(l,idx) in cfg.lans" :key="l.name" :label="l.name" :value="idx" /></el-select>
+          <template v-if="currentDhcpLan">
+            <el-form label-position="top" :disabled="readonly">
+              <el-form-item label="模式"><el-select :model-value="currentDhcpLan.dhcp_access_mode || 'legacy'" @update:model-value="changeDhcpAccess"><el-option label="沿用既有配置" value="legacy" disabled/><el-option label="不限制" value="none"/><el-option label="白名单" value="allow"/><el-option label="黑名单" value="deny"/></el-select></el-form-item>
+              <el-form-item label="允许 MAC"><el-input type="textarea" :model-value="(currentDhcpLan.dhcp_mac_allow || []).join(', ')" @change="updateDhcpMac('allow', $event)" /></el-form-item>
+              <el-form-item label="拒绝 MAC"><el-input type="textarea" :model-value="(currentDhcpLan.dhcp_mac_deny || []).join(', ')" @change="updateDhcpMac('deny', $event)" /></el-form-item>
+            </el-form>
+            <el-table :data="dhcpMacEntries(currentDhcpLan)" size="small" border empty-text="暂无名单记录">
+              <el-table-column prop="type" label="名单" />
+              <el-table-column prop="mac" label="MAC" />
+              <el-table-column prop="device" label="终端档案" />
+              <el-table-column prop="remark" label="档案备注" />
+            </el-table>
+            <div class="muted">仅限制 DHCP 地址分配。终端名称及备注来自对象管理。修改管理网段接入控制时应使用试生效。</div>
+          </template>
           <div class="nx-notice-bar">
             <span>ⓘ</span>
             <div>DNS 默认随对应 LAN 的网关自动下发。可独立编辑 IPv4 DNS 和 IPv6 RDNSS；使用自建 DNS 时需填客户端可达的标准 53 端口服务地址，直接查询外部 DNS 不具备系统域名关联。</div>
@@ -608,10 +668,37 @@
         <el-form-item label="启用 DHCP 服务"><el-switch v-model="dhcpPoolDraft.dhcp_enabled" /></el-form-item>
         <el-form-item label="起始地址"><el-input v-model="dhcpPoolDraft.dhcp_start" placeholder="10.10.10.100" /></el-form-item>
         <el-form-item label="结束地址"><el-input v-model="dhcpPoolDraft.dhcp_end" placeholder="10.10.10.199" /></el-form-item>
-        <el-form-item label="默认租期"><el-input v-model="dhcpPoolDraft.dhcp_lease_time" placeholder="12h" /></el-form-item>
+        <el-form-item label="默认租期"><DhcpLeaseEditor v-model="dhcpPoolDraft.dhcp_lease_time" /></el-form-item>
+        <el-form-item label="主池名称"><el-input v-model="primaryDraft.name" /></el-form-item>
+        <el-form-item label="主池启用"><el-switch :model-value="!primaryDraft.disabled" @update:model-value="primaryDraft.disabled = !$event" /></el-form-item>
+        <el-form-item label="主池备注"><el-input v-model="primaryDraft.remark" /></el-form-item>
+        <el-form-item label="主池网关（空为自动）"><el-input v-model="primaryDraft.gateway" /></el-form-item>
+        <el-form-item label="主池独立 DNS（空为继承 LAN）"><el-input :model-value="(primaryDraft.dns_servers || []).join(', ')" @change="primaryDraft.dns_servers = splitDNSAddresses($event)" /></el-form-item>
+        <el-form-item label="排除地址（单个或 起始-结束，逗号分隔）"><el-input v-model="dhcpExclusionsDraft" type="textarea" /></el-form-item>
+        <el-form-item label="主池高级参数"><DhcpOptionsEditor v-model="primaryDraft.options" /></el-form-item>
+        <div style="display:flex;gap:8px;margin:8px 0">
+          <el-button size="small" :disabled="!dhcpPoolDraft.dhcp_start || !dhcpPoolDraft.dhcp_end" @click="copyPrimaryPool">复制主池为额外池</el-button>
+          <el-button size="small" type="danger" :disabled="!dhcpPoolDraft.dhcp_start && !dhcpPoolDraft.dhcp_end" @click="clearPrimaryPool">删除主池</el-button>
+        </div>
+        <el-form-item v-if="dhcpPoolDraft.dhcp_options?.length" label="历史高级参数（只读）"><div class="muted">{{ dhcpPoolDraft.dhcp_options.join('；') }}</div></el-form-item>
+        <el-divider>额外地址池</el-divider>
+        <div v-for="(pool,idx) in extraPoolsDraft" :key="idx" style="border:1px solid var(--el-border-color);padding:10px;margin-bottom:10px">
+          <el-form-item label="池名称"><el-input v-model="pool.name" /></el-form-item>
+          <el-form-item label="启用"><el-switch :model-value="!pool.disabled" @update:model-value="pool.disabled = !$event" /></el-form-item>
+          <el-form-item label="起始地址"><el-input v-model="pool.start" /></el-form-item>
+          <el-form-item label="结束地址"><el-input v-model="pool.end" /></el-form-item>
+          <el-form-item label="租期"><DhcpLeaseEditor v-model="pool.lease_time" /></el-form-item>
+          <el-form-item label="网关（空为自动）"><el-input v-model="pool.gateway" /></el-form-item>
+          <el-form-item label="DNS（空为继承 LAN）"><el-input :model-value="(pool.dns_servers || []).join(', ')" @change="pool.dns_servers = splitDNSAddresses($event)" /></el-form-item>
+          <el-form-item label="备注"><el-input v-model="pool.remark" /></el-form-item>
+          <DhcpOptionsEditor v-model="pool.options" />
+          <el-button size="small" @click="extraPoolsDraft.splice(idx+1,0,JSON.parse(JSON.stringify(pool)))">复制</el-button>
+          <el-button size="small" type="danger" @click="removeExtraPool(idx)">删除</el-button>
+        </div>
+        <el-button @click="extraPoolsDraft.push({ start:'', end:'', name:'地址池 '+(extraPoolsDraft.length+1) })">新增地址池</el-button>
         <el-form-item label="IPv4 DNS（留空自动）"><el-input v-model="dhcpDNSDraft" placeholder="10.10.20.1, 10.10.20.2" /></el-form-item>
         <el-form-item label="IPv6 DNS / RDNSS（留空自动）"><el-input v-model="rdnssDraft" placeholder="fd00::53, fd00::54" /></el-form-item>
-        <div class="muted">多个地址使用逗号分隔。直接下发自建 DNS 需保证地址可达及 ACL 允许，客户端自行决定使用顺序。</div>
+        <div class="muted">多个地址使用逗号分隔。同一广播域有多个池时，dnsmasq 根据实际可用范围选择地址，不保证按物理端口分配。直接下发自建 DNS 需保证地址可达及 ACL 允许，客户端自行决定使用顺序。</div>
       </el-form>
       <template #footer>
         <el-button @click="dhcpPoolDrawerOpen = false">取消</el-button>
@@ -622,9 +709,16 @@
     <!-- DHCP 静态保留抽屉 -->
     <el-drawer v-model="staticLeaseDrawerOpen" :title="staticLeaseEditIdx < 0 ? '新增静态 IP 保留' : '编辑静态 IP 保留'" size="min(500px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
+        <el-form-item label="引用已有终端档案"><el-select clearable :model-value="undefined" placeholder="按 MAC 预填（可选）" @change="prefillDhcpDevice"><el-option v-for="device in (cfg?.objects?.devices || []).filter(d=>d.mac)" :key="device.name" :label="device.name+' '+device.mac" :value="device.name" /></el-select></el-form-item>
         <el-form-item label="设备 MAC 地址"><el-input v-model="staticLeaseDraft.mac" placeholder="aa:bb:cc:dd:ee:ff" /></el-form-item>
         <el-form-item label="分配固定 IP"><el-input v-model="staticLeaseDraft.ip" placeholder="10.10.10.50" /></el-form-item>
         <el-form-item label="主机名（可选）"><el-input v-model="staticLeaseDraft.hostname" placeholder="nas" /></el-form-item>
+        <el-form-item label="名称"><el-input v-model="staticLeaseDraft.name" /></el-form-item>
+        <el-form-item label="启用"><el-switch :model-value="!staticLeaseDraft.disabled" @update:model-value="staticLeaseDraft.disabled = !$event" /></el-form-item>
+        <el-form-item label="备注"><el-input v-model="staticLeaseDraft.remark" /></el-form-item>
+        <el-form-item label="客户端标识（可选，十六进制）"><el-input v-model="staticLeaseDraft.client_id" /></el-form-item>
+        <el-form-item label="独立网关（空为继承）"><el-input v-model="staticLeaseDraft.gateway" /></el-form-item>
+        <el-form-item label="独立 DNS（空为继承）"><el-input :model-value="(staticLeaseDraft.dns_servers || []).join(', ')" @change="staticLeaseDraft.dns_servers = splitDNSAddresses($event)" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="staticLeaseDrawerOpen = false">取消</el-button>
@@ -726,6 +820,9 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { apiRequest, createSubmitLock, formatErrorMessage } from './api'
 import { useFormDirty, usePagination } from './composables'
+import DhcpOptionsEditor from './DhcpOptionsEditor.vue'
+import DhcpLeaseEditor from './DhcpLeaseEditor.vue'
+import type { DHCPPool, DHCPPoolSettings } from './types'
 import { confirmDanger } from './confirm'
 import { notifyError, notifySuccess, notifyWarning } from './notify'
 import StatusBadge from './StatusBadge.vue'
@@ -759,6 +856,170 @@ const cfg = ref<BaseConfig | null>(null)
 const interfaces = ref<InterfaceSnapshot[]>([])
 const leases = ref<DHCPLease[]>([])
 const leaseErr = ref('')
+const dhcpPoolSearch = ref('')
+const poolLanFilter = ref('')
+const filteredDhcpLans = computed(() => (cfg.value?.lans || []).filter(l=>(!poolLanFilter.value || l.name===poolLanFilter.value)&&(!dhcpPoolSearch.value || JSON.stringify([l.name,l.cidr,l.extra_cidrs,dhcpRows(l)]).toLowerCase().includes(dhcpPoolSearch.value.toLowerCase()))))
+const dhcpPoolPager = usePagination(filteredDhcpLans,20)
+const leaseLanFilter = ref('')
+const leaseStatusFilter = ref('')
+const dhcpService = ref('')
+const dhcpSample = ref('')
+const dhcpPoolStatus = ref<{lan:string;start:string;end:string;total:number;reserved:number;used:number;available:number;state:string}[]>([])
+const dhcpRestarting = ref(false)
+const primaryDraft = ref<DHCPPoolSettings>({})
+const extraPoolsDraft = ref<DHCPPool[]>([])
+const dhcpExclusionsDraft = ref('')
+const dhcpImportOpen = ref(false)
+const dhcpImportText = ref('')
+const dhcpImportError = ref('')
+function exportDhcp() {
+  const lan=currentDhcpLan.value
+  if(!lan)return
+  const pools=[...(lan.dhcp_pools || [])]
+  if(lan.dhcp_start && lan.dhcp_end)pools.unshift({...lan.dhcp_primary,start:lan.dhcp_start,end:lan.dhcp_end,lease_time:lan.dhcp_lease_time})
+  const data={format:'nexvia-dhcp-v1',lan:lan.name,pools,static_leases:lan.static_leases || []}
+  const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
+  const a=document.createElement('a')
+  a.href=url;a.download='nexvia-dhcp-'+lan.name+'.json';a.click();URL.revokeObjectURL(url)
+}
+async function importDhcp(){
+  const lan=currentDhcpLan.value
+  if(!lan)return
+  dhcpImportError.value=''
+  try{
+    const data=JSON.parse(dhcpImportText.value)
+    if(data.format!=='nexvia-dhcp-v1'||!Array.isArray(data.pools)||!Array.isArray(data.static_leases)||data.pools.length+data.static_leases.length>1000)throw Error('格式不正确或超过 1000 条')
+    const pools=[...(lan.dhcp_pools || [])]
+    const statics=[...(lan.static_leases || [])]
+    const ipNumber=(ip:string)=>{if(!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)||ip.split('.').some(n=>Number(n)>255))throw Error('IPv4 格式错误');return ip.split('.').reduce((n,v)=>n*256+Number(v),0)}
+    for(const [i,p] of data.pools.entries()){
+      const a=ipNumber(p.start),b=ipNumber(p.end)
+      const all=[...pools,...(lan.dhcp_start&&lan.dhcp_end?[{start:lan.dhcp_start,end:lan.dhcp_end}]:[])]
+      if(a>b||all.some(r=>a<=ipNumber(r.end)&&b>=ipNumber(r.start)))throw Error('地址池第 '+(i+1)+' 条重叠或范围错误')
+      pools.push(p)
+    }
+    for(const [i,r] of data.static_leases.entries()){
+      ipNumber(r.ip)
+      if(typeof r.mac!=='string'||!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(r.mac)||statics.some(s=>s.ip===r.ip||s.mac.toLowerCase()===r.mac.toLowerCase()))throw Error('静态分配第 '+(i+1)+' 条 MAC 或 IP 冲突')
+      statics.push(r)
+    }
+    if(!await confirmDanger({title:'确认追加 DHCP 草稿',message:'LAN '+lan.name+'：新增 '+data.pools.length+' 个地址池及 '+data.static_leases.length+' 条静态分配。',confirmText:'追加草稿'}))return
+    lan.dhcp_pools=pools;lan.static_leases=statics
+    pageDirty.markDirty();dhcpImportOpen.value=false
+  }catch(e:any){dhcpImportError.value=e?.message || '导入失败'}
+}
+function staticLeaseRuntime(row:DHCPStaticLease){
+  if(leaseErr.value || !dhcpSample.value)return '未知'
+  const current=leases.value.find(l=>l.ip===row.ip && l.mac.toLowerCase()===row.mac.toLowerCase() && l.lan===currentDhcpLan.value?.name)
+  return current ? (current.status==='expired'?'已过期':current.status==='static'?'固定租约有效':'动态租约有效') : '未发现租约'
+}
+function dhcpMacEntries(lan:LANConfig){
+  return [...(lan.dhcp_mac_allow || []).map(mac=>({type:'允许',mac})),...(lan.dhcp_mac_deny || []).map(mac=>({type:'拒绝',mac}))].map(row=>{
+    const matches=(cfg.value?.objects?.devices || []).filter(d=>d.mac?.toLowerCase()===row.mac.toLowerCase())
+    return {...row,device:matches.length===1?matches[0].name:'—',remark:matches.length===1?matches[0].remark||'':'—'}
+  })
+}
+function copyPrimaryPool(){
+  extraPoolsDraft.value.push({...JSON.parse(JSON.stringify(primaryDraft.value)),start:dhcpPoolDraft.dhcp_start||'',end:dhcpPoolDraft.dhcp_end||'',lease_time:dhcpPoolDraft.dhcp_lease_time})
+}
+async function clearPrimaryPool(){
+  if(!await confirmDanger({title:'删除主地址池',message:'现有已发租约仍可能有效。确认后仅写入草稿，静态保留配置继续独立维护。',confirmText:'删除主池草稿'}))return
+  dhcpPoolDraft.dhcp_start='';dhcpPoolDraft.dhcp_end='';primaryDraft.value={}
+}
+async function removeExtraPool(index:number){
+  if(await confirmDanger({title:'删除额外地址池',message:'现有已发租约仍可能有效。确认后仅修改草稿。',confirmText:'删除地址池草稿'}))extraPoolsDraft.value.splice(index,1)
+}
+function dhcpDeviceName(mac:string) {
+  const matches=(cfg.value?.objects?.devices || []).filter(d=>d.mac?.toLowerCase()===mac.toLowerCase())
+  return matches.length===1 ? matches[0].name : '—'
+}
+function prefillDhcpDevice(name:string){
+  const device=cfg.value?.objects?.devices?.find(d=>d.name===name)
+  if(device?.mac){staticLeaseDraft.mac=device.mac;staticLeaseDraft.name=device.name;if(device.ip)staticLeaseDraft.ip=device.ip}
+}
+async function addDhcpNeighbor(row:DHCPStaticLease){
+  const lan=currentDhcpLan.value
+  if(!cfg.value || !lan)return
+  const list=cfg.value.security.static_neighbors || []
+  if(list.some(n=>n.interface===lan.bridge_name && n.ip===row.ip)){ notifyError('已有邻居绑定','请在静态 ARP/NDP 页面确认现有记录');return }
+  if(!await confirmDanger({title:'新增静态 ARP',message:'为 '+row.ip+' 添加 '+row.mac+' 静态邻居记录，需保存应用。此操作可能影响地址冲突恢复，也不能替代访问控制。',confirmText:'确认写入草稿'}))return
+  cfg.value.security.static_neighbors=[...list,{interface:lan.bridge_name,ip:row.ip,mac:row.mac,remark:row.remark || ''}]
+  pageDirty.markDirty()
+}
+function dhcpRows(lan: LANConfig) {
+  const pools = [{...lan.dhcp_primary,start:lan.dhcp_start || '',end:lan.dhcp_end || '',lease_time:lan.dhcp_lease_time},...(lan.dhcp_pools || [])]
+  return pools.filter(p=>p.start || p.end).map((p,i)=>({
+    name:p.name || (i === 0 ? '主池' : '额外池 '+i),range:p.start+' ~ '+p.end,
+    subnet:dhcpSubnetDisplay(lan,p.start,p.gateway),
+    dns:p.dns_servers?.length ? p.dns_servers.join(', ') : (lan.dhcp_dns_servers?.length || legacyDHCPDNS(lan).length) ? dhcpDNSDisplay(lan) : ([lan.cidr,...(lan.extra_cidrs || [])].find(c=>inSubnet(p.start,c))?.split('/')[0] || '未知')+'（自动）',
+    state:lan.dhcp_enabled && !p.disabled ? '启用' : '停用',lease:p.lease_time || lan.dhcp_lease_time || '12h',
+    capacity:dhcpPoolStatus.value.filter(r=>r.lan===lan.name&&r.start===p.start&&r.end===p.end).map(r=>[r.total,r.reserved,r.used,r.available].join('/')).join('') || '未知',
+    runtime:dhcpPoolStatus.value.filter(r=>r.lan===lan.name&&r.start===p.start&&r.end===p.end).map(r=>(({running:'服务运行',disabled:'停用',exhausted:'已耗尽',unknown_or_failed:'未知/异常'} as Record<string,string>)[r.state]||'未知')).join('') || '未知',
+  }))
+}
+function dhcpSubnetDisplay(lan:LANConfig,ip:string,gateway?:string){
+  const subnet=[lan.cidr,...(lan.extra_cidrs || [])].find(c=>inSubnet(ip,c))
+  if(!subnet)return '未知'
+  const [router,bits]=subnet.split('/')
+  const mask=(0xffffffff << (32-Number(bits)))>>>0
+  const dotted=[24,16,8,0].map(shift=>(mask>>>shift)&255).join('.')
+  const bcast=router.split('.').map((v,i)=>String(Number(v)|(255-Number(dotted.split('.')[i])))).join('.')
+  return subnet+' · '+dotted+' · 广播 '+bcast+' · 网关 '+(gateway||router)
+}
+function inSubnet(addr:string,cidr:string) {
+  const number=(a:string)=>a.split('.').reduce((n,v)=>(n*256+Number(v))>>>0,0)
+  const [base,bits]=cidr.split('/')
+  const divisor=2**(32-Number(bits))
+  return addr.split('.').length===4 && Math.floor(number(addr)/divisor)===Math.floor(number(base)/divisor)
+}
+async function restartDHCP() {
+  if (!await confirmDanger({title:'重启 DHCP 服务',message:'仅重启已应用的 dnsmasq 服务，期间 DHCP 和本地 DNS 可能短暂不可用。草稿不会被应用。',confirmText:'确认重启'})) return
+  dhcpRestarting.value=true
+  try {
+    await apiRequest('/api/v1/network/dhcp/restart',{method:'POST',body:JSON.stringify({})})
+    notifySuccess('DHCP 服务已重启')
+  } catch(e:any) { notifyError('DHCP 重启失败',e?.message || '未知错误') }
+  finally { dhcpRestarting.value=false; await loadLeases() }
+}
+function changeDhcpAccess(mode:string) {
+  const lan=currentDhcpLan.value
+  if(!lan)return
+  lan.dhcp_access_mode=mode
+  if(mode==='allow')lan.dhcp_mac_deny=[]
+  if(mode==='deny')lan.dhcp_mac_allow=[]
+  pageDirty.markDirty()
+}
+function updateDhcpMac(kind:string,value:string) {
+  const lan=currentDhcpLan.value
+  if(!lan)return
+  if(kind==='allow')lan.dhcp_mac_allow=splitDNSAddresses(value)
+  else lan.dhcp_mac_deny=splitDNSAddresses(value)
+  pageDirty.markDirty()
+}
+function leaseToStatic(row:DHCPLease) {
+  const idx=cfg.value?.lans.findIndex(l=>l.name===row.lan) ?? -1
+  if(idx<0)return
+  selectedDhcpLanIdx.value=idx
+  dhcpTab.value='static'
+  openStaticLeaseDrawer(-1)
+  Object.assign(staticLeaseDraft,{mac:row.mac,ip:row.ip,hostname:row.hostname==='*'?'':row.hostname})
+}
+async function leaseToAllow(row:DHCPLease) {
+  const idx=cfg.value?.lans.findIndex(l=>l.name===row.lan) ?? -1
+  if(idx<0 || !await confirmDanger({title:'加入 DHCP 允许名单',message:'将切换到白名单模式，名单外的客户端无法取得新租约。请检查当前管理终端。',confirmText:'写入草稿'}))return
+  selectedDhcpLanIdx.value=idx;dhcpTab.value='advanced';changeDhcpAccess('allow')
+  const lan=currentDhcpLan.value
+  if(lan)lan.dhcp_mac_allow=[...new Set([...(lan.dhcp_mac_allow || []),row.mac])]
+}
+async function leaseToDeny(row:DHCPLease) {
+  const idx=cfg.value?.lans.findIndex(l=>l.name===row.lan) ?? -1
+  if(idx<0 || !await confirmDanger({title:'加入 DHCP 拒绝名单',message:'拒绝该客户端后续 DHCP 地址分配，现有网络连接可能仍有效。',confirmText:'写入草稿'}))return
+  selectedDhcpLanIdx.value=idx
+  dhcpTab.value='advanced'
+  changeDhcpAccess('deny')
+  const lan=currentDhcpLan.value
+  if(lan)lan.dhcp_mac_deny=[...new Set([...(lan.dhcp_mac_deny || []),row.mac])]
+}
 type DNSUpstreamHealth = { name: string; address: string; protocol: string; status: string }
 const dnsUpstreamHealth = ref<DNSUpstreamHealth[]>([])
 const dnsHealthLoading = ref(false)
@@ -856,11 +1117,8 @@ const connectedWanCount = computed(() => (cfg.value?.wans || []).filter((w) => i
 const currentDhcpLan = computed(() => cfg.value?.lans?.[selectedDhcpLanIdx.value] || cfg.value?.lans?.[0] || null)
 
 const filteredLeases = computed(() => {
-  const q = leaseSearch.value.trim().toLowerCase()
-  if (!q) return leases.value
-  return leases.value.filter(
-    (l) => l.ip.toLowerCase().includes(q) || l.mac.toLowerCase().includes(q) || (l.hostname || '').toLowerCase().includes(q),
-  )
+  const q=leaseSearch.value.trim().toLowerCase()
+  return leases.value.filter(l=>(!leaseLanFilter.value||l.lan===leaseLanFilter.value)&&(!leaseStatusFilter.value||l.status===leaseStatusFilter.value)&&(!q||[l.ip,l.mac,l.hostname,l.lan,l.pool,dhcpDeviceName(l.mac)].some(v=>(v||'').toLowerCase().includes(q))))
 })
 const leasePager = usePagination(filteredLeases, 20)
 
@@ -943,8 +1201,14 @@ async function reloadAll() {
 
 async function loadLeases() {
   leaseErr.value = ''
+  dhcpService.value = ''
+  dhcpSample.value = ''
+  dhcpPoolStatus.value = []
   try {
-    const res = await apiRequest<{ leases: DHCPLease[]; read_ok?: boolean; read_error?: string }>('/api/v1/network/dhcp/leases')
+    const res = await apiRequest<{ leases: DHCPLease[]; read_ok?: boolean; read_error?: string; service?: string; sampled_at?: string; pools?: typeof dhcpPoolStatus.value }>('/api/v1/network/dhcp/leases')
+    dhcpService.value = res.service || ''
+    dhcpSample.value = res.sampled_at || ''
+    dhcpPoolStatus.value = res.pools || []
     if (res.read_ok === false) {
       leaseErr.value = `读取 DHCP 租约失败：${res.read_error || '未知错误'}`
       leases.value = []
@@ -1133,10 +1397,13 @@ function saveLanDraft() {
 function openDhcpPoolDrawer(idx: number) {
   if (!cfg.value?.lans[idx]) return
   dhcpPoolEditIdx.value = idx
-  Object.assign(dhcpPoolDraft, cfg.value.lans[idx])
+  Object.assign(dhcpPoolDraft, {dhcp_start:'',dhcp_end:'',dhcp_lease_time:'12h',dhcp_enabled:false}, cfg.value.lans[idx])
   const lan = cfg.value.lans[idx]
   dhcpDNSDraft.value = (lan.dhcp_dns_servers || legacyDHCPDNS(lan)).join(', ')
   rdnssDraft.value = (lan.ipv6_dns_servers || []).join(', ')
+  primaryDraft.value = JSON.parse(JSON.stringify(lan.dhcp_primary || {}))
+  extraPoolsDraft.value = JSON.parse(JSON.stringify(lan.dhcp_pools || []))
+  dhcpExclusionsDraft.value = (lan.dhcp_exclusions || []).join(', ')
   dhcpPoolDrawerOpen.value = true
 }
 
@@ -1154,6 +1421,10 @@ function saveDhcpPoolDraft() {
     target.dhcp_options = (target.dhcp_options || []).filter(opt => !isLegacyDHCPDNS(opt))
   }
   target.ipv6_dns_servers = splitDNSAddresses(rdnssDraft.value)
+  target.dhcp_primary = primaryDraft.value
+  target.dhcp_pools = extraPoolsDraft.value
+  target.dhcp_exclusions = splitDNSAddresses(dhcpExclusionsDraft.value)
+  pageDirty.markDirty()
   dhcpPoolDrawerOpen.value = false
 }
 
@@ -1182,6 +1453,7 @@ function dhcpDNSDisplay(lan: LANConfig): string {
 function openStaticLeaseDrawer(idx: number) {
   staticLeaseEditIdx.value = idx
   const list = currentDhcpLan.value?.static_leases || []
+  Object.assign(staticLeaseDraft,{name:'',remark:'',disabled:false,gateway:'',dns_servers:[],client_id:''})
   if (idx >= 0 && list[idx]) Object.assign(staticLeaseDraft, list[idx])
   else Object.assign(staticLeaseDraft, { mac: '', ip: '', hostname: '' })
   staticLeaseDrawerOpen.value = true
@@ -1194,6 +1466,7 @@ function saveStaticLeaseDraft() {
   const copy = { ...staticLeaseDraft }
   if (staticLeaseEditIdx.value >= 0) lan.static_leases[staticLeaseEditIdx.value] = copy
   else lan.static_leases.push(copy)
+  pageDirty.markDirty()
   staticLeaseDrawerOpen.value = false
 }
 
@@ -1321,6 +1594,7 @@ async function commitConfig() {
       })
       cfg.value!.version = res.version
       pageDirty.endEdit()
+      if (props.activeId === 'NET-05') await loadLeases()
       notifySuccess(`配置已应用并生效（v${res.version}）`, '最近有效恢复点已同步更新')
     } catch (e: any) {
       notifyError('提交配置失败', `${formatErrorMessage(e)}（原有恢复点与当前编辑草稿均已保留）`)

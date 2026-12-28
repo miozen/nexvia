@@ -18,7 +18,21 @@ export interface WANConfig {
   health_interval_sec?: number
 }
 
-export interface DHCPStaticLease {
+export interface DHCPPoolSettings {
+  name?: string
+  remark?: string
+  disabled?: boolean
+  gateway?: string
+  dns_servers?: string[]
+  options?: { code: number; value: string }[]
+}
+export interface DHCPPool extends DHCPPoolSettings {
+  start: string
+  end: string
+  lease_time?: string
+}
+export interface DHCPStaticLease extends DHCPPoolSettings {
+  client_id?: string
   mac: string
   ip: string
   hostname?: string
@@ -40,6 +54,12 @@ export interface LANConfig {
   dhcp_dns_servers?: string[]
   ipv6_dns_servers?: string[]
   dhcp_options?: string[]
+  dhcp_primary?: DHCPPoolSettings
+  dhcp_pools?: DHCPPool[]
+  dhcp_exclusions?: string[]
+  dhcp_access_mode?: string
+  dhcp_mac_allow?: string[]
+  dhcp_mac_deny?: string[]
   static_leases?: DHCPStaticLease[]
   is_management: boolean
 }
@@ -237,6 +257,12 @@ export interface InterfaceSnapshot {
 }
 
 export interface DHCPLease {
+  client_id?: string
+  lan?: string
+  pool?: string
+  interface?: string
+  status?: string
+  remaining_seconds?: number
   expires_at: string
   mac: string
   ip: string

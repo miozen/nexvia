@@ -117,6 +117,14 @@ paths:
       responses:
         "200":
           description: Locate result (including hardware unsupported notice)
+  /api/v1/network/dhcp/restart:
+    post:
+      summary: Restart committed NexVia dnsmasq service (superadmin/operator + CSRF)
+      responses:
+        "200":
+          description: Service restarted and active
+        "400":
+          description: Restart rejected or failed
   /api/v1/network/dhcp/leases:
     get:
       summary: Read active dnsmasq DHCP leases from Linux host (NET-05)

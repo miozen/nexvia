@@ -1107,27 +1107,29 @@ func writeDHCPRange(b *strings.Builder, tag, start, end, lease string, exclusion
 	if err1 != nil || err2 != nil || !first.Is4() || !last.Is4() || first.Compare(last) > 0 {
 		return
 	}
-	var excluded []netip.Addr
+	type interval struct{ first, last netip.Addr }
+	var excluded []interval
 	for _, raw := range exclusions {
-		if addr, err := netip.ParseAddr(raw); err == nil && addr.Is4() && addr.Compare(first) >= 0 && addr.Compare(last) <= 0 {
-			excluded = append(excluded, addr)
+		a, b, err := domain.DHCPExclusion(raw)
+		if err == nil && a.Compare(last) <= 0 && b.Compare(first) >= 0 {
+			excluded = append(excluded, interval{a, b})
 		}
 	}
-	sort.Slice(excluded, func(i, j int) bool { return excluded[i].Compare(excluded[j]) < 0 })
+	sort.Slice(excluded, func(i, j int) bool { return excluded[i].first.Compare(excluded[j].first) < 0 })
 	wrote := false
 	cursor := first
-	for _, addr := range excluded {
-		if !cursor.IsValid() {
-			break
-		}
-		if addr.Compare(cursor) < 0 {
+	for _, ex := range excluded {
+		if ex.last.Compare(cursor) < 0 {
 			continue
 		}
-		if addr.Compare(cursor) > 0 {
-			fmt.Fprintf(b, "dhcp-range=set:%s,%s,%s,%s\n", tag, cursor, addr.Prev(), lease)
+		if ex.first.Compare(cursor) > 0 {
+			fmt.Fprintf(b, "dhcp-range=set:%s,%s,%s,%s\n", tag, cursor, ex.first.Prev(), lease)
 			wrote = true
 		}
-		cursor = addr.Next()
+		cursor = ex.last.Next()
+		if !cursor.IsValid() || cursor.Compare(last) > 0 {
+			break
+		}
 	}
 	if cursor.IsValid() && cursor.Compare(last) <= 0 {
 		fmt.Fprintf(b, "dhcp-range=set:%s,%s,%s,%s\n", tag, cursor, last, lease)
@@ -1207,8 +1209,36 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 		if !l.DHCPEnabled {
 			continue
 		}
-		hasAnyPool := (l.DHCPStart != "" && l.DHCPEnd != "") || len(l.DHCPPools) > 0
-		if !hasAnyPool {
+		pools := l.Pools()
+		active := false
+		subnetPools := map[netip.Prefix]bool{}
+		for _, p := range pools {
+			if !p.Disabled {
+				active = true
+				addr, err := netip.ParseAddr(p.Start)
+				if err == nil {
+					if subnet, ok := l.DHCPSubnet(addr); ok {
+						subnetPools[subnet.Masked()] = true
+					}
+				}
+			}
+		}
+		var staticSubnets []netip.Prefix
+		for _, sl := range l.StaticLeases {
+			if sl.Disabled {
+				continue
+			}
+			addr, err := netip.ParseAddr(sl.IP)
+			if err != nil {
+				continue
+			}
+			if subnet, ok := l.DHCPSubnet(addr); ok && !subnetPools[subnet.Masked()] {
+				staticSubnets = append(staticSubnets, subnet)
+				subnetPools[subnet.Masked()] = true
+				active = true
+			}
+		}
+		if !active {
 			continue
 		}
 		lease := l.DHCPLeaseTime
@@ -1216,54 +1246,123 @@ func RenderDnsmasq(cfg domain.BaseConfig) string {
 			lease = "12h"
 		}
 		fmt.Fprintf(&b, "interface=%s\n", l.BridgeName)
-		if l.DHCPStart != "" && l.DHCPEnd != "" {
-			writeDHCPRange(&b, l.Name, l.DHCPStart, l.DHCPEnd, lease, l.DHCPExclusions)
-		}
-		for _, pool := range l.DHCPPools {
+		emittedTags := map[string]bool{}
+		for i, pool := range pools {
+			if pool.Disabled {
+				continue
+			}
+			tag := l.Name
+			if i > 0 && (pool.Gateway != "" || len(pool.DNSServers) > 0 || len(pool.Options) > 0 || l.DHCPPrimary.Gateway != "" || len(l.DHCPPrimary.DNSServers) > 0 || len(l.DHCPPrimary.Options) > 0) {
+				tag = fmt.Sprintf("nx_pool_%s_%d", l.BridgeName, i)
+			}
 			pl := pool.LeaseTime
 			if pl == "" {
 				pl = lease
 			}
-			writeDHCPRange(&b, l.Name, pool.Start, pool.End, pl, l.DHCPExclusions)
-		}
-		// dnsmasq suppresses its implicit DHCP DNS option on a non-standard
-		// DNS port. Its 0.0.0.0 option placeholder selects the local address
-		// in the offered subnet, including additional IPv4 subnets.
-		if len(l.DHCPDNSServers) > 0 {
-			fmt.Fprintf(&b, "dhcp-option=tag:%s,option:dns-server,%s\n", l.Name, strings.Join(l.DHCPDNSServers, ","))
-		} else {
+			writeDHCPRange(&b, tag, pool.Start, pool.End, pl, l.DHCPExclusions)
+			if emittedTags[tag] {
+				continue
+			}
+			emittedTags[tag] = true
+			servers := pool.DNSServers
+			if len(servers) == 0 {
+				servers = l.DHCPDNSServers
+			}
 			hasLegacyDNS := false
 			for _, opt := range l.DHCPOptions {
 				hasLegacyDNS = hasLegacyDNS || domain.IsDHCPDNSOption(opt)
 			}
-			if !hasLegacyDNS {
-				fmt.Fprintf(&b, "dhcp-option=tag:%s,option:dns-server,0.0.0.0\n", l.Name)
+			if len(servers) > 0 {
+				fmt.Fprintf(&b, "dhcp-option=tag:%s,option:dns-server,%s\n", tag, strings.Join(servers, ","))
+			} else if !hasLegacyDNS {
+				fmt.Fprintf(&b, "dhcp-option=tag:%s,option:dns-server,0.0.0.0\n", tag)
+			}
+			for _, opt := range l.DHCPOptions {
+				if domain.IsDHCPDNSOption(opt) && len(servers) > 0 {
+					continue
+				}
+				if o := strings.TrimSpace(opt); o != "" {
+					fmt.Fprintf(&b, "dhcp-option=tag:%s,%s\n", tag, o)
+				}
+			}
+			if pool.Gateway != "" {
+				fmt.Fprintf(&b, "dhcp-option=tag:%s,option:router,%s\n", tag, pool.Gateway)
+			}
+			addr, _ := netip.ParseAddr(pool.Start)
+			subnet, ok := l.DHCPSubnet(addr)
+			if ok {
+				for _, opt := range pool.Options {
+					value, err := domain.DHCPOptionText(opt, subnet)
+					if err != nil {
+						continue
+					}
+					if opt.Code == 121 {
+						gateway := pool.Gateway
+						if gateway == "" {
+							gateway = subnet.Addr().String()
+						}
+						value += ",0.0.0.0/0," + gateway
+					}
+					fmt.Fprintf(&b, "dhcp-option=tag:%s,%s\n", tag, value)
+				}
 			}
 		}
-		for _, opt := range l.DHCPOptions {
-			if o := strings.TrimSpace(opt); o != "" {
-				fmt.Fprintf(&b, "dhcp-option=tag:%s,%s\n", l.Name, o)
+		// Native static-only ranges serve reservations even when no dynamic pool
+		// is enabled for the subnet. No unreserved address can be allocated.
+		for i, subnet := range staticSubnets {
+			tag := fmt.Sprintf("nx_static_%s_%d", l.BridgeName, i)
+			fmt.Fprintf(&b, "dhcp-range=set:%s,%s,static,%s\n", tag, subnet.Addr(), lease)
+			servers := l.DHCPDNSServers
+			hasLegacyDNS := false
+			for _, opt := range l.DHCPOptions {
+				hasLegacyDNS = hasLegacyDNS || domain.IsDHCPDNSOption(opt)
+				fmt.Fprintf(&b, "dhcp-option=tag:%s,%s\n", tag, opt)
+			}
+			if len(servers) > 0 {
+				fmt.Fprintf(&b, "dhcp-option=tag:%s,option:dns-server,%s\n", tag, strings.Join(servers, ","))
+			} else if !hasLegacyDNS {
+				fmt.Fprintf(&b, "dhcp-option=tag:%s,option:dns-server,0.0.0.0\n", tag)
 			}
 		}
-		for _, denyMAC := range l.DHCPMacDeny {
-			fmt.Fprintf(&b, "dhcp-mac=set:deny_%s,%s\n", l.Name, denyMAC)
-		}
-		if len(l.DHCPMacDeny) > 0 {
-			fmt.Fprintf(&b, "dhcp-ignore=tag:%s,tag:deny_%s\n", l.BridgeName, l.Name)
-		}
-		if len(l.DHCPMacAllow) > 0 {
-			for _, allowMAC := range l.DHCPMacAllow {
-				fmt.Fprintf(&b, "dhcp-mac=set:allow_%s,%s\n", l.Name, allowMAC)
+		if l.DHCPAccessMode != "none" {
+			for _, denyMAC := range l.DHCPMacDeny {
+				fmt.Fprintf(&b, "dhcp-mac=set:deny_%s,%s\n", l.Name, denyMAC)
 			}
-			fmt.Fprintf(&b, "dhcp-ignore=tag:%s,tag:!allow_%s\n", l.BridgeName, l.Name)
+			if len(l.DHCPMacDeny) > 0 {
+				fmt.Fprintf(&b, "dhcp-ignore=tag:%s,tag:deny_%s\n", l.BridgeName, l.Name)
+			}
+			if len(l.DHCPMacAllow) > 0 {
+				for _, allowMAC := range l.DHCPMacAllow {
+					fmt.Fprintf(&b, "dhcp-mac=set:allow_%s,%s\n", l.Name, allowMAC)
+				}
+				fmt.Fprintf(&b, "dhcp-ignore=tag:%s,tag:!allow_%s\n", l.BridgeName, l.Name)
+			}
 		}
-		for _, sl := range l.StaticLeases {
+		for i, sl := range l.StaticLeases {
+			if sl.Disabled {
+				continue
+			}
+			identity := sl.MAC
+			if sl.ClientID != "" {
+				identity += ",id:" + sl.ClientID
+			}
+			if sl.Gateway != "" || len(sl.DNSServers) > 0 {
+				tag := fmt.Sprintf("nx_host_%s_%d", l.BridgeName, i)
+				identity += ",set:" + tag
+				if sl.Gateway != "" {
+					fmt.Fprintf(&b, "dhcp-option=tag:%s,option:router,%s\n", tag, sl.Gateway)
+				}
+				if len(sl.DNSServers) > 0 {
+					fmt.Fprintf(&b, "dhcp-option=tag:%s,option:dns-server,%s\n", tag, strings.Join(sl.DNSServers, ","))
+				}
+			}
+			fmt.Fprintf(&b, "dhcp-host=tag:%s,%s,%s", l.BridgeName, identity, sl.IP)
 			if sl.Hostname != "" {
-				fmt.Fprintf(&b, "dhcp-host=tag:%s,%s,%s,%s\n", l.BridgeName, sl.MAC, sl.IP, sl.Hostname)
-			} else {
-				fmt.Fprintf(&b, "dhcp-host=tag:%s,%s,%s\n", l.BridgeName, sl.MAC, sl.IP)
+				fmt.Fprintf(&b, ",%s", sl.Hostname)
 			}
+			b.WriteString("\n")
 		}
+
 	}
 
 	b.WriteString("server=127.0.0.1#5335\n")

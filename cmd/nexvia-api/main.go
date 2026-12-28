@@ -72,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/config/trial-apply", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.handleTrialApply))
 	mux.HandleFunc("/api/v1/config/confirm", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.handleConfirmTrial))
 	mux.HandleFunc("/api/v1/network/interfaces/locate", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("locate_interface")))
+	mux.HandleFunc("/api/v1/network/dhcp/restart", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("restart_dhcp_service")))
 	mux.HandleFunc("/api/v1/network/dhcp/leases", s.requireAuth(false, nil, s.handleDHCPLeases))
 	mux.HandleFunc("/api/v1/network/routes", s.requireAuth(false, nil, s.proxyCtlGet("read_routes")))
 	mux.HandleFunc("/api/v1/security/neighbors", s.requireAuth(false, nil, s.proxyCtlGet("read_neighbors")))

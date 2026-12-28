@@ -324,32 +324,41 @@ func main() {
 				}, nil
 			},
 			"read_dhcp_leases": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-				type Lease struct {
-					ExpiresAt string `json:"expires_at"`
-					MAC       string `json:"mac"`
-					IP        string `json:"ip"`
-					Hostname  string `json:"hostname"`
+				var result map[string]any
+				err := trialCoord.WithRuntimeConfig(cfgStore, nil, func(cfg domain.BaseConfig) error {
+					state, _ := applier.Runner.Run(ctx, "systemctl", "show", "-p", "ActiveState", "-p", "SubState", "-p", "Result", "nexvia-dnsmasq.service")
+					result = readDHCPStatus(cfg, string(state))
+					return nil
+				})
+				return result, err
+			},
+			"restart_dhcp_service": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				writeMu.Lock()
+				defer writeMu.Unlock()
+				if !*applySystem {
+					return nil, errors.New("live system apply disabled")
 				}
-				leases := []Lease{}
-				raw, err := os.ReadFile("/var/lib/misc/dnsmasq.leases")
-				if err != nil {
-					if os.IsNotExist(err) {
-						return map[string]any{"leases": leases, "read_ok": true, "note": "lease file not yet created (no active leases)"}, nil
-					}
-					return map[string]any{"leases": leases, "read_ok": false, "read_error": err.Error()}, nil
+				if trialCoord.IsTrialPending() {
+					return nil, errors.New("conflict: active trial pending")
 				}
-				for _, line := range strings.Split(string(raw), "\n") {
-					fields := strings.Fields(line)
-					if len(fields) >= 4 {
-						leases = append(leases, Lease{
-							ExpiresAt: fields[0],
-							MAC:       fields[1],
-							IP:        fields[2],
-							Hostname:  fields[3],
-						})
-					}
+				if err := tx.RequireNoConfigRecovery(artStore); err != nil {
+					return nil, err
 				}
-				return map[string]any{"leases": leases, "read_ok": true}, nil
+				if _, err := cfgStore.CurrentConfig(); err != nil {
+					return nil, err
+				}
+				restartCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+				defer cancel()
+				if out, err := applier.Runner.Run(restartCtx, "dnsmasq", "--test", "--conf-file=/etc/dnsmasq.d/nexvia.conf"); err != nil {
+					return nil, fmt.Errorf("DHCP configuration precheck failed: %w: %s", err, out)
+				}
+				if out, err := applier.Runner.Run(restartCtx, "systemctl", "restart", "nexvia-dnsmasq.service"); err != nil {
+					return nil, fmt.Errorf("DHCP restart failed: %w: %s", err, out)
+				}
+				if out, err := applier.Runner.Run(restartCtx, "systemctl", "is-active", "nexvia-dnsmasq.service"); err != nil || strings.TrimSpace(string(out)) != "active" {
+					return nil, fmt.Errorf("DHCP service unhealthy after restart: %s", out)
+				}
+				return map[string]any{"service": "nexvia-dnsmasq.service", "active": true}, nil
 			},
 			"read_routes": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return adapter.ReadRoutes(ctx, applier.Runner), nil
@@ -1708,6 +1717,11 @@ func main() {
 				if err := p.Config.Validate(); err != nil {
 					return nil, err
 				}
+				if *applySystem {
+					if err := validateDHCPReservations(prevCfg, p.Config); err != nil {
+						return nil, err
+					}
+				}
 				// L02: Reject enabling Level-1 CN split for a family without a valid active OBJ-08 library
 				if p.Config.Policy.EnableLevel1CNv4 || p.Config.Policy.EnableLevel1CNv6 {
 					snap, sErr := ipListMgr.ActiveSnapshot()
@@ -1768,6 +1782,11 @@ func main() {
 				p.ExpectedVersion = prevCfg.Version
 				if err := p.Config.Validate(); err != nil {
 					return nil, err
+				}
+				if *applySystem {
+					if err := validateDHCPReservations(prevCfg, p.Config); err != nil {
+						return nil, err
+					}
 				}
 				timeoutSec := p.TimeoutSeconds
 				if timeoutSec <= 0 {

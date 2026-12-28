@@ -6,7 +6,6 @@ package domain
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -51,6 +50,7 @@ type DHCPPool struct {
 	Start     string `json:"start"`
 	End       string `json:"end"`
 	LeaseTime string `json:"lease_time,omitempty"`
+	DHCPPoolSettings
 }
 
 // DHCPStaticLease models NET-05 static MAC->IP reservations.
@@ -58,6 +58,8 @@ type DHCPStaticLease struct {
 	MAC      string `json:"mac"`
 	IP       string `json:"ip"`
 	Hostname string `json:"hostname,omitempty"`
+	DHCPPoolSettings
+	ClientID string `json:"client_id,omitempty"`
 }
 
 // IsDHCPDNSOption identifies the legacy DHCPv4 option 6 representation.
@@ -88,11 +90,13 @@ type LANConfig struct {
 	DHCPLeaseTime  string            `json:"dhcp_lease_time,omitempty"`
 	DHCPDNSServers []string          `json:"dhcp_dns_servers,omitempty"` // empty: offered subnet's router
 	IPv6DNSServers []string          `json:"ipv6_dns_servers,omitempty"` // empty: router link-local RDNSS
-	DHCPPools      []DHCPPool        `json:"dhcp_pools,omitempty"`       // N04 multi-pool
-	DHCPExclusions []string          `json:"dhcp_exclusions,omitempty"`  // N04 excluded IPs
-	DHCPMacAllow   []string          `json:"dhcp_mac_allow,omitempty"`   // N04 MAC allowlist
-	DHCPMacDeny    []string          `json:"dhcp_mac_deny,omitempty"`    // N04 MAC denylist
-	DHCPOptions    []string          `json:"dhcp_options,omitempty"`     // N04 custom DHCP options
+	DHCPPrimary    DHCPPoolSettings  `json:"dhcp_primary,omitzero"`
+	DHCPAccessMode string            `json:"dhcp_access_mode,omitempty"`
+	DHCPPools      []DHCPPool        `json:"dhcp_pools,omitempty"`      // N04 multi-pool
+	DHCPExclusions []string          `json:"dhcp_exclusions,omitempty"` // N04 excluded IPs
+	DHCPMacAllow   []string          `json:"dhcp_mac_allow,omitempty"`  // N04 MAC allowlist
+	DHCPMacDeny    []string          `json:"dhcp_mac_deny,omitempty"`   // N04 MAC denylist
+	DHCPOptions    []string          `json:"dhcp_options,omitempty"`    // N04 custom DHCP options
 	StaticLeases   []DHCPStaticLease `json:"static_leases,omitempty"`
 	IsManagement   bool              `json:"is_management"`
 }
@@ -270,7 +274,6 @@ func (c BaseConfig) Validate() error {
 			}
 		}
 		seenPrefixes = append(seenPrefixes, masked)
-		lanSubnets := []netip.Prefix{masked}
 		// N02: Validate ExtraCIDRs and reject overlaps
 		for _, ec := range l.ExtraCIDRs {
 			ep, err := netip.ParsePrefix(ec)
@@ -284,26 +287,6 @@ func (c BaseConfig) Validate() error {
 				}
 			}
 			seenPrefixes = append(seenPrefixes, em)
-			lanSubnets = append(lanSubnets, em)
-		}
-		inLANSubnets := func(addr netip.Addr) bool {
-			for _, sub := range lanSubnets {
-				if sub.Contains(addr) {
-					return true
-				}
-			}
-			return false
-		}
-		validPool := func(start, end netip.Addr) bool {
-			if !start.Is4() || !end.Is4() || start.Compare(end) > 0 {
-				return false
-			}
-			for _, sub := range lanSubnets {
-				if sub.Contains(start) && sub.Contains(end) {
-					return true
-				}
-			}
-			return false
 		}
 		for _, m := range l.Members {
 			if !ifaceNameRe.MatchString(m) {
@@ -318,15 +301,8 @@ func (c BaseConfig) Validate() error {
 			}
 			lanMemberOwner[m] = l.Name
 		}
-		if l.DHCPStart != "" || l.DHCPEnd != "" {
-			sAddr, err1 := netip.ParseAddr(l.DHCPStart)
-			eAddr, err2 := netip.ParseAddr(l.DHCPEnd)
-			if err1 != nil || err2 != nil {
-				return fmt.Errorf("invalid DHCP range %q - %q in LAN %q", l.DHCPStart, l.DHCPEnd, l.Name)
-			}
-			if !validPool(sAddr, eAddr) {
-				return fmt.Errorf("DHCP range %s-%s outside LAN %q subnet %s", sAddr, eAddr, l.Name, masked)
-			}
+		if err := ValidateDHCP(l); err != nil {
+			return err
 		}
 		for _, servers := range []struct {
 			addresses []string
@@ -344,33 +320,6 @@ func (c BaseConfig) Validate() error {
 		for _, opt := range l.DHCPOptions {
 			if len(l.DHCPDNSServers) > 0 && IsDHCPDNSOption(opt) {
 				return fmt.Errorf("LAN %q has both custom DNS servers and a legacy DHCP DNS option", l.Name)
-			}
-		}
-		// N04: Validate additional DHCP pools, exclusions, and MAC lists
-		for _, pool := range l.DHCPPools {
-			sAddr, err1 := netip.ParseAddr(pool.Start)
-			eAddr, err2 := netip.ParseAddr(pool.End)
-			if err1 != nil || err2 != nil || !validPool(sAddr, eAddr) {
-				return fmt.Errorf("invalid DHCP pool %q-%q in LAN %q", pool.Start, pool.End, l.Name)
-			}
-		}
-		for _, ex := range l.DHCPExclusions {
-			if addr, err := netip.ParseAddr(ex); err != nil || !addr.Is4() || !inLANSubnets(addr) {
-				return fmt.Errorf("invalid DHCP exclusion IP %q in LAN %q", ex, l.Name)
-			}
-		}
-		for _, mac := range append(append([]string(nil), l.DHCPMacAllow...), l.DHCPMacDeny...) {
-			if _, err := net.ParseMAC(mac); err != nil {
-				return fmt.Errorf("invalid DHCP MAC filter %q in LAN %q", mac, l.Name)
-			}
-		}
-		for _, sl := range l.StaticLeases {
-			if _, err := net.ParseMAC(sl.MAC); err != nil {
-				return fmt.Errorf("invalid static lease MAC %q in LAN %q", sl.MAC, l.Name)
-			}
-			ipAddr, err := netip.ParseAddr(sl.IP)
-			if err != nil || !inLANSubnets(ipAddr) {
-				return fmt.Errorf("static lease IP %q outside LAN %q subnet %s", sl.IP, l.Name, masked)
 			}
 		}
 		if l.IsManagement {
@@ -569,6 +518,9 @@ func IsHighRiskChange(prev, next BaseConfig) (bool, string) {
 	pMgmt, pOK := findMgmt(prev)
 	nMgmt, nOK := findMgmt(next)
 	if pOK && nOK {
+		if pMgmt.DHCPAccessMode != nMgmt.DHCPAccessMode || strings.Join(pMgmt.DHCPMacAllow, ",") != strings.Join(nMgmt.DHCPMacAllow, ",") || strings.Join(pMgmt.DHCPMacDeny, ",") != strings.Join(nMgmt.DHCPMacDeny, ",") {
+			return true, "management LAN DHCP access control changed"
+		}
 		if pMgmt.CIDR != nMgmt.CIDR {
 			return true, "management LAN CIDR changed"
 		}
