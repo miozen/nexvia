@@ -511,14 +511,17 @@
       <div class="nx-pagehead">
         <div>
           <h1>基础防火墙</h1>
-          <div class="nx-pagehead-sub">维护外网默认拒绝、跨内网隔离与管理访问边界，底线规则不可被业务策略绕过。</div>
+          <div class="nx-pagehead-sub">维护外网默认拒绝、跨内网隔离与管理访问边界；基础防护始终开启，底线规则不可被业务策略绕过。</div>
         </div>
         <div class="nx-pagehead-actions">
+          <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
+          <el-button size="small" plain @click="emit('navigate', 'SEC-02')">ACL 访问控制</el-button>
+          <el-button size="small" type="warning" :disabled="readonly" :loading="saving" @click="startTrialApply">120 秒试生效</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
       </div>
 
-      <div class="nx-kpi-grid">
+      <div class="nx-kpi-grid" style="margin-bottom: 12px">
         <div class="nx-kpi-card">
           <div class="nx-kpi-label">WAN 入站基线</div>
           <div style="margin-top: 4px"><span class="nx-badge ok">默认拒绝（已强制开启）</span></div>
@@ -532,26 +535,72 @@
           </div>
         </div>
         <div class="nx-kpi-card">
-          <div class="nx-kpi-label">公网管理访问</div>
-          <div style="margin-top: 4px"><span class="nx-badge ok">永久禁止（仅限受信任 LAN）</span></div>
+          <div class="nx-kpi-label">受信任管理 LAN</div>
+          <div style="margin-top: 4px">
+            <span class="nx-badge info">{{ cfg.lans.filter((l) => l.is_management).map((l) => `${l.name} (${l.cidr})`).join('、') || '未配置' }}</span>
+          </div>
+        </div>
+        <div class="nx-kpi-card">
+          <div class="nx-kpi-label">公网 Web / SSH 管理</div>
+          <div style="margin-top: 4px"><span class="nx-badge ok">默认禁止（仅限受信任 LAN）</span></div>
         </div>
       </div>
 
-      <el-card shadow="never">
-        <el-form label-width="200px" size="small" :disabled="readonly">
+      <el-card shadow="never" style="margin-bottom: 12px">
+        <template #header><span>基础安全策略开关</span></template>
+        <el-form label-width="210px" size="small" :disabled="readonly">
           <el-form-item label="WAN 入站默认拒绝">
             <el-switch v-model="cfg.security.wan_default_drop" disabled />
-            <span class="hint">安全基线强制开启，仅放行必要 ICMPv6 与已建立回程连接</span>
+            <span class="hint">安全基线强制开启，仅放行必要 ICMPv6 与已建立/相关回程连接</span>
           </el-form-item>
           <el-form-item label="跨 LAN 默认隔离">
             <el-switch v-model="cfg.security.cross_lan_isolated" />
-            <span class="hint">开启后不同 LAN 网段间默认禁止互访，需在 ACL 访问控制中显式放行</span>
+            <span class="hint">开启后不同独立 LAN 网段间默认禁止互访，需在「ACL 访问控制 (SEC-02)」显式放行（变更建议走 120 秒试生效）</span>
           </el-form-item>
           <el-form-item label="桥接流量直通安全 (bridge-nf=0)">
             <el-switch v-model="cfg.policy.disable_bridge_nf" />
-            <span class="hint">保持同网桥内二层通信不受三层防火墙误拦截</span>
+            <span class="hint">保持同网桥内二层通信与 Docker/Hairpin 转发不受三层防火墙误拦截</span>
           </el-form-item>
         </el-form>
+      </el-card>
+
+      <el-card shadow="never" style="margin-bottom: 12px">
+        <template #header>
+          <div style="display: flex; justify-content: space-between; align-items: center">
+            <span>区域默认策略（内置基线只读）</span>
+            <span class="hint" style="margin: 0">自定义例外请通过 SEC-02 / SEC-04 配置</span>
+          </div>
+        </template>
+        <el-table
+          :data="[
+            { dir: 'LAN → 互联网', act: '允许（受 ACL/分流约束）', tone: 'ok', fam: 'IPv4 / IPv6', target: 'SEC-02', label: 'ACL 规则' },
+            { dir: '独立 LAN ↔ 独立 LAN', act: cfg.security.cross_lan_isolated ? '默认拒绝隔离' : '允许互访', tone: cfg.security.cross_lan_isolated ? 'ok' : 'warn', fam: 'IPv4 / IPv6', target: 'SEC-02', label: '跨 LAN 放行' },
+            { dir: 'LAN → 路由器管理 (443/22)', act: '仅受信任管理 LAN 允许', tone: 'ok', fam: 'IPv4 / IPv6', target: 'NET-03', label: '管理 LAN 设置' },
+            { dir: 'WAN → 本机及 LAN（未经请求新入站）', act: '默认拒绝（DROP）', tone: 'ok', fam: 'IPv4 / IPv6', target: 'SEC-04', label: '端口映射 / IPv6 入站' },
+            { dir: '已建立 / 相关回程连接', act: '允许（明确 ACL 拒绝优先阻断）', tone: 'info', fam: 'IPv4 / IPv6', target: 'SEC-02', label: 'ACL 规则' },
+          ]"
+          size="small"
+          border
+        >
+          <el-table-column prop="dir" label="来源 → 目标区域" min-width="200" />
+          <el-table-column label="默认动作" width="210">
+            <template #default="{ row }"><StatusBadge :tone="row.tone" :label="row.act" /></template>
+          </el-table-column>
+          <el-table-column prop="fam" label="适用地址族" width="110" />
+          <el-table-column label="例外管理入口" width="150">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="emit('navigate', row.target)">{{ row.label }}</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+
+      <el-card shadow="never">
+        <template #header><span>内置必要协议与基础保护（只读受保护）</span></template>
+        <div class="nx-notice-bar info">
+          <span>ⓘ</span>
+          <div>系统内置状态连接跟踪（conntrack）、按用途放行 DHCP/DHCPv6/PD/RA/NDP 及必要 ICMP/ICMPv6（含 PMTU 路径发现）、非管理 LAN 阻断 443/22 管理端口、以及防 IPv6 PD 伪造源保护；所有基础保护不可被一键关闭，也不因代理或 Docker 绕过。</div>
+        </div>
       </el-card>
     </template>
 
@@ -563,49 +612,96 @@
           <div class="nx-pagehead-sub">配置自动 IPv4 源地址转换与自定义 SNAT/豁免规则；IPv6 严格保持原生双栈零 NAT66。</div>
         </div>
         <div class="nx-pagehead-actions">
+          <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
+          <el-button size="small" plain @click="emit('navigate', 'SEC-04')">端口映射 (SEC-04)</el-button>
           <el-button size="small" :disabled="readonly" @click="openNatDrawer(-1)">＋ 新增自定义规则</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
       </div>
 
+      <div class="nx-kpi-grid" style="margin-bottom: 12px">
+        <div class="nx-kpi-card">
+          <div class="nx-kpi-label">自动 IPv4 源 NAT</div>
+          <div style="margin-top: 4px"><span class="nx-badge" :class="autoNAT ? 'ok' : 'warn'">{{ autoNAT ? '已启用 (Masquerade)' : '已关闭' }}</span></div>
+        </div>
+        <div class="nx-kpi-card">
+          <div class="nx-kpi-label">IPv6 地址转换</div>
+          <div style="margin-top: 4px"><span class="nx-badge ok">原生双栈（零 NAT66）</span></div>
+        </div>
+        <div class="nx-kpi-card">
+          <div class="nx-kpi-label">自定义 SNAT / 豁免规则</div>
+          <div class="nx-kpi-val">{{ (cfg.security.nat_rules || []).length }} 条</div>
+        </div>
+        <div class="nx-kpi-card">
+          <div class="nx-kpi-label">已配置 WAN 出口</div>
+          <div class="nx-kpi-val">{{ cfg.wans.length }} 条</div>
+        </div>
+      </div>
+
       <el-tabs v-model="natTab" type="border-card">
         <el-tab-pane label="基础 IPv4 NAT" name="basic">
-          <el-form label-width="190px" size="small" :disabled="readonly">
+          <el-form label-width="200px" size="small" :disabled="readonly" style="margin-bottom: 14px">
             <el-form-item label="自动 IPv4 Masquerade">
               <el-switch v-model="autoNAT" />
-              <span class="hint">内网经 WAN 访问公网时自动执行 IPv4 源地址伪装</span>
+              <span class="hint">内网（含主网段与扩展网段）经 WAN 访问公网时自动执行 IPv4 源地址伪装</span>
             </el-form-item>
             <el-form-item label="IPv6 原生双栈（零 NAT66）">
               <el-switch v-model="cfg.policy.preserve_nat66_zero" disabled />
               <span class="hint">架构基线强制关闭 NAT66，保障公网 IPv6 端到端可达</span>
             </el-form-item>
           </el-form>
-        </el-tab-pane>
-
-        <el-tab-pane label="自定义 SNAT 与豁免" name="custom">
-          <el-table :data="cfg.security.nat_rules || []" size="small" border empty-text="暂无自定义 SNAT 或豁免规则">
-            <el-table-column prop="name" label="规则名称" width="140" />
-            <el-table-column label="源 CIDR" width="160"><template #default="{ row }"><span class="nx-mono">{{ row.src_cidr }}</span></template></el-table-column>
-            <el-table-column prop="out_wan" label="出站 WAN" width="110" />
-            <el-table-column label="动作" width="120">
-              <template #default="{ row }">
-                <span class="nx-badge" :class="row.action === 'exempt' ? 'info' : 'ok'">{{ row.action }}</span>
+          <el-table :data="cfg.wans" size="small" border empty-text="暂无 WAN 接口">
+            <el-table-column prop="name" label="逻辑 WAN" width="110" />
+            <el-table-column prop="interface" label="物理接口" width="120" />
+            <el-table-column prop="mode" label="接入模式" width="100" />
+            <el-table-column prop="route_table" label="路由表 ID" width="95" />
+            <el-table-column label="IPv4 自动源 NAT">
+              <template #default>
+                <StatusBadge :tone="autoNAT ? 'ok' : 'warn'" :label="autoNAT ? '自动 Masquerade' : '已关闭（需上游回程或自定义规则）'" />
               </template>
             </el-table-column>
-            <el-table-column label="SNAT 目标 IP"><template #default="{ row }"><span class="nx-mono">{{ row.snat_ip || '-' }}</span></template></el-table-column>
-            <el-table-column label="操作" width="130">
-              <template #default="{ $index, row }">
-                <el-button size="small" link type="primary" :disabled="readonly" @click="openNatDrawer($index)">编辑</el-button>
-                <el-button size="small" link type="danger" :disabled="readonly" @click="removeNatRule($index, row.name)">删除</el-button>
+            <el-table-column label="操作" width="110">
+              <template #default>
+                <el-button link type="primary" size="small" @click="emit('navigate', 'NET-02')">外网设置</el-button>
               </template>
             </el-table-column>
           </el-table>
         </el-tab-pane>
 
+        <el-tab-pane label="自定义 SNAT 与豁免" name="custom">
+          <el-table :data="cfg.security.nat_rules || []" size="small" border empty-text="暂无自定义 SNAT 或豁免规则">
+            <el-table-column label="顺序" width="56"><template #default="{ $index }"><span class="nx-mono">#{{ $index + 1 }}</span></template></el-table-column>
+            <el-table-column prop="name" label="规则名称" width="140" />
+            <el-table-column label="源 IPv4 CIDR" width="160"><template #default="{ row }"><span class="nx-mono">{{ row.src_cidr || '任意 IPv4' }}</span></template></el-table-column>
+            <el-table-column prop="out_wan" label="实际出站 WAN" width="115" />
+            <el-table-column label="转换动作" width="150">
+              <template #default="{ row }">
+                <StatusBadge
+                  :tone="row.action === 'exempt' ? 'info' : 'ok'"
+                  :label="row.action === 'exempt' ? '不转换 (NAT 豁免)' : row.action === 'snat' ? '指定源 IP (SNAT)' : '自动伪装 (Masquerade)'"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="指定源 IPv4"><template #default="{ row }"><span class="nx-mono">{{ row.snat_ip || '-' }}</span></template></el-table-column>
+            <el-table-column label="操作" width="190" fixed="right">
+              <template #default="{ $index, row }">
+                <el-button size="small" link :disabled="readonly || $index === 0" @click="moveNatRule($index, -1)">上移</el-button>
+                <el-button size="small" link :disabled="readonly || $index === (cfg.security.nat_rules?.length || 1) - 1" @click="moveNatRule($index, 1)">下移</el-button>
+                <el-button size="small" link type="primary" :disabled="readonly" @click="openNatDrawer($index)">编辑</el-button>
+                <el-button size="small" link type="danger" :disabled="readonly" @click="removeNatRule($index, row.name)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div class="nx-notice-bar info" style="margin-top: 10px">
+            <span>ⓘ</span>
+            <div>默认兜底：未命中以上自定义规则的 IPv4 出站流量，按「基础 IPv4 NAT」自动 Masquerade 开关执行（当前：<b>{{ autoNAT ? '开启' : '关闭' }}</b>）；「不转换」终止后续自动 NAT。</div>
+          </div>
+        </el-tab-pane>
+
         <el-tab-pane label="生效边界说明" name="info">
           <div class="nx-notice-bar">
             <span>ⓘ</span>
-            <div>自定义豁免规则优先于自动 Masquerade 生效；端口映射的入站连接自动携带连接标记，避免错误进入代理通道。</div>
+            <div>自定义豁免与 SNAT 规则按顺序首条匹配、优先于自动 Masquerade 生效；端口映射的入站连接自动携带连接标记，避免错误进入代理通道；仅作用于 IPv4，原生 IPv6 始终不进行 NAT66 转换。</div>
           </div>
         </el-tab-pane>
       </el-tabs>
@@ -1591,6 +1687,15 @@ async function removeStaticLease(idx: number, target: string) {
   if (!ok) return
   lan.static_leases.splice(idx, 1)
   pageDirty.markDirty()
+}
+
+function moveNatRule(idx: number, delta: number) {
+  const list = cfg.value?.security.nat_rules
+  if (!list) return
+  const target = idx + delta
+  if (target < 0 || target >= list.length) return
+  const [moved] = list.splice(idx, 1)
+  list.splice(target, 0, moved)
 }
 
 async function removeNatRule(idx: number, name: string) {

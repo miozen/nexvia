@@ -1161,6 +1161,9 @@ func writeCustomPathRule(b *strings.Builder, cp domain.CustomPathRule, obj domai
 }
 
 func writeACLRule(b *strings.Builder, acl domain.ACLRule, obj domain.ObjectCatalog, index int) {
+	if acl.Disabled {
+		return
+	}
 	// V01: Distinguish "no group selected" vs "group selected with 0 members".
 	// An empty object group MUST match ZERO traffic (never drop saddr/daddr to match all!).
 	var srcs []string
@@ -1168,11 +1171,33 @@ func writeACLRule(b *strings.Builder, acl domain.ACLRule, obj domain.ObjectCatal
 		srcs = append(srcs, acl.SrcCIDR)
 	}
 	if acl.SrcGroup != "" {
-		srcs = append(srcs, obj.IPGroups[acl.SrcGroup]...)
-		if len(srcs) == 0 {
+		members := obj.IPGroups[acl.SrcGroup]
+		if len(members) == 0 && acl.SrcCIDR == "" && acl.SrcDeviceGroup == "" {
 			return // Selected SrcGroup is empty -> zero-match rule
 		}
-	} else if len(srcs) == 0 {
+		srcs = append(srcs, members...)
+	}
+	if acl.SrcDeviceGroup != "" {
+		devNames := obj.DeviceGroups[acl.SrcDeviceGroup]
+		if len(devNames) == 0 {
+			return
+		}
+		devByName := map[string]domain.DeviceEntry{}
+		for _, d := range obj.Devices {
+			devByName[d.Name] = d
+		}
+		matched := false
+		for _, dn := range devNames {
+			if d, ok := devByName[dn]; ok && d.IP != "" {
+				srcs = append(srcs, d.IP)
+				matched = true
+			}
+		}
+		if !matched {
+			return
+		}
+	}
+	if len(srcs) == 0 {
 		srcs = []string{""}
 	}
 
@@ -1187,6 +1212,91 @@ func writeACLRule(b *strings.Builder, acl domain.ACLRule, obj domain.ObjectCatal
 		}
 	} else if len(dsts) == 0 {
 		dsts = []string{""}
+	}
+
+	// Resolve optional OBJ-05 port group
+	var portGroupClauses []string
+	if acl.PortGroup != "" {
+		entries := obj.PortGroups[acl.PortGroup]
+		if len(entries) == 0 {
+			return
+		}
+		var tcpPorts, udpPorts []string
+		for _, raw := range entries {
+			s := strings.ToLower(strings.TrimSpace(raw))
+			switch {
+			case strings.HasPrefix(s, "tcp:"):
+				tcpPorts = append(tcpPorts, strings.TrimPrefix(s, "tcp:"))
+			case strings.HasPrefix(s, "udp:"):
+				udpPorts = append(udpPorts, strings.TrimPrefix(s, "udp:"))
+			case strings.HasPrefix(s, "both:"):
+				p := strings.TrimPrefix(s, "both:")
+				tcpPorts = append(tcpPorts, p)
+				udpPorts = append(udpPorts, p)
+			default:
+				tcpPorts = append(tcpPorts, s)
+				udpPorts = append(udpPorts, s)
+			}
+		}
+		if len(tcpPorts) > 0 && (acl.Proto == "" || acl.Proto == "any" || acl.Proto == "tcp") {
+			portGroupClauses = append(portGroupClauses, "tcp dport { "+strings.Join(tcpPorts, ", ")+" }")
+		}
+		if len(udpPorts) > 0 && (acl.Proto == "" || acl.Proto == "any" || acl.Proto == "udp") {
+			portGroupClauses = append(portGroupClauses, "udp dport { "+strings.Join(udpPorts, ", ")+" }")
+		}
+		if len(portGroupClauses) == 0 {
+			return
+		}
+	} else {
+		portGroupClauses = []string{""}
+	}
+
+	// Resolve optional OBJ-07 time group
+	var timeClauses []string
+	if acl.TimeGroup != "" {
+		var tg *domain.TimeGroup
+		for i := range obj.TimeGroups {
+			if obj.TimeGroups[i].Name == acl.TimeGroup {
+				tg = &obj.TimeGroups[i]
+				break
+			}
+		}
+		if tg == nil || len(tg.Days) == 0 {
+			return
+		}
+		dayFull := map[string]string{
+			"Sun": `"Sunday"`, "Mon": `"Monday"`, "Tue": `"Tuesday"`,
+			"Wed": `"Wednesday"`, "Thu": `"Thursday"`, "Fri": `"Friday"`, "Sat": `"Saturday"`,
+		}
+		nextDayMap := map[string]string{
+			"Sun": `"Monday"`, "Mon": `"Tuesday"`, "Tue": `"Wednesday"`,
+			"Wed": `"Thursday"`, "Thu": `"Friday"`, "Fri": `"Saturday"`, "Sat": `"Sunday"`,
+		}
+		var days, nextDays []string
+		for _, d := range tg.Days {
+			if f, ok := dayFull[d]; ok {
+				days = append(days, f)
+				nextDays = append(nextDays, nextDayMap[d])
+			}
+		}
+		if len(days) == 0 {
+			return
+		}
+		dayExpr := "meta day { " + strings.Join(days, ", ") + " }"
+		if tg.StartTime != "" && tg.EndTime != "" {
+			if tg.StartTime < tg.EndTime {
+				timeClauses = append(timeClauses, fmt.Sprintf(`%s meta hour %q-%q`, dayExpr, tg.StartTime, tg.EndTime))
+			} else {
+				timeClauses = append(timeClauses,
+					fmt.Sprintf(`%s meta hour >= %q`, dayExpr, tg.StartTime),
+					fmt.Sprintf(`meta day { %s } meta hour < %q`, strings.Join(nextDays, ", "), tg.EndTime),
+				)
+			}
+		} else {
+			timeClauses = append(timeClauses, dayExpr)
+		}
+	} else {
+		timeClauses = []string{""}
 	}
 
 	for _, s := range srcs {
@@ -1209,42 +1319,52 @@ func writeACLRule(b *strings.Builder, acl domain.ACLRule, obj domain.ObjectCatal
 			if sFam != "" && dFam != "" && sFam != dFam {
 				continue
 			}
-			var parts []string
-			if s != "" {
-				parts = append(parts, fmt.Sprintf("%s saddr %s", sFam, s))
-			}
-			if d != "" {
-				parts = append(parts, fmt.Sprintf("%s daddr %s", dFam, d))
-			}
-			if acl.Proto == "tcp" || acl.Proto == "udp" {
-				if acl.DstPort > 0 {
-					parts = append(parts, fmt.Sprintf("%s dport %d", acl.Proto, acl.DstPort))
-				} else {
-					parts = append(parts, fmt.Sprintf("meta l4proto %s", acl.Proto))
+			for _, pgc := range portGroupClauses {
+				for _, tc := range timeClauses {
+					var parts []string
+					if s != "" {
+						parts = append(parts, fmt.Sprintf("%s saddr %s", sFam, s))
+					}
+					if d != "" {
+						parts = append(parts, fmt.Sprintf("%s daddr %s", dFam, d))
+					}
+					if pgc != "" {
+						parts = append(parts, pgc)
+					} else if acl.Proto == "tcp" || acl.Proto == "udp" {
+						if acl.DstPort > 0 {
+							parts = append(parts, fmt.Sprintf("%s dport %d", acl.Proto, acl.DstPort))
+						} else {
+							parts = append(parts, fmt.Sprintf("meta l4proto %s", acl.Proto))
+						}
+					} else {
+						switch acl.Proto {
+						case "icmp":
+							if sFam == "ip6" || dFam == "ip6" {
+								continue
+							}
+							parts = append(parts, "meta l4proto icmp")
+						case "icmpv6":
+							if sFam == "ip" || dFam == "ip" {
+								continue
+							}
+							parts = append(parts, "meta l4proto ipv6-icmp")
+						case "", "any":
+						default:
+							continue
+						}
+					}
+					if tc != "" {
+						parts = append(parts, tc)
+					}
+					if len(parts) == 0 {
+						continue
+					}
+					if acl.ExpiresAt != "" {
+						parts = append(parts, fmt.Sprintf("meta nfproto @acl_time_%d", index))
+					}
+					fmt.Fprintf(b, "        %s %s\n", strings.Join(parts, " "), acl.Action)
 				}
 			}
-			switch acl.Proto {
-			case "icmp":
-				if sFam == "ip6" || dFam == "ip6" {
-					continue
-				}
-				parts = append(parts, "meta l4proto icmp")
-			case "icmpv6":
-				if sFam == "ip" || dFam == "ip" {
-					continue
-				}
-				parts = append(parts, "meta l4proto ipv6-icmp")
-			case "tcp", "udp", "", "any":
-			default:
-				continue
-			}
-			if len(parts) == 0 {
-				continue
-			}
-			if acl.ExpiresAt != "" {
-				parts = append(parts, fmt.Sprintf("meta nfproto @acl_time_%d", index))
-			}
-			fmt.Fprintf(b, "        %s %s\n", strings.Join(parts, " "), acl.Action)
 		}
 	}
 }

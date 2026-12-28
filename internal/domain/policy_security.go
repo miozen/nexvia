@@ -234,16 +234,21 @@ func (p PolicyConfig) Validate(obj ObjectCatalog) error {
 
 // ACLRule models SEC-02 (ordered first-match).
 type ACLRule struct {
-	Name      string `json:"name"`
-	Direction string `json:"direction,omitempty"` // forward | input (default forward)
-	SrcGroup  string `json:"src_group,omitempty"`
-	DstGroup  string `json:"dst_group,omitempty"`
-	SrcCIDR   string `json:"src_cidr,omitempty"`
-	DstCIDR   string `json:"dst_cidr,omitempty"`
-	Proto     string `json:"proto,omitempty"` // tcp | udp | icmp | icmpv6 | any
-	DstPort   int    `json:"dst_port,omitempty"`
-	Action    string `json:"action"`               // accept | drop | reject
-	ExpiresAt string `json:"expires_at,omitempty"` // Optional RFC3339 expiry (N05)
+	Name           string `json:"name"`
+	Disabled       bool   `json:"disabled,omitempty"`
+	Direction      string `json:"direction,omitempty"`        // forward | input (default forward)
+	SrcDeviceGroup string `json:"src_device_group,omitempty"` // OBJ-01 device group
+	SrcGroup       string `json:"src_group,omitempty"`        // OBJ-02 IP group
+	DstGroup       string `json:"dst_group,omitempty"`        // OBJ-02 IP group
+	SrcCIDR        string `json:"src_cidr,omitempty"`
+	DstCIDR        string `json:"dst_cidr,omitempty"`
+	Proto          string `json:"proto,omitempty"`      // tcp | udp | icmp | icmpv6 | any
+	DstPort        int    `json:"dst_port,omitempty"`   // single destination port
+	PortGroup      string `json:"port_group,omitempty"` // OBJ-05 port group
+	TimeGroup      string `json:"time_group,omitempty"` // OBJ-07 time group
+	Action         string `json:"action"`               // accept | drop | reject
+	ExpiresAt      string `json:"expires_at,omitempty"` // Optional RFC3339 expiry (N05)
+	Remark         string `json:"remark,omitempty"`
 }
 
 // StaticNeighbor models SEC-05 static ARP/NDP bindings.
@@ -309,6 +314,10 @@ func (s SecurityConfig) Validate(obj ObjectCatalog) error {
 	if !s.WANDefaultDrop {
 		return errors.New("security baseline violation: wan_default_drop must remain true")
 	}
+	timeGroupNames := map[string]bool{}
+	for _, tg := range obj.TimeGroups {
+		timeGroupNames[tg.Name] = true
+	}
 	for _, r := range s.ACLRules {
 		if r.Direction != "" && r.Direction != "forward" && r.Direction != "input" {
 			return fmt.Errorf("invalid ACL direction %q in rule %q", r.Direction, r.Name)
@@ -337,6 +346,11 @@ func (s SecurityConfig) Validate(obj ObjectCatalog) error {
 				return fmt.Errorf("ACL rule %q has invalid expiry", r.Name)
 			}
 		}
+		if r.SrcDeviceGroup != "" {
+			if _, ok := obj.DeviceGroups[r.SrcDeviceGroup]; !ok {
+				return fmt.Errorf("ACL rule %q references unknown src_device_group %q", r.Name, r.SrcDeviceGroup)
+			}
+		}
 		if r.SrcGroup != "" {
 			if _, ok := obj.IPGroups[r.SrcGroup]; !ok {
 				return fmt.Errorf("ACL rule %q references unknown src_group %q", r.Name, r.SrcGroup)
@@ -347,12 +361,36 @@ func (s SecurityConfig) Validate(obj ObjectCatalog) error {
 				return fmt.Errorf("ACL rule %q references unknown dst_group %q", r.Name, r.DstGroup)
 			}
 		}
+		if r.PortGroup != "" {
+			if _, ok := obj.PortGroups[r.PortGroup]; !ok {
+				return fmt.Errorf("ACL rule %q references unknown port_group %q", r.Name, r.PortGroup)
+			}
+		}
+		if r.TimeGroup != "" && !timeGroupNames[r.TimeGroup] {
+			return fmt.Errorf("ACL rule %q references unknown time_group %q", r.Name, r.TimeGroup)
+		}
 	}
 	for _, nr := range s.NATRules {
 		if nr.Action != "masquerade" && nr.Action != "snat" && nr.Action != "exempt" {
 			return fmt.Errorf("NAT rule %q has invalid action %q", nr.Name, nr.Action)
 		}
+		if nr.SrcCIDR != "" {
+			if p, err := netip.ParsePrefix(nr.SrcCIDR); err != nil {
+				if a, aErr := netip.ParseAddr(nr.SrcCIDR); aErr != nil || !a.Is4() {
+					return fmt.Errorf("NAT rule %q has invalid IPv4 src_cidr %q", nr.Name, nr.SrcCIDR)
+				}
+			} else if !p.Addr().Is4() {
+				return fmt.Errorf("NAT rule %q src_cidr %q must be IPv4 (zero NAT66)", nr.Name, nr.SrcCIDR)
+			}
+		}
+		if nr.Action == "snat" {
+			if a, err := netip.ParseAddr(nr.SNATIP); err != nil || !a.Is4() {
+				return fmt.Errorf("NAT rule %q requires valid IPv4 snat_ip", nr.Name)
+			}
+		}
 	}
+	seenPFv4 := map[string]bool{}
+	seenPFv6 := map[string]bool{}
 	for _, pf := range s.PortForwards {
 		if pf.ExtPort < 1 || pf.ExtPort > 65535 || pf.IntPort < 1 || pf.IntPort > 65535 {
 			return fmt.Errorf("port forward %q has invalid port", pf.Name)
@@ -364,13 +402,30 @@ func (s SecurityConfig) Validate(obj ObjectCatalog) error {
 		if pf.Proto != "" && pf.Proto != "tcp" && pf.Proto != "udp" {
 			return fmt.Errorf("port forward %q has invalid protocol", pf.Name)
 		}
-		if addr.Is6() && (pf.ExtPort != pf.IntPort || pf.HairpinNAT || pf.WANIP != "") {
-			return fmt.Errorf("IPv6 native ingress %q requires identical ports and no NAT options", pf.Name)
+		proto := pf.Proto
+		if proto == "" {
+			proto = "tcp"
 		}
-		if pf.WANIP != "" {
-			if a, err := netip.ParseAddr(pf.WANIP); err != nil || !a.Is4() {
-				return fmt.Errorf("port forward %q has invalid IPv4 WAN address", pf.Name)
+		if addr.Is6() {
+			if pf.ExtPort != pf.IntPort || pf.HairpinNAT || pf.WANIP != "" {
+				return fmt.Errorf("IPv6 native ingress %q requires identical ports and no NAT options", pf.Name)
 			}
+			k := fmt.Sprintf("%s|%s|%s|%d", pf.WANName, proto, addr.String(), pf.IntPort)
+			if seenPFv6[k] {
+				return fmt.Errorf("duplicate IPv6 native ingress %q on %s %s %s:%d", pf.Name, pf.WANName, proto, addr.String(), pf.IntPort)
+			}
+			seenPFv6[k] = true
+		} else {
+			if pf.WANIP != "" {
+				if a, err := netip.ParseAddr(pf.WANIP); err != nil || !a.Is4() {
+					return fmt.Errorf("port forward %q has invalid IPv4 WAN address", pf.Name)
+				}
+			}
+			k := fmt.Sprintf("%s|%s|%s|%d", pf.WANName, pf.WANIP, proto, pf.ExtPort)
+			if seenPFv4[k] {
+				return fmt.Errorf("duplicate IPv4 port forward %q on %s %s:%d", pf.Name, pf.WANName, proto, pf.ExtPort)
+			}
+			seenPFv4[k] = true
 		}
 	}
 	for _, ar := range s.AccessRestrictions {
@@ -385,13 +440,23 @@ func (s SecurityConfig) Validate(obj ObjectCatalog) error {
 			}
 		}
 	}
+	seenNeigh := map[string]bool{}
 	for _, sn := range s.StaticNeighbors {
-		if _, err := netip.ParseAddr(sn.IP); err != nil {
+		if sn.Interface == "" {
+			return fmt.Errorf("static neighbor %q requires interface", sn.IP)
+		}
+		addr, err := netip.ParseAddr(sn.IP)
+		if err != nil {
 			return fmt.Errorf("static neighbor has invalid IP %q", sn.IP)
 		}
 		if _, err := net.ParseMAC(sn.MAC); err != nil {
 			return fmt.Errorf("static neighbor has invalid MAC %q", sn.MAC)
 		}
+		k := sn.Interface + "|" + addr.String()
+		if seenNeigh[k] {
+			return fmt.Errorf("duplicate static neighbor %s on interface %s", addr.String(), sn.Interface)
+		}
+		seenNeigh[k] = true
 	}
 	if s.ConnLimitPerIP < 0 {
 		return errors.New("conn_limit_per_ip must be >= 0")

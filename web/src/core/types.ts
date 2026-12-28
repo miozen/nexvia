@@ -128,15 +128,20 @@ export interface WANHealthStatus {
 
 export interface ACLRule {
   name: string
+  disabled?: boolean
   direction?: 'forward' | 'input'
   expires_at?: string
+  src_device_group?: string
   src_group?: string
   dst_group?: string
   src_cidr?: string
   dst_cidr?: string
   proto?: string
   dst_port?: number
+  port_group?: string
+  time_group?: string
   action: 'accept' | 'drop' | 'reject'
+  remark?: string
 }
 
 export interface NATRule {
@@ -150,6 +155,7 @@ export interface NATRule {
 export interface PortForwardRule {
   name: string
   wan_name: string
+  wan_ip?: string
   proto: 'tcp' | 'udp'
   ext_port: number
   int_ip: string

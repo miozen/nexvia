@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-29 SEC-01～SEC-07 安全设置完成检查点（Antigravity）
+
+- 已完成 `SEC-01：基础防火墙`～`SEC-07：高级安全` 逐字段核查、后端校验/引用保护/nftables 渲染升级、前端七页交互完善（含 `SEC-04` IPv6 原生入站双页签、`SEC-02` 对象组与启停、`SEC-05` 一键转静态绑定）及独立 Debian 13.8 KVM + 真实 Chromium 浏览器全量验证。
+- 分支 `feature/base-09-system-integration`，本地领先远程跟踪分支（未推送，未获远程推送授权，跨电脑接力就绪：否）；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`。最新本地检查点以 `git log -1` 为准。
+- 预检 DEB `0.23.0-base09-test8-preflight-sec1` SHA256 `c66441502bfddeebccba63e21393dacbed102bfb54ca50e3e563509ac9e908d9`（仅开发预检，未构建正式 ISO）。证据位于 `out/base09/test8-sec-ui/`（`verify-sec-report.json` 及 `sec01.png`～`sec07.png` 7 张截图）。独立来宾正常关机 `ExitCode=0`、`OOMKilled=false`。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器保持独立运行，未操作 N3710/J4125，未合入 dev。当前停在 `SEC-01`～`SEC-07` 完成后，等待用户确认下一模块（建议 `DNS-01`～`DNS-07` DNS 服务）。
+
 ## 2026-12-28 POL-01～POL-06 分流策略完成检查点（Antigravity）
 
 - 已完成 `POL-01：一级 IP 分流`～`POL-06：分流诊断与故障处理` 逐字段核查、后端自定义分流 IP 组与 `inherit_default` 补齐、`POL-03` IP 范围分解与 `OBJ-02` 绑定缺陷修复、前端六页交互升级及独立 Debian 13.8 KVM + 真实 Chromium 浏览器全量验证。

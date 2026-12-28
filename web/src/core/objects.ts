@@ -97,6 +97,9 @@ export function findObjectReferences(cfg: BaseConfig | null, kind: ObjectMapKey,
     for (const cp of cfg.policy?.custom_paths || []) {
       if (cp.port_group === groupName) refs.push(`自定义分流「${cp.name}」`)
     }
+    for (const acl of cfg.security?.acl_rules || []) {
+      if (acl.port_group === groupName) refs.push(`ACL 规则「${acl.name}」`)
+    }
   } else if (kind === 'protocol_groups') {
     for (const cp of cfg.policy?.custom_paths || []) {
       if (cp.protocol_group === groupName) refs.push(`自定义分流「${cp.name}」`)

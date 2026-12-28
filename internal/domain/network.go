@@ -458,6 +458,11 @@ func ValidateObjectReferenceRetention(prev, next BaseConfig) error {
 					return fmt.Errorf("object_in_use_conflict: device_group %q is referenced by custom path rule %q", name, cp.Name)
 				}
 			}
+			for _, acl := range next.Security.ACLRules {
+				if acl.SrcDeviceGroup == name {
+					return fmt.Errorf("object_in_use_conflict: device_group %q is referenced by ACL rule %q", name, acl.Name)
+				}
+			}
 		}
 	}
 	for name := range prev.Objects.MACGroups {
@@ -474,6 +479,11 @@ func ValidateObjectReferenceRetention(prev, next BaseConfig) error {
 			for _, cp := range next.Policy.CustomPaths {
 				if cp.PortGroup == name {
 					return fmt.Errorf("object_in_use_conflict: port_group %q is referenced by custom path rule %q", name, cp.Name)
+				}
+			}
+			for _, acl := range next.Security.ACLRules {
+				if acl.PortGroup == name {
+					return fmt.Errorf("object_in_use_conflict: port_group %q is referenced by ACL rule %q", name, acl.Name)
 				}
 			}
 		}
@@ -496,6 +506,11 @@ func ValidateObjectReferenceRetention(prev, next BaseConfig) error {
 			for _, cp := range next.Policy.CustomPaths {
 				if cp.TimeGroup == tg.Name {
 					return fmt.Errorf("object_in_use_conflict: time_group %q is referenced by custom path rule %q", tg.Name, cp.Name)
+				}
+			}
+			for _, acl := range next.Security.ACLRules {
+				if acl.TimeGroup == tg.Name {
+					return fmt.Errorf("object_in_use_conflict: time_group %q is referenced by ACL rule %q", tg.Name, acl.Name)
 				}
 			}
 		}

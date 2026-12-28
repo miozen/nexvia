@@ -1,5 +1,24 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-29 SEC-01～SEC-07 安全设置逐字段定向整改
+
+- Antigravity 接续完成 `SEC-01：基础防火墙`～`SEC-07：高级安全` 逐字段核查、后端校验/渲染加固与 Web 交互升级（依据 UI_SPECIFICATION §28～§35、PRODUCT_REQUIREMENTS §27～§33、FEATURE_MAP SEC-01～07 及安全基线契约）。
+- 后端域校验、引用保护与 nftables 渲染（`internal/domain/policy_security.go`、`internal/domain/network.go`、`internal/adapter/render.go`、`internal/domain/security_test.go`）：
+  - `SEC-02：ACL 访问控制` 扩展 `disabled`、`src_device_group`（`OBJ-01`）、`port_group`（`OBJ-05`）、`time_group`（`OBJ-07`，含跨午夜双子句）与 `remark`，停用规则跳过下发，空组严格匹配 0 流量，删除被引用对象组返回 HTTP 409 `object_in_use_conflict`。
+  - `SEC-03：NAT 设置` 补齐 IPv4 `src_cidr` 与 `snat_ip` 校验，拒绝 IPv6 NAT 规则（强制零 NAT66）。
+  - `SEC-04：端口映射` 补齐 IPv4 同 WAN/地址/协议/外网端口重复冲突校验，与 IPv6 同 WAN/协议/目标地址/端口重复冲突校验。
+  - `SEC-05：ARP/NDP 管理` 补齐接口必填与同接口同 IP 重复静态邻居校验。
+- 前端七页交互升级（`web/src/core/BaseRoutingPanel.vue`、`web/src/core/FullBaseNetworkPanel.vue`、`web/src/core/types.ts`、`web/src/core/objects.ts`）：
+  - `SEC-01` 补齐脏状态提示、120 秒试生效、受信任管理 LAN 摘要、区域默认策略只读表（附跳转 `SEC-02`/`SEC-04`/`NET-03`）及内置必要协议保护说明。
+  - `SEC-02` 补齐方向筛选（全部/转发/本机输入）、启停开关、复制未启用草稿、全对象标签展示与抽屉选择（设备组/IP 组/端口组/时间组/备注）、筛选激活防误排保护及底部区域默认兜底行。
+  - `SEC-03` 补齐顶部 KPI、逐 WAN IPv4 自动源 NAT 表、自定义规则上移/下移与中文动作标签及底部自动 NAT 兜底说明。
+  - `SEC-04` 升级为真正的「IPv4 端口映射 (DNAT)」+「IPv6 原生入站放行」双页签，支持独立新增/编辑/删除 IPv6 原生入站规则（零 NAT66、内外端口一致、无回流）、指定外网 IPv4、复制规则与终端预填。
+  - `SEC-05` 补齐顶部统计、关联终端名（`OBJ-01`）、IPv6 NDP 搜索框、以及动态邻居一键「加入静态绑定」预填抽屉（需用户确认，不自动信任）。
+  - `SEC-06` 补齐顶部汇总 KPI、搜索、复制草稿与 `SEC-02`/`DNS-06` 共享执行跳转。
+  - `SEC-07` 补齐顶部安全状态概览、单 IP 并发连接数快捷预设（关闭/宽松 2048/常规 1024/严格 512）及人工处置边界与 `MON-03`/`LOG-05`/`SEC-02` 跳转。
+- 独立验证与制品：Go `-race`（`internal/domain`、`internal/adapter`、`internal/adapter/dnsassociation`、`cmd/nexvia-api`）与 Web `typecheck`/`vite build` 通过；预检 DEB `0.23.0-base09-test8-preflight-sec1` SHA256 `c66441502bfddeebccba63e21393dacbed102bfb54ca50e3e563509ac9e908d9`（无正式 ISO）。独立 Debian 13.8 KVM 实测 3 类冲突/非法规则 HTTP 400 拒绝、全套 `SEC-01`～`SEC-07` 真实下发 `inet nexvia_base`（`input_guard`、`forward_guard`、`prerouting_dnat`、`postrouting_nat` 含停用 ACL 不下发、IPv6 原生入站、`connlimit_v4/v6` 与 `SEC-06` 禁网/域拦截）、删除被 ACL 引用端口组返回 HTTP 409、真实无头 Chromium 浏览器 `SEC-01`～`SEC-07` 全部通过且零严重控制台错误；独立来宾正常关机 `ExitCode=0`、`OOMKilled=false`。证据位于 `out/base09/test8-sec-ui/`（`verify-sec-report.json` 及 7 张截图）。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器保持独立运行，未操作 N3710/J4125，未构建正式 ISO，未提前合入 dev，未远程推送（跨电脑接力未就绪）。
+
 ## 2026-12-28 POL-01～POL-06 分流策略逐字段定向整改
 
 - Antigravity 接续完成 `POL-01：一级 IP 分流`～`POL-06：分流诊断与故障处理` 逐字段核查与定向整改（依据 UI_SPECIFICATION §22～§27、PRODUCT_REQUIREMENTS §19～§25、FEATURE_MAP POL-01～06、D25～D31/D56/D79/D80 及本地爱快 V4 分流参考）。
