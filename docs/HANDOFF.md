@@ -1,5 +1,13 @@
 # NexVia — HANDOFF
 
+## 2026-12-28 Antigravity 接力：NET-07：静态路由
+
+- 用户明确仅完善原文档确定的功能的设置、字段、显示、校验与运行状态；逐字段参考爱快帮助，按权威产品范围决定是否实施。保留现有代码和已验证成果。Codex 此轮只整理交接，不执行下一页面。
+- 同机 WSL 工作区 `/home/miozen/projects/nexvia`，分支 `feature/base-09-system-integration`。最近业务检查点 `fe983789eecedda285a3dc311bc2e0ae4687209c`（NET-06：VLAN 管理），前一检查点 `a9162cf711d5deae4e231d09e1f0f929e5472e36`（NET-05：DHCP 服务）。编写交接时本地远程跟踪引用 `02fadc962066b8ea02c164c41c48b2228b8b7cf7`，业务检查点领先7个提交。本记录为后续本地文档检查点，实际最新 HEAD 以 `git log -1` 为准。保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`，不纳入提交。远程推送未授权，跨电脑接力未就绪；同机直接打开现有工作区，不以较旧远程引用覆盖本地成果。接手者核实 Git 实际状态后再作业。
+- `NET-06：VLAN 管理` 最终开发预检 DEB 为 `0.23.0-base09-test8-preflight-vlan4`，SHA256 `1f2a37e60c5a0752140cf3c092c27a53dcb0245e564f52248e3ee71abab047c8`，完整实际证据位于 `out/base09/test8-vlan-ui/`，详见下一节。`NET-05：DHCP 服务` 预检证据位于 `out/base09/test8-dhcp-ui/`。两者均为开发预检，未替换正式 test8 制品。
+- 下一页面依据 UI_SPECIFICATION §16、PRODUCT_REQUIREMENTS §15/§72、FEATURE_MAP NET-07、D79/D80 和验收契约，定向查看 `docs/ikuaiOS 4.0/04 网络配置/03 静态路由.htm` 及其本地帮助正文。先核对已实现、配置/显示不完整、已确认但未实现、实际运行待验证、延期或未规划字段，再在本页授权内实施。重点按既定规格核实双栈目的前缀、下一跳/直连、逻辑接口、metric、启停、备注、实际安装/可达性、默认路由冲突、导入导出、引用和管理路径回退；沿用已有 POL 边界及系统路由所有权。OSPF、BGP、ECMP、自定义表等按现有规划处理，不因参考项目新增功能。真实 Debian 回归复用原生 iproute2、networkd、现有独立配置事务，采用独立容器、overlay、端口与网络，完成后汇报并停在本页。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 正式 test8 固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546`；证据文件 `out/base09/test8-uefi/longstable.jsonl`，交接时只读最后记录 UTC 2026-12-28 11:02:11，elapsed 173053.39s，IPv4 ISP-1、IPv6 ISP6-1、DNS 有响应、八项核心服务 active。该条记录只证明采样时状态，最终结果待正式核验。`BASE-10：N3710 实机测试及长稳` 状态以用户实机证据为准；此前整机卡死/周期断流/DNS 诱因仍 UNKNOWN。保留原始证据，不操作正式测试、物理机、生产网络，不构建新 ISO，不提前合入 dev。
+
 ## 2026-12-28 NET-06：VLAN 管理逐字段定向整改
 
 - 用户确认接续 `BASE-04：LAN、DHCP、网桥及 VLAN 稳定性` 中 `NET-06：VLAN 管理`。重新核对本地爱快 V4 VLAN配置帮助 2.3～2.11（VID、名称、MAC、主IP/掩码、线路、扩展IP、备注、启停、导入/导出、批量及搜索分页）及内外网设置的 VLAN 混合方式。NexVia 保留标准 VID 1–4094、独立可读别名及备注、真实物理口选择、Access/Trunk、每口唯一 PVID、内核实际父口/VID/桥成员/MAC/Filtering 回读、配置/实际状态、运行地址及 LAN/DHCP/RA/安全摘要、业务配置跳转。按已确认单一所有权，三层地址由 `NET-02：外网设置` 与 `NET-03：内网设置` 管理；WAN 选择已启用且未绑定 LAN 的 Tagged VLAN。新增启停、批量、JSON 追加导入导出及冲突校验，删除前阻止 WAN/静态路由/邻居外部引用，管理 VLAN 拓扑变更强制独立试生效。原生 Linux 子接口/桥和既有 nftables 残余标签保护继续使用。备份物理角色及生成子接口重绑定适配，实际加密清单验证通过。

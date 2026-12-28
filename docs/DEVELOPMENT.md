@@ -45,6 +45,8 @@
 - 长期技术开发原则（2026-12-18 用户确认）：优先采用成熟、稳定且适合的 Debian/Linux 原生能力和开源组件。NexVia 自研重点是统一管理界面、配置模型、策略编排、组件适配与可靠性保障。底层网络协议、服务管理、软件包管理、DNS 引擎等应充分使用现有成熟实现。
 - 每项开发任务按实际需要核对现有组件能力、自研功能重复、资源重复管理、配置或调用及轻量适配的可行性、不必要的组件依赖与过度工程化。优先选择简单、稳定、可维护的方式，确需自研时记录明确产品需求依据。保留已稳定工作的组件和已确认核心架构，检查限定在当前任务范围内，不另设整改阶段或开展全项目扫描。
 
+- 逐页面配置完善原则（2026-12-28 用户确认）：以现行 PRODUCT_REQUIREMENTS、FEATURE_MAP、UI_SPECIFICATION、ARCHITECTURE、DECISIONS 及 IMPLEMENTATION_ACCEPTANCE_CONTRACT 确定产品功能范围。定向参考本地爱快帮助文档的字段、设置、运行状态及操作流程，完善 NexVia 已确认功能的配置模型、校验、显示、实际执行和状态回读。爱快独有或超出权威文档的能力仅登记为不适用或延期；确需扩展范围时提交用户确认。每轮限定已授权页面，保留有效实现和资源所有权，补齐必要的软件闭环及真实回归后汇报，等待下一页面授权。
+
 技术栈已基于 G1～G5 PoC 实证于 [IMPLEMENTATION_BLUEPRINT.md](IMPLEMENTATION_BLUEPRINT.md) §1 冻结：遵循 **Debian Stable 官方软件源优先原则**（含 Debian 13 官方 `Node.js 20.19.2+dfsg-1+deb13u3`，不做额外专项升级 PoC），Go 1.27.5 静态无 cgo 二进制与 `modernc.org/sqlite`/`age` 均锁 `go.mod`/`go.sum` 与 SPDX 许可；**Nexvia、Omnia、`sing-box`（稳定版推荐/测试版、在线官方/ISO 离线快照）三方独立管理版本生命周期、兼容预检与回退**；`nexvia-omnia.deb` 随 ISO 本地组件仓提供但默认不装，安装/更新后自动清理缓存以守住 J4125 16GB 磁盘余量。
 
 构建可重复、目标架构明确；实际制品含 commit/dirty标识、构建环境、依赖清单、hash。临时开发允许 dirty build，正式阶段证据与 Release 必须来自固定洁净提交。从 WSL 调试程序不意味着正式 Debian 包可在目标运行；核实 ABI/cgo/系统依赖。产品安装包、Debian APT 更新、可选组件版本及 Docker 镜像独立生命周期。
