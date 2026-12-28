@@ -454,7 +454,7 @@ const observedNeighbors = ref<Array<{ dst?: string; lladdr?: string; dev?: strin
 const obsPickerOpen = ref(false)
 
 const submitLock = createSubmitLock()
-const pageDirty = useFormDirty('objects-page')
+const pageDirty = useFormDirty('objects-page', cfg)
 const drawerDirty = useFormDirty('objects-drawer')
 
 // Drawers
@@ -670,7 +670,7 @@ async function loadConfig() {
       resp.config.objects.device_groups = resp.config.objects.device_groups || {}
       resp.config.objects.time_groups = resp.config.objects.time_groups || []
       cfg.value = resp.config
-      pageDirty.clearDirty()
+      pageDirty.setBaseline(cfg.value)
     }
   } catch (e: any) {
     loadErr.value = formatErrorMessage(e)

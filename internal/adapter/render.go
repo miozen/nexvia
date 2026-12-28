@@ -17,6 +17,7 @@ import (
 	"github.com/miozen/nexvia/internal/adapter/dnsassociation"
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/domain"
+	"github.com/miozen/nexvia/internal/iplist"
 )
 
 // RenderNetworkd generates systemd-networkd .netdev and .network units covering
@@ -441,6 +442,10 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 	b.WriteString("    chain dns_assoc_grants {\n        iifname . ip saddr . ip daddr @dns_assoc_v4 accept\n        iifname . ip6 saddr . ip6 daddr @dns_assoc_v6 accept\n    }\n")
 	b.WriteString("    set cn_ip_v4 {\n        type ipv4_addr\n        flags interval\n    }\n\n")
 	b.WriteString("    set cn_ip_v6 {\n        type ipv6_addr\n        flags interval\n    }\n\n")
+	for _, libID := range cfg.Policy.ReferencedIPListIDs() {
+		fmt.Fprintf(&b, "    set %s {\n        type ipv4_addr\n        flags interval\n    }\n\n", iplist.IPListSetName(libID, "v4"))
+		fmt.Fprintf(&b, "    set %s {\n        type ipv6_addr\n        flags interval\n    }\n\n", iplist.IPListSetName(libID, "v6"))
+	}
 	if preferredPDUplink(orderedWANs(cfg)) != "" {
 		b.WriteString("    set pd_forward_sources {\n        type ifname . ifname . ipv6_addr\n        flags interval,timeout\n    }\n\n")
 		b.WriteString("    set pd_output_sources {\n        type ifname . ipv6_addr\n        flags timeout\n    }\n\n")
@@ -686,6 +691,45 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 		lanIifMatch = "iifname { " + strings.Join(lanBridges, ", ") + " } "
 	}
 
+	hasLineIPList := false
+	for _, lr := range cfg.Policy.LineRules {
+		if lr.DstIPList != "" {
+			hasLineIPList = true
+			break
+		}
+	}
+	if hasLineIPList {
+		b.WriteString("    chain prerouting_line_mark {\n")
+		b.WriteString("        type filter hook prerouting priority mangle - 5; policy accept;\n")
+		for _, lr := range cfg.Policy.LineRules {
+			if lr.DstIPList == "" {
+				continue
+			}
+			w, ok := wanByName[lr.TargetWAN]
+			if !ok || w.RouteTable <= 0 {
+				continue
+			}
+			mark := lineRouteMark(w.RouteTable)
+			setV4 := iplist.IPListSetName(lr.DstIPList, "v4")
+			setV6 := iplist.IPListSetName(lr.DstIPList, "v6")
+			srcs := expandLineCIDRs(lr.SrcCIDR, lr.SrcGroup, cfg.Objects)
+			if len(srcs) == 0 {
+				continue
+			}
+			for _, s := range srcs {
+				if s == "" {
+					fmt.Fprintf(&b, "        %sip daddr @%s meta mark set 0x%x accept\n", lanIifMatch, setV4, mark)
+					fmt.Fprintf(&b, "        %sip6 daddr @%s meta mark set 0x%x accept\n", lanIifMatch, setV6, mark)
+				} else if strings.Contains(s, ":") {
+					fmt.Fprintf(&b, "        %sip6 saddr %s ip6 daddr @%s meta mark set 0x%x accept\n", lanIifMatch, s, setV6, mark)
+				} else {
+					fmt.Fprintf(&b, "        %sip saddr %s ip daddr @%s meta mark set 0x%x accept\n", lanIifMatch, s, setV4, mark)
+				}
+			}
+		}
+		b.WriteString("    }\n\n")
+	}
+
 	b.WriteString("    chain prerouting_divert {\n")
 	b.WriteString("        type filter hook prerouting priority mangle; policy accept;\n")
 	b.WriteString("        ct mark 0x40 accept\n")
@@ -826,30 +870,236 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 }
 
 func writeCustomPathRule(b *strings.Builder, cp domain.CustomPathRule, obj domain.ObjectCatalog, pol domain.PolicyConfig, lanIifMatch string, v4Deliverable, v6Deliverable bool) {
+	// Resolve source IP/CIDR selectors (OBJ-01 device group + OBJ-02 IP group + SrcCIDR)
 	var srcs []string
+	var macs []string
 	if cp.SrcCIDR != "" {
 		srcs = append(srcs, cp.SrcCIDR)
 	}
 	if cp.SrcGroup != "" {
-		srcs = append(srcs, obj.IPGroups[cp.SrcGroup]...)
-		if len(srcs) == 0 {
+		members := obj.IPGroups[cp.SrcGroup]
+		if len(members) == 0 && cp.SrcCIDR == "" && cp.SrcDeviceGroup == "" && cp.SrcMACGroup == "" {
 			return // Empty IP group matches zero traffic
 		}
-	} else if len(srcs) == 0 {
+		srcs = append(srcs, members...)
+	}
+	if cp.SrcDeviceGroup != "" {
+		devNames := obj.DeviceGroups[cp.SrcDeviceGroup]
+		if len(devNames) == 0 {
+			return // Empty device group matches zero traffic
+		}
+		devByName := map[string]domain.DeviceEntry{}
+		for _, d := range obj.Devices {
+			devByName[d.Name] = d
+		}
+		matchedAny := false
+		for _, dn := range devNames {
+			if d, ok := devByName[dn]; ok {
+				if d.IP != "" {
+					srcs = append(srcs, d.IP)
+					matchedAny = true
+				} else if d.MAC != "" {
+					macs = append(macs, strings.ToLower(d.MAC))
+					matchedAny = true
+				}
+			}
+		}
+		if !matchedAny {
+			return
+		}
+	}
+	if cp.SrcMACGroup != "" {
+		mg := obj.MACGroups[cp.SrcMACGroup]
+		if len(mg) == 0 {
+			return // Empty MAC group matches zero traffic
+		}
+		for _, m := range mg {
+			macs = append(macs, strings.ToLower(strings.TrimSpace(m)))
+		}
+	}
+	if len(srcs) == 0 {
 		srcs = []string{""}
 	}
 
-	var dsts []string
+	// Resolve destination selectors (OBJ-02 IP group + DstCIDR + OBJ-08 IP library)
+	type dstSpec struct {
+		fam  string // "ip", "ip6", or ""
+		expr string // e.g. "1.1.1.0/24" or "@iplist_cu_ipv4_v4"
+	}
+	var dsts []dstSpec
 	if cp.DstCIDR != "" {
-		dsts = append(dsts, cp.DstCIDR)
+		fam := "ip"
+		if strings.Contains(cp.DstCIDR, ":") {
+			fam = "ip6"
+		}
+		dsts = append(dsts, dstSpec{fam: fam, expr: cp.DstCIDR})
 	}
 	if cp.DstGroup != "" {
-		dsts = append(dsts, obj.IPGroups[cp.DstGroup]...)
-		if len(dsts) == 0 {
+		members := obj.IPGroups[cp.DstGroup]
+		if len(members) == 0 && cp.DstCIDR == "" && cp.DstIPList == "" {
 			return // Empty IP group matches zero traffic
 		}
-	} else if len(dsts) == 0 {
-		dsts = []string{""}
+		for _, m := range members {
+			fam := "ip"
+			if strings.Contains(m, ":") {
+				fam = "ip6"
+			}
+			dsts = append(dsts, dstSpec{fam: fam, expr: m})
+		}
+	}
+	if cp.DstIPList != "" {
+		dsts = append(dsts,
+			dstSpec{fam: "ip", expr: "@" + iplist.IPListSetName(cp.DstIPList, "v4")},
+			dstSpec{fam: "ip6", expr: "@" + iplist.IPListSetName(cp.DstIPList, "v6")},
+		)
+	}
+	if len(dsts) == 0 {
+		dsts = []dstSpec{{fam: "", expr: ""}}
+	}
+
+	// Resolve OBJ-06 protocol group
+	protoClause := ""
+	allowedProtos := map[string]bool{}
+	if cp.ProtocolGroup != "" {
+		protos := obj.ProtocolGroups[cp.ProtocolGroup]
+		if len(protos) == 0 {
+			return // Empty protocol group matches zero traffic
+		}
+		lower := make([]string, len(protos))
+		for i, p := range protos {
+			lp := strings.ToLower(strings.TrimSpace(p))
+			lower[i] = lp
+			allowedProtos[lp] = true
+		}
+		if len(lower) == 1 {
+			protoClause = "meta l4proto " + lower[0]
+		} else {
+			protoClause = "meta l4proto { " + strings.Join(lower, ", ") + " }"
+		}
+	}
+
+	// Resolve OBJ-05 port group into tcp/udp clauses (intersecting with ProtocolGroup when both are set;
+	// tcp/udp dport already implies meta l4proto tcp/udp so protoClause is omitted when pc != "").
+	var portClauses []string
+	if cp.PortGroup != "" {
+		entries := obj.PortGroups[cp.PortGroup]
+		if len(entries) == 0 {
+			return // Empty port group matches zero traffic
+		}
+		var tcpPorts, udpPorts []string
+		for _, raw := range entries {
+			s := strings.ToLower(strings.TrimSpace(raw))
+			switch {
+			case strings.HasPrefix(s, "tcp:"):
+				tcpPorts = append(tcpPorts, strings.TrimPrefix(s, "tcp:"))
+			case strings.HasPrefix(s, "udp:"):
+				udpPorts = append(udpPorts, strings.TrimPrefix(s, "udp:"))
+			case strings.HasPrefix(s, "both:"):
+				p := strings.TrimPrefix(s, "both:")
+				tcpPorts = append(tcpPorts, p)
+				udpPorts = append(udpPorts, p)
+			default:
+				tcpPorts = append(tcpPorts, s)
+				udpPorts = append(udpPorts, s)
+			}
+		}
+		if len(tcpPorts) > 0 && (len(allowedProtos) == 0 || allowedProtos["tcp"]) {
+			portClauses = append(portClauses, "tcp dport { "+strings.Join(tcpPorts, ", ")+" }")
+		}
+		if len(udpPorts) > 0 && (len(allowedProtos) == 0 || allowedProtos["udp"]) {
+			portClauses = append(portClauses, "udp dport { "+strings.Join(udpPorts, ", ")+" }")
+		}
+		if len(portClauses) == 0 {
+			return
+		}
+	} else {
+		portClauses = []string{""}
+	}
+
+	// Resolve OBJ-07 time group into nftables meta day/hour clauses
+	var timeClauses []string
+	if cp.TimeGroup != "" {
+		var tg *domain.TimeGroup
+		for i := range obj.TimeGroups {
+			if obj.TimeGroups[i].Name == cp.TimeGroup {
+				tg = &obj.TimeGroups[i]
+				break
+			}
+		}
+		if tg == nil || len(tg.Days) == 0 {
+			return // Empty or missing time group matches zero traffic
+		}
+		dayFull := map[string]string{
+			"Sun": `"Sunday"`, "Mon": `"Monday"`, "Tue": `"Tuesday"`,
+			"Wed": `"Wednesday"`, "Thu": `"Thursday"`, "Fri": `"Friday"`, "Sat": `"Saturday"`,
+		}
+		nextDayMap := map[string]string{
+			"Sun": `"Monday"`, "Mon": `"Tuesday"`, "Tue": `"Wednesday"`,
+			"Wed": `"Thursday"`, "Thu": `"Friday"`, "Fri": `"Saturday"`, "Sat": `"Sunday"`,
+		}
+		var days, nextDays []string
+		for _, d := range tg.Days {
+			if f, ok := dayFull[d]; ok {
+				days = append(days, f)
+				nextDays = append(nextDays, nextDayMap[d])
+			}
+		}
+		if len(days) == 0 {
+			return
+		}
+		dayExpr := "meta day { " + strings.Join(days, ", ") + " }"
+		if tg.StartTime != "" && tg.EndTime != "" {
+			if tg.StartTime < tg.EndTime {
+				timeClauses = append(timeClauses, fmt.Sprintf(`%s meta hour %q-%q`, dayExpr, tg.StartTime, tg.EndTime))
+			} else {
+				// Cross-midnight window split cleanly across current day evening + next day morning
+				timeClauses = append(timeClauses,
+					fmt.Sprintf(`%s meta hour >= %q`, dayExpr, tg.StartTime),
+					fmt.Sprintf(`meta day { %s } meta hour < %q`, strings.Join(nextDays, ", "), tg.EndTime),
+				)
+			}
+		} else {
+			timeClauses = append(timeClauses, dayExpr)
+		}
+	} else {
+		timeClauses = []string{""}
+	}
+
+	macClause := ""
+	if len(macs) == 1 {
+		macClause = "ether saddr " + macs[0]
+	} else if len(macs) > 1 {
+		macClause = "ether saddr { " + strings.Join(macs, ", ") + " }"
+	}
+
+	emitVerdict := func(fam string, matchStr string) {
+		famDeliverable := v4Deliverable
+		if fam == "ip6" {
+			famDeliverable = v6Deliverable
+		}
+		switch cp.Action {
+		case "strict_proxy":
+			if famDeliverable {
+				fmt.Fprintf(b, "        %s%s meta mark set 0x10 accept\n", lanIifMatch, matchStr)
+			} else {
+				// AUD-P1-003: strict_proxy MUST fail-closed (drop), never silently fall back to direct WAN
+				fmt.Fprintf(b, "        %s%s drop\n", lanIifMatch, matchStr)
+			}
+		case "proxy_tun":
+			if famDeliverable {
+				fmt.Fprintf(b, "        %s%s meta mark set 0x10 accept\n", lanIifMatch, matchStr)
+			}
+		case "inherit_default":
+			if fam == "ip" && pol.EnableLevel1CNv4 && v4Deliverable {
+				fmt.Fprintf(b, "        %s%s goto level1_mark_v4\n", lanIifMatch, matchStr)
+			} else if fam == "ip6" && pol.EnableLevel1CNv6 && v6Deliverable {
+				fmt.Fprintf(b, "        %s%s goto level1_mark_v6\n", lanIifMatch, matchStr)
+			} else {
+				fmt.Fprintf(b, "        %s accept\n", matchStr)
+			}
+		default:
+			fmt.Fprintf(b, "        %s accept\n", matchStr)
+		}
 	}
 
 	for _, s := range srcs {
@@ -862,57 +1112,49 @@ func writeCustomPathRule(b *strings.Builder, cp domain.CustomPathRule, obj domai
 			}
 		}
 		for _, d := range dsts {
-			dFam := ""
-			if d != "" {
-				if strings.Contains(d, ":") {
-					dFam = "ip6"
-				} else {
-					dFam = "ip"
-				}
-			}
-			if s == "" && d == "" {
+			if sFam != "" && d.fam != "" && sFam != d.fam {
 				continue
 			}
-			if sFam != "" && dFam != "" && sFam != dFam {
-				continue
+			fams := []string{sFam}
+			if sFam == "" && d.fam != "" {
+				fams = []string{d.fam}
+			} else if sFam == "" && d.fam == "" {
+				fams = []string{"ip", "ip6"}
 			}
-			fam := sFam
-			if fam == "" {
-				fam = dFam
-			}
-			var parts []string
-			if s != "" {
-				parts = append(parts, fmt.Sprintf("%s saddr %s", sFam, s))
-			}
-			if d != "" {
-				parts = append(parts, fmt.Sprintf("%s daddr %s", dFam, d))
-			}
-			famDeliverable := v4Deliverable
-			if fam == "ip6" {
-				famDeliverable = v6Deliverable
-			}
-			switch cp.Action {
-			case "strict_proxy":
-				if famDeliverable {
-					fmt.Fprintf(b, "        %s%s meta mark set 0x10 accept\n", lanIifMatch, strings.Join(parts, " "))
-				} else {
-					// AUD-P1-003: strict_proxy MUST fail-closed (drop), never silently fall back to direct WAN
-					fmt.Fprintf(b, "        %s%s drop\n", lanIifMatch, strings.Join(parts, " "))
+			for _, fam := range fams {
+				for _, pc := range portClauses {
+					for _, tc := range timeClauses {
+						var parts []string
+						if macClause != "" {
+							parts = append(parts, macClause)
+						}
+						if s != "" {
+							parts = append(parts, fmt.Sprintf("%s saddr %s", sFam, s))
+						}
+						if d.expr != "" {
+							parts = append(parts, fmt.Sprintf("%s daddr %s", d.fam, d.expr))
+						}
+						if pc != "" {
+							parts = append(parts, pc)
+						} else if protoClause != "" {
+							parts = append(parts, protoClause)
+						}
+						if tc != "" {
+							parts = append(parts, tc)
+						}
+						if len(parts) == 0 {
+							continue
+						}
+						if s == "" && d.expr == "" {
+							nf := "ipv4"
+							if fam == "ip6" {
+								nf = "ipv6"
+							}
+							parts = append([]string{"meta nfproto " + nf}, parts...)
+						}
+						emitVerdict(fam, strings.Join(parts, " "))
+					}
 				}
-			case "proxy_tun":
-				if famDeliverable {
-					fmt.Fprintf(b, "        %s%s meta mark set 0x10 accept\n", lanIifMatch, strings.Join(parts, " "))
-				}
-			case "inherit_default":
-				if fam == "ip" && pol.EnableLevel1CNv4 && v4Deliverable {
-					fmt.Fprintf(b, "        %s%s goto level1_mark_v4\n", lanIifMatch, strings.Join(parts, " "))
-				} else if fam == "ip6" && pol.EnableLevel1CNv6 && v6Deliverable {
-					fmt.Fprintf(b, "        %s%s goto level1_mark_v6\n", lanIifMatch, strings.Join(parts, " "))
-				} else {
-					fmt.Fprintf(b, "        %s accept\n", strings.Join(parts, " "))
-				}
-			default:
-				fmt.Fprintf(b, "        %s accept\n", strings.Join(parts, " "))
 			}
 		}
 	}

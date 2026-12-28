@@ -5,8 +5,12 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"regexp"
+	"sort"
 	"time"
 )
+
+var ipListIDRe = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 // LineRule models POL-03 strict/fallback WAN routing rules.
 type LineRule struct {
@@ -15,25 +19,34 @@ type LineRule struct {
 	DstGroup  string `json:"dst_group,omitempty"`
 	SrcCIDR   string `json:"src_cidr,omitempty"`
 	DstCIDR   string `json:"dst_cidr,omitempty"`
+	DstIPList string `json:"dst_ip_list,omitempty"` // OBJ-08 IP library ID (e.g. cu_ipv4, ct_ipv4, cn_ipv4)
 	TargetWAN string `json:"target_wan"`
 	Strict    bool   `json:"strict"`
 }
 
 // CustomPathRule models POL-04 custom direct/proxy/inherit routing path rules.
 type CustomPathRule struct {
-	Name     string `json:"name"`
-	SrcGroup string `json:"src_group,omitempty"`
-	DstGroup string `json:"dst_group,omitempty"`
-	SrcCIDR  string `json:"src_cidr,omitempty"`
-	DstCIDR  string `json:"dst_cidr,omitempty"`
-	Action   string `json:"action"` // direct_wan | proxy_tun | inherit_default
-	Enabled  bool   `json:"enabled"`
+	Name           string `json:"name"`
+	SrcDeviceGroup string `json:"src_device_group,omitempty"` // OBJ-01 device group
+	SrcGroup       string `json:"src_group,omitempty"`        // OBJ-02 IP group
+	SrcMACGroup    string `json:"src_mac_group,omitempty"`    // OBJ-03 MAC group
+	DstGroup       string `json:"dst_group,omitempty"`        // OBJ-02 IP group
+	DstIPList      string `json:"dst_ip_list,omitempty"`      // OBJ-08 IP library ID
+	SrcCIDR        string `json:"src_cidr,omitempty"`
+	DstCIDR        string `json:"dst_cidr,omitempty"`
+	PortGroup      string `json:"port_group,omitempty"`     // OBJ-05 port group
+	ProtocolGroup  string `json:"protocol_group,omitempty"` // OBJ-06 protocol group
+	TimeGroup      string `json:"time_group,omitempty"`     // OBJ-07 time group
+	Action         string `json:"action"`                   // direct_wan | proxy_tun | inherit_default
+	Enabled        bool   `json:"enabled"`
 }
 
 // PolicyConfig models POL-01..06.
 type PolicyConfig struct {
 	EnableLevel1CNv4     bool             `json:"enable_level1_cn_v4"`
 	EnableLevel1CNv6     bool             `json:"enable_level1_cn_v6"`
+	Level1V4ListID       string           `json:"level1_v4_list_id,omitempty"` // default: cn_ipv4
+	Level1V6ListID       string           `json:"level1_v6_list_id,omitempty"` // default: cn_ipv6
 	DefaultWAN           string           `json:"default_wan"`
 	BackupWANs           []string         `json:"backup_wans,omitempty"`
 	LineRules            []LineRule       `json:"line_rules,omitempty"`
@@ -46,7 +59,70 @@ type PolicyConfig struct {
 	DisableBridgeNF      bool             `json:"disable_bridge_nf"` // bridge-nf-call-iptables=0 for Docker+Hairpin
 }
 
+func (p PolicyConfig) EffectiveLevel1V4ListID() string {
+	if p.Level1V4ListID != "" {
+		return p.Level1V4ListID
+	}
+	return "cn_ipv4"
+}
+
+func (p PolicyConfig) EffectiveLevel1V6ListID() string {
+	if p.Level1V6ListID != "" {
+		return p.Level1V6ListID
+	}
+	return "cn_ipv6"
+}
+
+// ReferencedIPListIDs returns sorted unique OBJ-08 library IDs referenced by POL-03 / POL-04.
+func (p PolicyConfig) ReferencedIPListIDs() []string {
+	seen := map[string]bool{}
+	for _, lr := range p.LineRules {
+		if lr.DstIPList != "" {
+			seen[lr.DstIPList] = true
+		}
+	}
+	for _, cp := range p.CustomPaths {
+		if cp.DstIPList != "" {
+			seen[cp.DstIPList] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// IPListReferences reports where an OBJ-08 library ID is referenced in PolicyConfig.
+func (p PolicyConfig) IPListReferences(libID string) []string {
+	var refs []string
+	if p.EffectiveLevel1V4ListID() == libID {
+		refs = append(refs, "POL-01 一级 IP 分流 (IPv4)")
+	}
+	if p.EffectiveLevel1V6ListID() == libID {
+		refs = append(refs, "POL-01 一级 IP 分流 (IPv6)")
+	}
+	for _, lr := range p.LineRules {
+		if lr.DstIPList == libID {
+			refs = append(refs, fmt.Sprintf("POL-03 线路分流「%s」", lr.Name))
+		}
+	}
+	for _, cp := range p.CustomPaths {
+		if cp.DstIPList == libID {
+			refs = append(refs, fmt.Sprintf("POL-04 自定义分流「%s」", cp.Name))
+		}
+	}
+	return refs
+}
+
 func (p PolicyConfig) Validate(obj ObjectCatalog) error {
+	if p.Level1V4ListID != "" && !ipListIDRe.MatchString(p.Level1V4ListID) {
+		return fmt.Errorf("invalid level1_v4_list_id %q", p.Level1V4ListID)
+	}
+	if p.Level1V6ListID != "" && !ipListIDRe.MatchString(p.Level1V6ListID) {
+		return fmt.Errorf("invalid level1_v6_list_id %q", p.Level1V6ListID)
+	}
 	if p.HostOutbound != "" && p.HostOutbound != "direct_wan" && p.HostOutbound != "strict_proxy" {
 		return fmt.Errorf("invalid host_outbound %q", p.HostOutbound)
 	}
@@ -80,18 +156,27 @@ func (p PolicyConfig) Validate(obj ObjectCatalog) error {
 				return fmt.Errorf("line rule %q references unknown dst_group %q", lr.Name, lr.DstGroup)
 			}
 		}
+		if lr.DstIPList != "" && !ipListIDRe.MatchString(lr.DstIPList) {
+			return fmt.Errorf("line rule %q has invalid dst_ip_list %q", lr.Name, lr.DstIPList)
+		}
 	}
 	if p.EmergencyDirectUntil != "" {
 		if _, err := time.Parse(time.RFC3339, p.EmergencyDirectUntil); err != nil {
 			return fmt.Errorf("invalid emergency_direct_until %q: %w", p.EmergencyDirectUntil, err)
 		}
 	}
+	timeGroupNames := map[string]bool{}
+	for _, tg := range obj.TimeGroups {
+		timeGroupNames[tg.Name] = true
+	}
 	for _, cp := range p.CustomPaths {
 		if cp.Action != "direct_wan" && cp.Action != "proxy_tun" && cp.Action != "inherit_default" {
 			return fmt.Errorf("custom path %q has invalid action %q", cp.Name, cp.Action)
 		}
-		if cp.SrcCIDR == "" && cp.DstCIDR == "" && cp.SrcGroup == "" && cp.DstGroup == "" {
-			return fmt.Errorf("custom path %q must specify at least one source or destination match", cp.Name)
+		if cp.SrcCIDR == "" && cp.DstCIDR == "" && cp.SrcGroup == "" && cp.DstGroup == "" &&
+			cp.SrcDeviceGroup == "" && cp.SrcMACGroup == "" && cp.DstIPList == "" &&
+			cp.PortGroup == "" && cp.ProtocolGroup == "" {
+			return fmt.Errorf("custom path %q must specify at least one match condition", cp.Name)
 		}
 		if cp.SrcCIDR != "" {
 			if _, err := netip.ParsePrefix(cp.SrcCIDR); err != nil {
@@ -107,15 +192,41 @@ func (p PolicyConfig) Validate(obj ObjectCatalog) error {
 				}
 			}
 		}
+		if cp.SrcDeviceGroup != "" {
+			if _, ok := obj.DeviceGroups[cp.SrcDeviceGroup]; !ok {
+				return fmt.Errorf("custom path %q references unknown src_device_group %q", cp.Name, cp.SrcDeviceGroup)
+			}
+		}
 		if cp.SrcGroup != "" {
 			if _, ok := obj.IPGroups[cp.SrcGroup]; !ok {
 				return fmt.Errorf("custom path %q references unknown src_group %q", cp.Name, cp.SrcGroup)
+			}
+		}
+		if cp.SrcMACGroup != "" {
+			if _, ok := obj.MACGroups[cp.SrcMACGroup]; !ok {
+				return fmt.Errorf("custom path %q references unknown src_mac_group %q", cp.Name, cp.SrcMACGroup)
 			}
 		}
 		if cp.DstGroup != "" {
 			if _, ok := obj.IPGroups[cp.DstGroup]; !ok {
 				return fmt.Errorf("custom path %q references unknown dst_group %q", cp.Name, cp.DstGroup)
 			}
+		}
+		if cp.DstIPList != "" && !ipListIDRe.MatchString(cp.DstIPList) {
+			return fmt.Errorf("custom path %q has invalid dst_ip_list %q", cp.Name, cp.DstIPList)
+		}
+		if cp.PortGroup != "" {
+			if _, ok := obj.PortGroups[cp.PortGroup]; !ok {
+				return fmt.Errorf("custom path %q references unknown port_group %q", cp.Name, cp.PortGroup)
+			}
+		}
+		if cp.ProtocolGroup != "" {
+			if _, ok := obj.ProtocolGroups[cp.ProtocolGroup]; !ok {
+				return fmt.Errorf("custom path %q references unknown protocol_group %q", cp.Name, cp.ProtocolGroup)
+			}
+		}
+		if cp.TimeGroup != "" && !timeGroupNames[cp.TimeGroup] {
+			return fmt.Errorf("custom path %q references unknown time_group %q", cp.Name, cp.TimeGroup)
 		}
 	}
 	return nil

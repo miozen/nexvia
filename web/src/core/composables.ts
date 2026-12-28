@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, ref, type Ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import type { BaseConfig } from './types'
 import { notifyError, notifySuccess } from './notify'
 
@@ -14,9 +14,57 @@ export function isAnyEditorDirty(): boolean {
   return dirtyEditors.size > 0
 }
 
-export function useFormDirty(editorKey: string) {
+export function useFormDirty(editorKey: string, sourceRef?: Ref<unknown>) {
   const dirty = ref(false)
   const editing = ref(false)
+  let hasBaseline = false
+  let baselineJSON = ''
+
+  function snapshotOf(val: unknown): string {
+    try {
+      return JSON.stringify(val ?? null)
+    } catch {
+      return ''
+    }
+  }
+
+  function applyDirty(isDirty: boolean) {
+    dirty.value = isDirty
+    if (isDirty) {
+      if (!editing.value) {
+        editing.value = true
+        activeEditors.add(editorKey)
+      }
+      dirtyEditors.add(editorKey)
+    } else {
+      dirtyEditors.delete(editorKey)
+    }
+  }
+
+  function setBaseline(val?: unknown) {
+    const target = arguments.length > 0 ? val : sourceRef?.value
+    baselineJSON = snapshotOf(target)
+    hasBaseline = true
+    applyDirty(false)
+  }
+
+  function syncDirty(val?: unknown) {
+    if (!hasBaseline) return
+    const target = arguments.length > 0 ? val : sourceRef?.value
+    applyDirty(snapshotOf(target) !== baselineJSON)
+  }
+
+  if (sourceRef) {
+    watch(
+      sourceRef,
+      (val) => {
+        if (hasBaseline) {
+          applyDirty(snapshotOf(val) !== baselineJSON)
+        }
+      },
+      { deep: true },
+    )
+  }
 
   function startEdit() {
     editing.value = true
@@ -26,21 +74,25 @@ export function useFormDirty(editorKey: string) {
   }
 
   function markDirty() {
-    if (!editing.value) {
-      editing.value = true
-      activeEditors.add(editorKey)
+    if (hasBaseline && sourceRef) {
+      applyDirty(snapshotOf(sourceRef.value) !== baselineJSON)
+      return
     }
-    dirty.value = true
-    dirtyEditors.add(editorKey)
+    applyDirty(true)
   }
 
   function clearDirty() {
-    dirty.value = false
-    dirtyEditors.delete(editorKey)
+    if (sourceRef && hasBaseline) {
+      baselineJSON = snapshotOf(sourceRef.value)
+    }
+    applyDirty(false)
   }
 
   function endEdit() {
     editing.value = false
+    if (sourceRef && hasBaseline) {
+      baselineJSON = snapshotOf(sourceRef.value)
+    }
     dirty.value = false
     activeEditors.delete(editorKey)
     dirtyEditors.delete(editorKey)
@@ -51,7 +103,7 @@ export function useFormDirty(editorKey: string) {
     dirtyEditors.delete(editorKey)
   })
 
-  return { dirty, editing, startEdit, markDirty, clearDirty, endEdit }
+  return { dirty, editing, startEdit, markDirty, clearDirty, endEdit, setBaseline, syncDirty }
 }
 
 // --- Unified Table Pagination Composable (C08 / UI-G04) ---
@@ -78,13 +130,15 @@ export function usePagination<T>(source: Ref<T[]>, defaultPageSize = 20) {
 // --- Unified Object Group Options Composable (C22) ---
 export function useObjectOptions(cfg: Ref<BaseConfig | null>) {
   const ipGroupOptions = computed(() => Object.keys(cfg.value?.objects?.ip_groups || {}).map((k) => ({ label: `IP组: ${k}`, value: k })))
+  const deviceGroupOptions = computed(() => Object.keys(cfg.value?.objects?.device_groups || {}).map((k) => ({ label: `设备组: ${k}`, value: k })))
   const macGroupOptions = computed(() => Object.keys(cfg.value?.objects?.mac_groups || {}).map((k) => ({ label: `MAC组: ${k}`, value: k })))
   const domainGroupOptions = computed(() => Object.keys(cfg.value?.objects?.domain_groups || {}).map((k) => ({ label: `域名组: ${k}`, value: k })))
   const portGroupOptions = computed(() => Object.keys(cfg.value?.objects?.port_groups || {}).map((k) => ({ label: `端口组: ${k}`, value: k })))
+  const protocolGroupOptions = computed(() => Object.keys(cfg.value?.objects?.protocol_groups || {}).map((k) => ({ label: `协议组: ${k}`, value: k })))
   const timeGroupOptions = computed(() => (cfg.value?.objects?.time_groups || []).map((t) => ({ label: `时间组: ${t.name}`, value: t.name })))
   const deviceOptions = computed(() => (cfg.value?.objects?.devices || []).map((d) => ({ label: `${d.name}${d.ip ? ` (${d.ip})` : ''}`, value: d.ip || d.mac || d.name })))
 
-  return { ipGroupOptions, macGroupOptions, domainGroupOptions, portGroupOptions, timeGroupOptions, deviceOptions }
+  return { ipGroupOptions, deviceGroupOptions, macGroupOptions, domainGroupOptions, portGroupOptions, protocolGroupOptions, timeGroupOptions, deviceOptions }
 }
 
 // --- Safe Clipboard Copy Helper (UI-G04 / UI-G12) ---

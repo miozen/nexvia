@@ -15,7 +15,12 @@
   - `POL-04` 顶部增加 `POL-01` 实时状态条，抽屉独立支持 `src_group`/`dst_group`、`src_cidr`/`dst_cidr` 与三项动作（强制直连 / 交付代理 / 继承默认分流），补齐搜索、复制及固定底部默认兜底行（跳 `POL-01`）。
   - `POL-05` 保留基础版严格代理不可用诚实边界与后端拒绝，补齐本机运行、安装更新与代理外层出站职责矩阵及跨页跳转。
   - `POL-06` 补齐应急直连状态概览与一键撤销、源 IP + 目标 IP 联合路径推演及计划动作/最终生效路径对比展示，明确与 `NET-08`/`DIA-01` 分工。
-- 独立验证与制品：全量 Go `-race ./...`（19/19 包）与 Web `typecheck`/`vite build` 通过；预检 DEB `0.23.0-base09-test8-preflight-pol1` SHA256 `354cd9bf7aee383f72ef91d1ea96d7cf7bd97cbfe04631bdf29a32964700f2d2`（无正式 ISO）。独立 Debian 13.8 KVM 实测 3 类非法配置 HTTP 400 拒绝（含 `POL-05` 严格代理、空选择器、未知组）、`POL-03` 含 IP 范围的 IP 组真实分解下发内核 `ip -4 rule`（`10.10.10.20`、`10.10.10.30/31`、`10.10.10.32/30`）、`POL-04` 组规则与 `direct_wan` 真实下发 `inet nexvia_base prerouting_divert`、`POL-06` 推演命中 `cp-inherit(inherit_default)`/`direct_wan`/`proxy_tun` D56 回退、删除被 `POL-04` 引用的 IP 组返回 HTTP 409、真实无头 Chromium 浏览器 `POL-01`～`POL-06` 全部通过且零严重控制台错误；独立来宾正常关机 `ExitCode=0`、`OOMKilled=false`。证据位于 `out/base09/test8-pol-ui/`。
+- 独立验证与制品：全量 Go `-race ./...`（19/19 包）与 Web `typecheck`/`vite build` 通过；预检 DEB `0.23.0-base09-test8-preflight-pol1` SHA256 `354cd9bf7aee383f72ef91d1ea96d7cf7bd97cbfe04631bdf29a32964700f2d2`（无正式 ISO）。后续同日按用户反馈追加完成全对象引用与脏状态复位整改：
+  - `POL-01` 开放直连 IPv4/IPv6 地址库选择（默认 `cn_ipv4` + `cn_ipv6`），修正 `/api/v1/objects/iplist/libraries` 数据读取；
+  - `POL-03` 接入 `OBJ-08` 目的 IP 地址库（`dst_ip_list`，底层 `prerouting_line_mark` 集合打标 `0x2000+RouteTable` + `ip rule fwmark` 查表与健康故障切换）；
+  - `POL-04` 接入 `OBJ-01` 设备组、`OBJ-02` IP 组、`OBJ-03` MAC 组、`OBJ-05` 端口组、`OBJ-06` 协议组、`OBJ-07` 时间组（含跨午夜双子句）与 `OBJ-08` IP 地址库（`nftables` `@iplist_<id>_v4/v6`，修正 `meta l4proto` 与 `tcp/udp dport` 冲突），并在 `OBJ-08` 列表页展示策略引用位置及删除拦截；
+  - 全站 `useFormDirty` 升级为基准快照对比，根治“开关来回切 / 新增规则再删除后仍提示未保存更改”。
+  - 追加预检 DEB `0.23.0-base09-test8-preflight-pol2` SHA256 `0453e1c303735553b4707ead89fd3320e7bb92cefd07037b699f317c3b9dbe01`，独立 Debian 13.8 KVM 实测 `iplist_cu_ipv4_v4` 集合、`prerouting_line_mark`、`ip -4 rule fwmark 0x20c9`、`prerouting_divert` 全对象规则、`policy/diagnose` 命中、HTTP 409 引用删除拦截及真实 Chromium 开关复位/复制删除复位/`OBJ-08` 引用展示全部通过，`ExitCode=0`、`OOMKilled=false`。证据位于 `out/base09/test8-pol-ui/`（`verify-report.json`、`verify-pol2-report.json`）。
 - 延期与未规划：多 WAN 负载均衡/带宽叠加、DPI 应用协议分流、本机/更新严格代理（基础版无执行面维持拒绝）按既有权威边界维持不实施/延期。
 - `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546` 容器保持独立运行，未操作 N3710/J4125，未构建正式 ISO，未提前合入 dev，未远程推送（跨电脑接力未就绪）。
 

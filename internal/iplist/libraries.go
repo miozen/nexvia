@@ -1124,3 +1124,78 @@ func (m *Manager) MarkAutoRun(nowUTC time.Time) {
 	reg.Schedule.LastAutoRunUTC = nowUTC.Format(time.RFC3339)
 	_ = m.saveRegistryLocked(reg)
 }
+
+// ActiveLibrarySnapshot returns the active CIDRs for a specific OBJ-08 library ID.
+// If the library exists but has not been populated yet, it returns an empty LibrarySnapshot (zero match).
+func (m *Manager) ActiveLibrarySnapshot(libID string) (LibrarySnapshot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	reg, err := m.loadRegistryLocked()
+	if err != nil {
+		return LibrarySnapshot{}, err
+	}
+	for _, lib := range reg.Libraries {
+		if lib.ID == libID {
+			if lib.ActiveID == "" {
+				return LibrarySnapshot{}, nil
+			}
+			snap, err := m.loadLibSnapshotLocked(libID, lib.ActiveID)
+			if err != nil {
+				return LibrarySnapshot{}, err
+			}
+			return snap, nil
+		}
+	}
+	return LibrarySnapshot{}, fmt.Errorf("unknown IP library %q", libID)
+}
+
+// ResolvePolicySnapshots builds the Level-1 domestic Snapshot (from selected v4/v6 library IDs)
+// plus any extra OBJ-08 library snapshots referenced by POL-03/POL-04.
+func (m *Manager) ResolvePolicySnapshots(v4ListID, v6ListID string, extraIDs []string) (Snapshot, map[string]LibrarySnapshot) {
+	if v4ListID == "" {
+		v4ListID = "cn_ipv4"
+	}
+	if v6ListID == "" {
+		v6ListID = "cn_ipv6"
+	}
+	var level1 Snapshot
+	legacy, legacyErr := m.ActiveSnapshot()
+	if s4, err := m.ActiveLibrarySnapshot(v4ListID); err == nil && len(s4.IPv4) > 0 {
+		level1.IPv4 = s4.IPv4
+		level1.Meta.VersionID = s4.Meta.VersionID
+	} else if v4ListID == "cn_ipv4" && legacyErr == nil {
+		level1.IPv4 = legacy.IPv4
+		if level1.Meta.VersionID == "" {
+			level1.Meta.VersionID = legacy.Meta.VersionID
+		}
+	}
+	if s6, err := m.ActiveLibrarySnapshot(v6ListID); err == nil && len(s6.IPv6) > 0 {
+		level1.IPv6 = s6.IPv6
+		if level1.Meta.VersionID == "" {
+			level1.Meta.VersionID = s6.Meta.VersionID
+		}
+	} else if v6ListID == "cn_ipv6" && legacyErr == nil {
+		level1.IPv6 = legacy.IPv6
+		if level1.Meta.VersionID == "" {
+			level1.Meta.VersionID = legacy.Meta.VersionID
+		}
+	}
+	extras := make(map[string]LibrarySnapshot, len(extraIDs))
+	for _, id := range extraIDs {
+		if id == "" {
+			continue
+		}
+		if s, err := m.ActiveLibrarySnapshot(id); err == nil {
+			if id == "cn_ipv4" && len(s.IPv4) == 0 && legacyErr == nil {
+				s.IPv4 = legacy.IPv4
+			}
+			if id == "cn_ipv6" && len(s.IPv6) == 0 && legacyErr == nil {
+				s.IPv6 = legacy.IPv6
+			}
+			extras[id] = s
+		} else {
+			extras[id] = LibrarySnapshot{}
+		}
+	}
+	return level1, extras
+}

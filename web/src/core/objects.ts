@@ -89,6 +89,18 @@ export function findObjectReferences(cfg: BaseConfig | null, kind: ObjectMapKey,
         refs.push(`自定义分流「${cp.name}」`)
       }
     }
+  } else if (kind === 'mac_groups') {
+    for (const cp of cfg.policy?.custom_paths || []) {
+      if (cp.src_mac_group === groupName) refs.push(`自定义分流「${cp.name}」`)
+    }
+  } else if (kind === 'port_groups') {
+    for (const cp of cfg.policy?.custom_paths || []) {
+      if (cp.port_group === groupName) refs.push(`自定义分流「${cp.name}」`)
+    }
+  } else if (kind === 'protocol_groups') {
+    for (const cp of cfg.policy?.custom_paths || []) {
+      if (cp.protocol_group === groupName) refs.push(`自定义分流「${cp.name}」`)
+    }
   }
   return refs
 }

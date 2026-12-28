@@ -281,14 +281,44 @@ func (m *Manager) ActiveSnapshot() (Snapshot, error) {
 	return snap, nil
 }
 
+// IPListSetName returns the deterministic nftables set name for an OBJ-08 library ID and family ("v4" or "v6").
+func IPListSetName(libID, family string) string {
+	var b strings.Builder
+	b.WriteString("iplist_")
+	for _, r := range libID {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	b.WriteByte('_')
+	b.WriteString(family)
+	return b.String()
+}
+
 // RenderNftablesSets generates an atomic nftables update targeting the SAME table
 // (`table inet nexvia_base`) consumed by Level-1 classification chains (L02).
 func RenderNftablesSets(snap Snapshot) string {
+	return RenderNftablesSetsWithExtras(snap, nil)
+}
+
+// RenderNftablesSetsWithExtras renders cn_ip_v4/v6 plus any OBJ-08 library sets referenced by POL-03/POL-04.
+func RenderNftablesSetsWithExtras(snap Snapshot, extras map[string]LibrarySnapshot) string {
 	var b strings.Builder
 	b.WriteString("#!/usr/sbin/nft -f\n")
 	b.WriteString("table inet nexvia_base {\n")
 	b.WriteString("    set cn_ip_v4 {\n        type ipv4_addr\n        flags interval\n    }\n")
 	b.WriteString("    set cn_ip_v6 {\n        type ipv6_addr\n        flags interval\n    }\n")
+	ids := make([]string, 0, len(extras))
+	for id := range extras {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		fmt.Fprintf(&b, "    set %s {\n        type ipv4_addr\n        flags interval\n    }\n", IPListSetName(id, "v4"))
+		fmt.Fprintf(&b, "    set %s {\n        type ipv6_addr\n        flags interval\n    }\n", IPListSetName(id, "v6"))
+	}
 	b.WriteString("}\n")
 	b.WriteString("flush set inet nexvia_base cn_ip_v4\n")
 	if len(snap.IPv4) > 0 {
@@ -297,6 +327,19 @@ func RenderNftablesSets(snap Snapshot) string {
 	b.WriteString("flush set inet nexvia_base cn_ip_v6\n")
 	if len(snap.IPv6) > 0 {
 		b.WriteString("add element inet nexvia_base cn_ip_v6 { " + strings.Join(snap.IPv6, ", ") + " }\n")
+	}
+	for _, id := range ids {
+		ls := extras[id]
+		s4 := IPListSetName(id, "v4")
+		s6 := IPListSetName(id, "v6")
+		fmt.Fprintf(&b, "flush set inet nexvia_base %s\n", s4)
+		if len(ls.IPv4) > 0 {
+			fmt.Fprintf(&b, "add element inet nexvia_base %s { %s }\n", s4, strings.Join(ls.IPv4, ", "))
+		}
+		fmt.Fprintf(&b, "flush set inet nexvia_base %s\n", s6)
+		if len(ls.IPv6) > 0 {
+			fmt.Fprintf(&b, "add element inet nexvia_base %s { %s }\n", s6, strings.Join(ls.IPv6, ", "))
+		}
 	}
 	return b.String()
 }

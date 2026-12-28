@@ -91,16 +91,23 @@ export interface LineRule {
   dst_group?: string
   src_cidr?: string
   dst_cidr?: string
+  dst_ip_list?: string
   target_wan: string
   strict: boolean
 }
 
 export interface CustomPathRule {
   name: string
+  src_device_group?: string
   src_group?: string
+  src_mac_group?: string
   dst_group?: string
+  dst_ip_list?: string
   src_cidr?: string
   dst_cidr?: string
+  port_group?: string
+  protocol_group?: string
+  time_group?: string
   action: 'direct_wan' | 'proxy_tun' | 'inherit_default' | string
   enabled: boolean
 }
@@ -239,6 +246,8 @@ export interface BaseConfig {
   policy: {
     enable_level1_cn_v4: boolean
     enable_level1_cn_v6: boolean
+    level1_v4_list_id?: string
+    level1_v6_list_id?: string
     default_wan: string
     backup_wans?: string[]
     line_rules?: LineRule[]

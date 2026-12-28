@@ -96,8 +96,13 @@ func main() {
 	applyBaseWith := func(ctx context.Context, cfg domain.BaseConfig, apply func(context.Context, domain.BaseConfig) (adapter.ApplyReport, error)) (adapter.ApplyReport, error) {
 		rep, err := apply(ctx, cfg)
 		if err == nil {
-			if snap, snapErr := ipListMgr.ActiveSnapshot(); snapErr == nil {
-				err = adapter.ApplyIPListNft(ctx, applier, paths.NftablesDir, snap)
+			level1Snap, extras := ipListMgr.ResolvePolicySnapshots(
+				cfg.Policy.EffectiveLevel1V4ListID(),
+				cfg.Policy.EffectiveLevel1V6ListID(),
+				cfg.Policy.ReferencedIPListIDs(),
+			)
+			if len(level1Snap.IPv4) > 0 || len(level1Snap.IPv6) > 0 || len(extras) > 0 {
+				err = adapter.ApplyAllIPListsNft(ctx, applier, paths.NftablesDir, level1Snap, extras)
 			}
 		}
 		return rep, err
@@ -119,6 +124,20 @@ func main() {
 		log.Printf("boot reconcile preserved manual_emergency.flag (no automatic overwrite)")
 	} else {
 		reapplyIPList := func() {
+			cfg, cfgErr := cfgStore.CurrentConfig()
+			if cfgErr == nil {
+				level1Snap, extras := ipListMgr.ResolvePolicySnapshots(
+					cfg.Policy.EffectiveLevel1V4ListID(),
+					cfg.Policy.EffectiveLevel1V6ListID(),
+					cfg.Policy.ReferencedIPListIDs(),
+				)
+				if len(level1Snap.IPv4) > 0 || len(level1Snap.IPv6) > 0 || len(extras) > 0 {
+					if err := adapter.ApplyAllIPListsNft(context.Background(), applier, paths.NftablesDir, level1Snap, extras); err != nil {
+						log.Printf("WARN boot reapply OBJ-08 iplist failed (apply_system=%v): %v", *applySystem, err)
+					}
+					return
+				}
+			}
 			if snap, err := ipListMgr.ActiveSnapshot(); err == nil {
 				if err := adapter.ApplyIPListNft(context.Background(), applier, paths.NftablesDir, snap); err != nil {
 					log.Printf("WARN boot reapply OBJ-08 iplist failed (apply_system=%v): %v", *applySystem, err)
@@ -431,6 +450,11 @@ func main() {
 				}
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
+				}
+				if cfg, cfgErr := cfgStore.CurrentConfig(); cfgErr == nil {
+					if refs := cfg.Policy.IPListReferences(p.ID); len(refs) > 0 {
+						return nil, fmt.Errorf("object_in_use_conflict: IP library %q is referenced by %s", p.ID, strings.Join(refs, ", "))
+					}
 				}
 				if err := ipListMgr.DeleteCustomLibrary(p.ID); err != nil {
 					return nil, err
@@ -1243,13 +1267,14 @@ func main() {
 					hasSrc = true
 				}
 				cfg, _ := cfgStore.CurrentConfig()
-				var snapPtr *iplist.Snapshot
-				if snap, err := ipListMgr.ActiveSnapshot(); err == nil {
-					snapPtr = &snap
-				}
+				level1Snap, extraSnaps := ipListMgr.ResolvePolicySnapshots(
+					cfg.Policy.EffectiveLevel1V4ListID(),
+					cfg.Policy.EffectiveLevel1V6ListID(),
+					cfg.Policy.ReferencedIPListIDs(),
+				)
 				inCN := false
-				if snapPtr != nil {
-					if lk, err := ops.LookupIPInLibrary(addr.String(), snapPtr); err == nil {
+				if len(level1Snap.IPv4) > 0 || len(level1Snap.IPv6) > 0 {
+					if lk, err := ops.LookupIPInLibrary(addr.String(), &level1Snap); err == nil {
 						inCN = lk.InDomesticSet
 					}
 				}
@@ -1275,13 +1300,17 @@ func main() {
 					customMatched := false
 					inheritRule := ""
 					for _, cp := range cfg.Policy.CustomPaths {
-						if !cp.Enabled || (cp.SrcCIDR == "" && cp.DstCIDR == "" && cp.SrcGroup == "" && cp.DstGroup == "") {
+						if !cp.Enabled {
 							continue
 						}
-						if !matchPolicyIPSide(cp.SrcCIDR, cp.SrcGroup, cfg.Objects, srcAddr, hasSrc) {
+						if cp.SrcCIDR == "" && cp.DstCIDR == "" && cp.SrcGroup == "" && cp.DstGroup == "" &&
+							cp.SrcDeviceGroup == "" && cp.DstIPList == "" {
 							continue
 						}
-						if !matchPolicyIPSide(cp.DstCIDR, cp.DstGroup, cfg.Objects, addr, true) {
+						if !matchPolicyCustomSrc(cp, cfg.Objects, srcAddr, hasSrc) {
+							continue
+						}
+						if !matchPolicyCustomDst(cp, cfg.Objects, extraSnaps, addr) {
 							continue
 						}
 						if cp.Action == "inherit_default" {
@@ -2016,6 +2045,64 @@ func stopWatchdog(trialID string) {
 		unit := "nexvia-trial-" + trialID + ".timer"
 		_ = exec.Command(sc, "stop", unit).Run()
 	}
+}
+
+func matchPolicyCustomSrc(cp domain.CustomPathRule, obj domain.ObjectCatalog, addr netip.Addr, hasAddr bool) bool {
+	if cp.SrcCIDR == "" && cp.SrcGroup == "" && cp.SrcDeviceGroup == "" {
+		return true
+	}
+	var members []string
+	if cp.SrcCIDR != "" {
+		members = append(members, cp.SrcCIDR)
+	}
+	if cp.SrcGroup != "" {
+		members = append(members, obj.IPGroups[cp.SrcGroup]...)
+	}
+	if cp.SrcDeviceGroup != "" {
+		devByName := map[string]domain.DeviceEntry{}
+		for _, d := range obj.Devices {
+			devByName[d.Name] = d
+		}
+		for _, dn := range obj.DeviceGroups[cp.SrcDeviceGroup] {
+			if d, ok := devByName[dn]; ok && d.IP != "" {
+				members = append(members, d.IP)
+			}
+		}
+	}
+	if len(members) == 0 || !hasAddr {
+		return false
+	}
+	for _, m := range members {
+		if matchPolicyIPMember(m, addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchPolicyCustomDst(cp domain.CustomPathRule, obj domain.ObjectCatalog, extraSnaps map[string]iplist.LibrarySnapshot, addr netip.Addr) bool {
+	if cp.DstCIDR == "" && cp.DstGroup == "" && cp.DstIPList == "" {
+		return true
+	}
+	if cp.DstCIDR != "" || cp.DstGroup != "" {
+		if matchPolicyIPSide(cp.DstCIDR, cp.DstGroup, obj, addr, true) {
+			return true
+		}
+	}
+	if cp.DstIPList != "" {
+		if ls, ok := extraSnaps[cp.DstIPList]; ok {
+			list := ls.IPv4
+			if addr.Is6() {
+				list = ls.IPv6
+			}
+			for _, cidr := range list {
+				if matchPolicyIPMember(cidr, addr) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func matchPolicyIPSide(cidr, group string, obj domain.ObjectCatalog, addr netip.Addr, hasAddr bool) bool {

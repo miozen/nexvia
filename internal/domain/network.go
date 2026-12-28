@@ -442,12 +442,61 @@ func (c BaseConfig) CanDeleteObject(groupName string) error {
 	return nil
 }
 
-// ValidateObjectReferenceRetention ensures deleting an IP group still referenced by ACL/LineRule is rejected (V01).
+// ValidateObjectReferenceRetention ensures deleting an object still referenced by ACL/LineRule/CustomPath is rejected (V01).
 func ValidateObjectReferenceRetention(prev, next BaseConfig) error {
 	for groupName := range prev.Objects.IPGroups {
 		if _, exists := next.Objects.IPGroups[groupName]; !exists {
 			if err := next.CanDeleteObject(groupName); err != nil {
 				return fmt.Errorf("object_in_use_conflict: %w", err)
+			}
+		}
+	}
+	for name := range prev.Objects.DeviceGroups {
+		if _, exists := next.Objects.DeviceGroups[name]; !exists {
+			for _, cp := range next.Policy.CustomPaths {
+				if cp.SrcDeviceGroup == name {
+					return fmt.Errorf("object_in_use_conflict: device_group %q is referenced by custom path rule %q", name, cp.Name)
+				}
+			}
+		}
+	}
+	for name := range prev.Objects.MACGroups {
+		if _, exists := next.Objects.MACGroups[name]; !exists {
+			for _, cp := range next.Policy.CustomPaths {
+				if cp.SrcMACGroup == name {
+					return fmt.Errorf("object_in_use_conflict: mac_group %q is referenced by custom path rule %q", name, cp.Name)
+				}
+			}
+		}
+	}
+	for name := range prev.Objects.PortGroups {
+		if _, exists := next.Objects.PortGroups[name]; !exists {
+			for _, cp := range next.Policy.CustomPaths {
+				if cp.PortGroup == name {
+					return fmt.Errorf("object_in_use_conflict: port_group %q is referenced by custom path rule %q", name, cp.Name)
+				}
+			}
+		}
+	}
+	for name := range prev.Objects.ProtocolGroups {
+		if _, exists := next.Objects.ProtocolGroups[name]; !exists {
+			for _, cp := range next.Policy.CustomPaths {
+				if cp.ProtocolGroup == name {
+					return fmt.Errorf("object_in_use_conflict: protocol_group %q is referenced by custom path rule %q", name, cp.Name)
+				}
+			}
+		}
+	}
+	nextTimeGroups := map[string]bool{}
+	for _, tg := range next.Objects.TimeGroups {
+		nextTimeGroups[tg.Name] = true
+	}
+	for _, tg := range prev.Objects.TimeGroups {
+		if !nextTimeGroups[tg.Name] {
+			for _, cp := range next.Policy.CustomPaths {
+				if cp.TimeGroup == tg.Name {
+					return fmt.Errorf("object_in_use_conflict: time_group %q is referenced by custom path rule %q", tg.Name, cp.Name)
+				}
 			}
 		}
 	}

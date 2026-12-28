@@ -766,12 +766,13 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="目的（IP 组 / CIDR）" min-width="170">
+          <el-table-column label="目的（地址库 / IP 组 / CIDR）" min-width="180">
             <template #default="{ row }">
               <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap">
+                <el-tag v-if="row.rule.dst_ip_list" size="small" type="primary" effect="plain">地址库: {{ lineIPListLabel(row.rule.dst_ip_list) }}</el-tag>
                 <el-tag v-if="row.rule.dst_group" size="small" type="info" effect="plain">组: {{ row.rule.dst_group }}</el-tag>
                 <span v-if="row.rule.dst_cidr" class="nx-mono">{{ row.rule.dst_cidr }}</span>
-                <span v-if="!row.rule.dst_group && !row.rule.dst_cidr" class="hint" style="margin: 0">任意目的</span>
+                <span v-if="!row.rule.dst_ip_list && !row.rule.dst_group && !row.rule.dst_cidr" class="hint" style="margin: 0">任意目的</span>
               </div>
             </template>
           </el-table-column>
@@ -1255,6 +1256,11 @@
             <el-option v-for="opt in objOpts.deviceOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>
+        <el-form-item label="目的 IP 地址库（引用 OBJ-08，如中国联通/电信/移动/自定义库，可选）">
+          <el-select v-model="lineRuleDraft.dst_ip_list" clearable filterable placeholder="可选，用于运营商或区域大库多线分流" style="width: 100%">
+            <el-option v-for="lib in lineIPLibraries" :key="lib.id" :label="`${lib.name} (${lib.id})`" :value="lib.id" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="目的 IP 地址组（引用 OBJ-02，可选）">
           <el-select v-model="lineRuleDraft.dst_group" clearable filterable placeholder="不选则仅按下方目的 CIDR 或任意目的匹配" style="width: 100%">
             <el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
@@ -1491,9 +1497,8 @@ const loading = ref(false)
 const saving = ref(false)
 const loadErr = ref('')
 const submitLock = createSubmitLock()
-const pageDirty = useFormDirty('full-base-network-page')
-
 const cfg = ref<BaseConfig | null>(null)
+const pageDirty = useFormDirty('full-base-network-page', cfg)
 const objOpts = useObjectOptions(cfg)
 
 const trialDialog = ref(false)
@@ -1745,7 +1750,24 @@ const srDraft = reactive<StaticRoute>({ name: '', destination: '192.168.50.0/24'
 const lineRuleDrawerOpen = ref(false)
 const lineRuleEditIdx = ref(-1)
 const lineRuleSearch = ref('')
-const lineRuleDraft = reactive<LineRule>({ name: '', src_group: '', dst_group: '', src_cidr: '', dst_cidr: '', target_wan: '', strict: true })
+const lineRuleDraft = reactive<LineRule>({ name: '', src_group: '', dst_group: '', src_cidr: '', dst_cidr: '', dst_ip_list: '', target_wan: '', strict: true })
+const lineIPLibraries = ref<Array<{ id: string; name: string }>>([])
+
+function lineIPListLabel(id?: string): string {
+  if (!id) return ''
+  const hit = lineIPLibraries.value.find((l) => l.id === id)
+  return hit ? hit.name : id
+}
+
+async function loadLineIPLibraries() {
+  try {
+    const r = await apiRequest<any>('/api/v1/objects/iplist/libraries')
+    const libs = r.libraries || []
+    if (Array.isArray(libs)) lineIPLibraries.value = libs
+  } catch {
+    // ignore transient error
+  }
+}
 
 const wanHealthLoading = ref(false)
 const wanHealthList = ref<WANHealthStatus[]>([])
@@ -2088,6 +2110,7 @@ async function loadConfig() {
       c.security.conn_limit_per_ip = c.security.conn_limit_per_ip || 0
       c.dns.resolve_policies = c.dns.resolve_policies || []
       cfg.value = c
+      pageDirty.setBaseline(cfg.value)
       appliedVlans.value=JSON.parse(JSON.stringify(c.vlans||[]))
       appliedStaticRoutes.value=JSON.parse(JSON.stringify(c.static_routes||[]))
     }
@@ -2144,6 +2167,7 @@ function openLineRuleDrawer(idx: number) {
       dst_group: list[idx].dst_group || '',
       src_cidr: list[idx].src_cidr || '',
       dst_cidr: list[idx].dst_cidr || '',
+      dst_ip_list: list[idx].dst_ip_list || '',
       target_wan: list[idx].target_wan || cfg.value?.wans[0]?.name || '',
       strict: Boolean(list[idx].strict),
     })
@@ -2154,6 +2178,7 @@ function openLineRuleDrawer(idx: number) {
       dst_group: '',
       src_cidr: '',
       dst_cidr: '',
+      dst_ip_list: '',
       target_wan: cfg.value?.wans[0]?.name || 'wan1',
       strict: true,
     })
@@ -2168,13 +2193,14 @@ function saveLineRuleDraft() {
   const dstGroup = (lineRuleDraft.dst_group || '').trim()
   const srcCidr = (lineRuleDraft.src_cidr || '').trim()
   const dstCidr = (lineRuleDraft.dst_cidr || '').trim()
+  const dstIPList = (lineRuleDraft.dst_ip_list || '').trim()
   const targetWan = lineRuleDraft.target_wan.trim()
   if (!name || !targetWan) {
     notifyWarning('请填写规则名称并选择目标 WAN')
     return
   }
-  if (!srcGroup && !dstGroup && !srcCidr && !dstCidr) {
-    notifyWarning('来源或目的至少填写一项（IP 地址组或 IP/CIDR）')
+  if (!srcGroup && !dstGroup && !srcCidr && !dstCidr && !dstIPList) {
+    notifyWarning('来源或目的至少填写一项（IP 地址库、IP 地址组或 IP/CIDR）')
     return
   }
   cfg.value.policy.line_rules = cfg.value.policy.line_rules || []
@@ -2183,6 +2209,7 @@ function saveLineRuleDraft() {
   if (dstGroup) copy.dst_group = dstGroup
   if (srcCidr) copy.src_cidr = srcCidr
   if (dstCidr) copy.dst_cidr = dstCidr
+  if (dstIPList) copy.dst_ip_list = dstIPList
   if (lineRuleEditIdx.value >= 0) cfg.value.policy.line_rules[lineRuleEditIdx.value] = copy
   else cfg.value.policy.line_rules.push(copy)
   pageDirty.markDirty()
@@ -2679,6 +2706,7 @@ watch(
     if (props.activeId === 'DNS-04') void loadDNSAssociationGate()
     if (props.activeId === 'NET-08') void loadRouteTableRuntime()
     if (props.activeId === 'POL-02' || props.activeId === 'POL-03') void loadWanHealthRuntime()
+    if (props.activeId === 'POL-03') void loadLineIPLibraries()
     if (props.activeId === 'SEC-05') void loadNeighbors()
   },
 )
@@ -2691,6 +2719,7 @@ onMounted(async () => {
   if (props.activeId === 'DNS-04') await loadDNSAssociationGate()
   if (props.activeId === 'NET-08') await loadRouteTableRuntime()
   if (props.activeId === 'POL-02' || props.activeId === 'POL-03') await loadWanHealthRuntime()
+  if (props.activeId === 'POL-03') await loadLineIPLibraries()
   if (props.activeId === 'SEC-05') await loadNeighbors()
 })
 

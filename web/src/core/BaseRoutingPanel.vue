@@ -1010,9 +1010,8 @@ const loading = ref(false)
 const saving = ref(false)
 const loadErr = ref('')
 const submitLock = createSubmitLock()
-const pageDirty = useFormDirty('base-routing-page')
-
 const cfg = ref<BaseConfig | null>(null)
+const pageDirty = useFormDirty('base-routing-page', cfg)
 const interfaces = ref<InterfaceSnapshot[]>([])
 const leases = ref<DHCPLease[]>([])
 const leaseErr = ref('')
@@ -1435,6 +1434,7 @@ async function reloadAll() {
       c.security.nat_rules = c.security.nat_rules || []
       c.dns.local_records = c.dns.local_records || []
       cfg.value = c
+      pageDirty.setBaseline(cfg.value)
     }
     if (props.activeId === 'NET-05') {
       await loadLeases()

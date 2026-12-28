@@ -76,4 +76,43 @@ func TestPolicyCustomPathValidationAndObjectRefProtection(t *testing.T) {
 	if err := badTime.Validate(base.Objects); err == nil {
 		t.Fatalf("expected invalid emergency_direct_until to be rejected")
 	}
+
+	// Full OBJ-01/03/05/06/07/08 references in POL-01/03/04
+	rich := base
+	rich.Objects.Devices = []DeviceEntry{{Name: "nas", IP: "10.10.10.80", MAC: "aa:bb:cc:dd:ee:01"}}
+	rich.Objects.DeviceGroups = map[string][]string{"servers": {"nas"}}
+	rich.Objects.MACGroups = map[string][]string{"trusted_macs": {"aa:bb:cc:dd:ee:02"}}
+	rich.Objects.PortGroups = map[string][]string{"web_ports": {"tcp:443", "udp:443"}}
+	rich.Objects.ProtocolGroups = map[string][]string{"web_proto": {"tcp", "udp"}}
+	rich.Objects.TimeGroups = []TimeGroup{{Name: "work_hours", Days: []string{"Mon", "Tue"}, StartTime: "09:00", EndTime: "18:00"}}
+	rich.Policy.Level1V4ListID = "cn_ipv4"
+	rich.Policy.Level1V6ListID = "cn_ipv6"
+	rich.Policy.LineRules = []LineRule{{Name: "unicom-line", DstIPList: "cu_ipv4", TargetWAN: "wan0", Strict: false}}
+	rich.Policy.CustomPaths = []CustomPathRule{{
+		Name:           "rich-obj-rule",
+		SrcDeviceGroup: "servers",
+		SrcMACGroup:    "trusted_macs",
+		DstIPList:      "cu_ipv4",
+		PortGroup:      "web_ports",
+		ProtocolGroup:  "web_proto",
+		TimeGroup:      "work_hours",
+		Action:         "direct_wan",
+		Enabled:        true,
+	}}
+	if err := rich.Validate(); err != nil {
+		t.Fatalf("expected rich OBJ-referenced policy to validate, got: %v", err)
+	}
+	if refs := rich.Policy.IPListReferences("cu_ipv4"); len(refs) != 2 {
+		t.Fatalf("expected 2 IPListReferences for cu_ipv4, got: %v", refs)
+	}
+	removedDevGrp := rich
+	removedDevGrp.Objects.DeviceGroups = map[string][]string{}
+	if err := ValidateObjectReferenceRetention(rich, removedDevGrp); err == nil {
+		t.Fatalf("expected deleting referenced device_group to fail")
+	}
+	removedTimeGrp := rich
+	removedTimeGrp.Objects.TimeGroups = nil
+	if err := ValidateObjectReferenceRetention(rich, removedTimeGrp); err == nil {
+		t.Fatalf("expected deleting referenced time_group to fail")
+	}
 }

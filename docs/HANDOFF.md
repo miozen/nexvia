@@ -4,7 +4,7 @@
 
 - 已完成 `POL-01：一级 IP 分流`～`POL-06：分流诊断与故障处理` 逐字段核查、后端自定义分流 IP 组与 `inherit_default` 补齐、`POL-03` IP 范围分解与 `OBJ-02` 绑定缺陷修复、前端六页交互升级及独立 Debian 13.8 KVM + 真实 Chromium 浏览器全量验证。
 - 分支 `feature/base-09-system-integration`，本地领先远程跟踪分支（未推送，未获远程推送授权，跨电脑接力就绪：否）；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`。最新本地检查点以 `git log -1` 为准。
-- 预检 DEB `0.23.0-base09-test8-preflight-pol1` SHA256 `354cd9bf7aee383f72ef91d1ea96d7cf7bd97cbfe04631bdf29a32964700f2d2`（仅开发预检，未构建正式 ISO）。证据位于 `out/base09/test8-pol-ui/`（`verify-report.json` 及 `pol01.png`～`pol06.png` 6 张截图）。独立来宾正常关机 `ExitCode=0`、`OOMKilled=false`。
+- 预检 DEB `0.23.0-base09-test8-preflight-pol2` SHA256 `0453e1c303735553b4707ead89fd3320e7bb92cefd07037b699f317c3b9dbe01`（前版 `pol1` `354cd9bf...`，均仅开发预检，未构建正式 ISO）。已补齐 `POL-01` 直连地址库选择（默认 `cn_ipv4`/`cn_ipv6`）、`POL-03` 目的 `OBJ-08` IP 地址库打标选路、`POL-04` 全对象引用（`OBJ-01/02/03/05/06/07/08`）、`OBJ-08` 策略引用展示与删除保护，以及全站 `useFormDirty` 基准快照对比修复。证据位于 `out/base09/test8-pol-ui/`（`verify-report.json`、`verify-pol2-report.json` 及 6 张截图）。独立来宾正常关机 `ExitCode=0`、`OOMKilled=false`。
 - `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器保持独立运行，未操作 N3710/J4125，未合入 dev。当前停在 `POL-01`～`POL-06` 完成后，等待用户确认下一模块（建议 `SEC-01`～`SEC-07` 安全设置）。
 
 ## 2026-12-28 OBJ-01～OBJ-08 对象管理完成检查点（Antigravity）

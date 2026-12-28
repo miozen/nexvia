@@ -11,7 +11,14 @@ import (
 	"github.com/miozen/nexvia/internal/domain"
 )
 
-const lineHealthProtocol = "198"
+const (
+	lineHealthProtocol = "198"
+	lineMarkBase       = 0x2000
+)
+
+func lineRouteMark(routeTable int) uint32 {
+	return uint32(lineMarkBase + routeTable)
+}
 
 type lineEntry struct {
 	Priority int
@@ -20,6 +27,7 @@ type lineEntry struct {
 	Table    int
 	Src      string
 	Dst      string
+	Fwmark   uint32
 	Strict   bool
 }
 
@@ -71,6 +79,14 @@ func lineEntries(cfg domain.BaseConfig) []lineEntry {
 		if !ok {
 			continue
 		}
+		if rule.DstIPList != "" {
+			mark := lineRouteMark(table)
+			entries = append(entries,
+				lineEntry{lineRuleBase + 3*len(entries), 4, rule.TargetWAN, table, "", "", mark, rule.Strict},
+				lineEntry{lineRuleBase + 3*(len(entries)+1), 6, rule.TargetWAN, table, "", "", mark, rule.Strict},
+			)
+			continue
+		}
 		for _, source := range expandLineCIDRs(rule.SrcCIDR, rule.SrcGroup, cfg.Objects) {
 			for _, destination := range expandLineCIDRs(rule.DstCIDR, rule.DstGroup, cfg.Objects) {
 				if (source == "" && destination == "") || (source != "" && destination != "" && strings.Contains(source, ":") != strings.Contains(destination, ":")) {
@@ -80,7 +96,7 @@ func lineEntries(cfg domain.BaseConfig) []lineEntry {
 				if strings.Contains(source, ":") || strings.Contains(destination, ":") {
 					family = 6
 				}
-				entries = append(entries, lineEntry{lineRuleBase + 3*len(entries), family, rule.TargetWAN, table, canonicalLineCIDR(source), canonicalLineCIDR(destination), rule.Strict})
+				entries = append(entries, lineEntry{lineRuleBase + 3*len(entries), family, rule.TargetWAN, table, canonicalLineCIDR(source), canonicalLineCIDR(destination), 0, rule.Strict})
 			}
 		}
 	}
@@ -95,6 +111,9 @@ func writeLineSelection(b *strings.Builder, lan string, entry lineEntry) {
 		}
 		if entry.Dst != "" {
 			fmt.Fprintf(b, "To=%s\n", entry.Dst)
+		}
+		if entry.Fwmark != 0 {
+			fmt.Fprintf(b, "FirewallMark=%d\n", entry.Fwmark)
 		}
 	}
 	writeMatch()
@@ -113,6 +132,7 @@ type lineHealthRule struct {
 	IIF      string
 	Src      string
 	Dst      string
+	Fwmark   uint32
 	Target   int
 	Action   string
 }
@@ -124,6 +144,9 @@ func lineRuleArgs(r lineHealthRule) []string {
 	}
 	if r.Dst != "" {
 		args = append(args, "to", r.Dst)
+	}
+	if r.Fwmark != 0 {
+		args = append(args, "fwmark", fmt.Sprintf("0x%x", r.Fwmark))
 	}
 	if r.Target != 0 {
 		args = append(args, "goto", strconv.Itoa(r.Target))
@@ -158,7 +181,7 @@ func ApplyLineHealthRules(ctx context.Context, runner CommandRunner, cfg domain.
 				continue
 			}
 			for _, l := range cfg.LANs {
-				r := lineHealthRule{Priority: e.Priority, IIF: l.BridgeName, Src: e.Src, Dst: e.Dst, Action: "6"}
+				r := lineHealthRule{Priority: e.Priority, IIF: l.BridgeName, Src: e.Src, Dst: e.Dst, Fwmark: e.Fwmark, Action: "6"}
 				if !e.Strict {
 					r.Target = proxyRulePriority
 					r.Action = ""
@@ -185,6 +208,7 @@ func reconcileLineHealth(ctx context.Context, runner CommandRunner, family strin
 		SrcLen   *int   `json:"srclen"`
 		Dst      string `json:"dst"`
 		DstLen   *int   `json:"dstlen"`
+		Fwmark   string `json:"fwmark"`
 		Target   int    `json:"goto"`
 		Action   string `json:"action"`
 		Protocol string `json:"protocol"`
@@ -207,11 +231,17 @@ func reconcileLineHealth(ctx context.Context, runner CommandRunner, family strin
 		if err != nil {
 			return err
 		}
+		var fwmark uint32
+		if r.Fwmark != "" {
+			if parsed, pErr := strconv.ParseUint(r.Fwmark, 0, 32); pErr == nil {
+				fwmark = uint32(parsed)
+			}
+		}
 		action := r.Action
 		if r.Target != 0 {
 			action = ""
 		}
-		entry := lineHealthRule{r.Priority, r.IIF, src, dst, r.Target, action}
+		entry := lineHealthRule{r.Priority, r.IIF, src, dst, fwmark, r.Target, action}
 		if want[entry] {
 			delete(want, entry)
 			continue

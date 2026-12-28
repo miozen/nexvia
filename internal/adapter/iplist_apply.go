@@ -14,10 +14,15 @@ import (
 
 // ApplyIPListNft restores active Level-1 IP sets after applying base nft policy.
 func ApplyIPListNft(ctx context.Context, applier *SystemApplier, nftDir string, snap iplist.Snapshot) error {
+	return ApplyAllIPListsNft(ctx, applier, nftDir, snap, nil)
+}
+
+// ApplyAllIPListsNft atomically updates cn_ip_v4/v6 and any OBJ-08 library sets referenced by POL-03/POL-04.
+func ApplyAllIPListsNft(ctx context.Context, applier *SystemApplier, nftDir string, snap iplist.Snapshot, extras map[string]iplist.LibrarySnapshot) error {
 	if nftDir == "" {
 		return errors.New("nftables directory not configured")
 	}
-	nftContent := iplist.RenderNftablesSets(snap)
+	nftContent := iplist.RenderNftablesSetsWithExtras(snap, extras)
 	target := filepath.Join(nftDir, "nexvia_cn_ip.nft")
 	if !applier.ApplySystem {
 		return store.AtomicWriteFile(target, []byte(nftContent), 0o644)

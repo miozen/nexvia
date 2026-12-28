@@ -82,6 +82,14 @@
               </div>
             </template>
           </el-table-column>
+          <el-table-column label="策略引用位置" min-width="150">
+            <template #default="{ row }">
+              <div v-if="libraryRefs(row.id).length > 0" style="display: flex; gap: 4px; flex-wrap: wrap">
+                <el-tag v-for="refName in libraryRefs(row.id)" :key="refName" size="small" type="info" effect="plain">{{ refName }}</el-tag>
+              </div>
+              <span v-else style="font-size: 12px; color: var(--nx-muted)">未被策略引用</span>
+            </template>
+          </el-table-column>
           <el-table-column label="操作" width="215" fixed="right">
             <template #default="{ row }">
               <el-button
@@ -523,16 +531,37 @@ function libStatusLabel(st?: string): string {
   return '未更新'
 }
 
+const policyRefConfig = ref<any>(null)
+
+function libraryRefs(libID: string): string[] {
+  const pol = policyRefConfig.value?.policy
+  if (!pol) return []
+  const refs: string[] = []
+  const v4Id = pol.level1_v4_list_id || 'cn_ipv4'
+  const v6Id = pol.level1_v6_list_id || 'cn_ipv6'
+  if (v4Id === libID) refs.push('POL-01 (IPv4)')
+  if (v6Id === libID) refs.push('POL-01 (IPv6)')
+  for (const lr of pol.line_rules || []) {
+    if (lr.dst_ip_list === libID) refs.push(`POL-03「${lr.name}」`)
+  }
+  for (const cp of pol.custom_paths || []) {
+    if (cp.dst_ip_list === libID) refs.push(`POL-04「${cp.name}」`)
+  }
+  return refs
+}
+
 async function reloadAll() {
   loading.value = true
   loadErr.value = ''
   try {
-    const [cat, reg] = await Promise.all([
+    const [cat, reg, baseCfg] = await Promise.all([
       apiRequest<Record<string, any>>('/api/v1/objects/iplist'),
       apiRequest<{ schedule: UpdateSchedule; libraries: LibraryConfig[] }>('/api/v1/objects/iplist/libraries'),
+      apiRequest<{ configured?: boolean; config?: any }>('/api/v1/config/base').catch(() => null),
     ])
     ipCatalog.value = cat
     libraries.value = reg.libraries || []
+    policyRefConfig.value = baseCfg?.config || null
     if (reg.schedule) {
       Object.assign(schedDraft, reg.schedule)
     }
