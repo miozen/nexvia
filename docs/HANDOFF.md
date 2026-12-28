@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-28 NET-01～NET-04 基础网络收口检查点（Antigravity）
+
+- 已完成 `NET-01：接口管理`、`NET-02：外网设置`、`NET-03：内网设置`、`NET-04：IPv6 设置` 逐字段核查、定向整改及独立 Debian 13.8 KVM 后端与真实 Chromium 浏览器验证；至此基础网络 `NET-01`～`NET-08` 八页逐字段完善已全部收口。
+- 分支 `feature/base-09-system-integration`，本地领先远程跟踪分支（未推送，未获远程推送授权，跨电脑接力就绪：否）；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`。最新本地检查点以 `git log -1` 为准。
+- 预检 DEB `0.23.0-base09-test8-preflight-net14` SHA256 `5c71ce5489246dea2ac5a0f2cf367c6b066dbe5c43280e0b0a2834c3cf2353ec`（仅开发预检，未构建正式 ISO）。证据目录 `out/base09/test8-net14-ui/`（`backend-verify.log`、`final-services.log`、`browser/verify.log` 及 5 张页面截图）。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器独立运行中，只读最新采样 UTC `2026-12-28T14:11:45Z`（elapsed 184932.84s）、IPv4 `ISP-1`、IPv6 `ISP6-1`、DNS `8.8.4.11`、8 核心服务 active，72h 未结束。未操作 N3710/J4125，未合入 dev。
+
 ## 2026-12-28 NET-08：路由表完成检查点（Antigravity）
 
 - 已完成 `NET-08：路由表` 逐字段核查、只读内核路径查询 API/OpenAPI、双栈简洁/高级路由与 RPDB 策略规则视图、来源归属分类、脱敏诊断快照导出及独立 Debian 13.8 KVM 与真实 Chromium 浏览器端到端验证。保留此前 `NET-05`、`NET-06`、`NET-07`（`5b00678`）全部成果。

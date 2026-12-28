@@ -1026,9 +1026,17 @@ type InterfaceSnapshot struct {
 	VLANFiltering *int     `json:"vlan_filtering,omitempty"`
 	Name          string   `json:"name"`
 	MAC           string   `json:"mac,omitempty"`
+	MTU           int      `json:"mtu,omitempty"`
 	Up            bool     `json:"up"`
 	Carrier       bool     `json:"carrier"`
 	SpeedMbps     int      `json:"speed_mbps,omitempty"`
+	Duplex        string   `json:"duplex,omitempty"`
+	Driver        string   `json:"driver,omitempty"`
+	PCISlot       string   `json:"pci_slot,omitempty"`
+	RxBytes       uint64   `json:"rx_bytes,omitempty"`
+	TxBytes       uint64   `json:"tx_bytes,omitempty"`
+	RxErrors      uint64   `json:"rx_errors,omitempty"`
+	TxErrors      uint64   `json:"tx_errors,omitempty"`
 	IsPhysical    bool     `json:"is_physical"`
 	Addrs         []string `json:"addrs"`
 }
@@ -1068,6 +1076,40 @@ func ReadNICSpeedMbps(name string) int {
 	}
 	v, err := strconv.Atoi(strings.TrimSpace(string(b)))
 	if err != nil || v <= 0 {
+		return 0
+	}
+	return v
+}
+
+func readNICDuplex(name string) string {
+	b, err := os.ReadFile(filepath.Join("/sys/class/net", name, "duplex"))
+	if err != nil {
+		return ""
+	}
+	v := strings.TrimSpace(string(b))
+	if v == "full" || v == "half" {
+		return v
+	}
+	return ""
+}
+
+func readNICDriverAndSlot(name string) (driver, slot string) {
+	if target, err := os.Readlink(filepath.Join("/sys/class/net", name, "device", "driver")); err == nil {
+		driver = filepath.Base(target)
+	}
+	if target, err := os.Readlink(filepath.Join("/sys/class/net", name, "device")); err == nil {
+		slot = filepath.Base(target)
+	}
+	return driver, slot
+}
+
+func readNICStatUint64(name, stat string) uint64 {
+	b, err := os.ReadFile(filepath.Join("/sys/class/net", name, "statistics", stat))
+	if err != nil {
+		return 0
+	}
+	v, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil {
 		return 0
 	}
 	return v
@@ -1161,12 +1203,21 @@ func ReadRuntimeState(ctx context.Context, runner CommandRunner) RuntimeState {
 	if ifaces, err := net.Interfaces(); err == nil {
 		sort.Slice(ifaces, func(i, j int) bool { return ifaces[i].Name < ifaces[j].Name })
 		for _, iface := range ifaces {
+			driver, pciSlot := readNICDriverAndSlot(iface.Name)
 			snap := InterfaceSnapshot{
 				Name:       iface.Name,
 				MAC:        iface.HardwareAddr.String(),
+				MTU:        iface.MTU,
 				Up:         iface.Flags&net.FlagUp != 0,
 				Carrier:    ReadNICCarrier(iface.Name),
 				SpeedMbps:  ReadNICSpeedMbps(iface.Name),
+				Duplex:     readNICDuplex(iface.Name),
+				Driver:     driver,
+				PCISlot:    pciSlot,
+				RxBytes:    readNICStatUint64(iface.Name, "rx_bytes"),
+				TxBytes:    readNICStatUint64(iface.Name, "tx_bytes"),
+				RxErrors:   readNICStatUint64(iface.Name, "rx_errors"),
+				TxErrors:   readNICStatUint64(iface.Name, "tx_errors"),
 				IsPhysical: IsPhysicalNIC(iface.Name),
 				Addrs:      []string{},
 			}

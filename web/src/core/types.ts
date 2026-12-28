@@ -262,9 +262,17 @@ export interface InterfaceSnapshot {
 
   name: string
   mac?: string
+  mtu?: number
   up: boolean
   carrier?: boolean
   speed_mbps?: number
+  duplex?: string
+  driver?: string
+  pci_slot?: string
+  rx_bytes?: number
+  tx_bytes?: number
+  rx_errors?: number
+  tx_errors?: number
   is_physical?: boolean
   addrs: string[]
 }

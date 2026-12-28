@@ -1,5 +1,15 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-28 NET-01～NET-04 基础网络页面逐字段定向整改
+
+- Antigravity 接续完成 `NET-01：接口管理`、`NET-02：外网设置`、`NET-03：内网设置`、`NET-04：IPv6 设置` 逐字段核查与定向整改（依据 UI_SPECIFICATION §10～§13、PRODUCT_REQUIREMENTS §3/§9～§12、FEATURE_MAP NET-01～04、D12/D15/D16/D17/D19 及本地爱快 V4 内外网设置与 IPv6 设置帮助）。
+- `NET-01：接口管理`（`internal/adapter/exec.go`、`web/src/core/types.ts`、`web/src/core/BaseRoutingPanel.vue`、`web/src/App.vue`）：`InterfaceSnapshot` 补充真实内核只读硬件与链路信息（MTU、双工 `duplex`、驱动 `driver`、硬件位置 `pci_slot` 及 `rx/tx_bytes`、`rx/tx_errors`，缺失保持未知不伪造）；前端新增物理网口摘要（总数/已连接/已绑定/空闲/逻辑接口/采样时间）、管理 UP/DOWN 与物理载波速率独立展示、行展开硬件与流量统计、诚实闪灯定位反馈条及「逻辑接口」全量只读视图（网桥/VLAN/PPPoE/TUN 真实类型、归属页跳转、不修改组件自有接口）。
+- `NET-02：外网设置`（`web/src/core/BaseRoutingPanel.vue`）：新增已连接/未连接计数、采样时间、接入模式筛选、线路角色只读标签（默认主线/备用线路，跳 `POL-02`）、IPv6 PD 状态标签、行展开详情（路由表 ID、MTU/MSS、光猫直连不入 TUN 提示、只读健康探测及跨页跳转）、删除前跨模块引用阻止（`POL-02`/`POL-03`/`SEC-04`/`NET-07`）及 120 秒试生效入口；编辑抽屉补齐物理口占用状态、PPPoE 密码遮蔽提示、静态模式自动禁用 PD 及 IPv6 PD 开关入口。
+- `NET-03：内网设置`（`web/src/core/BaseRoutingPanel.vue`）：补齐已实现的扩展 IP 网段（`extra_cidrs`）前端列表摘要、行展开详情与编辑抽屉动态输入（明确同二层不自动隔离或建 DHCP 池）；补齐搜索栏、跨 LAN 隔离摘要、DHCP/IPv6/VLAN 快捷跳转、成员物理口 MAC/速率/占用标注及删除前引用阻止（`NET-06`/`NET-07`/`SEC-05`）。
+- `NET-04：IPv6 设置`（`web/src/core/FullBaseNetworkPanel.vue`）：顶部展示真实内核 `ipv6_forward` 状态、PD 协调摘要、采样时间及跳转 `NET-08`/`POL-02`/`SEC-04`；外网页签区分静态 IPv4 不支持 PD、线路角色、仅 PD 无 WAN GUA 正常提示、可复制长地址/前缀及 PD 提示快捷预设；内网页签新增单 `/64` 多 LAN 前缀不足警告（绝不静默扩大或开 NAT66）、内核全局前缀与弃用/首选寿命显示、以及自定义 RDNSS（`ipv6_dns_servers`，留空默认 `_link_local`）配置与脏状态联动。
+- 独立验证与制品：Go `-race`（`internal/adapter`、`internal/domain`、`cmd/nexvia-api`）与 Web `typecheck`/`vite build` 通过；预检 DEB `0.23.0-base09-test8-preflight-net14` SHA256 `5c71ce5489246dea2ac5a0f2cf367c6b066dbe5c43280e0b0a2834c3cf2353ec`（无正式 ISO）。独立 Debian 13.8 KVM 实测 `NET-01` 真实驱动/PCI/MTU 回读与 virtio 诚实不支持闪灯反馈、`NET-03` 扩展网段 `10.10.11.1/24` 与 `fd00:10::1/64` 真实写入 `br_lan1` 内核接口、`NET-04` 自定义 RDNSS 持久化生效，以及真实无头 Chromium 浏览器 `NET-01`～`NET-04` 全页交互断言全部通过；最终 8 核心服务 active。证据位于 `out/base09/test8-net14-ui/`。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546` 容器保持独立运行，只读最新采样 UTC `2026-12-28T14:11:45Z`（elapsed 184932.84s，约 51h22m13s）、IPv4 `ISP-1`、IPv6 `ISP6-1`、DNS `8.8.4.11`、8 核心服务 active，72h 尚未结束。未操作 N3710/J4125，未构建正式 ISO，未提前合入 dev，未执行远程推送（跨电脑接力未就绪）。基础网络 `NET-01`～`NET-08` 八页逐字段整改已全部收口。
+
 ## 2026-12-28 NET-08：路由表逐字段定向整改
 
 - Antigravity 接续完成 `NET-08：路由表` 逐字段核查与定向整改（依据 UI_SPECIFICATION §17、PRODUCT_REQUIREMENTS §16/§72、FEATURE_MAP NET-08、D22/UI-D10 及爱快 V4 IPv4/IPv6 路由表本地帮助）。

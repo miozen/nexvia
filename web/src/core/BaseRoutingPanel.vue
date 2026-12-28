@@ -10,17 +10,31 @@
       <div class="nx-pagehead">
         <div>
           <h1>接口管理</h1>
-          <div class="nx-pagehead-sub">查看物理以太网口实时状态、执行网卡闪灯定位及逻辑网桥归属。</div>
+          <div class="nx-pagehead-sub">查看物理以太网口实时状态、硬件驱动/位置、收发统计、闪灯定位及所有逻辑接口归属（组件自有接口只读）。</div>
         </div>
         <div class="nx-pagehead-actions">
           <el-button size="small" @click="reloadAll" :loading="loading">刷新接口状态</el-button>
         </div>
       </div>
 
+      <div class="nx-notice-bar" style="margin-bottom: 10px">
+        <span>摘要</span>
+        <div>
+          物理网口 <b>{{ physicalIfaces.length }}</b> ·
+          链路已连接 <b>{{ physicalIfaces.filter((i) => (typeof i.carrier === 'boolean' ? i.carrier : i.up)).length }}</b> ·
+          已绑定 <b>{{ physicalIfaces.filter((i) => !!ifaceRole(i.name)).length }}</b> ·
+          空闲 <b>{{ physicalIfaces.filter((i) => !ifaceRole(i.name)).length }}</b> ·
+          逻辑接口 <b>{{ logicalIfaces.length }}</b>
+          <span class="muted"> · 采样 {{ runtimeSampledAt || '未知' }}</span>
+        </div>
+      </div>
+
+      <el-alert v-if="lastLocateMsg" :title="lastLocateMsg" :type="lastLocateSupported ? 'success' : 'warning'" closable @close="lastLocateMsg = ''" style="margin-bottom: 10px" />
+
       <el-tabs v-model="net01Tab" type="border-card">
         <el-tab-pane label="物理网口" name="physical">
           <div v-if="physicalIfaces.length > 0" class="port-strip">
-            <div v-for="p in physicalIfaces" :key="p.name" class="port-tile" :class="{ up: p.up }">
+            <div v-for="p in physicalIfaces" :key="p.name" class="port-tile" :class="{ up: typeof p.carrier === 'boolean' ? p.carrier : p.up }">
               <svg viewBox="0 0 58 42" class="port-svg" aria-hidden="true">
                 <rect x="3" y="3" width="52" height="35" rx="4" fill="#243b54" />
                 <path d="M12 10h34v20h-10v5H22v-5H12z" fill="#aebcc9" />
@@ -30,45 +44,67 @@
                 <rect x="31" y="11" width="2" height="9" fill="#edf2f7" />
                 <rect x="36" y="11" width="2" height="9" fill="#edf2f7" />
                 <rect x="41" y="11" width="2" height="9" fill="#edf2f7" />
-                <circle cx="8" cy="7" r="2.5" :fill="p.up ? '#46c178' : '#6f7c89'" />
+                <circle cx="8" cy="7" r="2.5" :fill="(typeof p.carrier === 'boolean' ? p.carrier : p.up) ? '#46c178' : '#6f7c89'" />
                 <circle cx="50" cy="7" r="2.5" :fill="p.up ? '#e6bd60' : '#6f7c89'" />
               </svg>
               <div class="port-name nx-mono">{{ p.name }}</div>
               <div class="port-meta">{{ ifaceRole(p.name) || '空闲（静默）' }}</div>
-              <el-button
-                size="small"
-                text
-                type="primary"
-                :disabled="readonly"
-                @click="locateIface(p.name)"
-              >闪灯定位</el-button>
+              <el-button size="small" text type="primary" :disabled="readonly" @click="locateIface(p.name)">闪灯定位</el-button>
             </div>
           </div>
           <el-table :data="physicalIfaces" size="small" border empty-text="暂未检测到物理以太网口">
-            <el-table-column prop="name" label="物理网口" width="130">
-              <template #default="{ row }"><span class="nx-mono">{{ row.name }}</span></template>
-            </el-table-column>
-            <el-table-column prop="mac" label="MAC 地址" width="165">
-              <template #default="{ row }"><span class="nx-mono">{{ row.mac || '-' }}</span></template>
-            </el-table-column>
-            <el-table-column label="连接状态与速率" width="130">
+            <el-table-column type="expand" width="38">
               <template #default="{ row }">
-                <span class="nx-badge" :class="(typeof row.carrier === 'boolean' ? row.carrier : row.up) ? 'ok' : ''">
-                  {{ formatNicSpeed(row) }}
-                </span>
+                <div style="padding: 6px 14px; font-size: 12px">
+                  <div>
+                    <b>系统设备名：</b><span class="nx-mono">{{ row.name }}</span> ·
+                    <b>驱动：</b><span class="nx-mono">{{ row.driver || '未知' }}</span> ·
+                    <b>硬件位置：</b><span class="nx-mono">{{ row.pci_slot || '未知' }}</span> ·
+                    <b>MTU：</b><span class="nx-mono">{{ row.mtu || '未知' }}</span>
+                  </div>
+                  <div class="muted" style="margin-top: 4px">
+                    收发流量：RX {{ formatBytes(row.rx_bytes) }} / TX {{ formatBytes(row.tx_bytes) }} ·
+                    错误计数：RX {{ row.rx_errors ?? 0 }} / TX {{ row.tx_errors ?? 0 }} ·
+                    主桥接：<span class="nx-mono">{{ row.master || '无' }}</span>
+                  </div>
+                </div>
               </template>
             </el-table-column>
-            <el-table-column label="所属逻辑口" width="130">
+            <el-table-column label="物理网口" width="120">
               <template #default="{ row }">
-                <span class="nx-badge warn" v-if="ifaceRole(row.name).startsWith('WAN')">{{ ifaceRole(row.name) }}</span>
-                <span class="nx-badge info" v-else-if="ifaceRole(row.name).startsWith('LAN')">{{ ifaceRole(row.name) }}</span>
-                <span class="nx-badge" v-else>未绑定</span>
+                <div class="nx-mono">{{ row.name }}</div>
+                <div class="muted nx-mono">{{ row.driver || '未知驱动' }}</div>
               </template>
             </el-table-column>
-            <el-table-column label="当前 IP">
+            <el-table-column label="MAC / MTU" width="160">
+              <template #default="{ row }">
+                <div class="nx-mono">{{ row.mac || '未知' }}</div>
+                <div class="muted nx-mono">MTU {{ row.mtu || '未知' }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="管理 / 物理链路" width="165">
+              <template #default="{ row }">
+                <div>
+                  <StatusBadge :tone="row.up ? 'ok' : 'neutral'" :label="row.up ? 'UP' : 'DOWN'" />
+                  <StatusBadge style="margin-left: 4px" :tone="(typeof row.carrier === 'boolean' ? row.carrier : row.up) ? 'ok' : 'warn'" :label="formatNicSpeed(row) + (row.duplex ? ' ' + row.duplex : '')" />
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="业务归属" width="145">
+              <template #default="{ row }">
+                <template v-if="ifaceRole(row.name)">
+                  <span class="nx-badge" :class="ifaceRole(row.name).startsWith('WAN') ? 'warn' : 'info'">{{ ifaceRole(row.name) }}</span>
+                  <div>
+                    <el-button link size="small" type="primary" @click="emit('navigate', ifaceRolePage(row.name))">前往配置</el-button>
+                  </div>
+                </template>
+                <span v-else class="nx-badge">未绑定（空闲）</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="当前 IP" min-width="150">
               <template #default="{ row }"><span class="nx-mono">{{ (row.addrs || []).join(', ') || '-' }}</span></template>
             </el-table-column>
-            <el-table-column label="操作" width="110">
+            <el-table-column label="操作" width="105" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" :disabled="readonly" @click="locateIface(row.name)">闪灯定位</el-button>
               </template>
@@ -76,22 +112,29 @@
           </el-table>
         </el-tab-pane>
 
-        <el-tab-pane label="逻辑接口归属" name="bridges">
-          <el-table :data="cfg?.lans || []" size="small" border empty-text="尚未配置逻辑内网">
-            <el-table-column label="逻辑接口" width="110">
-              <template #default="{ row }"><span class="nx-mono">{{ formatLogicalName(row.name) }}</span></template>
+        <el-tab-pane label="逻辑接口" name="bridges">
+          <div class="muted" style="margin-bottom: 8px">只读汇总当前内核实际存在的逻辑接口（网桥、VLAN、PPPoE、TUN 等）；组件自有接口禁止在此修改，业务配置请跳对应归属页。</div>
+          <el-table :data="logicalIfaces" size="small" border empty-text="当前未检测到逻辑接口">
+            <el-table-column label="逻辑接口名" width="140">
+              <template #default="{ row }"><span class="nx-mono">{{ row.name }}</span></template>
             </el-table-column>
-            <el-table-column label="管理 IP / 网段" width="160">
-              <template #default="{ row }"><span class="nx-mono">{{ row.cidr }}</span></template>
+            <el-table-column label="类型" width="100">
+              <template #default="{ row }"><StatusBadge tone="info" :label="row.typeLabel" /></template>
             </el-table-column>
-            <el-table-column label="绑定与桥接物理网口" min-width="260">
-              <template #default="{ row }">{{ formatLanPortSummary(row) }}</template>
-            </el-table-column>
-            <el-table-column label="属性" width="120">
+            <el-table-column label="业务归属" width="145">
               <template #default="{ row }">
-                <span class="nx-badge ok" v-if="row.is_management">管理口</span>
-                <span class="nx-badge" v-else>业务内网</span>
+                <div>{{ row.ownerLabel }}</div>
+                <el-button v-if="row.ownerPage" link size="small" type="primary" @click="emit('navigate', row.ownerPage)">{{ row.ownerPage }}</el-button>
               </template>
+            </el-table-column>
+            <el-table-column label="父接口 / 成员" min-width="170">
+              <template #default="{ row }"><span class="nx-mono">{{ row.relation || '-' }}</span></template>
+            </el-table-column>
+            <el-table-column label="实际状态" width="100">
+              <template #default="{ row }"><StatusBadge :tone="row.up ? 'ok' : 'warn'" :label="row.up ? 'UP' : 'DOWN'" /></template>
+            </el-table-column>
+            <el-table-column label="当前地址" min-width="180">
+              <template #default="{ row }"><span class="nx-mono">{{ (row.addrs || []).join(', ') || '-' }}</span></template>
             </el-table-column>
           </el-table>
         </el-tab-pane>
@@ -103,10 +146,13 @@
       <div class="nx-pagehead">
         <div>
           <h1>外网设置</h1>
-          <div class="nx-pagehead-sub">配置 WAN 接入方式（DHCP / PPPoE / 静态 IPv4）、物理接口及光猫受控管理访问。</div>
+          <div class="nx-pagehead-sub">配置 WAN 接入方式（DHCP / PPPoE / 静态 IPv4）、物理或 Tagged VLAN 承载接口及光猫受控管理访问。</div>
         </div>
         <div class="nx-pagehead-actions">
+          <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
+          <el-button size="small" @click="reloadAll" :loading="loading">刷新状态</el-button>
           <el-button size="small" :disabled="readonly" @click="openWanDrawer(-1)">＋ 新增 WAN</el-button>
+          <el-button size="small" type="warning" :disabled="readonly" :loading="saving" @click="startTrialApply">120 秒试生效</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
       </div>
@@ -117,43 +163,84 @@
           <div class="nx-kpi-value">{{ cfg.wans.length }}</div>
         </div>
         <div class="nx-kpi-card">
-          <div class="nx-kpi-label">链路已连接</div>
-          <div class="nx-kpi-value">{{ connectedWanCount }}</div>
+          <div class="nx-kpi-label">链路已连接 / 未连接</div>
+          <div class="nx-kpi-value">{{ connectedWanCount }} / {{ Math.max(0, cfg.wans.length - connectedWanCount) }}</div>
         </div>
         <div class="nx-kpi-card">
-          <div class="nx-kpi-label">默认出站线路</div>
-          <div class="nx-kpi-value" style="font-size: 16px; padding-top: 4px">{{ cfg.policy?.default_wan || cfg.wans[0]?.name || '未配置' }}</div>
+          <div class="nx-kpi-label">默认出站线路（POL-02 只读）</div>
+          <div class="nx-kpi-value" style="font-size: 16px; padding-top: 4px">
+            {{ cfg.policy?.default_wan || cfg.wans[0]?.name || '未配置' }}
+            <el-button link size="small" type="primary" @click="emit('navigate', 'POL-02')">多 WAN 管理</el-button>
+          </div>
         </div>
       </div>
 
       <el-card shadow="never">
         <div class="nx-toolbar">
-          <el-input v-model="wanSearch" size="small" placeholder="搜索 WAN 名称、接口或模式" clearable style="max-width: 260px" />
-          <span class="muted">共 {{ filteredWans.length }} 条外网配置 · 修改后请点击右上角「保存并应用」生效</span>
+          <el-input v-model="wanSearch" size="small" placeholder="搜索 WAN 名称、接口或模式" clearable style="width: 220px" />
+          <el-select v-model="wanModeFilter" size="small" clearable placeholder="全部接入方式" style="width: 145px">
+            <el-option label="DHCP 自动获取" value="dhcp" />
+            <el-option label="PPPoE 拨号" value="pppoe" />
+            <el-option label="静态 IPv4" value="static" />
+          </el-select>
+          <span class="muted">共 {{ filteredWans.length }} 条 · 采样 {{ runtimeSampledAt || '未知' }} · 默认/备用与公网健康归 POL-02</span>
         </div>
         <el-table :data="filteredWans" size="small" border empty-text="当前未配置 WAN（点击右上角「新增 WAN」添加）">
-          <el-table-column prop="name" label="名称" width="100" />
-          <el-table-column prop="interface" label="承载网口" width="110">
-            <template #default="{ row }"><span class="nx-mono">{{ row.interface }}</span></template>
+          <el-table-column type="expand" width="38">
+            <template #default="{ row }">
+              <div style="padding: 6px 14px; font-size: 12px">
+                <div>
+                  <b>路由表 ID：</b><span class="nx-mono">{{ row.route_table }}</span> ·
+                  <b>MTU / MSS：</b><span class="nx-mono">{{ row.mtu || '自动' }} / {{ row.mss_clamp || '自动' }}</span> ·
+                  <b>光猫管理：</b><span class="nx-mono">{{ row.modem_mgmt_cidr || '未配置' }}</span>
+                  <span v-if="row.mode === 'pppoe'"> · <b>PPPoE 账号：</b><span class="nx-mono">{{ row.pppoe_user || '-' }}</span>（密码已遮蔽）</span>
+                  <span v-if="row.mode === 'static'"> · <b>静态网关：</b><span class="nx-mono">{{ row.gateway || '-' }}</span></span>
+                </div>
+                <div class="muted" style="margin-top: 4px">
+                  健康探测（只读引用 POL-02）：{{ row.health_probe_target || '默认网关探测' }} / {{ row.health_interval_sec || 10 }}s ·
+                  光猫管理路径采用原生直连且不进入 TUN，不开放公网管理。
+                  <el-button link size="small" type="primary" @click="emit('navigate', 'POL-02')">POL-02 多 WAN</el-button>
+                  <el-button link size="small" @click="emit('navigate', 'NET-04')">NET-04 IPv6</el-button>
+                  <el-button link size="small" @click="emit('navigate', 'NET-08')">NET-08 路由表</el-button>
+                  <el-button link size="small" @click="emit('navigate', 'DIA-01')">DIA 连通诊断</el-button>
+                </div>
+              </div>
+            </template>
           </el-table-column>
-          <el-table-column label="接入方式" width="110">
+          <el-table-column prop="name" label="名称" width="95" />
+          <el-table-column label="承载网口" width="120">
+            <template #default="{ row }">
+              <div class="nx-mono">{{ row.interface }}</div>
+              <div v-if="row.mode === 'pppoe'" class="muted nx-mono">nxppp{{ row.route_table }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="接入方式" width="105">
             <template #default="{ row }">{{ wanModeText(row.mode) }}</template>
           </el-table-column>
-          <el-table-column label="物理链路" width="110">
+          <el-table-column label="物理链路" width="96">
             <template #default="{ row }">
               <StatusBadge :tone="isIfaceUp(row.interface) ? 'ok' : 'warn'" :label="isIfaceUp(row.interface) ? '已连接' : '未连接'" />
             </template>
           </el-table-column>
-          <el-table-column label="实时地址" min-width="150">
-            <template #default="{ row }"><span class="nx-mono">{{ ifaceAddrs(row.mode === 'pppoe' ? 'nxppp'+row.route_table : row.interface) }}</span></template>
+          <el-table-column label="实时地址" min-width="155">
+            <template #default="{ row }"><span class="nx-mono">{{ ifaceAddrs(row.mode === 'pppoe' ? 'nxppp' + row.route_table : row.interface) }}</span></template>
           </el-table-column>
-          <el-table-column label="MTU / MSS" width="120">
-            <template #default="{ row }"><span class="nx-mono">{{ row.mtu }} / {{ row.mss_clamp }}</span></template>
+          <el-table-column label="IPv6 PD" width="96">
+            <template #default="{ row }">
+              <StatusBadge :tone="row.enable_ipv6_pd ? 'ok' : 'neutral'" :label="row.enable_ipv6_pd ? '已启用' : '未启用'" />
+            </template>
           </el-table-column>
-          <el-table-column label="光猫管理" width="130">
+          <el-table-column label="线路角色" width="96">
+            <template #default="{ row }">
+              <StatusBadge v-if="cfg.policy?.default_wan === row.name" tone="info" label="默认主线" />
+              <StatusBadge v-else-if="(cfg.policy?.backup_wans || []).includes(row.name)" tone="neutral" label="备用线路" />
+              <span v-else class="muted">普通线路</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="光猫管理" width="125">
             <template #default="{ row }"><span class="nx-mono">{{ row.modem_mgmt_cidr || '未配置' }}</span></template>
           </el-table-column>
-          <el-table-column label="操作" width="130">
+          <el-table-column label="操作" width="120" fixed="right">
             <template #default="{ row }">
               <el-button size="small" link type="primary" :disabled="readonly" @click="openWanDrawer(cfg.wans.indexOf(row))">编辑</el-button>
               <el-button size="small" link type="danger" :disabled="readonly" @click="removeWan(cfg.wans.indexOf(row))">删除</el-button>
@@ -168,9 +255,11 @@
       <div class="nx-pagehead">
         <div>
           <h1>内网设置</h1>
-          <div class="nx-pagehead-sub">管理 LAN 网桥、成员物理口与网段地址；修改管理口网段时建议使用 120 秒防失联试生效。</div>
+          <div class="nx-pagehead-sub">管理独立 LAN 网桥、成员物理口、主网段与扩展 IP 网段；修改管理口配置请使用 120 秒防失联试生效。</div>
         </div>
         <div class="nx-pagehead-actions">
+          <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
+          <el-button size="small" @click="reloadAll" :loading="loading">刷新状态</el-button>
           <el-button size="small" :disabled="readonly" @click="openLanDrawer(-1)">＋ 新增 LAN</el-button>
           <el-button size="small" type="warning" :disabled="readonly" :loading="saving" @click="startTrialApply">120 秒试生效（推荐）</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">直接提交应用</el-button>
@@ -179,30 +268,74 @@
 
       <div class="nx-notice-bar warn">
         <span>ⓘ</span>
-        <div>管理网口（标记为「防锁死」）变更可能中断当前管理会话；通过「120 秒试生效」应用后，若 120 秒内未完成密码复核确认，系统将由独立救援进程自动回滚。</div>
+        <div>管理网口（标记为「防锁死」）变更可能中断当前管理会话；通过「120 秒试生效」应用后，若 120 秒内未完成密码复核确认，系统将由独立救援进程自动回滚。扩展 IP 同处一个二层广播域，不提供安全隔离；多独立 LAN 隔离由 <el-button link size="small" type="primary" @click="emit('navigate', 'SEC-01')">SEC-01 基础防火墙</el-button> 控制。</div>
       </div>
 
       <el-card shadow="never">
-        <el-table :data="cfg.lans" size="small" border>
-          <el-table-column label="逻辑接口" width="110">
-            <template #default="{ row }"><span class="nx-mono">{{ formatLogicalName(row.name) }}</span></template>
-          </el-table-column>
-          <el-table-column label="管理 IP / 网段" width="160">
-            <template #default="{ row }"><span class="nx-mono">{{ row.cidr }}</span></template>
-          </el-table-column>
-          <el-table-column label="绑定与桥接物理网口" min-width="240">
-            <template #default="{ row }">{{ formatLanPortSummary(row) }}</template>
-          </el-table-column>
-          <el-table-column label="管理保护" width="130">
+        <div class="nx-toolbar">
+          <el-input v-model="lanSearch" size="small" placeholder="搜索 LAN 名称、网桥、网段或成员口" clearable style="width: 260px" />
+          <span class="muted">共 {{ filteredLans.length }} 个逻辑内网 · 跨 LAN 策略：{{ cfg.security?.cross_lan_isolated ? '默认隔离' : '按 ACL 策略' }}</span>
+        </div>
+        <el-table :data="filteredLans" size="small" border empty-text="暂无匹配的内网配置">
+          <el-table-column type="expand" width="38">
             <template #default="{ row }">
-              <span class="nx-badge ok" v-if="row.is_management">管理口（防锁死）</span>
-              <span class="nx-badge" v-else>普通内网</span>
+              <div style="padding: 6px 14px; font-size: 12px">
+                <div>
+                  <b>网桥设备：</b><span class="nx-mono">{{ row.bridge_name }}</span> ·
+                  <b>实际地址：</b><span class="nx-mono">{{ ifaceAddrs(row.bridge_name) }}</span>
+                </div>
+                <div class="muted" style="margin-top: 4px">
+                  <b>扩展 IP 网段：</b><span class="nx-mono">{{ (row.extra_cidrs || []).length ? row.extra_cidrs.join(', ') : '无' }}</span> ·
+                  <b>关联 VLAN：</b><span class="nx-mono">{{ lanLinkedVlans(row.name).join(', ') || '无' }}</span>
+                </div>
+                <div class="muted" style="margin-top: 4px">
+                  <el-button link size="small" type="primary" @click="emit('navigate', 'NET-05')">NET-05 DHCP 服务</el-button>
+                  <el-button link size="small" @click="emit('navigate', 'NET-04')">NET-04 IPv6 RA</el-button>
+                  <el-button link size="small" @click="emit('navigate', 'NET-06')">NET-06 VLAN</el-button>
+                  <el-button link size="small" @click="emit('navigate', 'SEC-01')">SEC-01 隔离与管理</el-button>
+                </div>
+              </div>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="130">
-            <template #default="{ $index, row }">
-              <el-button size="small" link type="primary" :disabled="readonly" @click="openLanDrawer($index)">编辑</el-button>
-              <el-button size="small" link type="danger" :disabled="readonly || row.is_management" @click="removeLan($index, row.name)">删除</el-button>
+          <el-table-column label="逻辑接口" width="120">
+            <template #default="{ row }">
+              <div class="nx-mono">{{ formatLogicalName(row.name) }}</div>
+              <div class="muted nx-mono">{{ row.bridge_name }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="主 IPv4 / 扩展 IP" min-width="170">
+            <template #default="{ row }">
+              <div class="nx-mono">{{ row.cidr }}</div>
+              <div v-if="(row.extra_cidrs || []).length" class="muted">+{{ row.extra_cidrs.length }} 个扩展网段</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="桥接物理网口" min-width="190">
+            <template #default="{ row }">{{ formatLanPortSummary(row) }}</template>
+          </el-table-column>
+          <el-table-column label="DHCP / IPv6 摘要" width="160">
+            <template #default="{ row }">
+              <div>DHCP：{{ row.dhcp_enabled ? '启用' : '关闭' }} · RA：{{ row.enable_ipv6_ra ? '启用' : '关闭' }}</div>
+              <div>
+                <el-button link size="small" type="primary" @click="emit('navigate', 'NET-05')">DHCP</el-button>
+                <el-button link size="small" @click="emit('navigate', 'NET-04')">IPv6</el-button>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="网桥状态" width="90">
+            <template #default="{ row }">
+              <StatusBadge :tone="isIfaceUp(row.bridge_name) ? 'ok' : 'warn'" :label="isIfaceUp(row.bridge_name) ? 'UP' : 'DOWN'" />
+            </template>
+          </el-table-column>
+          <el-table-column label="管理保护" width="125">
+            <template #default="{ row }">
+              <StatusBadge v-if="row.is_management" tone="ok" label="管理口（防锁死）" />
+              <StatusBadge v-else tone="neutral" label="普通内网" />
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="120" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" link type="primary" :disabled="readonly" @click="openLanDrawer(cfg.lans.indexOf(row))">编辑</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly || row.is_management" @click="removeLan(cfg.lans.indexOf(row), row.name)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -607,38 +740,51 @@
     </template>
 
     <!-- WAN 滑出编辑抽屉 -->
-    <el-drawer v-model="wanDrawerOpen" :title="wanEditIdx < 0 ? '新增 WAN 线路' : `编辑 ${wanDraft.name}`" size="min(500px, 100vw)">
+    <el-drawer v-model="wanDrawerOpen" :title="wanEditIdx < 0 ? '新增 WAN 线路' : `编辑 ${wanDraft.name}`" size="min(540px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
         <el-form-item label="线路名称"><el-input v-model="wanDraft.name" placeholder="wan1" /></el-form-item>
-        <el-form-item label="绑定物理网口 / VLAN">
+        <el-form-item label="绑定物理网口 / Tagged VLAN（明确占用状态，禁止与 LAN 冲突）">
           <el-select v-model="wanDraft.interface" filterable style="width: 100%">
-            <el-option-group label="物理网口"><el-option v-for="i in physicalNames" :key="i" :label="i" :value="i" :disabled="(cfg?.vlans || []).some(v=>!v.disabled && v.parent_iface===i)" /></el-option-group>
+            <el-option-group label="物理网口">
+              <el-option
+                v-for="p in physicalIfaces"
+                :key="p.name"
+                :label="`${p.name} · ${formatNicSpeed(p)}${ifaceRole(p.name) ? ' · 已绑 ' + ifaceRole(p.name) : ' · 空闲'}`"
+                :value="p.name"
+                :disabled="(cfg?.vlans || []).some((v) => !v.disabled && v.parent_iface === p.name)"
+              />
+            </el-option-group>
             <el-option-group label="已配置的带标签 VLAN"><el-option v-for="v in wanVlanOptions" :key="v.value" :label="v.label" :value="v.value" /></el-option-group>
-            <el-option v-if="wanDraft.interface && !physicalNames.includes(wanDraft.interface) && !wanVlanOptions.some(v=>v.value===wanDraft.interface)" :label="wanDraft.interface+'（当前配置，需核查）'" :value="wanDraft.interface" />
+            <el-option v-if="wanDraft.interface && !physicalNames.includes(wanDraft.interface) && !wanVlanOptions.some((v) => v.value === wanDraft.interface)" :label="wanDraft.interface + '（当前配置，需核查）'" :value="wanDraft.interface" />
           </el-select>
         </el-form-item>
         <el-form-item label="接入模式">
-          <el-select v-model="wanDraft.mode" style="width: 100%">
-            <el-option label="DHCP（自动获取）" value="dhcp" />
+          <el-select v-model="wanDraft.mode" style="width: 100%" @change="wanDraft.mode === 'static' && (wanDraft.enable_ipv6_pd = false)">
+            <el-option label="DHCP（自动获取，默认）" value="dhcp" />
             <el-option label="PPPoE 拨号" value="pppoe" />
             <el-option label="静态 IPv4" value="static" />
           </el-select>
         </el-form-item>
         <template v-if="wanDraft.mode === 'pppoe'">
           <el-form-item label="PPPoE 拨号账号"><el-input v-model="wanDraft.pppoe_user" /></el-form-item>
-          <el-form-item label="PPPoE 拨号密码"><el-input v-model="wanDraft.pppoe_pass" type="password" show-password /></el-form-item>
+          <el-form-item label="PPPoE 拨号密码（保持 ***REDACTED*** 不修改原密码）"><el-input v-model="wanDraft.pppoe_pass" type="password" show-password /></el-form-item>
           <el-form-item label="服务名（可选）"><el-input v-model="wanDraft.pppoe_service" /></el-form-item>
         </template>
         <template v-if="wanDraft.mode === 'static'">
-          <el-form-item label="静态 IP / CIDR"><el-input v-model="wanDraft.static_cidr" placeholder="203.0.113.2/24" /></el-form-item>
+          <el-form-item label="静态 IPv4 / CIDR"><el-input v-model="wanDraft.static_cidr" placeholder="203.0.113.2/24" /></el-form-item>
           <el-form-item label="默认网关"><el-input v-model="wanDraft.gateway" placeholder="203.0.113.1" /></el-form-item>
+          <div class="muted" style="margin-bottom: 10px">系统上游 DNS 由「DNS 设置 → 上游服务器 (DNS-03)」统一管理，避免重复策略。</div>
         </template>
+        <el-form-item label="启用 IPv6 DHCPv6-PD（详细前缀/RA 在 NET-04 管理）">
+          <el-switch v-model="wanDraft.enable_ipv6_pd" :disabled="wanDraft.mode === 'static'" />
+          <span class="muted" style="margin-left: 8px">{{ wanDraft.mode === 'static' ? '静态 IPv4 模式不支持 DHCPv6-PD' : '默认原生双栈零 NAT66' }}</span>
+        </el-form-item>
         <el-row :gutter="12">
-          <el-col :span="12"><el-form-item label="MTU"><el-input-number v-model="wanDraft.mtu" :min="576" :max="1500" style="width: 100%" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="MSS Clamp"><el-input-number v-model="wanDraft.mss_clamp" :min="0" :max="1460" style="width: 100%" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="MTU（576–1500，PPPoE ≤ 1492）"><el-input-number v-model="wanDraft.mtu" :min="576" :max="1500" style="width: 100%" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="MSS Clamp（0 为自动）"><el-input-number v-model="wanDraft.mss_clamp" :min="0" :max="1460" style="width: 100%" /></el-form-item></el-col>
         </el-row>
-        <el-form-item label="策略路由表 ID"><el-input-number v-model="wanDraft.route_table" :min="101" :max="250" style="width: 100%" /></el-form-item>
-        <el-form-item label="光猫管理网段 CIDR（可选，直连不入代理）"><el-input v-model="wanDraft.modem_mgmt_cidr" placeholder="192.168.1.2/24" /></el-form-item>
+        <el-form-item label="策略路由表 ID（101–250，各 WAN 唯一）"><el-input-number v-model="wanDraft.route_table" :min="101" :max="250" style="width: 100%" /></el-form-item>
+        <el-form-item label="光猫管理网段 CIDR（可选，原生直连不入 TUN，禁止与 LAN/WAN 冲突）"><el-input v-model="wanDraft.modem_mgmt_cidr" placeholder="192.168.1.2/24" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="wanDrawerOpen = false">取消</el-button>
@@ -647,16 +793,27 @@
     </el-drawer>
 
     <!-- LAN 滑出编辑抽屉 -->
-    <el-drawer v-model="lanDrawerOpen" :title="lanEditIdx < 0 ? '新增 LAN 内网' : `编辑 ${formatLogicalName(lanDraft.name)}`" size="min(500px, 100vw)">
+    <el-drawer v-model="lanDrawerOpen" :title="lanEditIdx < 0 ? '新增 LAN 内网' : `编辑 ${formatLogicalName(lanDraft.name)}`" size="min(540px, 100vw)">
       <el-form label-position="top" size="small" :disabled="readonly">
-        <el-form-item label="逻辑接口名称"><el-input v-model="lanDraft.name" placeholder="lan1" /></el-form-item>
-        <el-form-item label="管理 IP / 网段（CIDR）"><el-input v-model="lanDraft.cidr" placeholder="10.10.10.1/24" /></el-form-item>
-        <el-form-item label="绑定与桥接物理网口（可多选，仅展示物理网卡）">
+        <el-row :gutter="12">
+          <el-col :span="12"><el-form-item label="逻辑接口名称"><el-input v-model="lanDraft.name" placeholder="lan1" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="Linux 网桥名"><el-input v-model="lanDraft.bridge_name" :disabled="lanEditIdx >= 0" placeholder="br_lan1" /></el-form-item></el-col>
+        </el-row>
+        <el-form-item label="主 IPv4 地址 / 掩码（CIDR）"><el-input v-model="lanDraft.cidr" placeholder="10.10.10.1/24" /></el-form-item>
+        <el-form-item label="扩展 IP 网段（可选，逗号或换行分隔；同二层广播域，不自动隔离或建 DHCP 池）">
+          <el-input v-model="lanExtraCidrsText" type="textarea" :rows="2" placeholder="如：10.10.11.1/24, fd00:10::1/64" />
+        </el-form-item>
+        <el-form-item label="绑定与桥接物理网口（可多选；仅显示物理网卡及当前占用状态）">
           <el-select v-model="lanDraft.members" multiple filterable style="width: 100%" placeholder="选择要绑定/桥接的物理网卡">
-            <el-option v-for="i in physicalNames" :key="i" :label="i" :value="i" />
+            <el-option
+              v-for="p in physicalIfaces"
+              :key="p.name"
+              :label="`${p.name} (${p.mac || '未知MAC'}) · ${formatNicSpeed(p)}${ifaceRole(p.name) ? ' · ' + ifaceRole(p.name) : ' · 空闲'}`"
+              :value="p.name"
+            />
           </el-select>
         </el-form-item>
-        <el-form-item label="标记为管理网口（防锁死）"><el-switch v-model="lanDraft.is_management" /></el-form-item>
+        <el-form-item label="标记为管理网口（防锁死，至少保留一个）"><el-switch v-model="lanDraft.is_management" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="lanDrawerOpen = false">取消</el-button>
@@ -847,6 +1004,7 @@ const props = defineProps<{
   activeId: string
   readonly: boolean
 }>()
+const emit = defineEmits<{ (e: 'navigate', id: string): void }>()
 
 const loading = ref(false)
 const saving = ref(false)
@@ -1031,9 +1189,15 @@ const net01Tab = ref('physical')
 const dhcpTab = ref('pools')
 const natTab = ref('basic')
 const wanSearch = ref('')
+const wanModeFilter = ref('')
+const lanSearch = ref('')
 const leaseSearch = ref('')
 const localDnsSearch = ref('')
 const selectedDhcpLanIdx = ref(0)
+const runtimeSampledAt = ref('')
+const lastLocateMsg = ref('')
+const lastLocateSupported = ref(true)
+const lanExtraCidrsText = ref('')
 
 // Drawers
 const wanDrawerOpen = ref(false)
@@ -1105,6 +1269,61 @@ let timer: ReturnType<typeof setInterval> | null = null
 
 const physicalIfaces = computed(() => interfaces.value.filter((i) => isPhysicalInterface(i)))
 
+const logicalIfaces = computed(() => {
+  return interfaces.value
+    .filter((i) => !isPhysicalInterface(i) && i.name !== 'lo')
+    .map((i) => {
+      const lan = (cfg.value?.lans || []).find((l) => l.bridge_name === i.name)
+      const wan = (cfg.value?.wans || []).find((w) => w.interface === i.name || (w.mode === 'pppoe' && `nxppp${w.route_table}` === i.name))
+      const vlan = (cfg.value?.vlans || []).find((v) => `${v.parent_iface}.${v.vid}` === i.name)
+      let typeLabel = i.kind || '逻辑接口'
+      let ownerLabel = '系统 / 其他'
+      let ownerPage = ''
+      let relation = i.parent || i.master || ''
+      if (lan) {
+        typeLabel = '网桥 (Bridge)'
+        ownerLabel = `${formatLogicalName(lan.name)}${lan.is_management ? ' · 管理口' : ''}`
+        ownerPage = 'NET-03'
+        relation = formatLanPortSummary(lan)
+      } else if (wan) {
+        typeLabel = wan.mode === 'pppoe' ? 'PPPoE 会话' : i.kind === 'vlan' ? 'VLAN WAN' : 'WAN 接口'
+        ownerLabel = formatLogicalName(wan.name)
+        ownerPage = 'NET-02'
+        relation = i.parent || wan.interface
+      } else if (vlan) {
+        typeLabel = `802.1Q VLAN ${vlan.vid}`
+        ownerLabel = vlan.lan_name ? `${vlan.lan_name} VLAN` : '未绑定 VLAN'
+        ownerPage = 'NET-06'
+        relation = `${vlan.parent_iface} → ${i.master || '无桥'}`
+      } else if (i.name === 'px_in' || i.name === 'tun0') {
+        typeLabel = 'TUN 交接'
+        ownerLabel = '一级分流 / 代理'
+        ownerPage = 'POL-01'
+      }
+      return { ...i, typeLabel, ownerLabel, ownerPage, relation }
+    })
+})
+
+function formatBytes(n?: number): string {
+  if (typeof n !== 'number' || Number.isNaN(n)) return '0 B'
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MiB`
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GiB`
+}
+
+function ifaceRolePage(name: string): string {
+  if (!cfg.value) return 'NET-01'
+  if ((cfg.value.wans || []).some((w) => w.interface === name)) return 'NET-02'
+  if ((cfg.value.lans || []).some((l) => (l.members || []).includes(name))) return 'NET-03'
+  if ((cfg.value.vlans || []).some((v) => !v.disabled && v.parent_iface === name)) return 'NET-06'
+  return 'NET-01'
+}
+
+function lanLinkedVlans(lanName: string): string[] {
+  return (cfg.value?.vlans || []).filter((v) => !v.disabled && v.lan_name === lanName).map((v) => `${v.parent_iface}.${v.vid}`)
+}
+
 const physicalNames = computed(() => physicalIfaces.value.map((i) => i.name))
 const wanVlanOptions = computed(() => {
   const vlans = cfg.value?.vlans || []
@@ -1117,8 +1336,24 @@ const wanVlanOptions = computed(() => {
 const filteredWans = computed(() => {
   const list = cfg.value?.wans || []
   const q = wanSearch.value.trim().toLowerCase()
+  return list.filter((w) => {
+    if (wanModeFilter.value && w.mode !== wanModeFilter.value) return false
+    if (!q) return true
+    return w.name.toLowerCase().includes(q) || w.interface.toLowerCase().includes(q) || w.mode.toLowerCase().includes(q)
+  })
+})
+
+const filteredLans = computed(() => {
+  const list = cfg.value?.lans || []
+  const q = lanSearch.value.trim().toLowerCase()
   if (!q) return list
-  return list.filter((w) => w.name.toLowerCase().includes(q) || w.interface.toLowerCase().includes(q) || w.mode.toLowerCase().includes(q))
+  return list.filter((l) =>
+    l.name.toLowerCase().includes(q) ||
+    l.bridge_name.toLowerCase().includes(q) ||
+    l.cidr.toLowerCase().includes(q) ||
+    (l.members || []).some((m) => m.toLowerCase().includes(q)) ||
+    (l.extra_cidrs || []).some((ec) => ec.toLowerCase().includes(q)),
+  )
 })
 
 const connectedWanCount = computed(() => (cfg.value?.wans || []).filter((w) => isIfaceUp(w.interface)).length)
@@ -1177,6 +1412,8 @@ function ifaceRole(name: string): string {
   for (const l of cfg.value.lans || []) {
     if ((l.members || []).includes(name)) return formatLogicalName(l.name)
   }
+  const vl = (cfg.value.vlans || []).filter((v) => !v.disabled && v.parent_iface === name)
+  if (vl.length) return `VLAN (${vl.map((v) => v.vid).join(',')})`
   return ''
 }
 
@@ -1186,10 +1423,11 @@ async function reloadAll() {
   try {
     const [cfgResp, rtResp] = await Promise.all([
       apiRequest<{ configured: boolean; config?: BaseConfig }>('/api/v1/config/base'),
-      apiRequest<{ runtime?: { interfaces?: InterfaceSnapshot[]; dns_upstream_health?: DNSUpstreamHealth[] } }>('/api/v1/runtime/status'),
+      apiRequest<{ runtime?: { interfaces?: InterfaceSnapshot[]; dns_upstream_health?: DNSUpstreamHealth[]; sampled_at_utc?: string } }>('/api/v1/runtime/status'),
     ])
     interfaces.value = rtResp.runtime?.interfaces || []
     dnsUpstreamHealth.value = rtResp.runtime?.dns_upstream_health || []
+    runtimeSampledAt.value = rtResp.runtime?.sampled_at_utc || ''
     if (cfgResp.configured && cfgResp.config) {
       const c = cfgResp.config
       c.wans = c.wans || []
@@ -1237,8 +1475,15 @@ async function locateIface(iface: string) {
         method: 'POST',
         body: JSON.stringify({ interface: iface, seconds: 3 }),
       })
-      if (res.supported) notifySuccess(`网口 ${iface} 闪灯定位已触发`, res.detail)
-      else notifyWarning(`网口 ${iface} 不支持闪灯定位`, res.detail)
+      if (res.supported) {
+        lastLocateSupported.value = true
+        lastLocateMsg.value = `网口 ${iface} 闪灯定位已触发（${res.detail || '3 秒'}）`
+        notifySuccess(`网口 ${iface} 闪灯定位已触发`, res.detail)
+      } else {
+        lastLocateSupported.value = false
+        lastLocateMsg.value = `网口 ${iface} 不支持闪灯定位：${res.detail}`
+        notifyWarning(`网口 ${iface} 不支持闪灯定位`, res.detail)
+      }
     } catch (e: any) {
       notifyError('网口闪灯定位失败', formatErrorMessage(e))
     }
@@ -1291,10 +1536,21 @@ function saveWanDraft() {
 
 async function removeWan(idx: number) {
   if (!cfg.value || idx < 0) return
-  const name = cfg.value.wans[idx]?.name || `wan${idx + 1}`
+  const w = cfg.value.wans[idx]
+  if (!w) return
+  const refs: string[] = []
+  if (cfg.value.policy?.default_wan === w.name) refs.push('默认出站线路 (POL-02)')
+  if ((cfg.value.policy?.backup_wans || []).includes(w.name)) refs.push('备用 WAN 列表 (POL-02)')
+  if ((cfg.value.policy?.line_rules || []).some((r) => r.target_wan === w.name)) refs.push('线路分流规则 (POL-03)')
+  if ((cfg.value.security?.port_forwards || []).some((p) => p.wan_name === w.name)) refs.push('端口映射 (SEC-04)')
+  if ((cfg.value.static_routes || []).some((r) => r.interface === w.interface || (w.mode === 'pppoe' && r.interface === `nxppp${w.route_table}`))) refs.push('静态路由 (NET-07)')
+  if (refs.length) {
+    notifyError(`无法删除外网线路「${w.name}」`, `仍被以下模块引用：${refs.join('、')}，请先解除引用。`)
+    return
+  }
   const ok = await confirmDanger({
     title: '删除外网线路',
-    message: `确认删除外网配置「${name}」吗？删除后需点击右上角「保存并应用」生效。`,
+    message: `确认删除外网配置「${w.name}」吗？删除后需点击右上角「保存并应用」生效。`,
     confirmText: '确认删除',
   })
   if (!ok) return
@@ -1304,6 +1560,16 @@ async function removeWan(idx: number) {
 
 async function removeLan(idx: number, name: string) {
   if (!cfg.value || idx < 0) return
+  const l = cfg.value.lans[idx]
+  if (!l) return
+  const refs: string[] = []
+  if ((cfg.value.vlans || []).some((v) => v.lan_name === l.name)) refs.push('VLAN 管理 (NET-06)')
+  if ((cfg.value.static_routes || []).some((r) => r.interface === l.bridge_name)) refs.push('静态路由 (NET-07)')
+  if ((cfg.value.security?.static_neighbors || []).some((n) => n.interface === l.bridge_name)) refs.push('静态邻居绑定 (SEC-05)')
+  if (refs.length) {
+    notifyError(`无法删除内网「${formatLogicalName(name)}」`, `仍被以下模块引用：${refs.join('、')}，请先解除引用。`)
+    return
+  }
   const ok = await confirmDanger({
     title: '删除内网接口',
     message: `确认删除内网配置「${formatLogicalName(name)}」吗？删除后需通过试生效或提交应用方可生效。`,
@@ -1368,6 +1634,7 @@ function openLanDrawer(idx: number) {
   if (idx >= 0 && cfg.value?.lans[idx]) {
     const src = cfg.value.lans[idx]
     Object.assign(lanDraft, { ...src, members: [...(src.members || [])] })
+    lanExtraCidrsText.value = (src.extra_cidrs || []).join(', ')
   } else {
     const n = (cfg.value?.lans.length || 0) + 1
     Object.assign(lanDraft, {
@@ -1381,22 +1648,33 @@ function openLanDrawer(idx: number) {
       static_leases: [],
       is_management: false,
     })
+    lanExtraCidrsText.value = ''
   }
   lanDrawerOpen.value = true
 }
 
 function saveLanDraft() {
   if (!cfg.value) return
+  const extraCidrs = lanExtraCidrsText.value
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
   if (lanEditIdx.value >= 0) {
     Object.assign(cfg.value.lans[lanEditIdx.value], {
       name: lanDraft.name,
       bridge_name: lanDraft.bridge_name,
       cidr: lanDraft.cidr,
+      extra_cidrs: extraCidrs.length ? extraCidrs : undefined,
       members: [...lanDraft.members],
       is_management: lanDraft.is_management,
     })
   } else {
-    cfg.value.lans.push({ ...lanDraft, members: [...lanDraft.members], static_leases: [] })
+    cfg.value.lans.push({
+      ...lanDraft,
+      extra_cidrs: extraCidrs.length ? extraCidrs : undefined,
+      members: [...lanDraft.members],
+      static_leases: [],
+    })
   }
   pageDirty.markDirty()
   lanDrawerOpen.value = false

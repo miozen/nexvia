@@ -184,6 +184,7 @@
           v-else-if="R1B_MENU_IDS.includes(activeId)"
           :active-id="activeId"
           :readonly="session.role === 'readonly'"
+          @navigate="onSelect"
         />
         <FullBaseNetworkPanel
           v-else-if="R1C_MENU_IDS.includes(activeId)"
