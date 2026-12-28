@@ -183,6 +183,7 @@ export interface TimeGroup {
   end_time: string
   valid_from?: string
   valid_to?: string
+  remark?: string
 }
 
 export interface ObjectCatalog {

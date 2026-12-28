@@ -1,5 +1,18 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-28 OBJ-01～OBJ-08 对象管理逐字段定向整改
+
+- Antigravity 接续完成 `OBJ-01：终端及设备组`～`OBJ-08：IP 地址库` 逐字段核查与定向整改（依据 UI_SPECIFICATION §18～§21、PRODUCT_REQUIREMENTS §17～§18、FEATURE_MAP OBJ-01～08、D23/D24/UI-D11～14 及本地爱快 V4 对象管理帮助）。
+- 后端域模型与校验（`internal/domain/objects.go`、`internal/domain/objects_test.go`）：`OBJ-01` 拒绝重复终端名、非 48 位 MAC、非法 IP 及控制字符备注；`OBJ-02` 补齐同族 IP 起止范围（如 `10.10.10.10-10.10.10.20`、`fd00:10::1-fd00:10::10`）校验并与 nftables 规则联动；`OBJ-03` 强制 48 位 MAC；`OBJ-04` 拒绝 URL/路径/端口/非首段通配符，支持精确、后缀与首段 `*.` 通配；`OBJ-05` 支持单端口、闭区间及 `tcp:/udp:/both:` 前缀（拒绝 `icmp:`）；`OBJ-07` 补齐星期枚举、`ValidFrom`/`ValidTo` 日期顺序校验、`StartTime==EndTime` 拒绝与备注字段。
+- 前端对象管理（`web/src/core/objects.ts`、`web/src/core/ObjectsPanel.vue`、`web/src/core/types.ts`）：
+  - `OBJ-01` 拆分为「终端档案」「设备组」双页签，关联实时只读 DHCP 租约与 ARP/NDP 邻居观测（未观测不等于离线），新增「从观测终端添加」预填选择器（不盲目合并）、设备组多选与空组警示、成员引用删除阻止及 JSON 导出/预检追加导入。
+  - `OBJ-02`～`OBJ-06` 展示成员数、双栈族分类（`OBJ-02` IPv4/IPv6/双栈混合/空组）、实时规则引用数与行展开明细、被引用删除前端拦截、逐行/逗号批量粘贴自动去重规范化预览（`OBJ-06` 附标准协议快捷勾选）、语义边界提示及 JSON 导出/预检追加导入。
+  - `OBJ-07` 展示跨午夜标签、中文周计划、日期范围、系统时区只读引用与基于本地时钟的当前时段匹配状态，编辑抽屉支持星期快捷选择与全天/日期范围输入，保留基础版尚未接入规则生效的诚实提示。
+  - `OBJ-08` 复用既有 `IPListManager.vue` 多库/主备源/独立出站/3 版回滚/定时计划与命中查询闭环，完成实机接口与浏览器复核。
+- 独立验证与制品：Go `-race`（`internal/domain`、`internal/adapter`、`internal/iplist`、`cmd/nexvia-api`）与 Web `typecheck`/`vite build` 通过；预检 DEB `0.23.0-base09-test8-preflight-obj1` SHA256 `25c4d68ed25ec2e196791cbc2dc26029577670dace656264b59398e98a3f1e8a`（无正式 ISO）。独立 Debian 13.8 KVM 实测 6 类非法对象 HTTP 400 拒绝、全套 `OBJ-01`～`OBJ-07` 与含 IP 范围的 ACL 规则真实下发 nftables、删除被 ACL 引用 IP 组返回 HTTP 409 `object_in_use_conflict`、`OBJ-08` 5 库接口正常、真实无头 Chromium 浏览器 `OBJ-01`～`OBJ-08` 全部通过；最终 8 核心服务 active，独立来宾正常关机退出 0、无 OOM。证据位于 `out/base09/test8-obj-ui/`。
+- 延期与未规划：多级嵌套对象组、正则表达式域名匹配、DPI 应用协议分类及自动节假日时间同步按既有权威边界维持预留/延期；`OBJ-07` 规则执行接入留待 `POL`/`SEC` 后续阶段。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546` 容器保持独立运行，未操作 N3710/J4125，未构建正式 ISO，未提前合入 dev，未远程推送（跨电脑接力未就绪）。
+
 ## 2026-12-28 NET-01～NET-04 基础网络页面逐字段定向整改
 
 - Antigravity 接续完成 `NET-01：接口管理`、`NET-02：外网设置`、`NET-03：内网设置`、`NET-04：IPv6 设置` 逐字段核查与定向整改（依据 UI_SPECIFICATION §10～§13、PRODUCT_REQUIREMENTS §3/§9～§12、FEATURE_MAP NET-01～04、D12/D15/D16/D17/D19 及本地爱快 V4 内外网设置与 IPv6 设置帮助）。

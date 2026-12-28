@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-28 OBJ-01～OBJ-08 对象管理完成检查点（Antigravity）
+
+- 已完成 `OBJ-01：终端及设备组`～`OBJ-08：IP 地址库` 逐字段核查、域校验加固、前端交互升级及独立 Debian 13.8 KVM 后端与真实 Chromium 浏览器全量验证。
+- 分支 `feature/base-09-system-integration`，本地领先远程跟踪分支（未推送，未获远程推送授权，跨电脑接力就绪：否）；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`。最新本地检查点以 `git log -1` 为准。
+- 预检 DEB `0.23.0-base09-test8-preflight-obj1` SHA256 `25c4d68ed25ec2e196791cbc2dc26029577670dace656264b59398e98a3f1e8a`（仅开发预检，未构建正式 ISO）。证据位于 `out/base09/test8-obj-ui/`（`backend-verify.log`、`final-services.log`、`browser/verify.log` 及 4 张页面截图）。独立来宾最终 8 核心服务 active、正常关机 `ExitCode=0`、`OOMKilled=false`。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器保持独立运行，未操作 N3710/J4125，未合入 dev。当前停在 `OBJ` 对象管理完成后，等待用户确认下一模块（建议 `POL` 策略中心或 `SEC` 安全设置）。
+
 ## 2026-12-28 NET-01～NET-04 基础网络收口检查点（Antigravity）
 
 - 已完成 `NET-01：接口管理`、`NET-02：外网设置`、`NET-03：内网设置`、`NET-04：IPv6 设置` 逐字段核查、定向整改及独立 Debian 13.8 KVM 后端与真实 Chromium 浏览器验证；至此基础网络 `NET-01`～`NET-08` 八页逐字段完善已全部收口。
