@@ -23,7 +23,7 @@
     <el-alert
       v-if="statusInfo?.upgrade_state === 'UNKNOWN'"
       type="error"
-      title="检测到上次系统升级异常中断 (UNKNOWN)"
+      title="检测到上次系统升级异常中断"
       description="请在核对系统状态后点击“清理中断状态”再执行重试或回退。"
       show-icon
       :closable="false"

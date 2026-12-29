@@ -357,8 +357,8 @@
         </div>
       </div>
 
-      <el-alert :title="dhcpServiceLabel" :type="dhcpServiceTone" :closable="false" />
-      <div class="muted">已提交配置及租约采样：{{ dhcpSample || '未知' }}。租约有效不代表客户端在线。</div>
+      <el-alert :title="dhcpServiceLabel" :type="dhcpServiceTone" :closable="false" style="margin-bottom: 8px" />
+      <div class="muted" style="margin-bottom: 10px">已提交配置及租约采样：{{ dhcpSample ? formatLocalDateTime(dhcpSample) : '未知' }}。租约有效不代表客户端在线。</div>
       <div class="nx-toolbar">
         <el-select v-model="selectedDhcpLanIdx" size="small" style="width:200px"><el-option v-for="(l,idx) in cfg.lans" :key="l.name" :label="l.name" :value="idx" /></el-select>
         <el-button size="small" @click="exportDhcp">导出所选 LAN 地址池及静态分配</el-button>

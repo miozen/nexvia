@@ -160,7 +160,7 @@
         </div>
       </div>
       <el-alert v-if="vlanRuntimeError" :title="vlanRuntimeError" type="warning" :closable="false" />
-      <div class="muted">实际状态采样 {{ vlanSample || '未知' }}。交换机/AP 端口须同步配置对应 VID。跨 LAN 访问依安全配置执行。</div>
+      <div class="muted">实际状态采样 {{ vlanSample ? formatLocalDateTime(vlanSample) : '未知' }}。交换机/AP 端口须同步配置对应 VID。跨 LAN 访问依安全配置执行。</div>
       <el-tabs v-model="vlanTab" type="border-card">
         <el-tab-pane label="VLAN 列表" name="list">
           <div class="nx-toolbar">
@@ -581,7 +581,7 @@
             <b>查询结果（{{ routeLookupResult.family.toUpperCase() }}）</b>
             <StatusBadge :tone="formatLookupActionLabel(routeLookupResult.action).tone" :label="formatLookupActionLabel(routeLookupResult.action).label" />
           </div>
-          <div class="muted">查询时间：{{ routeLookupResult.queried_at_utc }} · 目标：<span class="nx-mono">{{ routeLookupResult.dst }}</span></div>
+          <div class="muted">查询时间：{{ formatLocalDateTime(routeLookupResult.queried_at_utc) }} · 目标：<span class="nx-mono">{{ routeLookupResult.dst }}</span></div>
           <div v-if="routeLookupResult.from || routeLookupResult.iif || routeLookupResult.mark" class="muted" style="margin-top: 4px">
             条件：
             <span v-if="routeLookupResult.from">from <span class="nx-mono">{{ routeLookupResult.from }}</span> </span>
@@ -1015,7 +1015,7 @@
             <el-table-column label="MAC" width="165"><template #default="{ row }"><span class="nx-mono">{{ row.lladdr || '未知' }}</span></template></el-table-column>
             <el-table-column label="关联终端" min-width="130"><template #default="{ row }">{{ resolveNeighborDeviceName(row.dst, row.lladdr) || '-' }}</template></el-table-column>
             <el-table-column prop="dev" label="接口" width="110" />
-            <el-table-column label="状态" width="130"><template #default="{ row }">{{ (row.state || []).join(', ') || '未知' }}</template></el-table-column>
+            <el-table-column label="状态" width="130"><template #default="{ row }">{{ formatNeighborState(row.state) }}</template></el-table-column>
             <el-table-column label="操作" width="130" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" link type="primary" :disabled="readonly || !row.lladdr" @click="prefillStaticNeighbor(row)">加入静态绑定</el-button>
@@ -1043,7 +1043,7 @@
             <el-table-column label="MAC" width="165"><template #default="{ row }"><span class="nx-mono">{{ row.lladdr || '未知' }}</span></template></el-table-column>
             <el-table-column label="关联终端" width="130"><template #default="{ row }">{{ resolveNeighborDeviceName(row.dst, row.lladdr) || '-' }}</template></el-table-column>
             <el-table-column prop="dev" label="接口" width="110" />
-            <el-table-column label="状态" width="120"><template #default="{ row }">{{ (row.state || []).join(', ') || '未知' }}</template></el-table-column>
+            <el-table-column label="状态" width="120"><template #default="{ row }">{{ formatNeighborState(row.state) }}</template></el-table-column>
             <el-table-column label="操作" width="130" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" link type="primary" :disabled="readonly || !row.lladdr" @click="prefillStaticNeighbor(row)">加入静态绑定</el-button>
@@ -2010,12 +2010,32 @@ function wanRoleLabel(wanName: string): string {
   return '未编排'
 }
 
+function formatNeighborState(states?: string[]): string {
+  const map: Record<string, string> = {
+    REACHABLE: '可达',
+    STALE: '缓存过期',
+    DELAY: '待复检',
+    PROBE: '探测中',
+    FAILED: '不可达',
+    INCOMPLETE: '解析中',
+    PERMANENT: '静态永久',
+    NOARP: '免解析',
+    NONE: '无',
+  }
+  const list = (states || []).map((s) => map[String(s).toUpperCase()] || s).filter(Boolean)
+  return list.length ? list.join('、') : '未知'
+}
+
 function wanHealthBadge(wanName: string, family: number): { tone: 'ok' | 'err' | 'warn' | 'neutral'; label: string; shortLabel: string } {
   const st = wanHealthList.value.find((s) => s.wan_name === wanName && s.family === family)
-  if (!st) return { tone: 'neutral', label: '未采样/未知', shortLabel: '未知' }
-  if (st.state === 'HEALTHY' || st.healthy) return { tone: 'ok', label: `健康 (${st.probe_target || '已探测'})`, shortLabel: '健康' }
-  if (st.state === 'UNHEALTHY') return { tone: 'err', label: `故障 (连续失败 ${st.consec_fail})`, shortLabel: '故障' }
-  return { tone: 'warn', label: st.state || '探测中', shortLabel: st.state || '探测中' }
+  if (!st) return { tone: 'neutral', label: '未探测', shortLabel: '未探测' }
+  const code = String(st.state || '').toUpperCase()
+  if (code === 'HEALTHY' || st.healthy) return { tone: 'ok', label: `健康 (${st.probe_target || '已探测'})`, shortLabel: '健康' }
+  if (code === 'UNHEALTHY') return { tone: 'err', label: `故障 (连续失败 ${st.consec_fail})`, shortLabel: '故障' }
+  if (code === 'DEGRADED') return { tone: 'warn', label: '波动', shortLabel: '波动' }
+  if (code === 'DISABLED') return { tone: 'neutral', label: '未启用', shortLabel: '未启用' }
+  if (code === 'UNKNOWN' || !code) return { tone: 'neutral', label: '未探测', shortLabel: '未探测' }
+  return { tone: 'warn', label: '探测中', shortLabel: '探测中' }
 }
 
 async function loadWanHealthRuntime() {
