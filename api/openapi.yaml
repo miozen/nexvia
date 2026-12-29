@@ -315,10 +315,12 @@ paths:
           description: APT/kernel status
   /api/v1/system/apt/sources:
     post:
-      summary: Save managed Debian APT source list with validation and rollback (SYS-05, superadmin)
+      summary: Validate staged Debian APT sources before atomically saving the managed list (SYS-05, superadmin)
       responses:
         "200":
           description: Saved APT source list
+        "400":
+          description: Source verification or publication failed
   /api/v1/system/docker/status:
     get:
       summary: Read real host Docker and Compose runtime status (SYS-04)
@@ -327,10 +329,12 @@ paths:
           description: Docker host status
   /api/v1/system/docker/install-apt:
     post:
-      summary: Install Docker and Compose from configured Debian APT sources (SYS-04, superadmin)
+      summary: Install Docker engine, CLI and Compose from configured Debian APT sources (SYS-04, superadmin)
       responses:
         "200":
-          description: Docker APT installation result
+          description: Docker APT installation and verified dual-stack isolation result
+        "400":
+          description: Installation or verification failed, with service/configuration recovery outcome
   /api/v1/system/upgrade/status:
     get:
       summary: Read product upgrade state and disk margin (SYS-06)
@@ -802,16 +806,18 @@ paths:
           description: Extracted DEB package metadata and SHA256
   /api/v1/apps/url/inspect:
     post:
-      summary: Fetch remote .deb URL (e.g. GitHub Release) and inspect metadata and SHA256 (SYS-03, superadmin)
+      summary: Inspect remote DEB metadata and SHA256 using explicit direct_wan or strict_proxy (SYS-03, superadmin)
       responses:
         "200":
           description: Extracted remote DEB package metadata and SHA256
+        "400":
+          description: Invalid outbound mode, unavailable proxy or failed retrieval
   /api/v1/apps/url/install:
     post:
-      summary: Download and install inspected remote .deb after explicit risk confirmation (SYS-03, superadmin)
+      summary: Remote DEB installation after risk confirmation (SYS-03, superadmin, disabled in base-router phase)
       responses:
-        "200":
-          description: Remote DEB installation result
+        "403":
+          description: Optional operation disabled by base-router policy
   /api/v1/apps/control:
     post:
       summary: Execute real host start/stop/restart/enable/disable/probe for any dynamic app_id (APP-R01)

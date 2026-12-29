@@ -1,5 +1,11 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-29 SYS-D01 三项准入问题整改与复验
+
+- 用户授权并已完成 `SYS-03：组件管理中心`、`SYS-04：Docker 管理`、`SYS-05：Debian 软件源及更新` 三项定向整改。URL 预检明确只接受 direct_wan/strict_proxy，未知或空值、不可用代理及重定向故障零直连；BASE-D08 API/ctl 可选写操作门禁保留。原生 APT 先暂存、校验并原子发布源，失败原文件及有效状态保留；Docker 显式安装 engine/CLI/Compose，阻止包脚本提前启动，核实双栈网桥隔离、服务与实际 daemon，失败恢复服务、隔离文件及转发策略。限定相关 IPC 时限。
+- 最终独立 Debian 13.8 KVM 实测真实 HTTPS/API 与 Unix IPC，签名 APT 仓成功、HTTP 503 源失败；Docker 缺索引、只读 sysctl 配置目录、包下载 HTTP 503、真实 systemd 启动失败四轮注入与恢复通过；撤销故障后 Docker 26.1.5+dfsg1 / Compose 2.26.1-4 安装及幂等重试、daemon restart、计划整机 reboot 恢复通过。85/85 次运行期真实双栈/DNS 采样成功，SQLite 配置/last-good/实际 nft 转发链摘要一致。全量 Go race（20 测试包）、Web typecheck/build、OpenAPI 146/146 零差集及 BASE-D08 通过。详见 [专项准入复验报告](reviews/SYS_D01_CANDIDATE_GATE_REMEDIATION_2026_12_29.md)。
+- **下一统一候选专项准入 PASS（READY FOR CANDIDATE LOCK）**。前次审查三项阻断已经定向关闭；当前尚未锁定下一正式候选或构建新 ISO。固定 test8 `cbda1003` 的 `BASE-09：基础系统集成、安装制品及隔离长稳` 72h PASS 保留，原容器 running/restart=0/OOM=false、原始证据摘要一致。`BASE-10：N3710 实机测试及长稳` 168h 未关闭。两轨须按 BASE-D11 同固定候选执行，通过前不合入 dev。下一步待用户授权锁定洁净候选、构建唯一 DEB/测试 ISO、真实安装冒烟并启动新双轨；不操作 N3710/J4125。
+
 ## 2026-12-29 Codex 正式验收归档及下一候选准入自审
 
 - 用户正式确认 `BASE-09：基础系统集成、安装制品及隔离长稳` 固定 test8 虚拟机连续 72h **PASS**。固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546`，ISO SHA256 `59f8e469d9d08c84287886220fb3ac3eacfdc58b09eaefa6fc2616527dc3b181`；正式报告退出 0，墙钟 259228.50s、来宾连续增量 259228.33s、宿主单调 267282.87s，4432 正常采样、零非预期失败、同一 Boot ID、15 次 DHCP 租约文件更新；三轮双栈/DNS 故障切换与回切 28.24/66.86s、28.70/69.98s、21.85/70.01s。保留 14 次计划故障窗口探测失败原始记录。只读容器确认 running、重启 0、OOM=false，保留全部原始证据。

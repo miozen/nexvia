@@ -342,3 +342,8 @@ R05 技术边界核对：dnsmasq 原生 `--nftset` 接口提供域名到地址�
 
 - `BASE-09：基础系统集成、安装制品及隔离长稳` 固定 test8 `cbda1003` 72h PASS（用户已确认）。R06/R07 获得正式隔离双栈及三轮切换/回切长稳证据；R05 相关基础 DNS 长稳证据通过，独立逐客户端 TTL/来源关联仍按原候选验收条件。
 - R09/L04：当前 `0d263a9` 共享门禁关闭写操作、显式严格代理无地址拒绝通过，但新增 URL 元数据预检对未知出站模式直连的真实回环测试 FAIL。R10/SYS-D01：Docker 公共 APT 安装的真实隔离与失败闭环、软件源校验失败恢复一致性待核查。故下一统一候选 NOT READY。见 [正式验收及准入自审报告](reviews/BASE09_TEST8_ACCEPTANCE_2026_12_29.md)。`BASE-10：N3710 实机测试及长稳` 168h 未关闭，仍按 BASE-D11 同候选双轨。
+
+### 2026-12-29 SYS-D01 三项候选阻断复核
+
+- R09/L04：`SYS-03：组件管理中心` 新 URL 预检未知/空出站模式、非法或不可用代理、重定向上的代理失败均实际拒绝且零直连；合法直接/严格代理实际下载 Debian DEB，BASE-D08 API、Unix IPC 安装写门禁通过。
+- R10/SYS-D01：`SYS-04：Docker 管理` 实装 engine/CLI/Compose、双栈隔离、四类真实故障与恢复、Docker restart 及整机 reboot 通过；`SYS-05：Debian 软件源及更新` 真签名源预校验、坏源拒绝、原状态一致性通过。85/85 实际双栈/DNS 正常，配置/last-good/nft 链摘要一致。详见 [专项准入复验报告](reviews/SYS_D01_CANDIDATE_GATE_REMEDIATION_2026_12_29.md)。此前三项阻断关闭，**专项准入 READY FOR CANDIDATE LOCK**；`BASE-09：基础系统集成、安装制品及隔离长稳` 固定 test8 PASS 保留，`BASE-10：N3710 实机测试及长稳` 168h 尚待，同候选双轨不变。

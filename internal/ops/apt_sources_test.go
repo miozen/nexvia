@@ -2,8 +2,12 @@ package ops
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -83,5 +87,64 @@ func TestInspectDEBFromURLStrictProxyRejectsEmptyProxy(t *testing.T) {
 	_, _, err := InspectDEBFromURL(context.Background(), "https://github.com/example/app/releases/download/v1.0/app.deb", "strict_proxy", "")
 	if err == nil || !strings.Contains(err.Error(), "拒绝降级直连") {
 		t.Fatalf("expected strict_proxy rejection without proxy URL, got: %v", err)
+	}
+}
+
+func TestInspectDEBURLOutboundModesAndRedirect(t *testing.T) {
+	var directHits, proxyHits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		directHits.Add(1)
+		http.Error(w, "fixture", http.StatusBadRequest)
+	}))
+	defer target.Close()
+	for _, mode := range []string{"", "strict-proxy", "direct", "unknown"} {
+		if _, _, err := InspectDEBFromURL(context.Background(), target.URL, mode, ""); err == nil {
+			t.Fatalf("invalid mode %q accepted", mode)
+		}
+	}
+	for _, proxy := range []string{"", "file:///bad", "http://127.0.0.1:0"} {
+		if _, _, err := InspectDEBFromURL(context.Background(), target.URL, "strict_proxy", proxy); err == nil {
+			t.Fatalf("invalid or unavailable proxy %q accepted", proxy)
+		}
+	}
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if proxyHits.Add(1) == 1 {
+			http.Redirect(w, r, target.URL+"/redirected", http.StatusFound)
+			return
+		}
+		http.Error(w, "proxy failure", http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	if _, _, err := InspectDEBFromURL(context.Background(), target.URL, "strict_proxy", proxy.URL); err == nil {
+		t.Fatal("failed proxy redirect reported success")
+	}
+	if directHits.Load() != 0 || proxyHits.Load() != 2 {
+		t.Fatalf("unexpected direct=%d proxy=%d hits", directHits.Load(), proxyHits.Load())
+	}
+	_, _, _ = InspectDEBFromURL(context.Background(), target.URL, "direct_wan", "")
+	if directHits.Load() != 1 {
+		t.Fatalf("explicit direct request not observed: %d", directHits.Load())
+	}
+}
+
+func TestSaveManagedAPTSourcesMissingVerifier(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nexvia-managed.list")
+	original := []byte("# original source\n")
+	if err := os.WriteFile(path, original, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	entries := []APTSourceEntry{{URI: "https://deb.debian.org/debian", Suites: "trixie", Components: "main", Enabled: true}}
+	if _, err := SaveManagedAPTSources(context.Background(), path, entries, true); err == nil {
+		t.Fatal("missing apt verifier was accepted")
+	}
+	current, err := os.ReadFile(path)
+	if err != nil || string(current) != string(original) {
+		t.Fatalf("original source not preserved: %q, %v", current, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o640 {
+		t.Fatalf("original source permissions not preserved: %v, %v", info, err)
 	}
 }

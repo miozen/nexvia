@@ -30,6 +30,7 @@ func TestBaseRouterDisablesOptionalDeliveryAndAppOrigin(t *testing.T) {
 	h := (&Server{Auth: am, WebDir: dir, CtlSocketPath: filepath.Join(dir, "unavailable.sock")}).Handler()
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodPost, "/api/v1/apps/install"},
+		{http.MethodPost, "/api/v1/apps/url/install"},
 		{http.MethodPost, "/api/v1/apps/repo/sync"},
 		{http.MethodPost, "/api/v1/apps/control"},
 		{http.MethodPost, "/api/v1/apps/backup/restore"},

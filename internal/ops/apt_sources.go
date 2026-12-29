@@ -15,7 +15,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/miozen/nexvia/internal/store"
 )
 
 const (
@@ -213,8 +216,97 @@ func RenderManagedAPTSources(entries []APTSourceEntry) (string, error) {
 	return buf.String(), nil
 }
 
-// SaveManagedAPTSources writes the managed APT sources file with backup and rollback on apt-get update failure.
+// APT source edits and Docker installation share the same APT state.
+var aptOperationMu sync.Mutex
+
+type managedFileSnapshot struct {
+	data   []byte
+	mode   os.FileMode
+	exists bool
+}
+
+func snapshotManagedFile(path string) (managedFileSnapshot, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return managedFileSnapshot{}, nil
+	}
+	if err != nil {
+		return managedFileSnapshot{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return managedFileSnapshot{}, fmt.Errorf("managed file is not a regular file: %s", path)
+	}
+	data, err := os.ReadFile(path)
+	return managedFileSnapshot{data: data, mode: info.Mode().Perm(), exists: true}, err
+}
+
+func (s managedFileSnapshot) restore(path string) error {
+	current, err := snapshotManagedFile(path)
+	if err != nil {
+		return err
+	}
+	if s.exists == current.exists && s.mode == current.mode && bytes.Equal(s.data, current.data) {
+		return nil
+	}
+	if s.exists {
+		return store.AtomicWriteFile(path, s.data, s.mode)
+	}
+	err = os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func strictAPTUpdate(ctx context.Context, bin string, options ...string) ([]byte, error) {
+	args := []string{"update", "-o", "APT::Update::Error-Mode=any", "-o", "Acquire::Retries=1", "-o", "Acquire::http::Timeout=10", "-o", "Acquire::https::Timeout=10"}
+	return exec.CommandContext(ctx, bin, append(args, options...)...).CombinedOutput()
+}
+
+// verifyAPTSources checks the candidate together with the existing unmanaged sources,
+// without replacing the live managed file or deleting indexes of the previous sources.
+func verifyAPTSources(ctx context.Context, managedPath, candidate string) ([]byte, error) {
+	bin, err := exec.LookPath("apt-get")
+	if err != nil {
+		return nil, fmt.Errorf("apt-get 校验工具不可用: %w", err)
+	}
+	dir := filepath.Dir(managedPath)
+	staging, err := os.MkdirTemp(dir, ".nexvia-apt-verify-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(staging)
+	if err := os.Chmod(staging, 0o755); err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == filepath.Base(managedPath) || entry.IsDir() ||
+			(!strings.HasSuffix(name, ".list") && !strings.HasSuffix(name, ".sources")) {
+			continue
+		}
+		if err := os.Symlink(filepath.Join(dir, name), filepath.Join(staging, name)); err != nil {
+			return nil, err
+		}
+	}
+	if err := store.AtomicWriteFile(filepath.Join(staging, filepath.Base(managedPath)), []byte(candidate), 0o644); err != nil {
+		return nil, err
+	}
+	verifyCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	return strictAPTUpdate(verifyCtx, bin, "-o", "Dir::Etc::sourceparts="+staging, "-o", "APT::Get::List-Cleanup=0")
+}
+
+// SaveManagedAPTSources validates staged APT sources before atomically publishing them.
 func SaveManagedAPTSources(ctx context.Context, managedPath string, entries []APTSourceEntry, verifyUpdate bool) (string, error) {
+	if !aptOperationMu.TryLock() {
+		return "", errors.New("另一个 APT 操作正在执行，请稍后重试")
+	}
+	defer aptOperationMu.Unlock()
 	if managedPath == "" {
 		managedPath = DefaultManagedAPTSourcesPath
 	}
@@ -225,33 +317,33 @@ func SaveManagedAPTSources(ctx context.Context, managedPath string, entries []AP
 	if err := os.MkdirAll(filepath.Dir(managedPath), 0o755); err != nil {
 		return "", fmt.Errorf("prepare apt sources dir: %w", err)
 	}
-	prevBytes, prevErr := os.ReadFile(managedPath)
-	hadPrev := prevErr == nil
-
-	if err := os.WriteFile(managedPath, []byte(rendered), 0o644); err != nil {
-		return "", fmt.Errorf("write managed apt sources: %w", err)
+	previous, err := snapshotManagedFile(managedPath)
+	if err != nil {
+		return "", fmt.Errorf("读取原软件源失败: %w", err)
 	}
-	rollback := func() {
-		if hadPrev {
-			_ = os.WriteFile(managedPath, prevBytes, 0o644)
-		} else {
-			_ = os.Remove(managedPath)
-		}
-	}
-
+	output := "ok"
 	if verifyUpdate {
-		if bin, err := exec.LookPath("apt-get"); err == nil {
-			cmdCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-			defer cancel()
-			out, uerr := exec.CommandContext(cmdCtx, bin, "update", "-o", "Acquire::Retries=1", "-o", "Acquire::http::Timeout=10", "-o", "Acquire::https::Timeout=10").CombinedOutput()
-			if uerr != nil {
-				rollback()
-				return "", fmt.Errorf("apt-get update 校验失败，已自动回退原软件源: %s", strings.TrimSpace(string(out)))
-			}
-			return strings.TrimSpace(string(out)), nil
+		out, verifyErr := verifyAPTSources(ctx, managedPath, rendered)
+		if verifyErr != nil {
+			return "", fmt.Errorf("apt-get update 校验失败，原软件源未替换: %w: %s", verifyErr, strings.TrimSpace(string(out)))
 		}
+		output = strings.TrimSpace(string(out))
 	}
-	return "ok", nil
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := store.AtomicWriteFile(managedPath, []byte(rendered), 0o644); err != nil {
+		// AtomicWriteFile may have renamed before reporting a directory fsync error.
+		current, readErr := snapshotManagedFile(managedPath)
+		if readErr == nil && previous.exists == current.exists && previous.mode == current.mode && bytes.Equal(previous.data, current.data) {
+			return "", fmt.Errorf("提交软件源失败，原软件源保留: %w", err)
+		}
+		if rollbackErr := previous.restore(managedPath); rollbackErr != nil {
+			return "", errors.Join(fmt.Errorf("提交软件源失败: %w", err), fmt.Errorf("恢复原软件源失败: %w", rollbackErr))
+		}
+		return "", fmt.Errorf("提交软件源失败，已恢复原软件源: %w", err)
+	}
+	return output, nil
 }
 
 // ReadStructuredAPTSources collects managed + system APT source entries for SYS-05 UI.
@@ -281,92 +373,6 @@ func ReadStructuredAPTSources(managedPath string) []APTSourceEntry {
 		}
 	}
 	return all
-}
-
-// DockerHostStatus represents live host Docker runtime state for SYS-03/SYS-04.
-type DockerHostStatus struct {
-	Installed          bool   `json:"installed"`
-	DockerVersion      string `json:"docker_version,omitempty"`
-	ComposeVersion     string `json:"compose_version,omitempty"`
-	ServiceState       string `json:"service_state"`
-	BridgeNfIsolated   bool   `json:"bridge_nf_isolated"`
-	BridgeNfValue      string `json:"bridge_nf_value"`
-	DataRoot           string `json:"data_root"`
-	InstallSource      string `json:"install_source"`
-}
-
-// ReadDockerHostStatus inspects real host Docker & Compose installation state.
-func ReadDockerHostStatus(ctx context.Context) DockerHostStatus {
-	st := DockerHostStatus{
-		ServiceState:  "not-installed",
-		BridgeNfValue: "unknown",
-		DataRoot:      "/var/lib/docker",
-		InstallSource: "Debian 官方/镜像软件源 (APT)",
-	}
-	if b, err := os.ReadFile("/proc/sys/net/bridge/bridge-nf-call-iptables"); err == nil {
-		v := strings.TrimSpace(string(b))
-		st.BridgeNfValue = v
-		st.BridgeNfIsolated = v == "0"
-	} else {
-		st.BridgeNfValue = "br_netfilter 未加载（默认隔离）"
-		st.BridgeNfIsolated = true
-	}
-	if bin, err := exec.LookPath("docker"); err == nil {
-		st.Installed = true
-		if out, err := exec.CommandContext(ctx, bin, "--version").CombinedOutput(); err == nil {
-			st.DockerVersion = strings.TrimSpace(string(out))
-		}
-		if out, err := exec.CommandContext(ctx, bin, "compose", "version").CombinedOutput(); err == nil {
-			st.ComposeVersion = strings.TrimSpace(string(out))
-		} else if cbin, err := exec.LookPath("docker-compose"); err == nil {
-			if out, err := exec.CommandContext(ctx, cbin, "--version").CombinedOutput(); err == nil {
-				st.ComposeVersion = strings.TrimSpace(string(out))
-			}
-		}
-		if sbin, err := exec.LookPath("systemctl"); err == nil {
-			out, _ := exec.CommandContext(ctx, sbin, "is-active", "docker").CombinedOutput()
-			s := strings.TrimSpace(string(out))
-			if s != "" {
-				st.ServiceState = s
-			}
-		}
-	}
-	return st
-}
-
-// InstallDockerFromAPT installs Docker + Compose via configured Debian APT sources (SYS-D01).
-func InstallDockerFromAPT(ctx context.Context) (map[string]any, error) {
-	bin, err := exec.LookPath("apt-get")
-	if err != nil {
-		return nil, errors.New("apt-get not available")
-	}
-	// Preserve bridge-nf-call-iptables=0 firewall isolation before starting docker.
-	_ = os.MkdirAll("/etc/sysctl.d", 0o755)
-	_ = os.WriteFile("/etc/sysctl.d/90-nexvia-docker-isolation.conf", []byte("net.bridge.bridge-nf-call-iptables = 0\nnet.bridge.bridge-nf-call-ip6tables = 0\n"), 0o644)
-
-	var combined strings.Builder
-	updOut, uerr := exec.CommandContext(ctx, bin, "update").CombinedOutput()
-	combined.WriteString(string(updOut))
-	if uerr != nil {
-		return nil, fmt.Errorf("apt-get update 失败: %s", strings.TrimSpace(string(updOut)))
-	}
-	cmd := exec.CommandContext(ctx, bin, "install", "-y", "--no-install-recommends", "docker.io", "docker-compose")
-	cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
-	instOut, ierr := cmd.CombinedOutput()
-	combined.WriteString("\n")
-	combined.WriteString(string(instOut))
-	if ierr != nil {
-		return nil, fmt.Errorf("通过 Debian 软件源安装 Docker 失败: %s", strings.TrimSpace(string(instOut)))
-	}
-	if sbin, err := exec.LookPath("systemctl"); err == nil {
-		_, _ = exec.CommandContext(ctx, sbin, "enable", "--now", "docker").CombinedOutput()
-	}
-	st := ReadDockerHostStatus(ctx)
-	return map[string]any{
-		"ok":     true,
-		"status": st,
-		"output": strings.TrimSpace(combined.String()),
-	}, nil
 }
 
 // DEBInspectResult holds auto-extracted Debian package metadata and SHA256 (SYS-D01).
@@ -452,19 +458,20 @@ func InspectDEBFromURL(ctx context.Context, rawURL, outboundMode, proxyURL strin
 		return DEBInspectResult{}, nil, fmt.Errorf("无效的下载地址（仅支持 http:// 或 https://）: %q", rawURL)
 	}
 	transport := &http.Transport{}
-	mode := strings.TrimSpace(outboundMode)
-	if mode == "" {
-		mode = "direct_wan"
-	}
-	if mode == "strict_proxy" {
+	switch strings.TrimSpace(outboundMode) {
+	case "direct_wan":
+		// Deliberately ignore environment proxy settings for explicit direct WAN.
+	case "strict_proxy":
 		pu, perr := url.Parse(strings.TrimSpace(proxyURL))
-		if perr != nil || pu.Scheme == "" || pu.Host == "" {
+		if perr != nil || pu.Hostname() == "" ||
+			(pu.Scheme != "http" && pu.Scheme != "https" && pu.Scheme != "socks5" && pu.Scheme != "socks5h") {
 			return DEBInspectResult{}, nil, errors.New("严格代理出站未配置有效代理地址，拒绝降级直连")
 		}
 		transport.Proxy = http.ProxyURL(pu)
-	} else {
-		transport.Proxy = nil
+	default:
+		return DEBInspectResult{}, nil, errors.New("无效出站模式，仅支持 direct_wan 或 strict_proxy，拒绝直连")
 	}
+	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 60 * time.Second}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {

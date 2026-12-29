@@ -1174,7 +1174,7 @@ func (s *Server) proxyCtl(action string) func(http.ResponseWriter, *http.Request
 			return
 		}
 		opID := r.Header.Get("Idempotency-Key")
-		resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: action, OpID: opID, Payload: raw}, 15*time.Second)
+		resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: action, OpID: opID, Payload: raw}, ipc.ActionResponseTimeout(action))
 		if err != nil {
 			s.Auth.RecordAudit(sess.Username, sess.Role, action, "CTL_UNAVAILABLE", err.Error())
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "control_plane_unavailable"})

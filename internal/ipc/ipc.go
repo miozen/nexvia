@@ -153,6 +153,9 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		return
 	}
 
+	if timeout := ActionResponseTimeout(req.Action); timeout > 15*time.Second {
+		_ = conn.SetWriteDeadline(time.Now().Add(timeout))
+	}
 	data, err := h(ctx, peer, req)
 	if err != nil {
 		writeResp(conn, Response{OK: false, Error: RedactSecrets(err.Error())})
@@ -186,6 +189,19 @@ func readPeerCred(conn net.Conn) (PeerCred, error) {
 
 func writeResp(conn net.Conn, r Response) {
 	_ = json.NewEncoder(conn).Encode(r)
+}
+
+// ActionResponseTimeout allows the bounded native package and URL operations to
+// complete before their IPC response deadline. Other actions retain the original timeout.
+func ActionResponseTimeout(action string) time.Duration {
+	switch action {
+	case "sys_apt_sources_save", "app_url_inspect":
+		return 90 * time.Second
+	case "sys_docker_install_apt":
+		return 10 * time.Minute
+	default:
+		return 15 * time.Second
+	}
 }
 
 // Call sends a single typed UDS request to socketPath.
