@@ -14,7 +14,7 @@
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
-          <el-button size="small" :loading="ipv6StatusLoading" @click="loadIPv6Status">刷新状态</el-button>
+          <el-button size="small" :loading="ipv6StatusLoading" @click="loadIPv6Status">刷新</el-button>
           <el-button size="small" type="warning" :disabled="readonly" :loading="saving" @click="startTrialApply">120 秒试生效</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">应用</el-button>
         </div>
@@ -153,7 +153,7 @@
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
-          <el-button size="small" @click="loadVlanRuntime">刷新状态</el-button>
+          <el-button size="small" @click="loadVlanRuntime">刷新</el-button>
           <el-button size="small" :disabled="readonly" @click="openVlanDrawer(-1)">新增</el-button>
           <el-button size="small" type="warning" :disabled="readonly" :loading="saving" @click="startTrialApply">120 秒试生效</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">应用</el-button>
@@ -226,7 +226,7 @@
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
-          <el-button size="small" :loading="srRuntimeLoading" @click="loadStaticRouteRuntime">刷新状态</el-button>
+          <el-button size="small" :loading="srRuntimeLoading" @click="loadStaticRouteRuntime">刷新</el-button>
           <el-button size="small" :disabled="readonly" @click="openStaticRouteDrawer(-1)">
             <NxIcon name="plus" :size="14" style="margin-right: 4px" />新增
           </el-button>
@@ -525,7 +525,7 @@
         <template v-if="routeAdvanced">
           <el-divider content-position="left">{{ routeTab === 'v6' ? 'IPv6' : 'IPv4' }} 策略选路规则（RPDB，按内核优先级顺序）</el-divider>
           <div class="muted" style="margin-bottom: 8px">按内核实际优先级顺序展示，不等同于业务规则首条匹配；无法解析的字段保留原值或标为未知。</div>
-          <el-table :data="activePolicyRules" size="small" border max-height="360" empty-text="当前地址族无策略规则">
+          <el-table :data="activePolicyRules" size="small" border empty-text="当前地址族无策略规则">
             <el-table-column label="优先级" width="84"><template #default="{ row }"><span class="nx-mono">{{ row.priority }}</span></template></el-table-column>
             <el-table-column label="匹配条件" min-width="220"><template #default="{ row }"><span class="nx-mono">{{ row.matchSummary }}</span></template></el-table-column>
             <el-table-column label="查询表 / 动作" min-width="140"><template #default="{ row }"><span class="nx-mono">{{ row.actionSummary }}</span></template></el-table-column>
@@ -641,7 +641,7 @@
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
-          <el-button size="small" :loading="wanHealthLoading" @click="loadWanHealthRuntime">刷新状态</el-button>
+          <el-button size="small" :loading="wanHealthLoading" @click="loadWanHealthRuntime">刷新</el-button>
           <el-button size="small" plain @click="emit('navigate', 'NET-02')">管理 WAN 接口</el-button>
           <el-button size="small" plain @click="emit('navigate', 'POL-03')">线路分流</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
@@ -1206,7 +1206,7 @@
             <el-input v-model="dnsPolSearch" size="small" clearable placeholder="搜索策略名 / 域名 / 上游" style="width: 240px" />
             <span class="muted">域名派生授权门 · {{ dnsAssociationGateLabel }}</span>
           </div>
-          <el-button size="small" @click="loadDNSAssociationGate">刷新状态</el-button>
+          <el-button size="small" @click="loadDNSAssociationGate">刷新</el-button>
         </div>
         <el-table :data="filteredDnsPolicies" size="small" border empty-text="暂无自定义域名解析策略">
           <el-table-column label="顺序" width="60"><template #default="{ row }"><span class="nx-mono">#{{ row.index + 1 }}</span></template></el-table-column>

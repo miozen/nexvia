@@ -184,11 +184,11 @@
           </div>
         </div>
         <div class="nx-kpi-card">
-          <div class="nx-kpi-label">Omnia 代理状态</div>
+          <div class="nx-kpi-label">NexProxy 代理状态</div>
           <div style="margin-top: 6px">
             <StatusBadge
               :tone="full.omnia_installed ? 'info' : 'neutral'"
-              :label="full.omnia_installed ? '已安装（独立运行）' : '未安装（原生直连）'"
+              :label="full.omnia_installed ? '已安装（独立运行）' : '未安装（直连模式）'"
             />
           </div>
         </div>

@@ -67,28 +67,28 @@
         </div>
 
         <el-table :data="allAptSources" size="small" border empty-text="当前未配置托管软件源，可点击上方按钮快速添加官方源或国内镜像源">
-          <el-table-column prop="name" label="名称" min-width="170" />
-          <el-table-column label="类型" width="76">
+          <el-table-column prop="name" label="名称" min-width="145" show-overflow-tooltip />
+          <el-table-column label="类型" width="64">
             <template #default="{ row }"><span class="nx-mono">{{ row.types || 'deb' }}</span></template>
           </el-table-column>
-          <el-table-column label="源地址 (URI)" min-width="250">
+          <el-table-column label="源地址 (URI)" min-width="200" show-overflow-tooltip>
             <template #default="{ row }"><span class="nx-mono">{{ row.uri }}</span></template>
           </el-table-column>
-          <el-table-column label="发行版 / 组件" min-width="190">
+          <el-table-column label="发行版 / 组件" min-width="150" show-overflow-tooltip>
             <template #default="{ row }"><span class="nx-mono">{{ row.suites }} · {{ row.components }}</span></template>
           </el-table-column>
-          <el-table-column label="来源" width="110">
+          <el-table-column label="来源" width="92">
             <template #default="{ row }">
               <StatusBadge :tone="row.managed ? 'info' : 'neutral'" :label="row.managed ? 'Web 托管' : '系统只读'" />
             </template>
           </el-table-column>
-          <el-table-column label="启用" width="76">
+          <el-table-column label="启用" width="68">
             <template #default="{ row }">
               <el-switch v-if="row.managed" v-model="row.enabled" size="small" :disabled="role !== 'superadmin'" />
               <StatusBadge v-else tone="ok" label="只读" />
             </template>
           </el-table-column>
-          <el-table-column v-if="role === 'superadmin'" label="操作" width="76" fixed="right">
+          <el-table-column v-if="role === 'superadmin'" label="操作" width="64" fixed="right">
             <template #default="{ row }">
               <el-button v-if="row.managed" size="small" link type="danger" @click="removeManagedAptSource(row)">删除</el-button>
             </template>

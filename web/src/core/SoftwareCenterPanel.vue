@@ -59,7 +59,7 @@
           <el-button size="small" plain @click="activeTab = 'offline'">离线安装</el-button>
           <el-button size="small" plain @click="activeTab = 'compose'">Compose 部署</el-button>
           <el-button size="small" @click="loadAll">
-            <NxIcon name="refresh" :size="14" style="margin-right: 4px" />刷新列表
+            <NxIcon name="refresh" :size="14" style="margin-right: 4px" />刷新
           </el-button>
         </div>
 
@@ -148,10 +148,13 @@
             />
           </el-form-item>
           <el-form-item label="拉取出站策略">
-            <el-select v-model="urlForm.outbound_mode" style="width: 240px">
-              <el-option label="直连 WAN" value="direct_wan" />
-              <el-option label="严格经代理（失败不降级）" value="strict_proxy" />
-            </el-select>
+            <div>
+              <el-select v-model="urlForm.outbound_mode" style="width: 220px">
+                <el-option label="直连" value="direct_wan" />
+                <el-option label="代理" value="strict_proxy" />
+              </el-select>
+              <div class="nx-field-hint">选择「代理」时，若代理服务不可用将报错中止，不会自动降级为直连。</div>
+            </div>
           </el-form-item>
           <el-form-item v-if="urlForm.outbound_mode === 'strict_proxy'" label="代理地址">
             <el-input v-model="urlForm.proxy_url" placeholder="http://127.0.0.1:7890" style="width: 300px" />
@@ -232,18 +235,18 @@
           <el-card shadow="never" class="tasks-fill-card">
             <template #header>应用安装与生命周期任务记录</template>
             <el-table :data="tasks" size="small" border empty-text="暂无应用安装或生命周期任务记录" style="width: 100%; flex: 1">
-              <el-table-column prop="task_id" label="任务 ID" width="210" />
-              <el-table-column prop="app_id" label="应用 ID" width="130" />
-              <el-table-column prop="action" label="动作" width="100" />
-              <el-table-column label="状态" width="120">
+              <el-table-column prop="task_id" label="任务 ID" width="180" show-overflow-tooltip />
+              <el-table-column prop="app_id" label="应用 ID" width="120" show-overflow-tooltip />
+              <el-table-column prop="action" label="动作" width="90" />
+              <el-table-column label="状态" width="100">
                 <template #default="{ row }">
-                  <StatusBadge :tone="taskTone(row.status)" :label="row.status" />
+                  <StatusBadge :tone="taskTone(row.status)" :label="taskLabel(row.status)" />
                 </template>
               </el-table-column>
-              <el-table-column label="开始时间" width="175">
+              <el-table-column label="开始时间" width="160">
                 <template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.started_at_utc) }}</span></template>
               </el-table-column>
-              <el-table-column prop="error" label="失败/恢复说明" min-width="220" />
+              <el-table-column prop="error" label="结果与说明" min-width="180" show-overflow-tooltip />
             </el-table>
           </el-card>
         </div>
@@ -290,15 +293,15 @@
                   <el-input-number v-model="composeForm.web_port" :min="0" :max="65535" />
                 </el-form-item>
                 <el-form-item label="运行出站" label-width="80px">
-                  <el-select v-model="composeForm.runtime_outbound" style="width: 170px">
-                    <el-option label="直连 WAN" value="direct_wan" />
-                    <el-option label="严格经代理" value="strict_proxy" />
+                  <el-select v-model="composeForm.runtime_outbound" style="width: 140px">
+                    <el-option label="直连" value="direct_wan" />
+                    <el-option label="代理" value="strict_proxy" />
                   </el-select>
                 </el-form-item>
                 <el-form-item label="拉取出站" label-width="80px">
-                  <el-select v-model="composeForm.updater_outbound" style="width: 170px">
-                    <el-option label="直连 WAN" value="direct_wan" />
-                    <el-option label="严格经代理" value="strict_proxy" />
+                  <el-select v-model="composeForm.updater_outbound" style="width: 140px">
+                    <el-option label="直连" value="direct_wan" />
+                    <el-option label="代理" value="strict_proxy" />
                   </el-select>
                 </el-form-item>
               </div>
@@ -437,7 +440,16 @@ function runTone(s?: string, inst?: string): 'ok' | 'warn' | 'err' | 'neutral' {
   return 'warn'
 }
 function outboundLabel(m?: string) {
-  return m === 'strict_proxy' ? '严格代理' : '直连 WAN'
+  return m === 'strict_proxy' ? '代理' : '直连'
+}
+function taskLabel(s?: string): string {
+  const u = String(s || '').toUpperCase()
+  if (u === 'SUCCEEDED') return '成功'
+  if (u === 'FAILED') return '失败'
+  if (u === 'RUNNING' || u === 'IN_PROGRESS') return '进行中'
+  if (u === 'ROLLED_BACK') return '已回退'
+  if (u === 'PENDING') return '等待中'
+  return s || '未知'
 }
 function taskTone(s?: string): 'ok' | 'warn' | 'err' | 'info' {
   if (s === 'SUCCEEDED') return 'ok'

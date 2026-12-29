@@ -319,7 +319,7 @@
     <!-- 从观测终端添加对话框 -->
     <el-dialog v-model="obsPickerOpen" title="从已观测终端预填档案" width="min(680px, 95vw)">
       <p class="muted">仅用于预填新档案，不会自动覆盖或盲目合并已有设备。随机 MAC 或临时 IPv6 请人工核对后再登记。</p>
-      <el-table :data="observedCandidateRows" size="small" border max-height="320" empty-text="当前未观测到可用租约或邻居记录">
+      <el-table :data="observedCandidateRows" size="small" border empty-text="当前未观测到可用租约或邻居记录">
         <el-table-column prop="source" label="来源" width="95" />
         <el-table-column prop="hostname" label="主机名" width="130" />
         <el-table-column label="MAC" width="150"><template #default="{ row }"><span class="nx-mono">{{ row.mac || '-' }}</span></template></el-table-column>

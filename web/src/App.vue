@@ -229,7 +229,7 @@
                 <span class="nx-mono">{{ overview?.lan_prefix || initDefaultLan }}</span>
               </el-descriptions-item>
               <el-descriptions-item label="系统控制守护进程">
-                <StatusBadge :tone="overview?.ctl_connected ? 'ok' : 'err'" :label="overview?.ctl_connected ? '正常 (active)' : '未就绪'" />
+                <StatusBadge :tone="overview?.ctl_connected ? 'ok' : 'err'" :label="overview?.ctl_connected ? '正常' : '未就绪'" />
               </el-descriptions-item>
               <el-descriptions-item label="当前管理员">
                 {{ session.username }}（{{ roleLabel(session.role) }}）

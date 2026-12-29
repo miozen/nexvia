@@ -1,5 +1,14 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-29 全站 UI 术语专业化与视觉交互统一（UI-STD-01）
+
+- 按用户确认的 `UI-STD-01` 完成全站 11 个前端文件术语与 UI 统一收口（`web/src/styles/theme.css`、`App.vue`、`SoftwareCenterPanel.vue`、`ComponentsExtPanel.vue`、`SystemOpsPanel.vue`、`SystemUpgradePanel.vue`、`LogsAlertsPanel.vue`、`MonitoringPanel.vue`、`PolicyControlPanel.vue`、`BaseRoutingPanel.vue`、`FullBaseNetworkPanel.vue`、`ObjectsPanel.vue`、`IPListManager.vue`）：
+  - **代理组件统一称呼**：面向功能入口统一称「代理服务」，面向独立代理组件/安装包统一称 **「NexProxy」**，全站面向用户文案已清除历史称呼 `Omnia`（底层既有 API 路径保持兼容）。
+  - **出站短标签 + 不降级安全旁注**：所有下拉框、表格列与状态标签统一简化为 **「直连」** 与 **「代理」**，并在表单下方以 `.nx-field-hint` 保留“选择「代理」时，若代理服务不可用将报错中止，不会自动降级为直连”的安全语义。
+  - **按钮与状态全中文化**：全站刷新按钮统一为「刷新」；`not-installed`/`IDLE`/`IN_PROGRESS`/`SUCCEEDED`/`FAILED`/`ROLLED_BACK`/`active` 等原始英文状态枚举全部映射为中文状态徽章。
+  - **防溢出与终端框统一**：`SYS-05` 软件源表与 `SYS-03` 任务表长文本列补齐 `show-overflow-tooltip` 与紧凑列宽（消除窄屏横向裁剪）；在 `theme.css` 统一 `.nx-terminal-box`，解除 `ComponentsExtPanel`/`IPListManager`/`FullBaseNetworkPanel`/`ObjectsPanel` 剩余 4 处固定小高度限制。
+- 独立验证与制品：Web `typecheck`/`vite build` 通过；预检 DEB `0.23.0-base09-test8-preflight-ui1` SHA256 `5ade9b1cdc5d2b1140e75a4ec008074fe5bb7b50a9eb66dc8922002870325c48`（无正式 ISO）。独立 Debian 13.8 KVM + 无头 Chromium 回归全项通过（`SYS_VERIFY_PASS`，零严重控制台错误）；当前按用户要求保留隔离预览容器 `nexvia-base09-ui-preview` 供内置浏览器实时查看。
+
 ## 2026-12-29 SYS-03～SYS-07 系统底座/组件中心重构与 DIA 终端纯文本收尾（SYS-D01）
 
 - 按用户确认的 `SYS-D01` 方案完成 `SYS-03：组件管理中心`、`SYS-04：Docker 管理`、`SYS-05：Debian 软件源及更新`、`SYS-06：产品版本升级`、`SYS-07：安装与初始化` 与 `DIA-01`～`DIA-03` 终端输出收尾：

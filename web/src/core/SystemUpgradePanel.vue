@@ -8,7 +8,7 @@
         </div>
       </div>
       <div class="nx-pagehead-actions">
-        <el-button size="small" @click="loadAll">刷新状态</el-button>
+        <el-button size="small" @click="loadAll">刷新</el-button>
         <el-button size="small" type="primary" :loading="busy" @click="checkUpdate">检查更新</el-button>
       </div>
     </div>
@@ -39,7 +39,7 @@
       <el-descriptions :column="2" border size="small" v-if="statusInfo">
         <el-descriptions-item label="当前 NexVia 版本"><span class="nx-mono">{{ statusInfo.ctl_version }}</span></el-descriptions-item>
         <el-descriptions-item label="升级状态">
-          <StatusBadge :tone="stateTone(statusInfo.upgrade_state)" :label="statusInfo.upgrade_state || 'IDLE'" />
+          <StatusBadge :tone="stateTone(statusInfo.upgrade_state)" :label="stateLabel(statusInfo.upgrade_state)" />
         </el-descriptions-item>
         <el-descriptions-item label="当前可用空间"><span class="nx-mono">{{ formatCapacityGFromMiB(statusInfo.root_free_mib) }}</span></el-descriptions-item>
         <el-descriptions-item label="安全余量门槛（可配置）"><span class="nx-mono">{{ formatCapacityGFromMiB(settings.safety_margin_mib) }}</span></el-descriptions-item>
@@ -77,10 +77,13 @@
             <el-input v-model="settings.official_public_key" placeholder="RWQ..." :disabled="!isSuperAdmin" />
           </el-form-item>
           <el-form-item label="下载出站策略">
-            <el-select v-model="settings.outbound_mode" style="width: 260px" :disabled="!isSuperAdmin">
-              <el-option label="直连 WAN" value="direct_wan" />
-              <el-option label="严格经代理（失败不降级直连）" value="strict_proxy" />
-            </el-select>
+            <div>
+              <el-select v-model="settings.outbound_mode" style="width: 220px" :disabled="!isSuperAdmin">
+                <el-option label="直连" value="direct_wan" />
+                <el-option label="代理" value="strict_proxy" />
+              </el-select>
+              <div class="nx-field-hint">选择「代理」时，若代理服务不可用将报错中止，不会自动降级为直连。</div>
+            </div>
           </el-form-item>
           <el-form-item v-if="settings.outbound_mode === 'strict_proxy'" label="代理地址">
             <el-input v-model="settings.proxy_url" placeholder="http://127.0.0.1:7890" :disabled="!isSuperAdmin" />
@@ -129,8 +132,8 @@
           <el-table-column label="版本变更" width="160">
             <template #default="{ row }"><span class="nx-mono">{{ row.from_version }} → {{ row.target_version }}</span></template>
           </el-table-column>
-          <el-table-column label="状态" width="120">
-            <template #default="{ row }"><StatusBadge :tone="stateTone(row.status)" :label="row.status" /></template>
+          <el-table-column label="状态" width="105">
+            <template #default="{ row }"><StatusBadge :tone="stateTone(row.status)" :label="stateLabel(row.status)" /></template>
           </el-table-column>
           <el-table-column label="时间" width="165">
             <template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.started_at_utc) }}</span></template>
@@ -192,6 +195,17 @@ const offlineForm = reactive({
   minisig: '',
   deb_base64: '',
 })
+
+function stateLabel(st?: string): string {
+  const u = String(st || 'IDLE').toUpperCase()
+  if (u === 'IDLE') return '空闲'
+  if (u === 'IN_PROGRESS' || u === 'RUNNING') return '升级中'
+  if (u === 'SUCCEEDED') return '成功'
+  if (u === 'FAILED') return '失败'
+  if (u === 'ROLLED_BACK') return '已回退'
+  if (u === 'UNKNOWN') return '状态异常'
+  return st || '空闲'
+}
 
 function stateTone(st?: string): 'ok' | 'warn' | 'err' | 'info' {
   if (st === 'SUCCEEDED') return 'ok'

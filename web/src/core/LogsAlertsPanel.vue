@@ -178,10 +178,13 @@
           <el-form-item label="Telegram Chat ID（可选）"><el-input v-model="notifyForm.telegram_chat_id" /></el-form-item>
           <el-form-item label="SMTP 服务器（可选）"><el-input v-model="notifyForm.smtp_server" /></el-form-item>
           <el-form-item label="独立出站模式">
-            <el-select v-model="notifyForm.outbound_mode" style="width: 240px">
-              <el-option label="直连 WAN" value="direct_wan" />
-              <el-option label="代理出站（不降级）" value="strict_proxy" />
-            </el-select>
+            <div>
+              <el-select v-model="notifyForm.outbound_mode" style="width: 220px">
+                <el-option label="直连" value="direct_wan" />
+                <el-option label="代理" value="strict_proxy" />
+              </el-select>
+              <div class="nx-field-hint">选择「代理」时，若代理服务不可用将报错中止，不会自动降级为直连。</div>
+            </div>
           </el-form-item>
         </el-form>
       </el-card>

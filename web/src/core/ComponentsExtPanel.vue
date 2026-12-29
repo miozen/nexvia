@@ -36,7 +36,7 @@
                 :loading="saving"
                 @click="installDockerViaAPT"
               >通过 Debian 软件源一键安装 Docker</el-button>
-              <el-button size="small" @click="loadDockerHost">刷新实测状态</el-button>
+              <el-button size="small" @click="loadDockerHost">刷新</el-button>
             </div>
           </div>
         </template>
@@ -51,7 +51,7 @@
             <StatusBadge :tone="dockerHost.installed ? 'ok' : 'neutral'" :label="dockerHost.installed ? '已安装' : '未安装（按需安装）'" />
           </el-descriptions-item>
           <el-descriptions-item label="服务运行状态">
-            <StatusBadge :tone="dockerHost.service_state === 'active' ? 'ok' : 'neutral'" :label="dockerHost.service_state === 'active' ? '运行中 (active)' : dockerHost.service_state" />
+            <StatusBadge :tone="dockerHost.service_state === 'active' ? 'ok' : 'neutral'" :label="dockerServiceLabel(dockerHost.service_state)" />
           </el-descriptions-item>
           <el-descriptions-item label="Docker 版本"><span class="nx-mono">{{ dockerHost.docker_version || '-' }}</span></el-descriptions-item>
           <el-descriptions-item label="Compose 版本"><span class="nx-mono">{{ dockerHost.compose_version || '-' }}</span></el-descriptions-item>
@@ -61,7 +61,7 @@
           </el-descriptions-item>
           <el-descriptions-item label="数据目录"><span class="nx-mono">{{ dockerHost.data_root }}</span></el-descriptions-item>
         </el-descriptions>
-        <pre v-if="dockerInstallOut" style="background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 6px; max-height: 360px; overflow: auto; font-size: 12px; margin-top: 12px">{{ dockerInstallOut }}</pre>
+        <pre v-if="dockerInstallOut" class="nx-terminal-box" style="margin-top: 12px">{{ dockerInstallOut }}</pre>
       </el-card>
     </template>
 
@@ -89,15 +89,18 @@
       <el-card shadow="never">
         <el-form label-width="180px" size="small" style="max-width: 620px">
           <el-form-item label="运行期出站策略">
-            <el-select v-model="form.runtimeMode" :disabled="!isSuperAdmin" style="width: 100%">
-              <el-option label="直连 WAN" value="direct_wan" />
-              <el-option label="严格经代理" value="strict_proxy" />
-            </el-select>
+            <div>
+              <el-select v-model="form.runtimeMode" :disabled="!isSuperAdmin" style="width: 100%">
+                <el-option label="直连" value="direct_wan" />
+                <el-option label="代理" value="strict_proxy" />
+              </el-select>
+              <div class="nx-field-hint">选择「代理」时，若代理服务不可用将报错中止，不会自动降级为直连。</div>
+            </div>
           </el-form-item>
           <el-form-item label="安装与更新出站策略">
             <el-select v-model="form.updaterMode" :disabled="!isSuperAdmin" style="width: 100%">
-              <el-option label="直连 WAN" value="direct_wan" />
-              <el-option label="严格经代理" value="strict_proxy" />
+              <el-option label="直连" value="direct_wan" />
+              <el-option label="代理" value="strict_proxy" />
             </el-select>
           </el-form-item>
 
@@ -296,7 +299,7 @@ function runTone(state: string, installed: boolean): 'ok' | 'warn' | 'err' | 'in
 }
 
 function outboundLabel(mode?: string): string {
-  return mode === 'strict_proxy' ? '代理出站' : '直连 WAN'
+  return mode === 'strict_proxy' ? '代理' : '直连'
 }
 
 function syncForm() {
@@ -306,6 +309,15 @@ function syncForm() {
   form.updaterMode = c.updater_outbound?.mode || 'direct_wan'
   form.settings = { ...(c.settings || {}) }
   compDirty.clearDirty()
+}
+
+function dockerServiceLabel(s?: string): string {
+  const v = String(s || '').trim().toLowerCase()
+  if (v === 'active' || v === 'running') return '运行中'
+  if (v === 'not-installed' || !v) return '未安装'
+  if (v === 'inactive' || v === 'dead' || v === 'stopped') return '已停止'
+  if (v === 'failed') return '运行异常'
+  return s || '未知'
 }
 
 async function loadDockerHost() {

@@ -493,9 +493,9 @@ const historyActiveId = computed(() => {
 })
 
 function outboundLabel(mode?: string): string {
-  if (mode === 'strict_proxy') return '代理出站'
+  if (mode === 'strict_proxy') return '代理'
   if (mode === 'manual_import') return '手动导入'
-  return '直连 WAN'
+  return '直连'
 }
 
 function sourceLabel(src?: string): string {
@@ -928,9 +928,11 @@ onMounted(() => {
   color: #e2e8f0;
   padding: 12px;
   border-radius: 6px;
-  max-height: 260px;
+  min-height: 180px;
+  max-height: clamp(260px, calc(100vh - 420px), 640px);
   overflow: auto;
   font-size: 12px;
+  line-height: 1.55;
   margin-top: 10px;
 }
 

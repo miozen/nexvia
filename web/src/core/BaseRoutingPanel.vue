@@ -150,7 +150,7 @@
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
-          <el-button size="small" @click="reloadAll" :loading="loading">刷新状态</el-button>
+          <el-button size="small" @click="reloadAll" :loading="loading">刷新</el-button>
           <el-button size="small" :disabled="readonly" @click="openWanDrawer(-1)">＋ 新增 WAN</el-button>
           <el-button size="small" type="warning" :disabled="readonly" :loading="saving" @click="startTrialApply">120 秒试生效</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
@@ -259,7 +259,7 @@
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
-          <el-button size="small" @click="reloadAll" :loading="loading">刷新状态</el-button>
+          <el-button size="small" @click="reloadAll" :loading="loading">刷新</el-button>
           <el-button size="small" :disabled="readonly" @click="openLanDrawer(-1)">＋ 新增 LAN</el-button>
           <el-button size="small" type="warning" :disabled="readonly" :loading="saving" @click="startTrialApply">120 秒试生效（推荐）</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">直接提交应用</el-button>

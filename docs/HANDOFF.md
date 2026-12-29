@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-29 全站 UI 术语与视觉规范统一检查点（UI-STD-01，Antigravity）
+
+- 已按 `UI-STD-01` 完成全站代理组件统一命名为 `NexProxy`、出站短标签「直连 / 代理」+ 不降级安全旁注、刷新按钮与原始英文状态枚举全中文化、`SYS-05`/`SYS-03` 表格长文本防溢出及全局 `.nx-terminal-box` 自适应高度收口。
+- 分支 `feature/base-09-system-integration`，本地 WIP 检查点已提交（尚未推送，前序提交已同步至 `3aa20c1`，**跨电脑接力就绪：否**）；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`。
+- 预检 DEB `0.23.0-base09-test8-preflight-ui1` SHA256 `5ade9b1cdc5d2b1140e75a4ec008074fe5bb7b50a9eb66dc8922002870325c48`（仅开发预检，未构建正式 ISO）。独立 Debian 13.8 KVM + Chromium 回归 `SYS_VERIFY_PASS`、零严重控制台错误；按用户要求保留临时预览容器 `nexvia-base09-ui-preview` 与本地转发 `127.0.0.1:18443` 供内置浏览器查看。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器独立运行中，未操作 N3710/J4125，未合入 dev。
+
 ## 2026-12-29 SYS-03～SYS-07（SYS-D01）与全站产品化文案收尾检查点（Antigravity）
 
 - 按用户确认的 `SYS-D01` 及预览反馈完成 `SYS-03：组件管理中心`（4 页签按「应用目录与已安装 / 在线安装 / 离线安装 / Compose 部署」排序、统一「在线安装」「离线安装」话术、任务列表自适应视口高度、Docker 走 Debian 源一键安装）、`SYS-04：Docker 管理`、`SYS-05：Debian 软件源及更新`（软件源列表置于内核卡片下方、修复 `cdrom:[...]` 含空格切分、官方与常用国内源预设及失败回退）、`SYS-06`/`SYS-07`、`DIA-01`～`DIA-03` 终端纯文本输出，以及全站 60 处面向用户文案清除内部文档/决策编号（`(D60/D69)`、`(D56)`、`(NET-XX)` 等）。

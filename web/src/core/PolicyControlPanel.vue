@@ -14,7 +14,7 @@
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
-          <el-button size="small" :loading="runtimeLoading" @click="loadPolicyRuntime">刷新状态</el-button>
+          <el-button size="small" :loading="runtimeLoading" @click="loadPolicyRuntime">刷新</el-button>
           <el-button size="small" type="warning" :disabled="readonly" :loading="saving" @click="startTrialApply">120 秒试生效</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="saveConfig">应用</el-button>
         </div>
@@ -230,7 +230,7 @@
       <div class="nx-pagehead">
         <div>
           <h1>本机及组件出站</h1>
-          <div class="nx-pagehead-sub">独立配置路由器本机运行与安装更新的出站策略；严格代理不可用时明确拒绝，绝不静默降级直连。</div>
+          <div class="nx-pagehead-sub">独立配置路由器本机运行与安装更新的出站策略；选择「代理」时若代理服务不可用将明确拒绝，绝不静默降级直连。</div>
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
@@ -240,7 +240,7 @@
 
       <div class="nx-notice-bar warn" style="margin-bottom: 12px">
         <span>ⓘ</span>
-        <div>当前基础版本尚未提供本机运行及安装更新的严格代理执行能力。严格代理选项暂不可用，服务端会拒绝该配置并保留原配置。</div>
+        <div>当前基础版本尚未提供本机运行及安装更新的代理出站执行能力。「代理」选项暂不可用，服务端会拒绝该配置并保留原配置。</div>
       </div>
 
       <el-card shadow="never" style="margin-bottom: 12px">
@@ -248,14 +248,14 @@
         <el-form label-width="190px" size="small" style="max-width: 600px" :disabled="readonly">
           <el-form-item label="本机默认运行出站">
             <el-select v-model="cfg.policy.host_outbound" style="width: 100%">
-              <el-option label="直连 WAN（当前唯一可用）" value="direct_wan" />
-              <el-option label="代理出站（不降级，当前基础版本暂不可用）" value="strict_proxy" disabled />
+              <el-option label="直连（当前唯一可用）" value="direct_wan" />
+              <el-option label="代理（当前基础版本暂不可用）" value="strict_proxy" disabled />
             </el-select>
           </el-form-item>
           <el-form-item label="安装与更新出站">
             <el-select v-model="cfg.policy.update_outbound" style="width: 100%">
-              <el-option label="直连 WAN（当前唯一可用）" value="direct_wan" />
-              <el-option label="代理出站（不降级，当前基础版本暂不可用）" value="strict_proxy" disabled />
+              <el-option label="直连（当前唯一可用）" value="direct_wan" />
+              <el-option label="代理（当前基础版本暂不可用）" value="strict_proxy" disabled />
             </el-select>
           </el-form-item>
         </el-form>
@@ -469,7 +469,7 @@
             </el-form-item>
           </el-col>
         </el-row>
-        <div class="pol-drawer-hint">提示：至少填写一项匹配条件；空对象组匹配 0 流量，不会放大为全匹配。域名组归口 DNS 关联与独立代理组件（Omnia），不在基础三层路径规则中直接匹配。</div>
+        <div class="pol-drawer-hint">提示：至少填写一项匹配条件；空对象组匹配 0 流量，不会放大为全匹配。域名组归口 DNS 关联与独立代理组件（NexProxy），不在基础三层路径规则中直接匹配。</div>
 
         <el-form-item label="路径动作" required style="margin-top: 12px">
           <el-select v-model="pathDraft.action" style="width: 100%" @change="drawerDirty.markDirty()">
@@ -649,7 +649,7 @@ const outboundMatrix = computed(() => [
   {
     scope: '路由器本机默认运行出站',
     desc: 'NTP 校时、WAN 健康探测、DDNS/证书续期等系统本机发起的普通出网流量',
-    policy: cfg.value?.policy?.host_outbound === 'strict_proxy' ? '严格代理（暂不可用）' : '直连 WAN',
+    policy: cfg.value?.policy?.host_outbound === 'strict_proxy' ? '代理（暂不可用）' : '直连',
     tone: 'ok' as const,
     target: 'DNS-03',
     targetLabel: '系统本机解析',
@@ -657,14 +657,14 @@ const outboundMatrix = computed(() => [
   {
     scope: '安装与更新出站',
     desc: '系统软件包、组件仓与国内 IP 地址库在线更新拉取通道',
-    policy: cfg.value?.policy?.update_outbound === 'strict_proxy' ? '严格代理（暂不可用）' : '直连 WAN',
+    policy: cfg.value?.policy?.update_outbound === 'strict_proxy' ? '代理（暂不可用）' : '直连',
     tone: 'ok' as const,
     target: 'OBJ-08',
     targetLabel: 'IP 地址库更新',
   },
   {
     scope: '代理服务自身外层出站',
-    desc: 'Omnia/sing-box 连接上游代理节点的外层加密流量，天然绕过 TUN 防回环',
+    desc: 'NexProxy 连接上游代理节点的外层加密流量，天然绕过 TUN 防回环',
     policy: '独立直连主备 WAN',
     tone: 'neutral' as const,
     target: 'POL-02',
