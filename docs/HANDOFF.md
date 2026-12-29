@@ -6,7 +6,7 @@
 - 最终独立 Debian 13.8 KVM 实测真实 HTTPS/API 与 Unix IPC，签名 APT 仓成功、HTTP 503 源失败；Docker 缺索引、只读 sysctl 配置目录、包下载 HTTP 503、真实 systemd 启动失败四轮注入与恢复通过；撤销故障后 Docker 26.1.5+dfsg1 / Compose 2.26.1-4 安装及幂等重试、daemon restart、计划整机 reboot 恢复通过。85/85 次运行期真实双栈/DNS 采样成功，SQLite 配置/last-good/实际 nft 转发链摘要一致。全量 Go race（20 测试包）、Web typecheck/build、OpenAPI 146/146 零差集及 BASE-D08 通过。详见 [专项准入复验报告](reviews/SYS_D01_CANDIDATE_GATE_REMEDIATION_2026_12_29.md)。
 - **下一统一候选专项准入 PASS（READY FOR CANDIDATE LOCK）**。前次审查三项阻断已经定向关闭；当前尚未锁定下一正式候选或构建新 ISO。固定 test8 `cbda1003` 的 `BASE-09：基础系统集成、安装制品及隔离长稳` 72h PASS 保留，原容器 running/restart=0/OOM=false、原始证据摘要一致。`BASE-10：N3710 实机测试及长稳` 168h 未关闭。两轨须按 BASE-D11 同固定候选执行，通过前不合入 dev。下一步待用户授权锁定洁净候选、构建唯一 DEB/测试 ISO、真实安装冒烟并启动新双轨；不操作 N3710/J4125。
 
-本轮任务分支 `feature/base-09-system-integration`，WIP 代码/文档检查点待授权范围内推送及远程实际核验；跨电脑接力就绪：否（同步完成后更新）。保留 `docs/ikuaiOS 4.0.zip:Zone.Identifier`；正式 test8 原始证据 `out/base09/test8-uefi/`，本轮本机证据 `out/base09/test8-sys-gates/` 与 `final/`；原始实验对象及日志均保留。
+本轮任务分支 `feature/base-09-system-integration`，WIP 代码/验收检查点 `2fc4f4c15e791c614f7fa7876752dd46c80afeb2` 已按授权快进推送并由 `git ls-remote` 核实远端可获取；当前接力文档随同本轮推送。跨电脑接力就绪：是（原始日志及测试虚拟盘仅本机，Git 可获取代码及验收报告）。保留 `docs/ikuaiOS 4.0.zip:Zone.Identifier`；正式 test8 原始证据 `out/base09/test8-uefi/`，本轮本机证据 `out/base09/test8-sys-gates/` 与 `final/`；原始实验对象及日志均保留。
 
 ## 2026-12-29 Codex 正式验收归档及下一候选准入自审
 
