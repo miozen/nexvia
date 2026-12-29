@@ -1,5 +1,12 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-29 Codex 正式验收归档及下一候选准入自审
+
+- 用户正式确认 `BASE-09：基础系统集成、安装制品及隔离长稳` 固定 test8 虚拟机连续 72h **PASS**。固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546`，ISO SHA256 `59f8e469d9d08c84287886220fb3ac3eacfdc58b09eaefa6fc2616527dc3b181`；正式报告退出 0，墙钟 259228.50s、来宾连续增量 259228.33s、宿主单调 267282.87s，4432 正常采样、零非预期失败、同一 Boot ID、15 次 DHCP 租约文件更新；三轮双栈/DNS 故障切换与回切 28.24/66.86s、28.70/69.98s、21.85/70.01s。保留 14 次计划故障窗口探测失败原始记录。只读容器确认 running、重启 0、OOM=false，保留全部原始证据。
+- 当前分支 `feature/base-09-system-integration` 自审源码 `0d263a99cf6d2460292abb3c139f668da098c30a`。全量 Go race 20 个测试包 PASS、4 包无测试文件；Web typecheck/Vite PASS；OpenAPI 双向路径 146/146 零差集、关键 RBAC及 HTTP 门禁通过，扩展 16 条可选写入口全部拒绝（含 URL 安装）。
+- **下一统一候选 NOT READY**。BASE-D08 共享写门禁通过，但新增 URL 元数据检查的未知出站模式实际直连（隔离回环 HTTP 1 次，扩展负向探针 FAIL）；`SYS-03：组件管理中心` / `SYS-04：Docker 管理` 的新 APT 安装尚缺真实双栈隔离、失败与恢复闭环，`SYS-05：Debian 软件源及更新` 回退错误处理待验证。保留固定 test8 PASS，开发候选软件结果另记。详细独立验收与门禁结果见 [正式验收报告](reviews/BASE09_TEST8_ACCEPTANCE_2026_12_29.md)。
+- 下一步待用户授权：定向整改并真实隔离复验上述准入阻断，复核后再锁定新的统一洁净候选与唯一 DEB/ISO，完成安装冒烟后按 BASE-D11 推进 `BASE-09：基础系统集成、安装制品及隔离长稳` 72h 和 `BASE-10：N3710 实机测试及长稳` 168h 同候选双轨。当前不构建新 ISO、不操作 N3710/J4125、不合入 dev 或发布。历史交接以下保留原记录。
+
 ## 2026-12-29 Antigravity → Codex 交接：基础软路由全量页面收口与后续接力
 
 - **本阶段完成范围**：Antigravity 已在分支 `feature/base-09-system-integration` 完成基础软路由全量页面逐字段整改与全站产品化统一（`OVW`、`NET-01`～`08`、`OBJ-01`～`08`、`POL-01`～`06`、`SEC-01`～`07`、`DNS-01`～`07`、`MON-01`～`05`、`DIA-01`～`09`、`LOG-01`～`06`、`SYS-01`～`11`，含 `SYS-D01` 与 `UI-STD-01`），所有变更均经定向 Go `-race`、Web `typecheck`/`vite build` 及独立 Debian 13.8 KVM + Chromium 实测验证；已按用户授权推送至 `origin/feature/base-09-system-integration`（未合入 `dev`）。
@@ -17,7 +24,7 @@
   - **按钮与状态全中文化**：全站刷新按钮统一为「刷新」；`not-installed`/`IDLE`/`IN_PROGRESS`/`SUCCEEDED`/`FAILED`/`ROLLED_BACK`/`active` 等原始英文状态枚举全部映射为中文状态徽章。
   - **防溢出与终端框统一**：`SYS-05` 软件源表与 `SYS-03` 任务表长文本列补齐 `show-overflow-tooltip` 与紧凑列宽（消除窄屏横向裁剪）；在 `theme.css` 统一 `.nx-terminal-box`，解除 `ComponentsExtPanel`/`IPListManager`/`FullBaseNetworkPanel`/`ObjectsPanel` 剩余 4 处固定小高度限制。
 - 独立验证与制品：Web `typecheck`/`vite build` 与 Go `-race`（`internal/components` 含 `NexProxy` 默认显示名更新、`internal/ops`、`internal/contract`、`cmd/nexvia-api`、`cmd/nexvia-ctl`）全部通过；追加深度产品化收尾预检 DEB `0.23.0-base09-test8-preflight-ui2` SHA256 `376c06fc083224f09ae5bd59321ab89b058f0642b0dcb64813e8898e7c1ce933`（前版 `ui1` `5ade9b1c...`，均无正式 ISO）：
-  - 后端 [internal/components/manager.go](internal/components/manager.go) 默认组件显示名统一为 `NexProxy`（清除概览遗留 `Omnia` 与 `OmniaWorkspace` 中 `78ad086`）；
+  - 后端 [internal/components/manager.go](../internal/components/manager.go) 默认组件显示名统一为 `NexProxy`（清除概览遗留 `Omnia` 与 `OmniaWorkspace` 中 `78ad086`）；
   - 全站清除 70+ 处不带括号的裸露内部页面代号（`POL-02`/`NET-04`/`NET-05`/`SEC-01`/`OBJ-08`/`SYS-05` 等）；
   - 新增 `formatSnapshotVersion` 将纳秒级 IP 地址库版本号格式化为本地易读时间（`2026-12-19 10:00`，悬停保留原 ID），全站采样时间统一走 `formatLocalDateTime`；
   - 替换 DHCP 原始 `systemctl show` 调试条（`Result=success ActiveState=active...`）为中文状态提示、网桥 `UP`/`DOWN` 改为 `已启用`/`已停用`、清除 `_link_local`/`RFC3339`/`inherit_default`/`bridge-nf-call-iptables=0` 等底层变量直出。

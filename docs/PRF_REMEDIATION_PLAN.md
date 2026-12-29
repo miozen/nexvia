@@ -1,5 +1,7 @@
 # Nexvia 发布前专项整改计划与 40 项缺陷追踪矩阵（PRF-00）
 
+- 2026-12-29 `BASE-09：基础系统集成、安装制品及隔离长稳` 固定 test8（`cbda1003`）的 72h 隔离真实长稳经用户正式确认 PASS；与 N03/N04/N07/L01 等相关双 WAN、原生 IPv6、DHCP/DNS 及服务连续性证据见 [正式验收报告](reviews/BASE09_TEST8_ACCEPTANCE_2026_12_29.md)。当前源码 `0d263a9` 全量 Go race/Web/OpenAPI 通过；R09/L04 新在线预检未知出站模式直连失败已真实重现，R10/SYS-D01 公共 Docker 安装隔离及软件源回退闭环待验证。下一统一候选 NOT READY；原 91 项功能和 40 项缺陷成熟度及物理机/生产验收条件保留。
+
 - 2026-12-28 `BASE-04：LAN、DHCP、网桥及 VLAN 稳定性` 中 `NET-06：VLAN 管理` 定向复验（N02、L01）：独立 Debian 实测 Access/Trunk/PVID、VID未知拒绝、独立 LAN DHCP/IPv6/隔离、停用及删除无残留、WAN VLAN 三种接入与原生 IPv6-PD、管理 VLAN 自动回退。修复实际线路健康恢复时原生 iproute2 源/目的前缀长度误读导致严格阻断残留，以及仅带标签物理父口未标记 RA 接受；实际严格拒绝及恢复通过。保留原缺陷成熟度及实机/长稳门禁，见 [HANDOFF](HANDOFF.md)。
 
 - 2026-12-28 `BASE-04：LAN、DHCP、网桥及 VLAN 稳定性` 中 `NET-05：DHCP 服务` 定向复验（N04、A04）：当前开发预检 dhcp4 独立 Debian 实际主/额外池、排除/静态保留、IPv4 DNS/网关/Option 及真实客户端下一跳、MAC 白黑名单、管理试生效回退、租约容量与服务重启预检及真实浏览器操作通过。依据 [HANDOFF](HANDOFF.md) 保留未验证项及原正式双轨长稳门禁，不覆盖历史缺陷裁决。

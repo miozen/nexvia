@@ -1,5 +1,7 @@
 # Nexvia IMPL-REV 正式产品代码与功能完整性审查报告
 
+- 2026-12-29 `BASE-09：基础系统集成、安装制品及隔离长稳` 固定 test8（`cbda1003`）的 72h 隔离真实长稳经用户正式确认 PASS；与 N03/N04/N07/L01 等相关双 WAN、原生 IPv6、DHCP/DNS 及服务连续性证据见 [正式验收报告](reviews/BASE09_TEST8_ACCEPTANCE_2026_12_29.md)。当前源码 `0d263a9` 全量 Go race/Web/OpenAPI 通过；R09/L04 新在线预检未知出站模式直连失败已真实重现，R10/SYS-D01 公共 Docker 安装隔离及软件源回退闭环待验证。下一统一候选 NOT READY；原 91 项功能和 40 项缺陷成熟度及物理机/生产验收条件保留。
+
 - 2026-12-28 `BASE-04：LAN、DHCP、网桥及 VLAN 稳定性` 中 `NET-06：VLAN 管理` 取得适用的 L4 定向实测：物理口及内核真实标签拓扑、原生/PVID、停启及残留、三种 WAN VLAN 接入、IPv6-PD 源前缀、严格故障恢复、实际管理失联回退及 Web 日常操作。两项运行态缺陷及真实证据见 [HANDOFF](HANDOFF.md)，固定正式 test8 及历史裁决不变，未提升实机或正式长稳等级。
 
 - 2026-12-28 `BASE-04：LAN、DHCP、网桥及 VLAN 稳定性` 中 `NET-05：DHCP 服务` 定向开发预检 dhcp4：已取得适用 L4 独立 Debian 真实 DHCP ACK、地址池容量和静态租约、按池/终端 DNS 及网关、Option 121 客户端数据面、接入控制、实际回滚及 Web 交互证据。原实机、长稳、后续功能及未验证专项匹配条件保留，详见 [HANDOFF](HANDOFF.md)。

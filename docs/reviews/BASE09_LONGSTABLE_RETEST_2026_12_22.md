@@ -126,7 +126,7 @@ Windows 外部监测按实际连接测试 LAN 的接口选择 ifIndex、网关�
 
 ```powershell
 Get-NetAdapter | Select-Object Name,ifIndex,Status
-$idx = [int](Read-Host '连接 N3710 LAN 的 ifIndex')
+$idx = [int] (Read-Host '连接 N3710 LAN 的 ifIndex')
 Get-NetRoute -InterfaceIndex $idx -DestinationPrefix '::/0'
 Get-NetNeighbor -InterfaceIndex $idx -IPAddress 10.10.20.1
 $v6gw = Read-Host 'N3710 实际 IPv6 LAN 默认网关 fe80::...'
@@ -139,3 +139,7 @@ Get-Content (Join-Path $ev 'start.json')
 ```
 
 若 LAN 网关实际不同，替换上述两个 10.10.20.1；仅启用并确认 SSH 后使用 RequireSSH。以两套监测均有效开始、拓扑和候选锁定后的共同连续时段为 B 轨有效计时，168小时无故障才提交裁决。内侧日志 `$RUN/{start.txt,baseline.txt,samples.log,events.log,network-events.log,kernel-events.log,result.txt}`；外侧日志 `$ev/{start.json,samples.jsonl,events.jsonl,72h-observation.json,result.json}`。发生疑似失联，记录时间、显示器/键盘、电源键、WAN/LAN 指示灯及客户端链路状态，保留外部日志，恢复或重启后导出上一启动周期 journal 与内部采样，禁止自动重启掩盖失败。独立低干扰48h空载观测如需开展，使用之前的 idle 模式，另行记录，不替代168h。用户保持 Windows 交流供电与运行，外部脚本独立于 Codex，开发电脑断链/换接/监控中断不得计为实机连续有效网络验收。
+
+## 6. 2026-12-29 test8 正式终态裁决
+
+用户已确认固定 test8 的 `BASE-09：基础系统集成、安装制品及隔离长稳` 72h PASS，原始完整采样和故障注入保留。最终独立验收及当前源码准入状态见 [test8 正式验收报告](BASE09_TEST8_ACCEPTANCE_2026_12_29.md)。原启动及历史失败记录继续有效。
