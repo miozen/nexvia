@@ -1,5 +1,11 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-29 test9 固定统一候选及安装验证（WIP）
+
+- 用户授权继续 test9 统一候选。固定源码 `e051e8feeb8c92e90f9d926c617e32daba94b80d`，版本 `0.23.0-base09-test9`。洁净独立 clone，全量 Go race 20 包、Web typecheck/build 通过；三服务二进制 `vcs.modified=false`，Debian 官方 netinst 签名及摘要核验通过，认证 ACD 补丁/ABI/二进制核验通过，基础 DEB + 132 个离线依赖校验通过。DEB SHA256 `51f8d0786140a4f02dccf34e0369fcf5491b5a13fa5fe9706a729088b62a5431`，唯一测试 ISO SHA256 `dbe28e2a477eb5e31584bf82446fd05cb42b0da2aa81cfa8828bd201851e5c0b`。本机 `out/base09/test9/`，UEFI/Legacy 安装冒烟进行中，尚未正式起算。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 固定 test8 72h PASS 原样保留；原容器及原始证据不操作。用户决定将尚未完成的 test8 `BASE-10：N3710 实机测试及长稳` 切换至 test9，实机由用户保留原证据并全新安装，同固定 test9 ISO 的 168h 重新计时；test8 实机实际退出状态仍待用户证据。测试制品与操作说明见 [test9 候选记录](reviews/BASE09_TEST9_CANDIDATE_2026_12_29.md)。
+- 下一步完成新候选实际安装冒烟和真实网络联动，正式启动隔离 72h 后同步更新本记录。两轨通过前不合入 dev，不操作 N3710/J4125。历史证据保留。
+
 ## 2026-12-29 SYS-D01 三项准入问题整改与复验
 
 - 用户授权并已完成 `SYS-03：组件管理中心`、`SYS-04：Docker 管理`、`SYS-05：Debian 软件源及更新` 三项定向整改。URL 预检明确只接受 direct_wan/strict_proxy，未知或空值、不可用代理及重定向故障零直连；BASE-D08 API/ctl 可选写操作门禁保留。原生 APT 先暂存、校验并原子发布源，失败原文件及有效状态保留；Docker 显式安装 engine/CLI/Compose，阻止包脚本提前启动，核实双栈网桥隔离、服务与实际 daemon，失败恢复服务、隔离文件及转发策略。限定相关 IPC 时限。
