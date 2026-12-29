@@ -57,7 +57,9 @@
           <el-descriptions-item label="Compose 版本"><span class="nx-mono">{{ dockerHost.compose_version || '-' }}</span></el-descriptions-item>
           <el-descriptions-item label="安装来源">{{ dockerHost.install_source }}</el-descriptions-item>
           <el-descriptions-item label="网桥防火墙隔离">
-            <StatusBadge :tone="dockerHost.bridge_nf_isolated ? 'ok' : 'warn'" :label="dockerHost.bridge_nf_isolated ? `已隔离 (${dockerHost.bridge_nf_value})` : `注意 (${dockerHost.bridge_nf_value})`" />
+            <span :title="dockerHost.bridge_nf_value">
+              <StatusBadge :tone="dockerHost.bridge_nf_isolated ? 'ok' : 'warn'" :label="dockerHost.bridge_nf_isolated ? '已开启（默认隔离）' : '未开启，请检查'" />
+            </span>
           </el-descriptions-item>
           <el-descriptions-item label="数据目录"><span class="nx-mono">{{ dockerHost.data_root }}</span></el-descriptions-item>
         </el-descriptions>

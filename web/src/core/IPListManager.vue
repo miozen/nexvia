@@ -30,7 +30,7 @@
       description="默认国内库直连下载不依赖代理组件；每个下载来源独立配置直连或代理出站，代理不可用时绝不降级直连。"
       :status-tone="ipCatalog?.active_id ? 'ok' : 'warn'"
       :status-label="ipCatalog?.active_id ? '已生效' : '未导入'"
-      :current-version="ipCatalog?.active_id || '未导入'"
+      :current-version="formatSnapshotVersion(ipCatalog?.active_id)"
       :last-updated="scheduleSummary"
       :outbound-label="outboundLabel(ipCatalog?.outbound_mode)"
       style="margin-bottom: 14px"
@@ -376,7 +376,7 @@ import { notifyError, notifyInfo, notifySuccess, notifyWarning } from './notify'
 import NxIcon from './NxIcon.vue'
 import ResourceSourceCard from './ResourceSourceCard.vue'
 import StatusBadge from './StatusBadge.vue'
-import { formatLocalDateTime } from './time'
+import { formatLocalDateTime, formatSnapshotVersion } from './time'
 
 interface SourceEntry {
   url: string
@@ -539,13 +539,13 @@ function libraryRefs(libID: string): string[] {
   const refs: string[] = []
   const v4Id = pol.level1_v4_list_id || 'cn_ipv4'
   const v6Id = pol.level1_v6_list_id || 'cn_ipv6'
-  if (v4Id === libID) refs.push('POL-01 (IPv4)')
-  if (v6Id === libID) refs.push('POL-01 (IPv6)')
+  if (v4Id === libID) refs.push('一级分流 (IPv4)')
+  if (v6Id === libID) refs.push('一级分流 (IPv6)')
   for (const lr of pol.line_rules || []) {
-    if (lr.dst_ip_list === libID) refs.push(`POL-03「${lr.name}」`)
+    if (lr.dst_ip_list === libID) refs.push(`线路分流「${lr.name}」`)
   }
   for (const cp of pol.custom_paths || []) {
-    if (cp.dst_ip_list === libID) refs.push(`POL-04「${cp.name}」`)
+    if (cp.dst_ip_list === libID) refs.push(`自定义分流「${cp.name}」`)
   }
   return refs
 }

@@ -123,7 +123,7 @@
         </el-table-column>
       </el-table>
 
-      <el-divider>转换过滤与主节点池策略（Omnia 78ad086）</el-divider>
+      <el-divider>转换过滤与主节点池策略</el-divider>
       <el-form v-if="subPolicy" inline size="small" style="margin-bottom: 14px">
         <el-form-item label="禁用关键词（逗号分隔）">
           <el-input v-model="bannedKeywordsText" placeholder="官网,剩余流量,过期" style="width: 240px" :disabled="readonly" />

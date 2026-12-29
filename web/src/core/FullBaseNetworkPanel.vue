@@ -24,7 +24,7 @@
         <StatusBadge :tone="ipv6ForwardState === '1' ? 'ok' : ipv6ForwardState === '0' ? 'warn' : 'neutral'" :label="ipv6ForwardState === '1' ? 'IPv6 转发已启用' : ipv6ForwardState === '0' ? 'IPv6 转发关闭' : 'IPv6 转发未知'" />
         <div>
           {{ ipv6StatusError || pdStateLabel }}<span v-if="pdStatus?.error"> · {{ pdStatus.error }}</span>
-          <span class="muted"> · 采样 {{ ipv6SampledAt || '未知' }} · 零 NAT66（公网入站由 SEC-04 放行）</span>
+          <span class="muted"> · 采样 {{ ipv6SampledAt ? formatLocalDateTime(ipv6SampledAt) : '未知' }} · 零 NAT66（公网入站由端口映射放行）</span>
         </div>
         <div style="margin-left: auto; display: flex; gap: 6px">
           <el-button link size="small" type="primary" @click="emit('navigate', 'NET-08')">IPv6 路由表</el-button>
@@ -43,8 +43,8 @@
 
       <el-tabs v-model="ipv6Tab" type="border-card">
         <el-tab-pane :label="'外网 DHCPv6-PD (' + cfg.wans.filter((w) => w.enable_ipv6_pd).length + '/' + cfg.wans.length + ')'" name="wan">
-          <div class="muted" style="margin-bottom: 8px">仅 PD 无 WAN GUA 属正常运营商场景，不判定为错误；默认/备用出口顺序由 <el-button link size="small" type="primary" @click="emit('navigate', 'POL-02')">POL-02</el-button> 统一管理，WAN 接口绑定归 <el-button link size="small" @click="emit('navigate', 'NET-02')">NET-02</el-button>。</div>
-          <el-table :data="cfg.wans" size="small" border empty-text="尚未配置 WAN 线路（请先在 NET-02 添加）">
+          <div class="muted" style="margin-bottom: 8px">仅 PD 无 WAN GUA 属正常运营商场景，不判定为错误；默认/备用出口顺序由 <el-button link size="small" type="primary" @click="emit('navigate', 'POL-02')">多 WAN 管理</el-button> 统一管理，WAN 接口绑定归 <el-button link size="small" @click="emit('navigate', 'NET-02')">外网设置</el-button>。</div>
+          <el-table :data="cfg.wans" size="small" border empty-text="尚未配置 WAN 线路（请先在 添加）">
             <el-table-column label="WAN / 接入方式" width="130">
               <template #default="{ row }">
                 <div><b>{{ row.name }}</b></div>
@@ -101,7 +101,7 @@
         </el-tab-pane>
 
         <el-tab-pane :label="'内网 RA / SLAAC (' + cfg.lans.filter((l) => l.enable_ipv6_ra).length + '/' + cfg.lans.length + ')'" name="lan">
-          <div class="muted" style="margin-bottom: 8px">每个逻辑 LAN 自动从有效上游 PD 委派独立 /64；RDNSS 留空默认下发本路由链路本地地址（<code>_link_local</code>），自定义 IPv6 DNS 可能偏离系统 DNS 策略且不绕过安全限制。</div>
+          <div class="muted" style="margin-bottom: 8px">每个逻辑 LAN 自动从有效上游 PD 委派独立 /64；RDNSS 留空默认下发路由器自身 IPv6 地址，自定义 IPv6 DNS 可能偏离系统 DNS 策略且不绕过安全限制。</div>
           <el-table :data="cfg.lans" size="small" border>
             <el-table-column label="逻辑接口" width="120">
               <template #default="{ row }">
@@ -134,7 +134,7 @@
                   size="small"
                   :model-value="(row.ipv6_dns_servers || []).join(', ')"
                   :disabled="readonly || !row.enable_ipv6_ra"
-                  placeholder="默认下发本机 _link_local"
+                  placeholder="留空默认使用路由器自身 IPv6"
                   @update:model-value="updateLanIPv6DNS(row, $event)"
                 />
               </template>
@@ -244,7 +244,7 @@
           已启用 <b>{{ srSummary.enabled }}</b> ·
           实际已安装 <b>{{ srSummary.installed === null ? '未知' : srSummary.installed }}</b> ·
           未生效/异常 <b>{{ srSummary.abnormal === null ? '未知' : srSummary.abnormal }}</b>
-          <span class="muted"> · 采样 {{ routes.sampledAt || '未知' }}</span>
+          <span class="muted"> · 采样 {{ routes.sampledAt ? formatLocalDateTime(routes.sampledAt) : '未知' }}</span>
         </div>
         <div style="margin-left: auto; display: flex; gap: 8px">
           <el-button link size="small" type="primary" @click="emit('navigate', 'NET-08')">查看实时路由表</el-button>
@@ -295,9 +295,9 @@
                   实际 Metric：<span class="nx-mono">{{ row.runtime.actual.metric }}</span>
                 </div>
                 <div class="muted" style="margin-top: 4px">
-                  最近同步采样：{{ routes.sampledAt || '未知' }} ·
+                  最近同步采样：{{ routes.sampledAt ? formatLocalDateTime(routes.sampledAt) : '未知' }} ·
                   私网/明确专网静态路由优先于 TUN；普通公网例外请前往「策略中心 → 自定义路径」，对端须具备回程路由且不自动创建 ACL/NAT。
-                  <el-button link size="small" type="primary" @click="emit('navigate', 'NET-08')">打开 NET-08</el-button>
+                  <el-button link size="small" type="primary" @click="emit('navigate', 'NET-08')">打开 路由表</el-button>
                   <el-button link size="small" @click="emit('navigate', 'SEC-02')">检查 ACL</el-button>
                 </div>
               </div>
@@ -409,7 +409,7 @@
       <div class="nx-notice-bar" style="margin-bottom: 10px">
         <StatusBadge :tone="routeCollectStatus.tone" :label="routeCollectStatus.label" />
         <div>
-          采样时间：<b>{{ routes.sampledAt || '未知' }}</b> ·
+          采样时间：<b>{{ routes.sampledAt ? formatLocalDateTime(routes.sampledAt) : '未知' }}</b> ·
           当前视图：<b>{{ routeAdvanced ? '高级视图（全量路由表 + 策略规则）' : '简洁视图（主要转发路由，非全量表）' }}</b> ·
           当前显示 <b>{{ !routes.loaded || routes.error ? '未知' : activeFilteredRoutes.length }}</b> 条
           <span v-if="routeAdvanced"> · 策略规则 <b>{{ !routes.loaded || routes.error ? '未知' : activePolicyRules.length }}</b> 条</span>
@@ -456,10 +456,10 @@
                   作用域：<span class="nx-mono">{{ row.scope }}</span> ·
                   Metric：<span class="nx-mono">{{ row.metric }}</span> ·
                   标志：<span class="nx-mono">{{ row.flags.length ? row.flags.join(', ') : '无' }}</span> ·
-                  观测时间：{{ routes.sampledAt || '未知' }}
+                  观测时间：{{ routes.sampledAt ? formatLocalDateTime(routes.sampledAt) : '未知' }}
                 </div>
                 <div class="muted" style="margin-top: 4px">
-                  可识别来源：<b>{{ row.source }}</b>（已安装不代表公网或对端可达；未生效的静态路由配置请到 NET-07 查看）
+                  可识别来源：<b>{{ row.source }}</b>（已安装不代表公网或对端可达；未生效的静态路由配置请到 查看）
                   <el-button v-if="row.ownerPage" link size="small" type="primary" @click="emit('navigate', row.ownerPage)">前往{{ row.ownerLabel }} ({{ row.ownerPage }})</el-button>
                   <span v-else class="muted"> · 未知或内核内部来源不提供配置入口</span>
                 </div>
@@ -545,7 +545,7 @@
       <el-drawer v-model="routeLookupOpen" title="只读内核路径查询 (ip route get)" size="min(560px, 100vw)">
         <div class="nx-notice-bar" style="margin-bottom: 12px">
           <span>ⓘ</span>
-          <div>仅执行内核路由表只读查询，不发送任何探测数据包，不宣称完整业务分流或实际连通性。完整 ACL / 一级分流 / 域名推演请使用 POL-06，真实探测请使用 DIA。</div>
+          <div>仅执行内核路由表只读查询，不发送任何探测数据包，不宣称完整业务分流或实际连通性。完整 ACL / 一级分流 / 域名推演请使用 分流诊断，真实探测请使用 DIA。</div>
         </div>
         <el-form label-position="top" size="small">
           <el-form-item label="目标 IPv4 / IPv6 地址" required>
@@ -804,7 +804,7 @@
           <span>ⓘ</span>
           <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
             <span>默认兜底：未命中以上线路分流规则的流量，统一交由「多 WAN 管理」当前默认主用 WAN（<b>{{ cfg.policy.default_wan || '未设置' }}</b>）及备用顺序处理。</span>
-            <el-button link type="primary" size="small" @click="emit('navigate', 'POL-02')">前往 POL-02</el-button>
+            <el-button link type="primary" size="small" @click="emit('navigate', 'POL-02')">前往 多 WAN 管理</el-button>
           </div>
         </div>
       </el-card>
@@ -846,7 +846,7 @@
           <span class="muted">共 {{ filteredAcls.length }} / {{ (cfg.security.acl_rules || []).length }} 条规则 · 严格按顺序首条匹配生效</span>
         </div>
 
-        <el-table :data="filteredAcls" size="small" border empty-text="暂无自定义 ACL 规则（默认遵循 SEC-01 区域安全策略）">
+        <el-table :data="filteredAcls" size="small" border empty-text="暂无自定义 ACL 规则（默认遵循 区域安全策略）">
           <el-table-column label="顺序" width="56">
             <template #default="{ row }"><span class="nx-mono">#{{ (cfg.security.acl_rules || []).indexOf(row) + 1 }}</span></template>
           </el-table-column>
@@ -1084,7 +1084,7 @@
       <div class="nx-pagehead">
         <div>
           <h1>访问限制</h1>
-          <div class="nx-pagehead-sub">针对指定终端快速配置禁止公网访问或域名拦截；与系统 ACL和 DNS 安全统一生效，不产生隐藏优先级。</div>
+          <div class="nx-pagehead-sub">针对指定终端快速配置禁止公网访问或域名拦截；与系统 ACL 和 DNS 安全统一生效，不产生隐藏优先级。</div>
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
@@ -1230,7 +1230,7 @@
           <span>ⓘ</span>
           <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
             <span>默认兜底：未命中以上域名规则的公网解析，统一交由「系统上游 DNS」当前活动方案（<b>{{ cfg.dns.active_upstream_group || 'default' }}</b>）执行。</span>
-            <el-button link type="primary" size="small" @click="emit('navigate', 'DNS-03')">前往 DNS-03</el-button>
+            <el-button link type="primary" size="small" @click="emit('navigate', 'DNS-03')">前往 上游 DNS</el-button>
           </div>
         </div>
       </el-card>
@@ -1241,7 +1241,7 @@
       <div class="nx-pagehead">
         <div>
           <h1>DNS 安全</h1>
-          <div class="nx-pagehead-sub">管理防 DNS 重绑定、DNSSEC 校验、明文降级禁止、外部 53 端口阻断，并与 SEC-06 共享域名拦截配置。</div>
+          <div class="nx-pagehead-sub">管理防 DNS 重绑定、DNSSEC 校验、明文降级禁止、外部 53 端口阻断，并与「访问限制」共享域名拦截配置。</div>
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
@@ -1283,8 +1283,8 @@
       <el-card shadow="never">
         <template #header>
           <div style="display: flex; justify-content: space-between; align-items: center">
-            <span>共享域名拦截列表（与 SEC-06 共享同一配置）</span>
-            <el-button link type="primary" size="small" @click="emit('navigate', 'SEC-06')">前往 SEC-06 编辑</el-button>
+            <span>共享域名拦截列表（与 共享同一配置）</span>
+            <el-button link type="primary" size="small" @click="emit('navigate', 'SEC-06')">前往 编辑</el-button>
           </div>
         </template>
         <el-table :data="(cfg.security.access_restrictions || []).filter((r) => (r.block_domains || []).length > 0)" size="small" border empty-text="当前未配置域名拦截规则">
@@ -1420,7 +1420,7 @@
         <el-form-item label="规则名称" required>
           <el-input v-model="lineRuleDraft.name" placeholder="例如 nas-wan2" />
         </el-form-item>
-        <el-form-item label="来源 IP 地址组（引用 OBJ-02，可选）">
+        <el-form-item label="来源 IP 地址组（引用 IP 地址组，可选）">
           <el-select v-model="lineRuleDraft.src_group" clearable filterable placeholder="不选则仅按下方源 CIDR 或任意来源匹配" style="width: 100%">
             <el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
@@ -1430,12 +1430,12 @@
             <el-option v-for="opt in objOpts.deviceOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="目的 IP 地址库（引用 OBJ-08，如中国联通/电信/移动/自定义库，可选）">
+        <el-form-item label="目的 IP 地址库（引用 IP 地址库，如中国联通/电信/移动/自定义库，可选）">
           <el-select v-model="lineRuleDraft.dst_ip_list" clearable filterable placeholder="可选，用于运营商或区域大库多线分流" style="width: 100%">
             <el-option v-for="lib in lineIPLibraries" :key="lib.id" :label="`${lib.name} (${lib.id})`" :value="lib.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="目的 IP 地址组（引用 OBJ-02，可选）">
+        <el-form-item label="目的 IP 地址组（引用 IP 地址组，可选）">
           <el-select v-model="lineRuleDraft.dst_group" clearable filterable placeholder="不选则仅按下方目的 CIDR 或任意目的匹配" style="width: 100%">
             <el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
@@ -1518,7 +1518,7 @@
             </el-form-item>
           </el-col>
         </el-row>
-        <el-form-item label="到期时间（可选，RFC3339）"><el-input v-model="aclDraft.expires_at" placeholder="2027-01-01T00:00:00+08:00" /></el-form-item>
+        <el-form-item label="到期时间（可选）"><el-input v-model="aclDraft.expires_at" placeholder="例如 2027-01-01 00:00:00" /></el-form-item>
         <el-form-item label="备注（可选）"><el-input v-model="aclDraft.remark" placeholder="规则用途说明" /></el-form-item>
         <el-form-item label="启用规则"><el-switch :model-value="!aclDraft.disabled" @change="(v: any) => { aclDraft.disabled = !v }" /></el-form-item>
         <div v-if="aclDraft.expires_at" class="hint">尚无可信时间时，临时放行保持关闭，临时限制保持有效。</div>
@@ -1662,6 +1662,7 @@ import { confirmDanger } from './confirm'
 import { notifyError, notifySuccess, notifyWarning } from './notify'
 import NxIcon from './NxIcon.vue'
 import StatusBadge from './StatusBadge.vue'
+import { formatLocalDateTime } from './time'
 import TrialConfirmDialog from './TrialConfirmDialog.vue'
 import { formatLanPortSummary, formatLogicalName } from './nic'
 import {
@@ -2635,7 +2636,7 @@ function saveSrDraft() {
     return
   }
   if ((norm.cidr === '0.0.0.0/0' || norm.cidr === '::/0') && !srAllowManualDefault.value) {
-    notifyError('默认路由受保护', '默认路由由 POL-02 管理；如需测试手动默认路由请开启高级开关')
+    notifyError('默认路由受保护', '默认路由由 管理；如需测试手动默认路由请开启高级开关')
     return
   }
   if (!srDraft.interface) {

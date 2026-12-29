@@ -174,7 +174,7 @@
           <div class="ovw-kv">
             <span>代理服务</span><span>{{ data.omnia_installed ? '已安装（独立运行）' : '未安装（普通基础路由模式）' }}</span>
             <span>绑定直连库</span><span class="nx-mono">{{ data.base_config?.config?.policy?.level1_v4_list_id || 'cn_ipv4' }} / {{ data.base_config?.config?.policy?.level1_v6_list_id || 'cn_ipv6' }}</span>
-            <span>当前地址库版本</span><span class="nx-mono">{{ data.iplist?.active_id || '未导入' }}</span>
+            <span>当前地址库版本</span><span class="nx-mono" :title="data.iplist?.active_id || ''">{{ formatSnapshotVersion(data.iplist?.active_id) }}</span>
             <span>自定义分流</span><span>{{ (data.base_config?.config?.policy?.custom_paths || []).filter((r: any) => r.enabled).length }} 条启用</span>
           </div>
           <div class="ovw-muted-sm" style="margin-top: 8px">
@@ -263,7 +263,9 @@
           <JumpLink label="组件管理中心" @click="go('SYS-03')" />
         </div>
         <el-table :data="data.components || []" size="small" border empty-text="当前未安装可选组件">
-          <el-table-column prop="display_name" label="组件名称" min-width="180" />
+          <el-table-column label="组件名称" min-width="180">
+            <template #default="{ row }">{{ compDisplayName(row) }}</template>
+          </el-table-column>
           <el-table-column label="安装状态" width="140">
             <template #default="{ row }">
               <StatusBadge
@@ -294,6 +296,7 @@ import { apiRequest, createLatestRequester, formatErrorMessage } from './api'
 import { isAnyEditorActive } from './composables'
 import { notifyError } from './notify'
 import { formatCapacityGFromMiB, formatSpeedParts, formatSpeedText, formatTrafficGB } from './units'
+import { formatSnapshotVersion } from './time'
 import JumpLink from './JumpLink.vue'
 import StatusBadge from './StatusBadge.vue'
 import { formatLanPortSummary, formatLogicalName, formatNicSpeed, isPhysicalInterface } from './nic'
@@ -315,6 +318,12 @@ const data = ref<Record<string, any> | null>(null)
 const rateHistory = ref<RatePoint[]>([])
 let prevSample: { ts: number; rx: number; tx: number } | null = null
 let refreshTimer: ReturnType<typeof setInterval> | null = null
+
+function compDisplayName(row: any): string {
+  const raw = String(row?.display_name || row?.id || '').trim()
+  if (row?.id === 'omnia' && (!raw || raw.toLowerCase() === 'omnia')) return 'NexProxy'
+  return raw || '-'
+}
 
 function go(menuId: string) {
   emit('navigate', menuId)
@@ -431,11 +440,12 @@ const leaseList = computed(() => data.value?.dhcp_leases?.leases || [])
 const splitRows = computed(() => {
   const pol = data.value?.base_config?.config?.policy || {}
   const omnia = Boolean(data.value?.omnia_installed)
-  const ipVer = data.value?.iplist?.active_id || ''
+  const ipVerRaw = data.value?.iplist?.active_id || ''
+  const ipVer = formatSnapshotVersion(ipVerRaw)
   const mk = (family: string, enabled: boolean): { family: string; state: string; tone: 'ok' | 'warn' | 'neutral'; iplist: string } => {
-    if (!enabled) return { family, state: '普通路由 · 已关闭', tone: 'neutral', iplist: ipVer || '未导入' }
-    if (!omnia) return { family, state: '普通路由 · 代理未装', tone: 'neutral', iplist: ipVer || '未导入' }
-    if (!ipVer) return { family, state: '普通路由 · 无地址库', tone: 'warn', iplist: '未导入' }
+    if (!enabled) return { family, state: '普通路由 · 已关闭', tone: 'neutral', iplist: ipVer }
+    if (!omnia) return { family, state: '普通路由 · 代理未装', tone: 'neutral', iplist: ipVer }
+    if (!ipVerRaw) return { family, state: '普通路由 · 无地址库', tone: 'warn', iplist: '未导入' }
     return { family, state: '一级分流已开启', tone: 'ok', iplist: ipVer }
   }
   return [mk('IPv4', Boolean(pol.enable_level1_cn_v4)), mk('IPv6', Boolean(pol.enable_level1_cn_v6))]

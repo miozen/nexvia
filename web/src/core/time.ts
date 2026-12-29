@@ -70,3 +70,25 @@ export function formatLocalClock(input?: string | number | null, tz = deviceTime
   const p = formatParts(d, tz)
   return `${p.hour}:${p.minute}:${p.second}`
 }
+
+// Formats compact UTC snapshot IDs like "20261219T020000.944315115Z" into human-readable
+// device-local timestamps like "2026-12-19 10:00". Non-timestamp IDs are returned as-is.
+export function formatSnapshotVersion(input?: string | null, tz = deviceTimezone.value): string {
+  const raw = String(input || '').trim()
+  if (!raw) return '未导入'
+  const m = raw.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(?:\.\d+)?Z$/)
+  if (m) {
+    const iso = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`
+    const d = parseDate(iso)
+    if (d) {
+      const p = formatParts(d, tz)
+      return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`
+    }
+  }
+  const d = parseDate(raw)
+  if (d) {
+    const p = formatParts(d, tz)
+    return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`
+  }
+  return raw
+}

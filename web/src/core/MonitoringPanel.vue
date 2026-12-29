@@ -197,7 +197,9 @@
       <el-card shadow="never" v-if="full">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="IPv4 / IPv6 直连地址库"><span class="nx-mono">{{ full.base_config?.config?.policy?.level1_v4_list_id || 'cn_ipv4' }} / {{ full.base_config?.config?.policy?.level1_v6_list_id || 'cn_ipv6' }}</span></el-descriptions-item>
-          <el-descriptions-item label="国内地址库生效版本"><span class="nx-mono">{{ full.iplist?.active_id || '未导入' }}</span></el-descriptions-item>
+          <el-descriptions-item label="国内地址库生效版本">
+            <span class="nx-mono" :title="full.iplist?.active_id || ''">{{ formatSnapshotVersion(full.iplist?.active_id) }}</span>
+          </el-descriptions-item>
           <el-descriptions-item label="自定义分流 / 线路分流">
             <span>{{ (full.base_config?.config?.policy?.custom_paths || []).filter((r: any) => r.enabled).length }} 条自定义 · {{ (full.base_config?.config?.policy?.line_rules || []).length }} 条线路</span>
           </el-descriptions-item>
@@ -274,7 +276,7 @@ import { apiRequest, formatErrorMessage } from './api'
 import { copyText, usePagination } from './composables'
 import NxIcon from './NxIcon.vue'
 import StatusBadge from './StatusBadge.vue'
-import { formatLocalDateTime } from './time'
+import { formatLocalDateTime, formatSnapshotVersion } from './time'
 import { CHART_COLORS, formatCapacityGFromMiB, formatTrafficGB } from './units'
 
 const props = defineProps<{ activeId: string }>()

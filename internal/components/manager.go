@@ -68,7 +68,7 @@ func NewManager() *Manager {
 	defs := []*ComponentRecord{
 		{
 			ID:              "omnia",
-			DisplayName:     "Omnia",
+			DisplayName:     "NexProxy",
 			License:         "Nexvia-Own + GPL-3.0-or-later (sing-box isolated)",
 			Installed:       false,
 			State:           StateNotInstalled,

@@ -107,7 +107,7 @@
             <div style="display: flex; gap: 8px; width: 100%; align-items: center; flex-wrap: wrap">
               <el-input
                 v-model="cfg.policy.emergency_direct_until"
-                placeholder="RFC3339，例如 2026-12-28T23:59:59+08:00"
+                placeholder="例如 2026-12-28 23:59:59（留空默认 15 分钟）"
                 style="flex: 1; min-width: 240px"
               />
               <el-button size="small" :disabled="readonly" @click="setEmergencyDurationDraft(30)">+30 分钟</el-button>
@@ -220,7 +220,7 @@
         <div class="pol-fallback-row">
           <StatusBadge tone="neutral" label="默认兜底" />
           <span>未命中以上自定义规则的流量，按顺序进入「一级 IP 分流」（命中 {{ cfg.policy.level1_v4_list_id || 'cn_ipv4' }} / {{ cfg.policy.level1_v6_list_id || 'cn_ipv6' }} 直连，其余在代理就绪时交付 TUN）。</span>
-          <el-button link type="primary" size="small" @click="emit('navigate', 'POL-01')">前往 POL-01</el-button>
+          <el-button link type="primary" size="small" @click="emit('navigate', 'POL-01')">前往一级分流</el-button>
         </div>
       </el-card>
     </template>
@@ -475,7 +475,7 @@
           <el-select v-model="pathDraft.action" style="width: 100%" @change="drawerDirty.markDirty()">
             <el-option label="强制直连（direct_wan）— 跳过一级分流直接走原生 WAN" value="direct_wan" />
             <el-option label="交付代理（proxy_tun）— 代理就绪时直接交付 TUN" value="proxy_tun" />
-            <el-option label="继承默认分流（inherit_default）— 终止后续自定义规则，按 POL-01 地址库分流" value="inherit_default" />
+            <el-option label="遵循默认分流 — 终止后续自定义规则，按一级地址库分流" value="inherit_default" />
           </el-select>
         </el-form-item>
         <el-form-item label="启用规则"><el-switch v-model="pathDraft.enabled" @change="drawerDirty.markDirty()" /></el-form-item>
@@ -506,6 +506,7 @@ import { confirmDanger, confirmUnsavedLeave } from './confirm'
 import { notifyError, notifySuccess, notifyWarning } from './notify'
 import NxIcon from './NxIcon.vue'
 import StatusBadge from './StatusBadge.vue'
+import { formatSnapshotVersion } from './time'
 import TrialConfirmDialog from './TrialConfirmDialog.vue'
 import type { BaseConfig, CustomPathRule } from './types'
 
@@ -593,8 +594,8 @@ const selectedLevel1Meta = computed(() => {
   const v6Id = cfg.value?.policy?.level1_v6_list_id || 'cn_ipv6'
   const l4 = ipLibraries.value.find((l) => l.id === v4Id)
   const l6 = ipLibraries.value.find((l) => l.id === v6Id)
-  const v4Ver = l4?.active_id || (v4Id === 'cn_ipv4' ? legacyActiveVersion.value : '')
-  const v6Ver = l6?.active_id || (v6Id === 'cn_ipv6' ? legacyActiveVersion.value : '')
+  const v4Ver = formatSnapshotVersion(l4?.active_id || (v4Id === 'cn_ipv4' ? legacyActiveVersion.value : ''))
+  const v6Ver = formatSnapshotVersion(l6?.active_id || (v6Id === 'cn_ipv6' ? legacyActiveVersion.value : ''))
   const hasAnyActive = Boolean(v4Ver || v6Ver)
   return {
     v4Name: l4 ? l4.name : v4Id,

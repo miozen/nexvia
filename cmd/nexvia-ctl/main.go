@@ -183,12 +183,12 @@ func main() {
 		for _, c := range compExec.ListWithProbe(ctx) {
 			if c.ID == "omnia" {
 				if !c.Installed || c.State != components.StateRunning {
-					return "", fmt.Errorf("Omnia 代理组件当前状态为 %s（需已安装且运行中）", c.State)
+					return "", fmt.Errorf("NexProxy 代理组件当前状态为 %s（需已安装且运行中）", c.State)
 				}
 				return "http://127.0.0.1:7890", nil
 			}
 		}
-		return "", errors.New("未找到 Omnia 代理组件")
+		return "", errors.New("未找到 NexProxy 代理组件")
 	})
 
 	// Weekly/scheduled OBJ-08 auto-updater (respects device timezone; deduped per window)

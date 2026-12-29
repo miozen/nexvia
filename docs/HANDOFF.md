@@ -4,7 +4,7 @@
 
 - 已按 `UI-STD-01` 完成全站代理组件统一命名为 `NexProxy`、出站短标签「直连 / 代理」+ 不降级安全旁注、刷新按钮与原始英文状态枚举全中文化、`SYS-05`/`SYS-03` 表格长文本防溢出及全局 `.nx-terminal-box` 自适应高度收口。
 - 分支 `feature/base-09-system-integration`，本地 WIP 检查点已提交（尚未推送，前序提交已同步至 `3aa20c1`，**跨电脑接力就绪：否**）；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`。
-- 预检 DEB `0.23.0-base09-test8-preflight-ui1` SHA256 `5ade9b1cdc5d2b1140e75a4ec008074fe5bb7b50a9eb66dc8922002870325c48`（仅开发预检，未构建正式 ISO）。独立 Debian 13.8 KVM + Chromium 回归 `SYS_VERIFY_PASS`、零严重控制台错误；按用户要求保留临时预览容器 `nexvia-base09-ui-preview` 与本地转发 `127.0.0.1:18443` 供内置浏览器查看。
+- 终版预检 DEB `0.23.0-base09-test8-preflight-ui2` SHA256 `376c06fc083224f09ae5bd59321ab89b058f0642b0dcb64813e8898e7c1ce933`（仅开发预检，未构建正式 ISO）。已完成全站裸露内部页面代号清零、后端默认 `NexProxy` 命名、IP 地址库版本号与采样时间本地化格式化、DHCP 服务状态条与网桥状态全中文化；独立 Debian 13.8 KVM + Chromium 回归 `SYS_VERIFY_PASS`、零严重控制台错误；按用户要求保留临时预览容器 `nexvia-base09-ui-preview` 与本地转发 `127.0.0.1:18443` 供内置浏览器查看。
 - `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器独立运行中，未操作 N3710/J4125，未合入 dev。
 
 ## 2026-12-29 SYS-03～SYS-07（SYS-D01）与全站产品化文案收尾检查点（Antigravity）

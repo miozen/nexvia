@@ -89,7 +89,7 @@ func TestCustomDisplayNamePreservesInternalID(t *testing.T) {
 	for _, item := range exec.ListWithProbe(context.Background()) {
 		if item.ID == "omnia" {
 			found = true
-			if item.DisplayName != custom || item.DefaultDisplayName != "Omnia" || item.CustomDisplayName != custom {
+			if item.DisplayName != custom || item.DefaultDisplayName != "NexProxy" || item.CustomDisplayName != custom {
 				t.Fatalf("unexpected display name view: %+v", item)
 			}
 		}
@@ -104,7 +104,7 @@ func TestCustomDisplayNamePreservesInternalID(t *testing.T) {
 		t.Fatalf("reset display_name failed: %v", err)
 	}
 	for _, item := range exec.ListWithProbe(context.Background()) {
-		if item.ID == "omnia" && (item.DisplayName != "Omnia" || item.CustomDisplayName != "") {
+		if item.ID == "omnia" && (item.DisplayName != "NexProxy" || item.CustomDisplayName != "") {
 			t.Fatalf("expected reset to default display name, got %+v", item)
 		}
 	}

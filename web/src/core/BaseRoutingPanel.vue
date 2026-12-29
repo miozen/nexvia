@@ -25,7 +25,7 @@
           已绑定 <b>{{ physicalIfaces.filter((i) => !!ifaceRole(i.name)).length }}</b> ·
           空闲 <b>{{ physicalIfaces.filter((i) => !ifaceRole(i.name)).length }}</b> ·
           逻辑接口 <b>{{ logicalIfaces.length }}</b>
-          <span class="muted"> · 采样 {{ runtimeSampledAt || '未知' }}</span>
+          <span class="muted"> · 采样 {{ runtimeSampledAt ? formatLocalDateTime(runtimeSampledAt) : '未知' }}</span>
         </div>
       </div>
 
@@ -85,7 +85,7 @@
             <el-table-column label="管理 / 物理链路" width="165">
               <template #default="{ row }">
                 <div>
-                  <StatusBadge :tone="row.up ? 'ok' : 'neutral'" :label="row.up ? 'UP' : 'DOWN'" />
+                  <StatusBadge :tone="row.up ? 'ok' : 'neutral'" :label="row.up ? '已启用' : '已停用'" />
                   <StatusBadge style="margin-left: 4px" :tone="(typeof row.carrier === 'boolean' ? row.carrier : row.up) ? 'ok' : 'warn'" :label="formatNicSpeed(row) + (row.duplex ? ' ' + row.duplex : '')" />
                 </div>
               </template>
@@ -131,7 +131,7 @@
               <template #default="{ row }"><span class="nx-mono">{{ row.relation || '-' }}</span></template>
             </el-table-column>
             <el-table-column label="实际状态" width="100">
-              <template #default="{ row }"><StatusBadge :tone="row.up ? 'ok' : 'warn'" :label="row.up ? 'UP' : 'DOWN'" /></template>
+              <template #default="{ row }"><StatusBadge :tone="row.up ? 'ok' : 'warn'" :label="row.up ? '已启用' : '已停用'" /></template>
             </el-table-column>
             <el-table-column label="当前地址" min-width="180">
               <template #default="{ row }"><span class="nx-mono">{{ (row.addrs || []).join(', ') || '-' }}</span></template>
@@ -183,7 +183,7 @@
             <el-option label="PPPoE 拨号" value="pppoe" />
             <el-option label="静态 IPv4" value="static" />
           </el-select>
-          <span class="muted">共 {{ filteredWans.length }} 条 · 采样 {{ runtimeSampledAt || '未知' }} · 默认/备用与公网健康归 POL-02</span>
+          <span class="muted">共 {{ filteredWans.length }} 条 · 采样 {{ runtimeSampledAt ? formatLocalDateTime(runtimeSampledAt) : '未知' }} · 默认/备用与公网健康可在「多 WAN 管理」配置</span>
         </div>
         <el-table :data="filteredWans" size="small" border empty-text="当前未配置 WAN（点击右上角「新增 WAN」添加）">
           <el-table-column type="expand" width="38">
@@ -197,12 +197,12 @@
                   <span v-if="row.mode === 'static'"> · <b>静态网关：</b><span class="nx-mono">{{ row.gateway || '-' }}</span></span>
                 </div>
                 <div class="muted" style="margin-top: 4px">
-                  健康探测（只读引用 POL-02）：{{ row.health_probe_target || '默认网关探测' }} / {{ row.health_interval_sec || 10 }}s ·
+                  健康探测（只读）：{{ row.health_probe_target || '默认网关探测' }} / {{ row.health_interval_sec || 10 }}s ·
                   光猫管理路径采用原生直连且不进入 TUN，不开放公网管理。
-                  <el-button link size="small" type="primary" @click="emit('navigate', 'POL-02')">POL-02 多 WAN</el-button>
-                  <el-button link size="small" @click="emit('navigate', 'NET-04')">NET-04 IPv6</el-button>
-                  <el-button link size="small" @click="emit('navigate', 'NET-08')">NET-08 路由表</el-button>
-                  <el-button link size="small" @click="emit('navigate', 'DIA-01')">DIA 连通诊断</el-button>
+                  <el-button link size="small" type="primary" @click="emit('navigate', 'POL-02')">多 WAN</el-button>
+                  <el-button link size="small" @click="emit('navigate', 'NET-04')">IPv6</el-button>
+                  <el-button link size="small" @click="emit('navigate', 'NET-08')">路由表</el-button>
+                  <el-button link size="small" @click="emit('navigate', 'DIA-01')">连通诊断</el-button>
                 </div>
               </div>
             </template>
@@ -268,7 +268,7 @@
 
       <div class="nx-notice-bar warn">
         <span>ⓘ</span>
-        <div>管理网口（标记为「防锁死」）变更可能中断当前管理会话；通过「120 秒试生效」应用后，若 120 秒内未完成密码复核确认，系统将由独立救援进程自动回滚。扩展 IP 同处一个二层广播域，不提供安全隔离；多独立 LAN 隔离由 <el-button link size="small" type="primary" @click="emit('navigate', 'SEC-01')">SEC-01 基础防火墙</el-button> 控制。</div>
+        <div>管理网口（标记为「防锁死」）变更可能中断当前管理会话；通过「120 秒试生效」应用后，若 120 秒内未完成密码复核确认，系统将由独立救援进程自动回滚。扩展 IP 同处一个二层广播域，不提供安全隔离；多独立 LAN 隔离由 <el-button link size="small" type="primary" @click="emit('navigate', 'SEC-01')">基础防火墙</el-button> 控制。</div>
       </div>
 
       <el-card shadow="never">
@@ -289,10 +289,10 @@
                   <b>关联 VLAN：</b><span class="nx-mono">{{ lanLinkedVlans(row.name).join(', ') || '无' }}</span>
                 </div>
                 <div class="muted" style="margin-top: 4px">
-                  <el-button link size="small" type="primary" @click="emit('navigate', 'NET-05')">NET-05 DHCP 服务</el-button>
-                  <el-button link size="small" @click="emit('navigate', 'NET-04')">NET-04 IPv6 RA</el-button>
-                  <el-button link size="small" @click="emit('navigate', 'NET-06')">NET-06 VLAN</el-button>
-                  <el-button link size="small" @click="emit('navigate', 'SEC-01')">SEC-01 隔离与管理</el-button>
+                  <el-button link size="small" type="primary" @click="emit('navigate', 'NET-05')">DHCP 服务</el-button>
+                  <el-button link size="small" @click="emit('navigate', 'NET-04')">IPv6 RA</el-button>
+                  <el-button link size="small" @click="emit('navigate', 'NET-06')">VLAN</el-button>
+                  <el-button link size="small" @click="emit('navigate', 'SEC-01')">隔离与管理</el-button>
                 </div>
               </div>
             </template>
@@ -323,7 +323,7 @@
           </el-table-column>
           <el-table-column label="网桥状态" width="90">
             <template #default="{ row }">
-              <StatusBadge :tone="isIfaceUp(row.bridge_name) ? 'ok' : 'warn'" :label="isIfaceUp(row.bridge_name) ? 'UP' : 'DOWN'" />
+              <StatusBadge :tone="isIfaceUp(row.bridge_name) ? 'ok' : 'warn'" :label="isIfaceUp(row.bridge_name) ? '已启用' : '已停用'" />
             </template>
           </el-table-column>
           <el-table-column label="管理保护" width="125">
@@ -357,7 +357,7 @@
         </div>
       </div>
 
-      <el-alert :title="dhcpService || '服务运行状态未知'" :type="dhcpService.includes('ActiveState=active') ? 'success' : 'warning'" :closable="false" />
+      <el-alert :title="dhcpServiceLabel" :type="dhcpServiceTone" :closable="false" />
       <div class="muted">已提交配置及租约采样：{{ dhcpSample || '未知' }}。租约有效不代表客户端在线。</div>
       <div class="nx-toolbar">
         <el-select v-model="selectedDhcpLanIdx" size="small" style="width:200px"><el-option v-for="(l,idx) in cfg.lans" :key="l.name" :label="l.name" :value="idx" /></el-select>
@@ -568,7 +568,7 @@
         <template #header>
           <div style="display: flex; justify-content: space-between; align-items: center">
             <span>区域默认策略（内置基线只读）</span>
-            <span class="hint" style="margin: 0">自定义例外请通过 SEC-02 / SEC-04 配置</span>
+            <span class="hint" style="margin: 0">自定义例外请通过 ACL 访问控制 / 配置</span>
           </div>
         </template>
         <el-table
@@ -782,7 +782,7 @@
         <template #header>
           <div style="display: flex; justify-content: space-between; align-items: center">
             <span>各逻辑 LAN 服务入口与 DHCP / RA 下发摘要</span>
-            <span class="hint" style="margin: 0">逐 LAN 下发在 NET-05 / NET-04 管理，此处只读汇总</span>
+            <span class="hint" style="margin: 0">逐 LAN 下发在 DHCP 服务 / 管理，此处只读汇总</span>
           </div>
         </template>
         <el-table :data="cfg.lans" size="small" border empty-text="暂无 LAN 网络">
@@ -803,7 +803,7 @@
           </el-table-column>
           <el-table-column label="IPv6 RDNSS 下发">
             <template #default="{ row }">
-              <span class="nx-mono">{{ (row.ipv6_dns_servers || []).length ? row.ipv6_dns_servers.join(', ') : '自动 (_link_local)' }}</span>
+              <span class="nx-mono">{{ (row.ipv6_dns_servers || []).length ? row.ipv6_dns_servers.join(', ') : '自动（路由器自身）' }}</span>
             </template>
           </el-table-column>
           <el-table-column label="归属设置" width="140">
@@ -965,7 +965,7 @@
           <el-form-item label="默认网关"><el-input v-model="wanDraft.gateway" placeholder="203.0.113.1" /></el-form-item>
           <div class="muted" style="margin-bottom: 10px">系统上游 DNS 由「DNS 设置 → 上游服务器」统一管理，避免重复策略。</div>
         </template>
-        <el-form-item label="启用 IPv6 DHCPv6-PD（详细前缀/RA 在 NET-04 管理）">
+        <el-form-item label="启用 IPv6 DHCPv6-PD（详细前缀/RA 在 管理）">
           <el-switch v-model="wanDraft.enable_ipv6_pd" :disabled="wanDraft.mode === 'static'" />
           <span class="muted" style="margin-left: 8px">{{ wanDraft.mode === 'static' ? '静态 IPv4 模式不支持 DHCPv6-PD' : '默认原生双栈零 NAT66' }}</span>
         </el-form-item>
@@ -1212,6 +1212,19 @@ const dhcpPoolPager = usePagination(filteredDhcpLans,20)
 const leaseLanFilter = ref('')
 const leaseStatusFilter = ref('')
 const dhcpService = ref('')
+const dhcpServiceTone = computed<'success' | 'warning' | 'error'>(() => {
+  if (dhcpService.value.includes('ActiveState=active')) return 'success'
+  if (dhcpService.value.includes('ActiveState=failed')) return 'error'
+  return 'warning'
+})
+const dhcpServiceLabel = computed(() => {
+  const s = dhcpService.value
+  if (!s) return 'DHCP 服务运行状态检测中'
+  if (s.includes('ActiveState=active')) return 'DHCP 服务运行正常'
+  if (s.includes('ActiveState=failed')) return 'DHCP 服务运行异常，请检查配置或尝试重启服务'
+  if (s.includes('ActiveState=inactive') || s.includes('SubState=dead')) return 'DHCP 服务已停止'
+  return 'DHCP 服务运行状态待确认'
+})
 const dhcpSample = ref('')
 const dhcpPoolStatus = ref<{lan:string;start:string;end:string;total:number;reserved:number;used:number;available:number;state:string}[]>([])
 const dhcpRestarting = ref(false)

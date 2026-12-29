@@ -59,7 +59,7 @@
       <div class="nx-pagehead">
         <div>
           <h1>DNS 查询诊断</h1>
-          <div class="nx-pagehead-sub">执行真实域名解析测试，展示解析结果、耗时与状态分类（成功 / 否定应答 / 超时 / 拒绝）；本页仅测试 DNS 解析，不替代 POL-06 流量路径推演。</div>
+          <div class="nx-pagehead-sub">执行真实域名解析测试，展示解析结果、耗时与状态分类（成功 / 否定应答 / 超时 / 拒绝）；本页仅测试 DNS 解析，不替代分流诊断的路径推演。</div>
         </div>
       </div>
       <el-card shadow="never">

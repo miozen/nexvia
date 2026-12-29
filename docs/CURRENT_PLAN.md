@@ -7,7 +7,12 @@
   - **出站短标签 + 不降级安全旁注**：所有下拉框、表格列与状态标签统一简化为 **「直连」** 与 **「代理」**，并在表单下方以 `.nx-field-hint` 保留“选择「代理」时，若代理服务不可用将报错中止，不会自动降级为直连”的安全语义。
   - **按钮与状态全中文化**：全站刷新按钮统一为「刷新」；`not-installed`/`IDLE`/`IN_PROGRESS`/`SUCCEEDED`/`FAILED`/`ROLLED_BACK`/`active` 等原始英文状态枚举全部映射为中文状态徽章。
   - **防溢出与终端框统一**：`SYS-05` 软件源表与 `SYS-03` 任务表长文本列补齐 `show-overflow-tooltip` 与紧凑列宽（消除窄屏横向裁剪）；在 `theme.css` 统一 `.nx-terminal-box`，解除 `ComponentsExtPanel`/`IPListManager`/`FullBaseNetworkPanel`/`ObjectsPanel` 剩余 4 处固定小高度限制。
-- 独立验证与制品：Web `typecheck`/`vite build` 通过；预检 DEB `0.23.0-base09-test8-preflight-ui1` SHA256 `5ade9b1cdc5d2b1140e75a4ec008074fe5bb7b50a9eb66dc8922002870325c48`（无正式 ISO）。独立 Debian 13.8 KVM + 无头 Chromium 回归全项通过（`SYS_VERIFY_PASS`，零严重控制台错误）；当前按用户要求保留隔离预览容器 `nexvia-base09-ui-preview` 供内置浏览器实时查看。
+- 独立验证与制品：Web `typecheck`/`vite build` 与 Go `-race`（`internal/components` 含 `NexProxy` 默认显示名更新、`internal/ops`、`internal/contract`、`cmd/nexvia-api`、`cmd/nexvia-ctl`）全部通过；追加深度产品化收尾预检 DEB `0.23.0-base09-test8-preflight-ui2` SHA256 `376c06fc083224f09ae5bd59321ab89b058f0642b0dcb64813e8898e7c1ce933`（前版 `ui1` `5ade9b1c...`，均无正式 ISO）：
+  - 后端 [internal/components/manager.go](internal/components/manager.go) 默认组件显示名统一为 `NexProxy`（清除概览遗留 `Omnia` 与 `OmniaWorkspace` 中 `78ad086`）；
+  - 全站清除 70+ 处不带括号的裸露内部页面代号（`POL-02`/`NET-04`/`NET-05`/`SEC-01`/`OBJ-08`/`SYS-05` 等）；
+  - 新增 `formatSnapshotVersion` 将纳秒级 IP 地址库版本号格式化为本地易读时间（`2026-12-19 10:00`，悬停保留原 ID），全站采样时间统一走 `formatLocalDateTime`；
+  - 替换 DHCP 原始 `systemctl show` 调试条（`Result=success ActiveState=active...`）为中文状态提示、网桥 `UP`/`DOWN` 改为 `已启用`/`已停用`、清除 `_link_local`/`RFC3339`/`inherit_default`/`bridge-nf-call-iptables=0` 等底层变量直出。
+  - 独立 Debian 13.8 KVM + 无头 Chromium 回归全项通过（`SYS_VERIFY_PASS`，零严重控制台错误）；保留隔离预览容器 `nexvia-base09-ui-preview` 供内置浏览器实时复核。
 
 ## 2026-12-29 SYS-03～SYS-07 系统底座/组件中心重构与 DIA 终端纯文本收尾（SYS-D01）
 

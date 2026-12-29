@@ -44,7 +44,7 @@
             <span>来源：<strong>{{ dockerHost?.install_source || 'Debian 官方/镜像软件源 (APT)' }}</strong></span>
             <span v-if="dockerHost?.docker_version">Docker：<span class="nx-mono">{{ dockerHost.docker_version }}</span></span>
             <span v-if="dockerHost?.compose_version">Compose：<span class="nx-mono">{{ dockerHost.compose_version }}</span></span>
-            <span>防火墙隔离：<span class="nx-mono">{{ dockerHost?.bridge_nf_isolated ? 'bridge-nf-call-iptables=0' : dockerHost?.bridge_nf_value || '待检测' }}</span></span>
+            <span :title="dockerHost?.bridge_nf_value || 'bridge-nf-call-iptables=0'">防火墙隔离：<strong>{{ dockerHost?.bridge_nf_isolated ? '已开启' : '待检查' }}</strong></span>
           </div>
         </el-card>
 
@@ -482,7 +482,7 @@ async function loadAll() {
 async function installDockerFromAPT() {
   const ok = await confirmDanger({
     title: '通过 Debian 软件源安装 Docker',
-    message: '将通过 SYS-05 已配置的 Debian 软件源执行 apt-get install docker.io docker-compose，并自动写入 bridge-nf-call-iptables=0 隔离配置。确认继续？',
+    message: '将通过系统已配置的 Debian 软件源执行 apt-get install docker.io docker-compose，并自动开启网桥防火墙隔离。确认继续？',
     confirmText: '确认安装',
   })
   if (!ok) return
@@ -673,12 +673,13 @@ async function installOfflineDeb() {
 
 async function controlApp(appID: string, action: string, name: string) {
   busy.value = true
+  const actionLabels: Record<string, string> = { start: '启动', stop: '停止', restart: '重启', enable: '启用', disable: '停用' }
   try {
     await apiRequest('/api/v1/apps/control', { method: 'POST', body: JSON.stringify({ app_id: appID, action }) })
-    notifySuccess(`${name} 已执行 ${action}`)
+    notifySuccess(`${name} 已${actionLabels[action] || action}`)
     await loadAll()
   } catch (e: any) {
-    notifyError(`操作 ${name} 失败`, formatErrorMessage(e))
+    notifyError(`${actionLabels[action] || action} ${name} 失败`, formatErrorMessage(e))
   } finally {
     busy.value = false
   }
