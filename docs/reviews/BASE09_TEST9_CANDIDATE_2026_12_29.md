@@ -114,4 +114,4 @@ Get-Content (Join-Path $ev 'start.json')
 
 - test8 的 `BASE-09：基础系统集成、安装制品及隔离长稳` 已正式 PASS，[原始验收报告](BASE09_TEST8_ACCEPTANCE_2026_12_29.md)保留。只读容器检查确认仍 running/restart=0/OOM=false，原始 JSONL/summary/exit SHA256 与正式报告一致。
 - test9 的 `BASE-09：基础系统集成、安装制品及隔离长稳` 已正式启动 RUNNING，最早 2027-01-02 00:10:50 CST 满72h；`BASE-10：N3710 实机测试及长稳` 待用户全新安装及正式计时。
-- 本轮不合入 dev、不发布生产、不创建 release 分支。固定制品本机可用，任务分支文档接力状态待实际推送核验。
+- 本轮不合入 dev、不发布生产、不创建 release 分支。固定制品本机可用；任务分支安装及正式启动检查点 `5069d4309ac58df2190e9d545cb877b1f7eecfda` 已快进推送并独立核实远端 HEAD，接力文档同步，原始大制品与日志不纳入 Git。

@@ -7,7 +7,7 @@
 - **`BASE-09：基础系统集成、安装制品及隔离长稳` test9 72h RUNNING**。正式起算北京时间 2026-12-30 00:10:50.683，最早 2027-01-02 00:10:50.683 满72h，Boot ID `89f9fbea-e29f-4951-9ae6-5db69bb359f6`；独立容器 `nexvia-base09-test9-uefi-runtime`、network none/restart no，当前前两条正常采样双栈/DNS/八服务通过。独立 Windows 保活 PID 12660 已核验 alive，证据 `C:\Users\Wx\AppData\Local\NexVia-base09-test9-20261230`。正式证据 `out/base09/test9-uefi/longstable.jsonl`，结束自动 summary/exit；三轮计划故障、时钟、租约、资源及实际连续时长均待正式终态裁决。
 - 固定 test8 的 72h PASS 及原始证据/容器保留（只读确认仍运行，摘要一致）。`BASE-10：N3710 实机测试及长稳` test9 待用户核对同一 ISO、备份旧现场、全新安装及双端正式起算；旧 test8 实机未完成，等待用户回传实际停止状态及证据。两轨均通过前不收口基础系统、不合入 dev，不操作 N3710/J4125。下一步用户操作见正式报告，后续持续观察实际状态。
 
-本轮构建锁定文档检查点 `6063475`；后续安装和启动接力文档待本轮已授权提交推送并核验远端。当前跨电脑接力就绪：否，完成远程核对后更新。原未跟踪 Zone.Identifier 保留。原始制品及证据仍保留本机 `out/base09/test9/`、`out/base09/test9-{uefi,legacy}/`（包括 UEFI 初次失败记录）。
+本轮构建锁定文档检查点 `6063475`、安装和正式启动检查点 `5069d4309ac58df2190e9d545cb877b1f7eecfda` 已按授权快进推送并实际核验远端 HEAD；当前接力状态文档随同本轮推送。跨电脑接力就绪：是（Git 可获取固定源码和验收报告；ISO、DEB、虚拟盘及原始日志保留本机，按摘要传递）。原未跟踪 Zone.Identifier 保留。原始制品及证据仍保留本机 `out/base09/test9/`、`out/base09/test9-{uefi,legacy}/`（包括 UEFI 初次失败记录）。
 
 ## 2026-12-29 test9 固定统一候选及安装验证（WIP）
 
