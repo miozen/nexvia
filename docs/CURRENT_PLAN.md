@@ -1,5 +1,16 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-29 OVW / MON / DIA / LOG / SYS 运维类页面与视口自适应高度整改
+
+- Antigravity 接续完成剩余运维类页面（`OVW：系统概览`、`MON-01`～`MON-05：监控中心`、`DIA-01`～`DIA-09：诊断工具`、`LOG-01`～`LOG-06：日志告警`、`SYS-01`～`SYS-11：系统管理`）逐页交互完善，并按用户反馈根治监控/日志/诊断输出窗口固定小高度导致页面下半部大面积空白的问题：
+  - `OVW：系统概览`（`web/src/core/OverviewPanel.vue`）：分流状态卡补充展示当前绑定的一级直连双栈 IP 地址库 ID（`cn_ipv4 / cn_ipv6`）及已启用自定义分流规则数。
+  - `MON：监控中心`（`web/src/core/MonitoringPanel.vue`）：`MON-01` 历史流量趋势图改为视口自适应高度 `clamp(220px, calc(100vh - 460px), 420px)`；`MON-03` 连接监控新增协议快筛（全部/TCP/UDP/ICMP）并改为全视口弹性撑满布局（`height: calc(100vh - var(--nx-top-h, 57px) - 48px)` + `.mono-box { flex: 1; min-height: 320px; }`）；`MON-04` 分流监控补充直连 IPv4/IPv6 地址库 ID 与自定义/策略路由规则计数；`MON-05` 资源及服务新增 `运行中 / 总数` 状态徽章。
+  - `DIA：诊断工具`（`web/src/core/DiagnosticsPanel.vue`）：`DIA-01` Ping 与 `DIA-02` Traceroute 补齐常用目标快捷预设与一键复制输出按钮；全模块（含 `DNS-07`）`.mono-box` 取消固定 `max-height: 360px`，改为 `clamp(280px, calc(100vh - 330px), 780px)` 自适应填充浏览器视口。
+  - `LOG：日志告警`（`web/src/core/LogsAlertsPanel.vue`）：`LOG-01`～`LOG-03` 新增日志级别快筛（全部 / 错误 `ERROR/FAIL` / 警告 `WARN`）并改为全视口弹性撑满布局（`.mono-box` 动态占满浏览器剩余高度）；`LOG-05` 告警管理新增状态筛选（全部 / 未确认 / 已确认）。
+  - `SYS：系统管理`（`web/src/core/SystemCorePanel.vue`、`web/src/core/SystemOpsPanel.vue`）：`SYS-01` 补齐常用时区下拉预设；`SYS-01` 与 `SYS-10`（计划任务）统一升级为基于基准快照对比的 `useFormDirty`，消除改回原值或新增后删除仍误报“有未保存更改”的问题。
+- 独立验证与制品：Web `npm run typecheck` 与 `vite build` 通过；预检 DEB `0.23.0-base09-test8-preflight-ops1` SHA256 `a9b06311b96cc83d44a3a46bb6b0a2237835c15c8875f81713c7eab5144ec52b`（无正式 ISO）。独立 Debian 13.8 KVM 安装并重启 `nexvia-ctl`/`nexvia-api` 均 active，真实无头 Chromium（`1440x960` 视口）验证 `OVW`、`MON-03`（实测 `.mono-box` 高度 `566.7px`）、`MON-04`、`MON-05`、`DIA-01`（实测 `127.0.0.1` Ping 与 `.mono-box` 高度 `487px`）、`LOG-01`（实测 `.mono-box` 高度 `566.7px`）、`LOG-05`、`SYS-01`/`02`/`08`/`09`/`10`（新增→脏提示→删除→脏提示归零）/`11` 全部通过且零严重控制台错误；独立来宾正常关机 `ExitCode=0`、`OOMKilled=false`。证据位于 `out/base09/test8-ops-ui/`（`verify-ops-report.json` 及 `ovw.png`/`mon03.png`/`mon05.png`/`dia01.png`/`log01.png`/`log05.png`/`sys10.png`）。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器保持独立运行，未操作 N3710/J4125，未构建正式 ISO，未提前合入 dev，未远程推送（跨电脑接力未就绪）。至此基础软路由全量页面（`OVW`、`NET`、`OBJ`、`POL`、`SEC`、`DNS`、`MON`、`DIA`、`LOG`、`SYS`）本轮逐页整改已全部完成。
+
 ## 2026-12-29 DNS-01～DNS-07 DNS 服务逐字段定向整改
 
 - Antigravity 接续完成 `DNS-01：基础设置`～`DNS-07：DNS 诊断` 逐字段核查、后端校验加固与前端七页交互完善（依据 UI_SPECIFICATION §36～§43、PRODUCT_REQUIREMENTS §34～§40、FEATURE_MAP DNS-01～07 及既有 DNS 第二阶段已验证管道 `dnsdist :53 → dnsmasq :1053 / Unbound :5335 → dnsdist :5354`）。

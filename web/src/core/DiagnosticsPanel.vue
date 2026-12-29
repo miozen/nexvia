@@ -9,12 +9,21 @@
         </div>
       </div>
       <el-card shadow="never">
+        <div style="display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; align-items: center">
+          <span style="font-size: 12px; color: var(--nx-muted)">常用目标：</span>
+          <el-button size="small" plain @click="pingForm.target = '127.0.0.1'">本机 (127.0.0.1)</el-button>
+          <el-button size="small" plain @click="pingForm.target = '223.5.5.5'">223.5.5.5</el-button>
+          <el-button size="small" plain @click="pingForm.target = '1.1.1.1'">1.1.1.1</el-button>
+        </div>
         <el-form :inline="true" size="small" @submit.prevent="runPing">
           <el-form-item label="目标"><el-input v-model="pingForm.target" placeholder="127.0.0.1" /></el-form-item>
           <el-form-item label="出接口（可选）"><el-input v-model="pingForm.iface" placeholder="enp1s0" /></el-form-item>
           <el-form-item label="次数"><el-input-number v-model="pingForm.count" :min="1" :max="10" /></el-form-item>
           <el-form-item><el-button type="primary" native-type="submit" :disabled="readonly" :loading="busy">执行 Ping</el-button></el-form-item>
         </el-form>
+        <div v-if="output" style="display: flex; justify-content: flex-end; margin-top: 8px">
+          <el-button size="small" link @click="copyText(output, 'Ping 输出')"><NxIcon name="copy" :size="13" style="margin-right: 4px" />复制结果</el-button>
+        </div>
         <pre class="mono-box" v-if="output">{{ output }}</pre>
       </el-card>
     </template>
@@ -28,11 +37,19 @@
         </div>
       </div>
       <el-card shadow="never">
+        <div style="display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; align-items: center">
+          <span style="font-size: 12px; color: var(--nx-muted)">常用目标：</span>
+          <el-button size="small" plain @click="traceForm.target = '223.5.5.5'">223.5.5.5</el-button>
+          <el-button size="small" plain @click="traceForm.target = '1.1.1.1'">1.1.1.1</el-button>
+        </div>
         <el-form :inline="true" size="small" @submit.prevent="runTrace">
           <el-form-item label="目标"><el-input v-model="traceForm.target" placeholder="223.5.5.5" /></el-form-item>
           <el-form-item label="出接口（可选）"><el-input v-model="traceForm.iface" /></el-form-item>
           <el-form-item><el-button type="primary" native-type="submit" :disabled="readonly" :loading="busy">开始追踪</el-button></el-form-item>
         </el-form>
+        <div v-if="output" style="display: flex; justify-content: flex-end; margin-top: 8px">
+          <el-button size="small" link @click="copyText(output, 'Traceroute 输出')"><NxIcon name="copy" :size="13" style="margin-right: 4px" />复制结果</el-button>
+        </div>
         <pre class="mono-box" v-if="output">{{ output }}</pre>
       </el-card>
     </template>
@@ -377,9 +394,13 @@ onMounted(() => {
   color: #e2e8f0;
   padding: 12px;
   border-radius: 6px;
-  max-height: 360px;
+  min-height: 280px;
+  height: clamp(280px, calc(100vh - 330px), 780px);
   overflow: auto;
   font-size: 12px;
+  line-height: 1.55;
   margin-top: 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>

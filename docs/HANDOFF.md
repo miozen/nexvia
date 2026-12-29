@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-29 OVW / MON / DIA / LOG / SYS 运维类页面完成检查点（Antigravity）
+
+- 已完成 `OVW：系统概览`、`MON：监控中心`、`DIA：诊断工具`、`LOG：日志告警`、`SYS：系统管理` 逐页交互完善，并按用户反馈将 `MON-01` 趋势图、`MON-03` 连接表、`LOG-01`～`LOG-03` 日志终端及 `DIA`/`DNS-07` 诊断输出框升级为视口自适应弹性撑满布局（消除固定 360～380px 小高度导致的底部大面积空白），同时为 `SYS-01`/`SYS-10` 统一接入基准快照 `useFormDirty`。
+- 分支 `feature/base-09-system-integration`，本地领先远程跟踪分支（未推送，未获远程推送授权，跨电脑接力就绪：否）；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`。最新本地检查点以 `git log -1` 为准。
+- 预检 DEB `0.23.0-base09-test8-preflight-ops1` SHA256 `a9b06311b96cc83d44a3a46bb6b0a2237835c15c8875f81713c7eab5144ec52b`（仅开发预检，未构建正式 ISO）。证据位于 `out/base09/test8-ops-ui/`（`verify-ops-report.json` 及 7 张截图，`MON-03`/`LOG-01` 实测 `.mono-box` 高度 `566.7px`、`DIA-01` `487px`、`SYS-10` 新增再删除脏状态归零、零严重控制台错误）。独立来宾正常关机 `ExitCode=0`、`OOMKilled=false`。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器保持独立运行，未操作 N3710/J4125，未合入 dev。至此基础软路由全量页面（`OVW`/`NET`/`OBJ`/`POL`/`SEC`/`DNS`/`MON`/`DIA`/`LOG`/`SYS`）本轮逐页整改均已完成并留存本地 WIP 检查点，等待用户确认是否内置浏览器预览复核、或授权推送/进入下一阶段。
+
 ## 2026-12-29 DNS-01～DNS-07 DNS 服务完成检查点（Antigravity）
 
 - 已完成 `DNS-01：基础设置`～`DNS-07：DNS 诊断` 逐字段核查、后端域名/重复上游/CNAME 互斥校验加固、前端七页交互升级及独立 Debian 13.8 KVM 真实本地 DNS 解析与 Chromium 浏览器端到端全量验证。

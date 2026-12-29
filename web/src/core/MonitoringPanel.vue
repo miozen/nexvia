@@ -1,5 +1,5 @@
 <template>
-  <div class="mon-panel">
+  <div class="mon-panel" :class="{ 'is-viewport-fill': activeId === 'MON-03' }">
     <div v-if="loadErr" class="nx-error-box">
       <span>{{ loadErr }}</span>
       <el-button size="small" type="danger" plain @click="reload">重试</el-button>
@@ -116,14 +116,20 @@
         </div>
       </div>
 
-      <el-card shadow="never">
+      <el-card shadow="never" class="mon-fill-card">
         <div v-if="conntrack.note" class="nx-notice-bar" style="margin-bottom: 10px">
           <span>ⓘ</span>
           <div>{{ conntrack.note }}</div>
         </div>
         <div class="nx-table-toolbar">
-          <div class="nx-table-toolbar-left">
+          <div class="nx-table-toolbar-left" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap">
             <span class="muted">匹配 {{ filteredConntrack.length }} / 总计 {{ conntrack.entries.length }} 条</span>
+            <el-radio-group v-model="ctProtoFilter" size="small">
+              <el-radio-button value="all">全部</el-radio-button>
+              <el-radio-button value="tcp">TCP</el-radio-button>
+              <el-radio-button value="udp">UDP</el-radio-button>
+              <el-radio-button value="icmp">ICMP</el-radio-button>
+            </el-radio-group>
           </div>
           <div class="nx-table-toolbar-right">
             <el-input v-model="ctSearch" size="small" placeholder="按 IP、端口或协议筛选连接" clearable style="width: 260px" />
@@ -190,7 +196,11 @@
 
       <el-card shadow="never" v-if="full">
         <el-descriptions :column="2" border size="small">
-          <el-descriptions-item label="国内 IP 地址库版本"><span class="nx-mono">{{ full.iplist?.active_id || '未导入' }}</span></el-descriptions-item>
+          <el-descriptions-item label="IPv4 / IPv6 直连地址库"><span class="nx-mono">{{ full.base_config?.config?.policy?.level1_v4_list_id || 'cn_ipv4' }} / {{ full.base_config?.config?.policy?.level1_v6_list_id || 'cn_ipv6' }}</span></el-descriptions-item>
+          <el-descriptions-item label="国内地址库生效版本"><span class="nx-mono">{{ full.iplist?.active_id || '未导入' }}</span></el-descriptions-item>
+          <el-descriptions-item label="自定义分流 / 线路分流">
+            <span>{{ (full.base_config?.config?.policy?.custom_paths || []).filter((r: any) => r.enabled).length }} 条自定义 · {{ (full.base_config?.config?.policy?.line_rules || []).length }} 条线路</span>
+          </el-descriptions-item>
           <el-descriptions-item label="应急直连模式">
             <StatusBadge
               :tone="full.base_config?.config?.policy?.emergency_direct ? 'warn' : 'ok'"
@@ -234,7 +244,15 @@
       </el-card>
 
       <el-card shadow="never">
-        <template #header>核心系统服务状态</template>
+        <template #header>
+          <div style="display: flex; justify-content: space-between; align-items: center">
+            <span>核心系统服务状态</span>
+            <StatusBadge
+              :tone="serviceRows.length > 0 && serviceRows.every((s) => String(s.state) === 'active') ? 'ok' : 'warn'"
+              :label="`${serviceRows.filter((s) => String(s.state) === 'active').length} / ${serviceRows.length} 运行中`"
+            />
+          </div>
+        </template>
         <el-table :data="serviceRows" size="small" border empty-text="暂无服务状态数据">
           <el-table-column label="服务单元"><template #default="{ row }"><span class="nx-mono">{{ row.unit }}</span></template></el-table-column>
           <el-table-column label="运行状态" width="180">
@@ -268,6 +286,7 @@ const historyWindow = ref('1h')
 const historyPoints = ref<any[]>([])
 const clientSearch = ref('')
 const ctSearch = ref('')
+const ctProtoFilter = ref('all')
 
 function serviceLabel(st: unknown): string {
   const s = String(st || '').trim().toLowerCase()
@@ -330,8 +349,12 @@ const clientPager = usePagination(filteredClients, 20)
 
 const filteredConntrack = computed(() => {
   const q = ctSearch.value.trim().toLowerCase()
-  if (!q) return conntrack.entries
-  return conntrack.entries.filter((line) => line.toLowerCase().includes(q))
+  return conntrack.entries.filter((line) => {
+    const low = line.toLowerCase()
+    if (ctProtoFilter.value !== 'all' && !low.includes(ctProtoFilter.value)) return false
+    if (!q) return true
+    return low.includes(q)
+  })
 })
 const ctPager = usePagination(filteredConntrack, 20)
 const pagedConntrack = computed(() => ctPager.pagedItems.value)
@@ -401,9 +424,30 @@ onMounted(reload)
   font-size: 12px;
 }
 
+.mon-panel.is-viewport-fill {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--nx-top-h, 57px) - 48px);
+  min-height: 540px;
+}
+
+.mon-panel.is-viewport-fill .mon-fill-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.mon-panel.is-viewport-fill .mon-fill-card :deep(.el-card__body) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .mon-chart {
   width: 100%;
-  height: 140px;
+  height: clamp(220px, calc(100vh - 460px), 420px);
   display: block;
 }
 
@@ -412,9 +456,13 @@ onMounted(reload)
   color: #e2e8f0;
   padding: 12px;
   border-radius: 6px;
-  max-height: 360px;
+  flex: 1;
+  min-height: 320px;
   overflow: auto;
   font-size: 12px;
+  line-height: 1.55;
   margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>

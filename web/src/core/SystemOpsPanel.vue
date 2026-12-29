@@ -145,14 +145,13 @@ const readonly = computed(() => props.role === 'readonly')
 const busy = ref(false)
 const loadErr = ref('')
 const submitLock = createSubmitLock()
-const schedDirty = useFormDirty('sys-ops-schedules')
-
+const schedules = ref<any[]>([])
+const schedDirty = useFormDirty('sys-ops-schedules', schedules)
 const aptInfo = ref<Record<string, any> | null>(null)
 const upgInfo = ref<Record<string, any> | null>(null)
 const backups = ref<any[]>([])
 const backupPass = ref('')
 const backupUploadInput = ref<HTMLInputElement | null>(null)
-const schedules = ref<any[]>([])
 const taskDrawerOpen = ref(false)
 const taskDraft = reactive({ name: '', idempotent: true, allow_catchup: false })
 
@@ -306,7 +305,7 @@ async function loadSchedules() {
   try {
     const res = await apiRequest<{ schedules: any[] }>('/api/v1/system/schedules')
     schedules.value = res.schedules || []
-    schedDirty.clearDirty()
+    schedDirty.setBaseline(schedules.value)
   } catch (e: any) {
     loadErr.value = formatErrorMessage(e)
   }
@@ -345,7 +344,7 @@ async function saveSchedules() {
     busy.value = true
     try {
       await apiRequest('/api/v1/system/schedules', { method: 'POST', body: JSON.stringify({ schedules: schedules.value }) })
-      schedDirty.endEdit()
+      schedDirty.setBaseline(schedules.value)
       notifySuccess('计划任务已保存')
     } catch (e: any) {
       notifyError('保存计划任务失败', formatErrorMessage(e))

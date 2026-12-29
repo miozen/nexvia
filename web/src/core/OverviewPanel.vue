@@ -173,7 +173,9 @@
           <div class="ovw-line" />
           <div class="ovw-kv">
             <span>代理服务</span><span>{{ data.omnia_installed ? '已安装（独立运行）' : '未安装（普通基础路由模式）' }}</span>
-            <span>当前地址库</span><span class="nx-mono">{{ data.iplist?.active_id || '未导入' }}</span>
+            <span>绑定直连库</span><span class="nx-mono">{{ data.base_config?.config?.policy?.level1_v4_list_id || 'cn_ipv4' }} / {{ data.base_config?.config?.policy?.level1_v6_list_id || 'cn_ipv6' }}</span>
+            <span>当前地址库版本</span><span class="nx-mono">{{ data.iplist?.active_id || '未导入' }}</span>
+            <span>自定义分流</span><span>{{ (data.base_config?.config?.policy?.custom_paths || []).filter((r: any) => r.enabled).length }} 条启用</span>
           </div>
           <div class="ovw-muted-sm" style="margin-top: 8px">
             一级分流负责国内直连与非国内交付，二级规则由独立代理服务处理；未安装代理时自动保持原生直连。

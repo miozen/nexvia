@@ -1,5 +1,5 @@
 <template>
-  <div class="log-panel">
+  <div class="log-panel" :class="{ 'is-viewport-fill': activeId === 'LOG-01' || activeId === 'LOG-02' || activeId === 'LOG-03' }">
     <div v-if="loadErr" class="nx-error-box">
       <span>{{ loadErr }}</span>
       <el-button size="small" type="danger" plain @click="refresh">重试</el-button>
@@ -19,14 +19,19 @@
         </div>
       </div>
 
-      <el-card shadow="never">
+      <el-card shadow="never" class="log-fill-card">
         <div v-if="logData.note" class="nx-notice-bar" style="margin-bottom: 10px">
           <span>ⓘ</span>
           <div>{{ logData.note }}</div>
         </div>
         <div class="nx-table-toolbar">
-          <div class="nx-table-toolbar-left">
+          <div class="nx-table-toolbar-left" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap">
             <span class="muted">显示 {{ filteredLogLines.length }} / {{ logData.lines.length }} 行</span>
+            <el-radio-group v-model="logLevelFilter" size="small">
+              <el-radio-button value="all">全部</el-radio-button>
+              <el-radio-button value="error">错误 (ERROR/FAIL)</el-radio-button>
+              <el-radio-button value="warn">警告 (WARN)</el-radio-button>
+            </el-radio-group>
           </div>
           <div class="nx-table-toolbar-right">
             <el-input v-model="logSearch" size="small" placeholder="按关键词筛选日志行" clearable style="width: 240px" />
@@ -110,7 +115,16 @@
       </div>
 
       <el-card shadow="never">
-        <el-table :data="alertPager.pagedItems.value" size="small" border empty-text="当前无未处理告警">
+        <div class="nx-table-toolbar">
+          <div class="nx-table-toolbar-left" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+            <el-radio-group v-model="alertFilter" size="small">
+              <el-radio-button value="all">全部 ({{ alerts.length }})</el-radio-button>
+              <el-radio-button value="unack">未确认 ({{ alerts.filter((a) => !a.acknowledged).length }})</el-radio-button>
+              <el-radio-button value="ack">已确认 ({{ alerts.filter((a) => a.acknowledged).length }})</el-radio-button>
+            </el-radio-group>
+          </div>
+        </div>
+        <el-table :data="alertPager.pagedItems.value" size="small" border empty-text="当前无匹配告警">
           <el-table-column label="时间" width="175"><template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.created_utc) }}</span></template></el-table-column>
           <el-table-column label="级别" width="105">
             <template #default="{ row }">
@@ -192,6 +206,8 @@ const saving = ref(false)
 const testing = ref(false)
 const loadErr = ref('')
 const logSearch = ref('')
+const logLevelFilter = ref('all')
+const alertFilter = ref('all')
 const auditSearch = ref('')
 const submitLock = createSubmitLock()
 
@@ -208,8 +224,19 @@ const notifyForm = reactive({ in_app_enabled: true, telegram_chat_id: '', smtp_s
 
 const filteredLogLines = computed(() => {
   const q = logSearch.value.trim().toLowerCase()
-  if (!q) return logData.lines
-  return logData.lines.filter((l) => l.toLowerCase().includes(q))
+  return logData.lines.filter((l) => {
+    const low = l.toLowerCase()
+    if (logLevelFilter.value === 'error' && !low.includes('err') && !low.includes('fail') && !low.includes('crit')) return false
+    if (logLevelFilter.value === 'warn' && !low.includes('warn')) return false
+    if (!q) return true
+    return low.includes(q)
+  })
+})
+
+const filteredAlerts = computed(() => {
+  if (alertFilter.value === 'unack') return alerts.value.filter((a) => !a.acknowledged)
+  if (alertFilter.value === 'ack') return alerts.value.filter((a) => a.acknowledged)
+  return alerts.value
 })
 
 const filteredAudit = computed(() => {
@@ -218,7 +245,7 @@ const filteredAudit = computed(() => {
   return auditEntries.value.filter((a) => JSON.stringify(a).toLowerCase().includes(q))
 })
 const auditPager = usePagination(filteredAudit, 20)
-const alertPager = usePagination(alerts, 20)
+const alertPager = usePagination(filteredAlerts, 20)
 
 async function loadLogs() {
   loading.value = true
@@ -317,14 +344,39 @@ onMounted(refresh)
   font-size: 12px;
 }
 
+.log-panel.is-viewport-fill {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--nx-top-h, 57px) - 48px);
+  min-height: 540px;
+}
+
+.log-panel.is-viewport-fill .log-fill-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.log-panel.is-viewport-fill .log-fill-card :deep(.el-card__body) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .mono-box {
   background: #0f172a;
   color: #e2e8f0;
   padding: 12px;
   border-radius: 6px;
-  max-height: 380px;
+  flex: 1;
+  min-height: 320px;
   overflow: auto;
   font-size: 12px;
+  line-height: 1.55;
   margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>

@@ -19,15 +19,21 @@
       </div>
 
       <el-card shadow="never">
-        <el-form label-width="170px" size="small" style="max-width: 580px" :disabled="readonly">
+        <el-form label-width="170px" size="small" style="max-width: 620px" :disabled="readonly">
           <el-form-item label="主机名">
-            <el-input v-model="sysForm.hostname" placeholder="nexvia" @input="sysDirty.markDirty()" />
+            <el-input v-model="sysForm.hostname" placeholder="nexvia" />
           </el-form-item>
           <el-form-item label="设备配置时区">
-            <el-input v-model="sysForm.timezone" placeholder="Asia/Shanghai" @input="sysDirty.markDirty()" />
+            <el-select v-model="sysForm.timezone" filterable allow-create default-first-option style="width: 100%" placeholder="Asia/Shanghai">
+              <el-option label="Asia/Shanghai（中国标准时间，默认）" value="Asia/Shanghai" />
+              <el-option label="UTC（协调世界时）" value="UTC" />
+              <el-option label="Asia/Tokyo" value="Asia/Tokyo" />
+              <el-option label="Asia/Hong_Kong" value="Asia/Hong_Kong" />
+              <el-option label="America/Los_Angeles" value="America/Los_Angeles" />
+            </el-select>
           </el-form-item>
           <el-form-item label="NTP 服务器（逗号分隔）">
-            <el-input v-model="ntpText" placeholder="ntp.aliyun.com, time.cloudflare.com" @input="sysDirty.markDirty()" />
+            <el-input v-model="ntpText" placeholder="ntp.aliyun.com, time.cloudflare.com" />
           </el-form-item>
         </el-form>
       </el-card>
@@ -285,10 +291,10 @@ const secTab = ref('users')
 const userDrawerOpen = ref(false)
 
 const submitLock = createSubmitLock()
-const sysDirty = useFormDirty('sys-core-settings')
-
 const sysForm = reactive({ hostname: '', timezone: 'Asia/Shanghai' })
 const ntpText = ref('ntp.aliyun.com, time.cloudflare.com')
+const sysSnapshot = computed(() => ({ hostname: sysForm.hostname, timezone: sysForm.timezone, ntp: ntpText.value }))
+const sysDirty = useFormDirty('sys-core-settings', sysSnapshot)
 const newUser = reactive({ username: '', password: '', role: 'operator' })
 const pwForm = reactive({ username: '', current_password: '', new_password: '' })
 const totpEnroll = ref<{ secret: string; recovery_codes: string[] } | null>(null)
@@ -320,7 +326,7 @@ async function loadConfig() {
       if (resp.config.system?.ntp_servers?.length) {
         ntpText.value = resp.config.system.ntp_servers.join(', ')
       }
-      sysDirty.clearDirty()
+      sysDirty.setBaseline(sysSnapshot.value)
     }
   } catch (e: any) {
     loadErr.value = formatErrorMessage(e)
@@ -345,7 +351,7 @@ async function saveSystemSettings() {
       })
       cfg.value!.version = res.version
       setDeviceTimezone(tz)
-      sysDirty.endEdit()
+      sysDirty.setBaseline(sysSnapshot.value)
       notifySuccess(`系统基础设置已应用（v${res.version}）`, `主机名、时区（${tz}）与 NTP 同步配置已更新`)
     } catch (e: any) {
       notifyError('应用系统基础设置失败', `${formatErrorMessage(e)}（当前表单草稿已保留）`)
