@@ -1,5 +1,14 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-29 Antigravity → Codex 交接：基础软路由全量页面收口与后续接力
+
+- **本阶段完成范围**：Antigravity 已在分支 `feature/base-09-system-integration` 完成基础软路由全量页面逐字段整改与全站产品化统一（`OVW`、`NET-01`～`08`、`OBJ-01`～`08`、`POL-01`～`06`、`SEC-01`～`07`、`DNS-01`～`07`、`MON-01`～`05`、`DIA-01`～`09`、`LOG-01`～`06`、`SYS-01`～`11`，含 `SYS-D01` 与 `UI-STD-01`），所有变更均经定向 Go `-race`、Web `typecheck`/`vite build` 及独立 Debian 13.8 KVM + Chromium 实测验证；已按用户授权推送至 `origin/feature/base-09-system-integration`（未合入 `dev`）。
+- **正式 `BASE-09` test8 长稳最新只读观测**：容器 `nexvia-base09-test8-uefi-runtime`（固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546`）持续运行，末条样本 UTC `2026-12-29T11:49:05Z`、`elapsed 267101.92s`（74h11m42s，来宾单次开机 uptime `259321.82s` 已超过 72h）、单一 Boot ID `05bc8a5f-a60e-41ea-a5dc-9177f5727ad4`、4459 条记录、IPv4 `ISP-1`、IPv6 `ISP6-1`、DNS `8.8.4.11`、8 项核心服务 `active`、内存可用 `1.52 GiB`、磁盘占用 `6%`、journal `35.9M`。最终 PASS/FAIL 正式核验与归档交由 Codex 执行。
+- **交由 Codex 接续的下一步任务**：
+  1. 对正在运行的 `BASE-09：基础系统集成、安装制品及隔离长稳` test8 72h 完整日志（`out/base09/test8-uefi/longstable.jsonl`）执行正式终态核验与归档；
+  2. 对 `feature/base-09-system-integration` 当前全部整改做全仓回归自审（全量 Go `-race ./...`、OpenAPI 零差集、Web 构建、安全边界检查）；
+  3. 按用户后续授权：锁定下一统一洁净候选 commit、构建统一候选 DEB 与正式测试 ISO 并执行全新安装冒烟，推进新候选双轨验收（`BASE-09` 与 `BASE-10：N3710 实机测试及长稳` 168h），或按用户指令启动 **`OM-1`～`OM-5`（NexProxy 独立代理组件迁移）** 契约冻结与前置工作；两轨未通过前不得擅自合入 `dev`。
+
 ## 2026-12-29 全站 UI 术语专业化与视觉交互统一（UI-STD-01）
 
 - 按用户确认的 `UI-STD-01` 完成全站 11 个前端文件术语与 UI 统一收口（`web/src/styles/theme.css`、`App.vue`、`SoftwareCenterPanel.vue`、`ComponentsExtPanel.vue`、`SystemOpsPanel.vue`、`SystemUpgradePanel.vue`、`LogsAlertsPanel.vue`、`MonitoringPanel.vue`、`PolicyControlPanel.vue`、`BaseRoutingPanel.vue`、`FullBaseNetworkPanel.vue`、`ObjectsPanel.vue`、`IPListManager.vue`）：

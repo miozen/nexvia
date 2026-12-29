@@ -1,5 +1,25 @@
 # NexVia — HANDOFF
 
+## 2026-12-29 Antigravity → Codex 正式接力检查点
+
+- **接力状态**：用户指定本轮收尾后将下一步任务交由 **Codex** 接续，Antigravity 暂停。
+- **工作区与 Git**：
+  - 本地仓库：`/home/miozen/projects/nexvia`
+  - 任务分支：`feature/base-09-system-integration`（已推送同步至 `origin/feature/base-09-system-integration`，**未合入 `dev`**；最新提交以 `git log -1` 为准，**跨电脑接力就绪：是**）。
+  - 保留本地未跟踪文件 `docs/ikuaiOS 4.0.zip:Zone.Identifier`，不纳入提交。
+- **本阶段已完成并验证的交付**：
+  1. 基础软路由全量页面逐字段整改收口：`NET-07`、`NET-08`、`NET-01`～`04`、`OBJ-01`～`08`、`POL-01`～`06`（含全对象引用、`OBJ-08` 目的地址库打标选路与全站 `useFormDirty` 快照对比修复）、`SEC-01`～`07`（含 `SEC-04` IPv6 原生入站双页签）、`DNS-01`～`07`、`OVW`/`MON`/`DIA`/`LOG`/`SYS`（含监控/日志/诊断自适应视口满屏高度）；
+  2. `SYS-D01` 落地：`SYS-03` 精简为 4 页签（应用目录与已安装 / 在线安装 / 离线安装 / Compose 部署）、Docker 走 Debian 软件源一键安装、在线 URL/GitHub `.deb` 与离线 `.deb` 自动解析元数据与 SHA256、纯 Compose YAML 部署（去掉 `.env` 框）、`SYS-05` 结构化 Debian 软件源列表（官方/国内常用源预设、增删改启停、`apt-get update` 失败回退、`cdrom:[...]` 含空格解析修复）；
+  3. `UI-STD-01` 深度产品化统一：前后端代理组件默认名称统一为 **`NexProxy`**、出站策略短标签「直连 / 代理」+ 不降级安全旁注、全站清除所有括号及裸露内部页面/决策代号、IP 地址库纳秒版本号与全站采样时间按设备时区本地化、DHCP 原始 `systemctl` 状态条/网桥 `UP`/`DOWN`/多 WAN `UNKNOWN`/ARP-NDP 英文邻居状态全中文化。
+  4. 最终开发预检 DEB：`out/base09/test8-sys-ui/debs/nexvia-base_0.23.0-base09-test8-preflight-ui2_amd64.deb`（SHA256 `cc8b100c1abf9bd63706ad7b72db3467d44973e220f8880b2b5b0fd63be67cfb`，仅开发预检，未构建正式 ISO）。临时预览容器与本地代理均已清理。
+- **正式 `BASE-09` test8 长稳状态（只读）**：
+  - 容器 `nexvia-base09-test8-uefi-runtime`（固定源码 `cbda1003a38e5f1b581a7aac627460dda2d1a546`）持续运行未受干扰；
+  - 末条样本 UTC `2026-12-29T11:49:05Z`，`elapsed: 267101.92s`（74h11m42s，来宾单次开机 uptime `259321.82s` 已满 72h），Boot ID `05bc8a5f-a60e-41ea-a5dc-9177f5727ad4`，4459 条记录，IPv4 `ISP-1`、IPv6 `ISP6-1`、DNS `8.8.4.11`、8 项核心服务 `active`、内存可用 `1.52 GiB`、磁盘 `6%`、journal `35.9M`。
+- **交由 Codex 接续执行**：
+  1. 核实 `git status`/`git log` 与远程同步状态；
+  2. 正式验收并归档 `BASE-09` test8 72h 隔离长稳完整日志（`out/base09/test8-uefi/longstable.jsonl`）；
+  3. 对本分支全量代码执行统一回归自审（全量 `go test -race ./...`、`npm run typecheck && npm run build`、OpenAPI 零差集及 `BASE-D08` 门禁检查），按用户后续授权锁定下一统一候选 DEB/ISO 或推进 `BASE-10` / `OM-1`～`OM-5`；未获双轨验收通过或用户明确覆写授权前不合入 `dev`，不操作 N3710/J4125。
+
 ## 2026-12-29 全站 UI 术语与视觉规范统一检查点（UI-STD-01，Antigravity）
 
 - 已按 `UI-STD-01` 完成全站代理组件统一命名为 `NexProxy`、出站短标签「直连 / 代理」+ 不降级安全旁注、刷新按钮与原始英文状态枚举全中文化、`SYS-05`/`SYS-03` 表格长文本防溢出及全局 `.nx-terminal-box` 自适应高度收口。
