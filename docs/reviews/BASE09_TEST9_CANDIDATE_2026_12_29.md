@@ -1,6 +1,6 @@
 # BASE-09：基础系统集成、安装制品及隔离长稳 / BASE-10：N3710 实机测试及长稳 — test9 统一候选
 
-2026-12-29 CST。用户授权锁定 test9、构建唯一基础 DEB/测试 ISO、实际离线安装冒烟、启动隔离虚拟机 72h，并提供同一制品供用户全新安装 N3710、重新开始 168h 测试。保留原 test8 虚拟机正式 PASS、原始日志及容器；test8 实机 168h 未完成，不跨版本累计时长，用户切换前保留实机原采样、实际时长及故障记录，当前实机退出状态仍待用户证据。两轨均通过前不收口基础系统或合入 dev，未授权操作 J4125。
+2026-12-29 至 2026-12-30 CST。用户授权锁定 test9、构建唯一基础 DEB/测试 ISO、实际离线安装冒烟、启动隔离虚拟机 72h，并提供同一制品供用户全新安装 N3710、重新开始 168h 测试。保留原 test8 虚拟机正式 PASS、原始日志及容器；test8 实机 168h 未完成，不跨版本累计时长，用户切换前保留实机原采样、实际时长及故障记录，当前实机退出状态仍待用户证据。两轨均通过前不收口基础系统或合入 dev，未授权操作 J4125。
 
 ## 1. 固定候选与制品
 
@@ -16,15 +16,52 @@
 
 - 从任务分支干净独立 clone 构建，源码 SHA 与远端同步基线一致。`go test -race -count=1 ./...` 20 个测试包通过，4 个无测试入口；Web `typecheck`、Vite `build` 通过（既有大 chunk 警告）。三份 Go 二进制（ctl/API/rescue）均实际读回 `vcs.revision=e051e8feeb8c92e90f9d926c617e32daba94b80d`、`vcs.modified=false`。
 - Debian 13.8 netinst 原官方签名清单复核 Good signature、实际 ISO SHA256 `3770c7a54890f7574a68a8b402e553806a81d6bccfb379554caad3a9a857931e` 一致。复用先前已验证的 132 个 Debian 离线依赖与完整 ACD 回移制品（官方签名源码及固定补丁、networkd SHA256 `3934b3a9e1f140ae3370ccda6db046fb7894e360a145f58edde1864cb9e4e5e6`、ABI `257.13-1~deb13u1`），重新实际验证依赖、回移补丁及二进制摘要；重建 test9 仓 1 基础 DEB +132 依赖，全体 SHA256 校验通过。可选组件默认不装，保留 BASE-D08 及 SYS-D01 边界。ISO 构建器读回 UEFI/Legacy 引导项，校验成功。
-- 本机固定制品清单 `out/base09/test9/artifacts.sha256`，源码 `source.sha`，基础镜像 `debian-base.sha256`、`debian-signature.log`，构建/回归 `build.log`、`web-typecheck.log`、`web-build.log`、`repo-build.log`、`repo-verify.log`、`iso-build.log`。原始测试日志和大制品保留本机 out 目录，不进入 Git。
+- 本机固定制品清单 `out/base09/test9/artifacts.sha256`，源码 `source.sha`，基础镜像 `debian-base.sha256`、`debian-signature.log`，构建/回归 `build.log`、`web-typecheck.log`、`web-build.log`、`repo-build.log`、`repo-verify.log`、`iso-build.log`。原始测试日志和大制品保留本机 out 目录，不进入 Git。文档完整性检查在洁净源码快照运行 PASS（30 必需文件、2 历史档、66 ID、430 链接、3 原型），初始导入基线 24 blob 校验 PASS。
 
 ## 2. 安装和集成冒烟
 
-待实测终态归档。
+**实际安装及适用基础联动冒烟 PASS。** 固定 ISO 在无外网 KVM 容器中实际完成 Legacy 与 UEFI 新盘安装。两个最终安装均退出 0，包含手工选择目标盘、明确取消首次擦除、再次明确确认、正常安装/重启，未选中 8GiB 第二盘完整 SHA256 一致。首次 UEFI 遇 Debian 安装器 main-menu 崩溃并停留串口日志页面，中断该独立实例（exit 137、OOMKilled=false），保留其完整磁盘和日志 `out/base09/test9-uefi-install-initial/`；使用同一 ISO 全新独立重试成功。未改动 ISO 或旧 test8。
+
+| 验证项 | 真实结果 |
+|---|---|
+| Legacy、UEFI 选盘/取消/确认/离线安装及独立启动 | PASS |
+| 两来宾可信控制台 LAN/WAN 绑定、HTTPS、默认 SSH 关闭 | PASS |
+| 两来宾独立 Chrome 初始化、登录会话刷新、维护公钥 SSH | PASS |
+| Legacy 实际 LAN DHCP 和 WAN IPv4 HTTP、八核心服务、安装二进制回读 | PASS，正常关机 exit 0/restart 0/OOM=false |
+| UEFI 真实双 WAN、双 IPv6-PD、原生 IPv6、DNS A/AAAA 配置及计划重启持久性 | PASS，启动收敛阶段有预期短暂失联，最终 ISP-1/ISP6-1、A 8.8.4.11/AAAA 2606:4700:4700::1111 |
+| 安装后 BASE-D08 URL 安装拒绝、非法出站/无代理拒绝、基础 host/update strict_proxy 拒绝且配置版本不变 | PASS |
+| 主 WAN 联合故障切换与回切 | PASS，切备约 20.5s；回切约 72.6s（首次恢复采样至成功），达到 120s/180s 门限 |
+| 独立 DNS 主上游故障、双上游失败拒绝、备用/主恢复 | PASS，分别 8.90s/1.68s/6.13s/6.16s；双上游失败时真实 IPv4/IPv6 HTTP 仍成功 |
+| 安装后内侧监测 formal/idle 烟测 | PASS，各 1 条，634ms/335ms，errors=0/probe_failures=0，受控停止退出143；formal 网关、普通及绑定 IPv4、IPv6、DNS A/AAAA 均 OK |
+
+两个来宾真实 kernel 6.12.117+deb13-amd64、实际 networkd selector 启动 `/usr/lib/nexvia/networkd-acd/systemd-networkd`；八项核心服务 active、未安装 NexProxy/Omnia/Docker，持久 journal 及禁止整机休眠按配置实测回读。安装的三二进制 SHA256 与 build 输出逐个一致；UEFI 安装的 `n3710-observe` SHA256 `a00049eb0f9a065250490e00d22a4e3755a03e55a665cc0aaef15a71f23d036a`、`n3710-external.ps1` SHA256 `64b92a13696470d200f99a7a39b2912cde54fff29886c811f816bcf572e33ad9` 与固定源码一致。真实 IPv6 故障有 IPv6 目标 5、ICMPv6 5、IPv4 19、UDP53 8 次 nft drop 计数，TCP53 未命中。保留计划故障下 curl 短暂失败记录。
+
+原始证据 `out/base09/test9-{uefi,legacy}/`：`install.log`、`install.exit`、`console-ready.png`、`browser/{init.log,ssh.log}`、`installed-baseline.log`、`client.log`；UEFI `preflight-reboot.log`、`smoke.jsonl`/ `smoke.log`、`dns-only.log`、`strict.log`、`installed-gates.log`、`monitor-retry-{formal,idle}.tar` 和 `complete-smoke.log`（ALL_TEST9_INSTALLED_SMOKE_PASS）。
 
 ## 3. A 轨虚拟机 72h
 
-待隔离真实安装及数据面冒烟通过后正式启动。固定同一 ISO、同一源码、同一来宾，无自动重启；每 60s 采样、6h/30h/54h 计划故障切换与回切。最终墙钟、宿主单调时钟、来宾 uptime 连续增量均不少于 259200s，Boot ID 不变、无非预期失败，三轮实际故障恢复及资源、租约均核验后才裁决。
+**已正式启动，RUNNING，结果待72h实际终态。**
+
+- 开始 2026-12-30 00:10:50.683 CST（UTC 2026-12-29 16:10:50.683），最早有效结束 2027-01-02 00:10:50.683 CST；故障计划以宿主单调时钟安排 6h/30h/54h 三轮。Boot ID `89f9fbea-e29f-4951-9ae6-5db69bb359f6`，容器 `nexvia-base09-test9-uefi-runtime`，network none、restart no、重启0/OOM=false。正式起算前计划重启，完整预检、故障规则已清除，不累计该时刻之前的安装、闲置或冒烟时段。
+- 第一及第二条实际 60s 间隔样本均正常，最后样本 UTC 2026-12-29 16:11:47.328，ISP-1/ISP6-1/DNS 8.8.4.11、八服务 active、第一样本可用内存 1528324 KiB、磁盘 6%、journal 16M。正式观察脚本与固定源码 SHA256 完全一致（`8aafb1094669d528e43589de7afeeadb19cd2e8c29d7c34f4b2076601d01524d`），启动时实际重新验证 ISO SHA256 和来宾版本。
+- 2026-12-30 00:11:03 CST 独立 Windows 保活进程 PID 12660 启动。Windows 实际只读确认进程 alive、`C:\Users\Wx\AppData\Local\NexVia-base09-test9-20261230` 已有 start.txt 与 wsl.log、尚无 result.txt。Linux 容器内 Python 监测独立运行，Windows 保活不依赖当前聊天或终端。保持 Windows 交流供电和 WSL 运行；断链、进程终止或休眠造成中断依原门禁留证。
+- 原始监测 `out/base09/test9-uefi/longstable.jsonl`，终态 `longstable-summary.json`、`longstable.exit`；`formal-start-check.log`、`keeper-launch.log`、`keeper-status.log` 保留。最终实际连续墙钟、宿主单调和来宾 uptime 增量均不少于259200s，Boot ID 无变化、零非预期故障/超限间隔，三轮真实故障切换恢复、租约更新及资源稳定才裁决。当前 RUNNING，测试尚未完成，不能判 PASS。2026-12-30 00:13:40 CST 再次核查累计 4 条正常样本，最近样本双栈及 DNS 正常；未产生终态退出码。
+
+证据固定文件摘要（SHA256）：
+
+| 文件（相对 out/base09） | SHA256 |
+|---|---|
+| test9/artifacts.sha256 | `128b49c50e0792c9453c62ef3e47ee742df10bfe65dc883f587448208fa2fe49` |
+| test9/build.log | `772753a8a2274a2b5e4cf2c9fd66849c2336384e0b73130bfb0e58d59bc5df7f` |
+| test9/repo-verify.log | `5631c5d7780a310d040ace705fc362cbddec6c7c568cccc332b205ec405441e2` |
+| test9/iso-build.log | `a2927321bb9bc88e83af9586d8f2aef7c49c17982b049108a2150b761f1829d5` |
+| test9-uefi/install.log | `f072390c5bccb705353be1f74392dd5208d7e2260ea496aaad8667e0cbf06561` |
+| test9-legacy/install.log | `b7eefa38316598fe4e42e0a25cf7964447c7f7aa5babdabdd338907b3cac9277` |
+| test9-uefi/smoke.jsonl | `afc96391757d61c2f983f6b25c5f6473a6ded1d565dbca3ab72459cf1f265c79` |
+| test9-uefi/dns-only.log | `aa3cb23c2819d519622b49d4205a2bc3db1ac0ac07309396083e5ec634451b6d` |
+| test9-uefi/formal-start-check.log | `60c23013faed3b7cb472ecde053911ef6712f66d58a559910c22e6288011779e` |
+| test9-uefi/monitor-retry-formal.tar | `641adb2ce6d6097c18994c0777bc13d41d02854e920557b4d77d50da66a0aaa7` |
+| test9-uefi/monitor-retry-idle.tar | `70a4285bf82bf22c0ee5077660e376cde114a9b423c95d02fa7edc9fa3d735a1` |
 
 ## 4. B 轨 N3710 用户安装及 168h 正式计时
 
@@ -75,6 +112,6 @@ Get-Content (Join-Path $ev 'start.json')
 
 ## 5. 当前双轨状态与接力
 
-- test8 的 `BASE-09：基础系统集成、安装制品及隔离长稳` 已正式 PASS，[原始验收报告](BASE09_TEST8_ACCEPTANCE_2026_12_29.md)保留。
-- test9 的 `BASE-09：基础系统集成、安装制品及隔离长稳` 待正式启动；`BASE-10：N3710 实机测试及长稳` 待用户全新安装及正式计时。
+- test8 的 `BASE-09：基础系统集成、安装制品及隔离长稳` 已正式 PASS，[原始验收报告](BASE09_TEST8_ACCEPTANCE_2026_12_29.md)保留。只读容器检查确认仍 running/restart=0/OOM=false，原始 JSONL/summary/exit SHA256 与正式报告一致。
+- test9 的 `BASE-09：基础系统集成、安装制品及隔离长稳` 已正式启动 RUNNING，最早 2027-01-02 00:10:50 CST 满72h；`BASE-10：N3710 实机测试及长稳` 待用户全新安装及正式计时。
 - 本轮不合入 dev、不发布生产、不创建 release 分支。固定制品本机可用，任务分支文档接力状态待实际推送核验。

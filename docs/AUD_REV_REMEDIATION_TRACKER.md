@@ -347,3 +347,7 @@ R05 技术边界核对：dnsmasq 原生 `--nftset` 接口提供域名到地址�
 
 - R09/L04：`SYS-03：组件管理中心` 新 URL 预检未知/空出站模式、非法或不可用代理、重定向上的代理失败均实际拒绝且零直连；合法直接/严格代理实际下载 Debian DEB，BASE-D08 API、Unix IPC 安装写门禁通过。
 - R10/SYS-D01：`SYS-04：Docker 管理` 实装 engine/CLI/Compose、双栈隔离、四类真实故障与恢复、Docker restart 及整机 reboot 通过；`SYS-05：Debian 软件源及更新` 真签名源预校验、坏源拒绝、原状态一致性通过。85/85 实际双栈/DNS 正常，配置/last-good/nft 链摘要一致。详见 [专项准入复验报告](reviews/SYS_D01_CANDIDATE_GATE_REMEDIATION_2026_12_29.md)。此前三项阻断关闭，**专项准入 READY FOR CANDIDATE LOCK**；`BASE-09：基础系统集成、安装制品及隔离长稳` 固定 test8 PASS 保留，`BASE-10：N3710 实机测试及长稳` 168h 尚待，同候选双轨不变。
+
+### 2026-12-30 test9 固定候选实际安装及双轨启动
+
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 固定 test9 `e051e8f` 实际离线双引导安装、基础双栈/PD/DNS、真实故障切换与恢复、严格出站及监测预检均通过；R06/R07/R09/R10 相关证据见 [候选报告](reviews/BASE09_TEST9_CANDIDATE_2026_12_29.md)。72h 正式 RUNNING，保留固定 test8 72h PASS；`BASE-10：N3710 实机测试及长稳` 168h 待同候选手动全新安装并开始。保留原未关闭验收及功能成熟度。

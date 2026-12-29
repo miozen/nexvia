@@ -1,5 +1,12 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-30 test9 统一候选正式启动（WIP 双轨验收）
+
+- 用户授权的试验候选 test9 已固定：源码 `e051e8feeb8c92e90f9d926c617e32daba94b80d`、版本 `0.23.0-base09-test9`。洁净源码全量 Go race 20 个测试包、Web typecheck/build，以及基础 DEB + 132 依赖摘要通过。DEB SHA256 `51f8d0786140a4f02dccf34e0369fcf5491b5a13fa5fe9706a729088b62a5431`；唯一测试 ISO `out/base09/test9/nexvia-base-0.23.0-base09-test9-amd64.iso` SHA256 `dbe28e2a477eb5e31584bf82446fd05cb42b0da2aa81cfa8828bd201851e5c0b`。
+- Legacy 与 UEFI 实际全新离线安装、选盘/首次取消/再确认、未选盘摘要、启动控制台、Chrome 初始化及会话刷新、默认 SSH 禁用、维护 SSH、实际 LAN DHCP/IPv4 通过；最终 UEFI 原生双 WAN/PD IPv6/DNS A+AAAA、计划重启、双栈联合切换约20.5s/回切约72.6s、DNS 主备及全故障恢复、严格出站与 BASE-D08 拒绝、监测 formal/idle 实测通过。首次 UEFI Debian 安装器崩溃留证，使用同一 ISO 全新重试 PASS。完整证据及手动 N3710 安装说明见 [test9 统一候选报告](reviews/BASE09_TEST9_CANDIDATE_2026_12_29.md)。
+- **`BASE-09：基础系统集成、安装制品及隔离长稳` test9 72h RUNNING**。正式起算北京时间 2026-12-30 00:10:50.683，最早 2027-01-02 00:10:50.683 满72h，Boot ID `89f9fbea-e29f-4951-9ae6-5db69bb359f6`；独立容器 `nexvia-base09-test9-uefi-runtime`、network none/restart no，当前前两条正常采样双栈/DNS/八服务通过。独立 Windows 保活 PID 12660 已核验 alive，证据 `C:\Users\Wx\AppData\Local\NexVia-base09-test9-20261230`。正式证据 `out/base09/test9-uefi/longstable.jsonl`，结束自动 summary/exit；三轮计划故障、时钟、租约、资源及实际连续时长均待正式终态裁决。
+- 固定 test8 的 72h PASS 及原始证据/容器保留（只读确认仍运行，摘要一致）。`BASE-10：N3710 实机测试及长稳` test9 待用户核对同一 ISO、备份旧现场、全新安装及双端正式起算；旧 test8 实机未完成，等待用户回传实际停止状态及证据。两轨均通过前不收口基础系统、不合入 dev，不操作 N3710/J4125。下一步用户操作见正式报告，后续持续观察实际状态。
+
 ## 2026-12-29 test9 固定统一候选及安装验证（WIP）
 
 - 用户授权继续 test9 统一候选。固定源码 `e051e8feeb8c92e90f9d926c617e32daba94b80d`，版本 `0.23.0-base09-test9`。洁净独立 clone，全量 Go race 20 包、Web typecheck/build 通过；三服务二进制 `vcs.modified=false`，Debian 官方 netinst 签名及摘要核验通过，认证 ACD 补丁/ABI/二进制核验通过，基础 DEB + 132 个离线依赖校验通过。DEB SHA256 `51f8d0786140a4f02dccf34e0369fcf5491b5a13fa5fe9706a729088b62a5431`，唯一测试 ISO SHA256 `dbe28e2a477eb5e31584bf82446fd05cb42b0da2aa81cfa8828bd201851e5c0b`。本机 `out/base09/test9/`，UEFI/Legacy 安装冒烟进行中，尚未正式起算。

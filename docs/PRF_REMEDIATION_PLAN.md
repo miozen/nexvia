@@ -1,5 +1,7 @@
 # Nexvia 发布前专项整改计划与 40 项缺陷追踪矩阵（PRF-00）
 
+- 2026-12-30 `BASE-09：基础系统集成、安装制品及隔离长稳` test9 固定 `e051e8f` 实际 Legacy/UEFI 安装冒烟及真实 DHCP、双栈 PD/DNS、主备切换/回切、严格出站和监测脚本预检通过，72h 已正式 RUNNING（尚未终态），适用证据见 [候选报告](reviews/BASE09_TEST9_CANDIDATE_2026_12_29.md)。旧 test8 72h PASS 保留；`BASE-10：N3710 实机测试及长稳` 同制品168h待用户安装起算，原功能/缺陷成熟度及正式双轨门禁保留。
+
 - 2026-12-29 `SYS-03：组件管理中心`、`SYS-04：Docker 管理`、`SYS-05：Debian 软件源及更新` 定向复验（R09/L04、R10/SYS-D01）：最终隔离 Debian 13.8 实测 URL 预检非法模式、失效代理及重定向零直连，BASE-D08 API/ctl 写门禁实际拒绝；签名源校验、获取故障回退、Docker APT 索引/配置写入/包下载/systemd 启动四轮真实故障、实际实包重试和重启恢复通过，85/85 双栈/DNS 采样及 SQLite/last-good/nft 摘要一致；全量 Go/Web/OpenAPI 通过。本轮专项准入 PASS，可提请锁定下一统一候选。见 [专项准入复验报告](reviews/SYS_D01_CANDIDATE_GATE_REMEDIATION_2026_12_29.md)。保留固定 test8 72h 正式 PASS 及 91 项功能、40 项原缺陷成熟度和其他正式物理/生产验收条件。
 
 - 2026-12-29 `BASE-09：基础系统集成、安装制品及隔离长稳` 固定 test8（`cbda1003`）的 72h 隔离真实长稳经用户正式确认 PASS；与 N03/N04/N07/L01 等相关双 WAN、原生 IPv6、DHCP/DNS 及服务连续性证据见 [正式验收报告](reviews/BASE09_TEST8_ACCEPTANCE_2026_12_29.md)。当前源码 `0d263a9` 全量 Go race/Web/OpenAPI 通过；R09/L04 新在线预检未知出站模式直连失败已真实重现，R10/SYS-D01 公共 Docker 安装隔离及软件源回退闭环待验证。下一统一候选 NOT READY；原 91 项功能和 40 项缺陷成熟度及物理机/生产验收条件保留。
