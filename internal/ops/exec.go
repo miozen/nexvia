@@ -378,6 +378,7 @@ func ReadAPTAndKernelStatus(ctx context.Context) map[string]any {
 		"running_kernel":    runningKernel,
 		"installed_kernels": kernels,
 		"apt_sources":       sources,
+		"sources":           ReadStructuredAPTSources(DefaultManagedAPTSourcesPath),
 		"auto_reboot":       false,
 	}
 }

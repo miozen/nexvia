@@ -1,5 +1,21 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-29 SYS-03～SYS-07 系统底座/组件中心重构与 DIA 终端纯文本收尾（SYS-D01）
+
+- 按用户确认的 `SYS-D01` 方案完成 `SYS-03：组件管理中心`、`SYS-04：Docker 管理`、`SYS-05：Debian 软件源及更新`、`SYS-06：产品版本升级`、`SYS-07：安装与初始化` 与 `DIA-01`～`DIA-03` 终端输出收尾：
+  - 后端新增与契约对齐（`internal/ops/apt_sources.go`、`internal/ops/apt_sources_test.go`、`internal/ops/exec.go`、`internal/contract/base_boundary.go`、`cmd/nexvia-ctl/main.go`、`cmd/nexvia-api/main.go`、`api/openapi.yaml`）：
+    - `SYS-05`：`GET /api/v1/system/apt/status` 返回结构化 `sources` 列表；新增 `POST /api/v1/system/apt/sources` 支持托管源增删改启停（写 `/etc/apt/sources.list.d/nexvia-managed.list`），严格校验防注入，开启 `verify_update` 时若 `apt-get update` 失败自动回退原文件。
+    - `SYS-04` / `SYS-03`：新增 `GET /api/v1/system/docker/status`（实测 `docker`/`compose` 版本、systemd 状态与 `bridge-nf-call-iptables` 隔离）与 `POST /api/v1/system/docker/install-apt`（通过已配置 Debian 软件源一键安装 Docker 并保留网桥隔离）。
+    - `SYS-03`：新增 `POST /api/v1/apps/deb/inspect`（`dpkg-deb -f` 自动解析上传 `.deb` 元数据与 SHA256，无需手写 JSON）、`POST /api/v1/apps/url/inspect`（按直连/严格代理在线拉取 URL / GitHub Release `.deb` 并解析元数据与 SHA256，严格代理无代理地址拒绝降级）、`POST /api/v1/apps/url/install`（风险确认后在线安装，继续遵守 `BASE-D08` 基础版写门禁）。
+  - 前端重构（`web/src/core/SoftwareCenterPanel.vue`、`web/src/core/ComponentsExtPanel.vue`、`web/src/core/SystemOpsPanel.vue`、`web/src/core/SystemUpgradePanel.vue`、`web/src/App.vue`、`web/src/core/DiagnosticsPanel.vue`）：
+    - `SYS-03` 精简为 4 页签（应用目录与已安装、在线拉取安装 URL/GitHub、纯 YAML Compose 部署、离线安装与任务），移除 `minisign 签名 URL`、独立 `可信发布者` Tab、`.env` 环境变量框及手填 `app-manifest.json`，顶部突出 Docker 走 Debian 软件源一键安装。
+    - `SYS-04` 展示实测 Docker/Compose 状态与「通过 Debian 软件源一键安装 Docker」入口。
+    - `SYS-05` 升级为结构化软件源表格 + 官方源/清华 TUNA/中科大 USTC/阿里云/腾讯云一键快捷预设 + 自定义源抽屉 + 启停/删除/保存校验回退。
+    - `SYS-06` 补齐 `useFormDirty`、严格代理诚实提示与离线 `.deb` 浏览器自动计算回填 SHA256；`SYS-07` 补齐标准页头与初始化后常用入口直达。
+    - `DIA-01`～`DIA-03` 将后端 `output` 字段格式化为多行终端纯文本与顶部摘要，消除原始 JSON 转义 `\n`。
+- 独立验证与制品：Go `-race`（`internal/ops`、`internal/contract`、`cmd/nexvia-api` 含 OpenAPI 零差集与 `BASE-D08` 门禁测试、`cmd/nexvia-ctl`）与 Web `typecheck`/`vite build` 通过；预检 DEB `0.23.0-base09-test8-preflight-sys1` SHA256 `52ad761ba51f83860f49e1072141d7df3ab2998ad5a753de99767d074a83d225`（无正式 ISO）。独立 Debian 13.8 KVM 实测 6 项 API（Docker 状态、APT 源保存往返、离线 `verify_update` 失败自动回退、非法 `ftp://` 源拒绝、`nexvia-base` `.deb` 自动解析、`strict_proxy` 空代理拒绝）与 6 项 Chromium 页面断言（`SYS-03`～`SYS-07` 与 `DIA-01` 纯文本输出）全部通过且零严重控制台错误；来宾正常关机 `ExitCode=0`、`OOMKilled=false`。证据位于 `out/base09/test8-sys-ui/`（`verify-sys-report.json` 及 6 张截图）。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器保持独立运行，未操作 N3710/J4125，未构建正式 ISO，未提前合入 dev。
+
 ## 2026-12-29 OVW / MON / DIA / LOG / SYS 运维类页面与视口自适应高度整改
 
 - Antigravity 接续完成剩余运维类页面（`OVW：系统概览`、`MON-01`～`MON-05：监控中心`、`DIA-01`～`DIA-09：诊断工具`、`LOG-01`～`LOG-06：日志告警`、`SYS-01`～`SYS-11：系统管理`）逐页交互完善，并按用户反馈根治监控/日志/诊断输出窗口固定小高度导致页面下半部大面积空白的问题：

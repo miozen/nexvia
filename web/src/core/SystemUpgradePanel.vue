@@ -84,12 +84,16 @@
           </el-form-item>
           <el-form-item v-if="settings.outbound_mode === 'strict_proxy'" label="代理地址">
             <el-input v-model="settings.proxy_url" placeholder="http://127.0.0.1:7890" :disabled="!isSuperAdmin" />
+            <div style="font-size: 12px; color: var(--nx-muted); margin-top: 4px">
+              若基础版未安装独立代理组件或代理不可达，升级检查将明确失败且不会自动降级直连。
+            </div>
           </el-form-item>
           <el-form-item label="升级预留安全余量 (MiB)">
             <el-input-number v-model="settings.safety_margin_mib" :min="128" :max="8192" :disabled="!isSuperAdmin" />
           </el-form-item>
           <el-form-item>
             <el-button type="primary" :disabled="!isSuperAdmin || busy" @click="saveSettings">保存升级源配置</el-button>
+            <span v-if="settingsDirty.dirty.value" style="margin-left: 10px; font-size: 12px; color: var(--nx-warn)">● 有未保存更改</span>
           </el-form-item>
         </el-form>
       </el-tab-pane>
@@ -150,6 +154,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { apiRequest, formatErrorMessage } from './api'
+import { useFormDirty } from './composables'
 import { confirmDanger } from './confirm'
 import { notifyError, notifySuccess } from './notify'
 import StatusBadge from './StatusBadge.vue'
@@ -176,6 +181,8 @@ const settings = reactive({
   official_public_key: '',
   safety_margin_mib: 512,
 })
+const settingsSnapshot = computed(() => ({ ...settings }))
+const settingsDirty = useFormDirty('sys-upgrade-settings', settingsSnapshot)
 
 const offlineForm = reactive({
   filename: '',
@@ -203,6 +210,7 @@ async function loadAll() {
     ])
     statusInfo.value = st
     Object.assign(settings, cfg || {})
+    settingsDirty.setBaseline()
     tasks.value = (tRes?.tasks || []).slice().reverse()
   } catch (e: any) {
     notifyError('加载升级状态失败', formatErrorMessage(e))
@@ -215,6 +223,7 @@ async function saveSettings() {
   busy.value = true
   try {
     await apiRequest('/api/v1/system/upgrade/settings', { method: 'POST', body: JSON.stringify(settings) })
+    settingsDirty.setBaseline()
     notifySuccess('升级源与出站配置已保存')
   } catch (e: any) {
     notifyError('保存失败', formatErrorMessage(e))
@@ -274,6 +283,14 @@ function onDebPicked(ev: Event) {
     offlineForm.deb_base64 = i >= 0 ? s.slice(i + 1) : s
   }
   reader.readAsDataURL(f)
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    void f.arrayBuffer().then(async (buf) => {
+      const digest = await crypto.subtle.digest('SHA-256', buf)
+      offlineForm.expected_sha256 = Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('')
+    })
+  }
 }
 
 async function applyOffline() {

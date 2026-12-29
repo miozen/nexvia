@@ -9,6 +9,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -767,6 +768,29 @@ func main() {
 			},
 			"sys_apt_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return ops.ReadAPTAndKernelStatus(ctx), nil
+			},
+			"sys_apt_sources_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Sources      []ops.APTSourceEntry `json:"sources"`
+					VerifyUpdate bool                 `json:"verify_update"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				out, err := ops.SaveManagedAPTSources(ctx, ops.DefaultManagedAPTSourcesPath, p.Sources, p.VerifyUpdate)
+				if err != nil {
+					return nil, err
+				}
+				st := ops.ReadAPTAndKernelStatus(ctx)
+				st["ok"] = true
+				st["update_output"] = out
+				return st, nil
+			},
+			"sys_docker_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return ops.ReadDockerHostStatus(ctx), nil
+			},
+			"sys_docker_install_apt": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return ops.InstallDockerFromAPT(ctx)
 			},
 			"sys_upgrade_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				res := adapter.ReadHostResources()
@@ -1533,6 +1557,76 @@ func main() {
 					return nil, err
 				}
 				return appplatform.InspectOfflineBundle(raw, appPlatform.Trust, p.Eval)
+			},
+			"app_deb_inspect": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					DebBase64 string `json:"deb_base64"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(p.DebBase64))
+				if err != nil {
+					return nil, fmt.Errorf("invalid base64 payload: %w", err)
+				}
+				return ops.InspectDEBBytes(ctx, raw)
+			},
+			"app_url_inspect": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					URL          string `json:"url"`
+					OutboundMode string `json:"outbound_mode"`
+					ProxyURL     string `json:"proxy_url"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				res, _, err := ops.InspectDEBFromURL(ctx, p.URL, p.OutboundMode, p.ProxyURL)
+				if err != nil {
+					return nil, err
+				}
+				return res, nil
+			},
+			"app_url_install": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					URL            string `json:"url"`
+					OutboundMode   string `json:"outbound_mode"`
+					ProxyURL       string `json:"proxy_url"`
+					ExpectedSHA256 string `json:"expected_sha256"`
+					RiskAccepted   bool   `json:"risk_accepted"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if !p.RiskAccepted {
+					return nil, errors.New("在线安装未签名包须显式确认风险")
+				}
+				res, raw, err := ops.InspectDEBFromURL(ctx, p.URL, p.OutboundMode, p.ProxyURL)
+				if err != nil {
+					return nil, err
+				}
+				if !res.ArchOK {
+					return nil, fmt.Errorf("架构不兼容: %s", res.Architecture)
+				}
+				if exp := strings.TrimSpace(strings.ToLower(p.ExpectedSHA256)); exp != "" && exp != res.SHA256 {
+					return nil, fmt.Errorf("SHA256 校验不匹配: expected=%s got=%s", exp, res.SHA256)
+				}
+				installReq := appplatform.HostInstallRequest{
+					Manifest: &appplatform.AppManifest{
+						SchemaVersion: "1.0",
+						AppID:         res.Package,
+						DisplayName:   res.Package,
+						Version:       res.Version,
+						DeployType:    "deb",
+						Summary:       res.Description,
+					},
+					DebBase64:          base64.StdEncoding.EncodeToString(raw),
+					ExpectedSHA:        res.SHA256,
+					ConfirmedSHA256:    res.SHA256,
+					AdminRiskConfirmed: true,
+					OutboundMode:       p.OutboundMode,
+					ProxyURL:           p.ProxyURL,
+				}
+				return appHostDriver.InstallOrUpgrade(ctx, installReq)
 			},
 			// APP-05: Dynamic Service Entries, Registration/Revocation & Controlled DNS Capability Directory
 			"app_entries_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

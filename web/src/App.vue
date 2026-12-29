@@ -209,23 +209,47 @@
           :active-id="activeId"
           :role="session.role"
         />
-        <el-card v-else-if="activeId === 'SYS-07'" shadow="never">
-          <template #header>安装与初始化状态</template>
-          <el-descriptions :column="2" border size="small">
-            <el-descriptions-item label="初始化状态">
-              <StatusBadge tone="ok" label="已完成首次初始化" />
-            </el-descriptions-item>
-            <el-descriptions-item label="管理 LAN 网段">
-              <span class="nx-mono">{{ overview?.lan_prefix || initDefaultLan }}</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="系统服务状态">
-              <StatusBadge :tone="overview?.ctl_connected ? 'ok' : 'err'" :label="overview?.ctl_connected ? '正常' : '未就绪'" />
-            </el-descriptions-item>
-            <el-descriptions-item label="当前管理员">
-              {{ session.username }}（{{ roleLabel(session.role) }}）
-            </el-descriptions-item>
-          </el-descriptions>
-        </el-card>
+        <div v-else-if="activeId === 'SYS-07'">
+          <div class="nx-pagehead">
+            <div>
+              <h1>安装与初始化</h1>
+              <div class="nx-pagehead-sub">查看 Debian Stable 底座初始化状态与常用后续配置入口（初装默认无可选组件、仅局域网 HTTPS 管理）。</div>
+            </div>
+          </div>
+          <el-card shadow="never" style="margin-bottom: 14px">
+            <template #header>基础系统初始化摘要</template>
+            <el-descriptions :column="2" border size="small">
+              <el-descriptions-item label="初始化状态">
+                <StatusBadge tone="ok" label="已完成首次初始化" />
+              </el-descriptions-item>
+              <el-descriptions-item label="系统底座">
+                <span class="nx-mono">Debian Stable (amd64) · 自治底座</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="管理 LAN 网段">
+                <span class="nx-mono">{{ overview?.lan_prefix || initDefaultLan }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="系统控制守护进程">
+                <StatusBadge :tone="overview?.ctl_connected ? 'ok' : 'err'" :label="overview?.ctl_connected ? '正常 (active)' : '未就绪'" />
+              </el-descriptions-item>
+              <el-descriptions-item label="当前管理员">
+                {{ session.username }}（{{ roleLabel(session.role) }}）
+              </el-descriptions-item>
+              <el-descriptions-item label="安全边界">
+                <span>WAN 管理默认关闭 · SSH 默认关闭 · 可选组件默认未安装</span>
+              </el-descriptions-item>
+            </el-descriptions>
+          </el-card>
+          <el-card shadow="never">
+            <template #header>初始化后常用配置直达</template>
+            <div style="display: flex; gap: 10px; flex-wrap: wrap">
+              <el-button size="small" plain @click="onSelect('NET-02')">外网设置 (NET-02)</el-button>
+              <el-button size="small" plain @click="onSelect('NET-05')">DHCP 服务 (NET-05)</el-button>
+              <el-button size="small" plain @click="onSelect('SYS-05')">Debian 软件源及更新 (SYS-05)</el-button>
+              <el-button size="small" plain @click="onSelect('SYS-08')">创建首次加密备份 (SYS-08)</el-button>
+              <el-button size="small" plain @click="onSelect('SYS-09')">管理账号及 SSH 安全 (SYS-09)</el-button>
+            </div>
+          </el-card>
+        </div>
       </main>
 
       <el-drawer

@@ -117,7 +117,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/logs/notify", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("ops_notify_save")))
 	mux.HandleFunc("/api/v1/logs/notify/test", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("ops_notify_test")))
 	mux.HandleFunc("/api/v1/system/apt/status", s.requireAuth(false, nil, s.proxyCtlGet("sys_apt_status")))
+	mux.HandleFunc("/api/v1/system/apt/sources", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("sys_apt_sources_save")))
 	mux.HandleFunc("/api/v1/system/apt/upgrade", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("sys_apt_upgrade")))
+	mux.HandleFunc("/api/v1/system/docker/status", s.requireAuth(false, nil, s.proxyCtlGet("sys_docker_status")))
+	mux.HandleFunc("/api/v1/system/docker/install-apt", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("sys_docker_install_apt")))
 	mux.HandleFunc("/api/v1/system/upgrade/status", s.requireAuth(false, nil, s.proxyCtlGet("sys_upgrade_status")))
 	mux.HandleFunc("/api/v1/system/upgrade/apply", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("sys_upgrade_apply")))
 	mux.HandleFunc("/api/v1/system/upgrade/settings", func(w http.ResponseWriter, r *http.Request) {
@@ -159,6 +162,9 @@ func (s *Server) Handler() http.Handler {
 	// APP-04: Signed Online Repo Sync & Offline Bundle Inspection
 	mux.HandleFunc("/api/v1/apps/repo/sync", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("app_repo_sync")))
 	mux.HandleFunc("/api/v1/apps/offline/inspect", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_offline_inspect")))
+	mux.HandleFunc("/api/v1/apps/deb/inspect", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_deb_inspect")))
+	mux.HandleFunc("/api/v1/apps/url/inspect", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_url_inspect")))
+	mux.HandleFunc("/api/v1/apps/url/install", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_url_install")))
 	// APP-05: Dynamic Service Entries & Controlled Capability Directory
 	mux.HandleFunc("/api/v1/apps/entries", s.requireAuth(false, nil, s.proxyCtlGet("app_entries_list")))
 	mux.HandleFunc("/api/v1/apps/register", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_register")))

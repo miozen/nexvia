@@ -313,6 +313,24 @@ paths:
       responses:
         "200":
           description: APT/kernel status
+  /api/v1/system/apt/sources:
+    post:
+      summary: Save managed Debian APT source list with validation and rollback (SYS-05, superadmin)
+      responses:
+        "200":
+          description: Saved APT source list
+  /api/v1/system/docker/status:
+    get:
+      summary: Read real host Docker and Compose runtime status (SYS-04)
+      responses:
+        "200":
+          description: Docker host status
+  /api/v1/system/docker/install-apt:
+    post:
+      summary: Install Docker and Compose from configured Debian APT sources (SYS-04, superadmin)
+      responses:
+        "200":
+          description: Docker APT installation result
   /api/v1/system/upgrade/status:
     get:
       summary: Read product upgrade state and disk margin (SYS-06)
@@ -776,6 +794,24 @@ paths:
       responses:
         "200":
           description: Host install or upgrade result with task ID and command log
+  /api/v1/apps/deb/inspect:
+    post:
+      summary: Inspect uploaded .deb metadata and SHA256 without manual manifest JSON (SYS-03, superadmin)
+      responses:
+        "200":
+          description: Extracted DEB package metadata and SHA256
+  /api/v1/apps/url/inspect:
+    post:
+      summary: Fetch remote .deb URL (e.g. GitHub Release) and inspect metadata and SHA256 (SYS-03, superadmin)
+      responses:
+        "200":
+          description: Extracted remote DEB package metadata and SHA256
+  /api/v1/apps/url/install:
+    post:
+      summary: Download and install inspected remote .deb after explicit risk confirmation (SYS-03, superadmin)
+      responses:
+        "200":
+          description: Remote DEB installation result
   /api/v1/apps/control:
     post:
       summary: Execute real host start/stop/restart/enable/disable/probe for any dynamic app_id (APP-R01)

@@ -22,6 +22,49 @@
       <SoftwareCenterPanel :role="role" />
     </template>
 
+    <!-- SYS-04: Docker 公共运行环境（优先通过官方 Debian 软件源安装，SYS-D01） -->
+    <template v-else-if="activeId === 'SYS-04'">
+      <el-card shadow="never" style="margin-bottom: 14px">
+        <template #header>
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px">
+            <span>Docker 公共运行环境（系统底座能力）</span>
+            <div style="display: flex; gap: 8px">
+              <el-button
+                v-if="isSuperAdmin && !dockerHost?.installed"
+                size="small"
+                type="primary"
+                :loading="saving"
+                @click="installDockerViaAPT"
+              >通过 Debian 软件源一键安装 Docker</el-button>
+              <el-button size="small" @click="loadDockerHost">刷新实测状态</el-button>
+            </div>
+          </div>
+        </template>
+        <div class="nx-notice-bar" style="margin-bottom: 12px">
+          <span>ⓘ</span>
+          <div>
+            Docker / Compose 定位为系统公共基础平台能力（D60/D69），按需通过已配置的 Debian 官方或国内镜像软件源（SYS-05）在线安装，无需额外离线清单，且不作为基础软路由运行依赖。
+          </div>
+        </div>
+        <el-descriptions :column="2" border size="small" v-if="dockerHost">
+          <el-descriptions-item label="安装状态">
+            <StatusBadge :tone="dockerHost.installed ? 'ok' : 'neutral'" :label="dockerHost.installed ? '已安装' : '未安装（按需安装）'" />
+          </el-descriptions-item>
+          <el-descriptions-item label="服务运行状态">
+            <StatusBadge :tone="dockerHost.service_state === 'active' ? 'ok' : 'neutral'" :label="dockerHost.service_state === 'active' ? '运行中 (active)' : dockerHost.service_state" />
+          </el-descriptions-item>
+          <el-descriptions-item label="Docker 版本"><span class="nx-mono">{{ dockerHost.docker_version || '-' }}</span></el-descriptions-item>
+          <el-descriptions-item label="Compose 版本"><span class="nx-mono">{{ dockerHost.compose_version || '-' }}</span></el-descriptions-item>
+          <el-descriptions-item label="安装来源">{{ dockerHost.install_source }}</el-descriptions-item>
+          <el-descriptions-item label="网桥防火墙隔离">
+            <StatusBadge :tone="dockerHost.bridge_nf_isolated ? 'ok' : 'warn'" :label="dockerHost.bridge_nf_isolated ? `已隔离 (${dockerHost.bridge_nf_value})` : `注意 (${dockerHost.bridge_nf_value})`" />
+          </el-descriptions-item>
+          <el-descriptions-item label="数据目录"><span class="nx-mono">{{ dockerHost.data_root }}</span></el-descriptions-item>
+        </el-descriptions>
+        <pre v-if="dockerInstallOut" style="background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 6px; max-height: 360px; overflow: auto; font-size: 12px; margin-top: 12px">{{ dockerInstallOut }}</pre>
+      </el-card>
+    </template>
+
     <!-- Single component configuration pages -->
     <template v-else-if="currentComp">
       <el-card shadow="never" style="margin-bottom: 14px">
@@ -187,6 +230,8 @@ const loading = ref(false)
 const saving = ref(false)
 const loadErr = ref('')
 const components = ref<any[]>([])
+const dockerHost = ref<any>(null)
+const dockerInstallOut = ref('')
 const renameDrawerOpen = ref(false)
 const renameDraft = reactive({ id: '', defaultName: '', customName: '' })
 
@@ -263,10 +308,47 @@ function syncForm() {
   compDirty.clearDirty()
 }
 
+async function loadDockerHost() {
+  try {
+    dockerHost.value = await apiFetch<any>('/api/v1/system/docker/status')
+  } catch (e: any) {
+    loadErr.value = formatErrorMessage(e)
+  }
+}
+
+async function installDockerViaAPT() {
+  const ok = await confirmDanger({
+    title: '通过 Debian 软件源安装 Docker',
+    message: '将通过 SYS-05 已配置的 Debian 软件源执行 apt-get install docker.io docker-compose，并自动写入 bridge-nf-call-iptables=0 隔离配置。确认继续？',
+    confirmText: '确认安装',
+  })
+  if (!ok) return
+  await submitLock.run('docker-apt-install', async () => {
+    saving.value = true
+    dockerInstallOut.value = ''
+    try {
+      const res = await apiFetch<any>('/api/v1/system/docker/install-apt', { method: 'POST', body: '{}' })
+      dockerHost.value = res.status || dockerHost.value
+      dockerInstallOut.value = res.output || '安装完成'
+      notifySuccess('Docker 已通过 Debian 软件源安装完成')
+    } catch (e: any) {
+      dockerInstallOut.value = formatErrorMessage(e)
+      notifyError('安装 Docker 失败', formatErrorMessage(e))
+    } finally {
+      saving.value = false
+    }
+  })
+}
+
 async function load() {
+  if (props.activeId === 'SYS-03') return
   loading.value = true
   loadErr.value = ''
   try {
+    if (props.activeId === 'SYS-04') {
+      await loadDockerHost()
+      return
+    }
     const res = await apiFetch<any>('/api/v1/components')
     components.value = res.components || []
     syncForm()

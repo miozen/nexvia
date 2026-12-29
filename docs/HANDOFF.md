@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-29 SYS-03～SYS-07（SYS-D01）与 DIA 纯文本收尾检查点（Antigravity）
+
+- 按用户确认的 `SYS-D01` 完成 `SYS-03：组件管理中心`（4 页签精简、Docker 走 Debian 源安装、在线 URL/GitHub 拉取 `.deb` 自动解析与风险确认、纯 YAML Compose 部署、离线 `.deb` 自动解析）、`SYS-04：Docker 管理`、`SYS-05：Debian 软件源及更新`（官方与常用国内源预设、结构化表格增删改启停与 `apt-get update` 失败回退）、`SYS-06`/`SYS-07` 与 `DIA-01`～`DIA-03` 终端纯文本输出收尾。
+- 分支 `feature/base-09-system-integration`（此前已按授权推送备份至 `bc49823`；本次新增本地 WIP 检查点尚未推送，跨电脑接力就绪：否）；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`。最新本地检查点以 `git log -1` 为准。
+- 预检 DEB `0.23.0-base09-test8-preflight-sys1` SHA256 `52ad761ba51f83860f49e1072141d7df3ab2998ad5a753de99767d074a83d225`（仅开发预检，未构建正式 ISO）。证据位于 `out/base09/test8-sys-ui/`（`verify-sys-report.json` 及 6 张截图）。独立来宾正常关机 `ExitCode=0`、`OOMKilled=false`。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器独立运行中，未操作 N3710/J4125，未合入 dev。等待用户确认是否内置浏览器预览、推送本次检查点，或进入下一阶段。
+
 ## 2026-12-29 OVW / MON / DIA / LOG / SYS 运维类页面完成检查点（Antigravity）
 
 - 已完成 `OVW：系统概览`、`MON：监控中心`、`DIA：诊断工具`、`LOG：日志告警`、`SYS：系统管理` 逐页交互完善，并按用户反馈将 `MON-01` 趋势图、`MON-03` 连接表、`LOG-01`～`LOG-03` 日志终端及 `DIA`/`DNS-07` 诊断输出框升级为视口自适应弹性撑满布局（消除固定 360～380px 小高度导致的底部大面积空白），同时为 `SYS-01`/`SYS-10` 统一接入基准快照 `useFormDirty`。

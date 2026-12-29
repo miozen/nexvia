@@ -258,13 +258,31 @@ const wolForm = reactive({ mac: '', broadcast: '255.255.255.255' })
 const subnetCIDR = ref('10.10.10.1/24')
 const lookupIP = ref('1.0.1.1')
 
+function formatDiagOutput(res: any): string {
+  if (typeof res === 'string') return res
+  if (res && typeof res === 'object') {
+    const rawText = typeof res.output === 'string' ? res.output : typeof res.stdout === 'string' ? res.stdout : ''
+    if (rawText) {
+      const meta: string[] = []
+      if (typeof res.ok === 'boolean') meta.push(res.ok ? '状态: 成功' : '状态: 失败')
+      if (res.status && typeof res.status === 'string') meta.push(`分类: ${res.status}`)
+      if (typeof res.duration_ms === 'number') meta.push(`耗时: ${res.duration_ms} ms`)
+      if (res.target) meta.push(`目标: ${res.target}`)
+      if (res.domain) meta.push(`域名: ${res.domain}${res.type ? ` (${res.type})` : ''}`)
+      const header = meta.length > 0 ? `[${meta.join(' · ')}]\n\n` : ''
+      return header + rawText.trim()
+    }
+  }
+  return JSON.stringify(res, null, 2)
+}
+
 async function run(fn: () => Promise<any>) {
   await submitLock.run('diag-run', async () => {
     busy.value = true
     output.value = ''
     try {
       const res = await fn()
-      output.value = typeof res === 'string' ? res : JSON.stringify(res, null, 2)
+      output.value = formatDiagOutput(res)
     } catch (e: any) {
       const msg = formatErrorMessage(e)
       output.value = `执行失败：${msg}`
