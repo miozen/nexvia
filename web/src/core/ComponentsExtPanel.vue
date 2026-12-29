@@ -43,7 +43,7 @@
         <div class="nx-notice-bar" style="margin-bottom: 12px">
           <span>ⓘ</span>
           <div>
-            Docker / Compose 定位为系统公共基础平台能力（D60/D69），按需通过已配置的 Debian 官方或国内镜像软件源（SYS-05）在线安装，无需额外离线清单，且不作为基础软路由运行依赖。
+            Docker / Compose 定位为系统公共基础平台能力，按需通过已配置的 Debian 官方或国内镜像软件源在线安装，无需额外离线清单，且不作为基础软路由运行依赖。
           </div>
         </div>
         <el-descriptions :column="2" border size="small" v-if="dockerHost">
@@ -113,7 +113,7 @@
           <template v-else-if="compID === 'paopaodns'">
             <div class="nx-notice-bar info" style="margin-bottom: 12px">
               <span>ⓘ</span>
-              <div>PaoPaoDNS 为独立可选递归解析组件，默认绑定本地回环端点（127.0.0.1:5353），不抢占 LAN :53 端口，安装后不会自动切换系统默认 DNS；可由「系统上游 DNS (DNS-03)」或独立代理组件（Omnia）显式引用。</div>
+              <div>PaoPaoDNS 为独立可选递归解析组件，默认绑定本地回环端点（127.0.0.1:5353），不抢占 LAN :53 端口，安装后不会自动切换系统默认 DNS；可由「系统上游 DNS」或独立代理组件显式引用。</div>
             </div>
             <el-form-item label="本地监听地址">
               <el-input v-model="form.settings.listen" placeholder="127.0.0.1:5353" :disabled="!isSuperAdmin" />
@@ -319,7 +319,7 @@ async function loadDockerHost() {
 async function installDockerViaAPT() {
   const ok = await confirmDanger({
     title: '通过 Debian 软件源安装 Docker',
-    message: '将通过 SYS-05 已配置的 Debian 软件源执行 apt-get install docker.io docker-compose，并自动写入 bridge-nf-call-iptables=0 隔离配置。确认继续？',
+    message: '将通过系统已配置的 Debian 软件源执行 apt-get install docker.io docker-compose，并自动写入 bridge-nf-call-iptables=0 隔离配置。确认继续？',
     confirmText: '确认安装',
   })
   if (!ok) return

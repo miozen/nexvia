@@ -24,7 +24,7 @@
 
       <ResourceSourceCard
         title="Debian Stable 官方/镜像软件源"
-        description="基于 APT 签名校验执行底层安全更新（与 SYS-06 产品升级及 SYS-03 可选组件更新严格分离），默认禁止自动重启。"
+        description="基于 APT 签名校验执行底层安全更新（与产品版本升级及可选组件更新严格分离），默认禁止自动重启。"
         :status-tone="aptInfo ? 'ok' : 'neutral'"
         :status-label="aptInfo ? '已就绪' : '待探测'"
         :current-version="aptInfo?.running_kernel || '-'"
@@ -33,6 +33,18 @@
       />
 
       <el-card shadow="never" style="margin-bottom: 14px">
+        <template #header>内核与更新边界</template>
+        <el-descriptions :column="2" border size="small" v-if="aptInfo">
+          <el-descriptions-item label="当前运行内核"><span class="nx-mono">{{ aptInfo.running_kernel }}</span></el-descriptions-item>
+          <el-descriptions-item label="自动重启策略">
+            <StatusBadge :tone="aptInfo.auto_reboot ? 'warn' : 'ok'" :label="aptInfo.auto_reboot ? '开启' : '禁止（需人工确认）'" />
+          </el-descriptions-item>
+          <el-descriptions-item label="已安装内核包">{{ (aptInfo.installed_kernels || []).join(', ') || '当前环境无独立内核包' }}</el-descriptions-item>
+          <el-descriptions-item label="底层源文件总数">{{ (aptInfo.apt_sources || []).length }} 项</el-descriptions-item>
+        </el-descriptions>
+      </el-card>
+
+      <el-card shadow="never">
         <template #header>
           <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px">
             <span>Debian 软件源列表（官方源 / 国内镜像源可增减）</span>
@@ -82,18 +94,6 @@
             </template>
           </el-table-column>
         </el-table>
-      </el-card>
-
-      <el-card shadow="never">
-        <template #header>内核与更新边界</template>
-        <el-descriptions :column="2" border size="small" v-if="aptInfo">
-          <el-descriptions-item label="当前运行内核"><span class="nx-mono">{{ aptInfo.running_kernel }}</span></el-descriptions-item>
-          <el-descriptions-item label="自动重启策略">
-            <StatusBadge :tone="aptInfo.auto_reboot ? 'warn' : 'ok'" :label="aptInfo.auto_reboot ? '开启' : '禁止（需人工确认）'" />
-          </el-descriptions-item>
-          <el-descriptions-item label="已安装内核包">{{ (aptInfo.installed_kernels || []).join(', ') || '当前环境无独立内核包' }}</el-descriptions-item>
-          <el-descriptions-item label="底层源文件总数">{{ (aptInfo.apt_sources || []).length }} 项</el-descriptions-item>
-        </el-descriptions>
       </el-card>
 
       <el-drawer v-model="aptDrawerOpen" title="新增自定义 Debian 软件源" size="min(480px, 100vw)">

@@ -247,8 +247,8 @@
           <span class="muted"> · 采样 {{ routes.sampledAt || '未知' }}</span>
         </div>
         <div style="margin-left: auto; display: flex; gap: 8px">
-          <el-button link size="small" type="primary" @click="emit('navigate', 'NET-08')">查看实时路由表 (NET-08)</el-button>
-          <el-button link size="small" @click="emit('navigate', 'POL-06')">路径诊断 (POL-06)</el-button>
+          <el-button link size="small" type="primary" @click="emit('navigate', 'NET-08')">查看实时路由表</el-button>
+          <el-button link size="small" @click="emit('navigate', 'POL-06')">路径诊断</el-button>
         </div>
       </div>
 
@@ -296,7 +296,7 @@
                 </div>
                 <div class="muted" style="margin-top: 4px">
                   最近同步采样：{{ routes.sampledAt || '未知' }} ·
-                  私网/明确专网静态路由优先于 TUN；普通公网例外请前往「策略中心 → 自定义路径 (POL-04)」，对端须具备回程路由且不自动创建 ACL/NAT。
+                  私网/明确专网静态路由优先于 TUN；普通公网例外请前往「策略中心 → 自定义路径」，对端须具备回程路由且不自动创建 ACL/NAT。
                   <el-button link size="small" type="primary" @click="emit('navigate', 'NET-08')">打开 NET-08</el-button>
                   <el-button link size="small" @click="emit('navigate', 'SEC-02')">检查 ACL</el-button>
                 </div>
@@ -415,7 +415,7 @@
           <span v-if="routeAdvanced"> · 策略规则 <b>{{ !routes.loaded || routes.error ? '未知' : activePolicyRules.length }}</b> 条</span>
         </div>
         <div style="margin-left: auto">
-          <el-button link size="small" type="primary" @click="emit('navigate', 'NET-07')">管理静态路由 (NET-07)</el-button>
+          <el-button link size="small" type="primary" @click="emit('navigate', 'NET-07')">管理静态路由</el-button>
         </div>
       </div>
 
@@ -605,7 +605,7 @@
           </div>
           <el-alert v-else-if="routeLookupResult.error" :title="'内核返回：' + routeLookupResult.error" type="warning" :closable="false" style="margin-top: 10px" />
           <div style="margin-top: 12px; display: flex; gap: 10px">
-            <el-button link size="small" type="primary" @click="routeLookupOpen = false; emit('navigate', 'POL-06')">前往完整路径推演 (POL-06)</el-button>
+            <el-button link size="small" type="primary" @click="routeLookupOpen = false; emit('navigate', 'POL-06')">前往完整路径推演</el-button>
             <el-button link size="small" @click="routeLookupOpen = false; emit('navigate', 'DIA-01')">前往真实连通性诊断 (DIA)</el-button>
           </div>
         </el-card>
@@ -623,7 +623,7 @@
           <el-form-item label="隐私保护">
             <el-checkbox v-model="routeExportMask">脱敏敏感公网地址（保留 RFC1918 / ULA / 默认路由以便排障）</el-checkbox>
           </el-form-item>
-          <div class="muted">导出的 JSON 仅作只读诊断快照，记录地址族、视图模式、采集时间与策略规则，不可写回配置或替代系统备份（SYS-08）。</div>
+          <div class="muted">导出的 JSON 仅作只读诊断快照，记录地址族、视图模式、采集时间与策略规则，不可写回配置或替代系统备份。</div>
         </el-form>
         <template #footer>
           <el-button @click="routeExportOpen = false">取消</el-button>
@@ -650,7 +650,7 @@
 
       <div v-if="cfg.wans.length <= 1" class="nx-notice-bar info" style="margin-bottom: 12px">
         <span>ⓘ</span>
-        <div>当前仅配置 {{ cfg.wans.length }} 条 WAN。主备容灾切换将在「外网设置 (NET-02)」新增第二条 WAN 后自动生效；单 WAN 场景下仍可配置健康探测参数。</div>
+        <div>当前仅配置 {{ cfg.wans.length }} 条 WAN。主备容灾切换将在「外网设置」新增第二条 WAN 后自动生效；单 WAN 场景下仍可配置健康探测参数。</div>
       </div>
       <div v-if="wanPolicyError" class="nx-error-box" style="margin-bottom: 12px">
         <span>多 WAN 策略执行异常：{{ wanPolicyError }}</span>
@@ -803,7 +803,7 @@
         <div class="nx-notice-bar info" style="margin-top: 12px">
           <span>ⓘ</span>
           <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
-            <span>默认兜底：未命中以上线路分流规则的流量，统一交由「多 WAN 管理 (POL-02)」当前默认主用 WAN（<b>{{ cfg.policy.default_wan || '未设置' }}</b>）及备用顺序处理。</span>
+            <span>默认兜底：未命中以上线路分流规则的流量，统一交由「多 WAN 管理」当前默认主用 WAN（<b>{{ cfg.policy.default_wan || '未设置' }}</b>）及备用顺序处理。</span>
             <el-button link type="primary" size="small" @click="emit('navigate', 'POL-02')">前往 POL-02</el-button>
           </div>
         </div>
@@ -912,7 +912,7 @@
         <div class="nx-notice-bar info" style="margin-top: 12px">
           <span>ⓘ</span>
           <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
-            <span>区域默认兜底：未命中以上用户规则的流量遵循「基础防火墙 (SEC-01)」默认策略（WAN 入站默认拒绝、跨 LAN {{ cfg.security.cross_lan_isolated ? '默认隔离' : '允许互访' }}）。</span>
+            <span>区域默认兜底：未命中以上用户规则的流量遵循「基础防火墙」默认策略（WAN 入站默认拒绝、跨 LAN {{ cfg.security.cross_lan_isolated ? '默认隔离' : '允许互访' }}）。</span>
             <el-button link type="primary" size="small" @click="emit('navigate', 'SEC-01')">查看基础防火墙</el-button>
           </div>
         </div>
@@ -1013,7 +1013,7 @@
           <el-table :data="arpPager.pagedItems.value" size="small" border empty-text="暂无 ARP 邻居">
             <el-table-column label="IPv4" width="150"><template #default="{ row }"><span class="nx-mono">{{ row.dst }}</span></template></el-table-column>
             <el-table-column label="MAC" width="165"><template #default="{ row }"><span class="nx-mono">{{ row.lladdr || '未知' }}</span></template></el-table-column>
-            <el-table-column label="关联终端 (OBJ-01)" min-width="130"><template #default="{ row }">{{ resolveNeighborDeviceName(row.dst, row.lladdr) || '-' }}</template></el-table-column>
+            <el-table-column label="关联终端" min-width="130"><template #default="{ row }">{{ resolveNeighborDeviceName(row.dst, row.lladdr) || '-' }}</template></el-table-column>
             <el-table-column prop="dev" label="接口" width="110" />
             <el-table-column label="状态" width="130"><template #default="{ row }">{{ (row.state || []).join(', ') || '未知' }}</template></el-table-column>
             <el-table-column label="操作" width="130" fixed="right">
@@ -1041,7 +1041,7 @@
           <el-table :data="ndpPager.pagedItems.value" size="small" border empty-text="暂无 NDP 邻居">
             <el-table-column label="IPv6" min-width="220"><template #default="{ row }"><span class="nx-mono">{{ row.dst }}</span></template></el-table-column>
             <el-table-column label="MAC" width="165"><template #default="{ row }"><span class="nx-mono">{{ row.lladdr || '未知' }}</span></template></el-table-column>
-            <el-table-column label="关联终端 (OBJ-01)" width="130"><template #default="{ row }">{{ resolveNeighborDeviceName(row.dst, row.lladdr) || '-' }}</template></el-table-column>
+            <el-table-column label="关联终端" width="130"><template #default="{ row }">{{ resolveNeighborDeviceName(row.dst, row.lladdr) || '-' }}</template></el-table-column>
             <el-table-column prop="dev" label="接口" width="110" />
             <el-table-column label="状态" width="120"><template #default="{ row }">{{ (row.state || []).join(', ') || '未知' }}</template></el-table-column>
             <el-table-column label="操作" width="130" fixed="right">
@@ -1084,7 +1084,7 @@
       <div class="nx-pagehead">
         <div>
           <h1>访问限制</h1>
-          <div class="nx-pagehead-sub">针对指定终端快速配置禁止公网访问或域名拦截；与系统 ACL（SEC-02）和 DNS 安全（DNS-06）统一生效，不产生隐藏优先级。</div>
+          <div class="nx-pagehead-sub">针对指定终端快速配置禁止公网访问或域名拦截；与系统 ACL和 DNS 安全统一生效，不产生隐藏优先级。</div>
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
@@ -1176,10 +1176,10 @@
             <div>本页配置直接下发至内核防火墙 `connlimit_v4`/`connlimit_v6` 动态集合，不通过界面自动修改全局内核参数，也不开启自动封禁。</div>
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap">
-            <el-button size="small" @click="emit('navigate', 'SEC-01')">查看基础防火墙 (SEC-01)</el-button>
-            <el-button size="small" type="primary" plain @click="emit('navigate', 'SEC-02')">前往 ACL 人工处置 (SEC-02)</el-button>
-            <el-button size="small" @click="emit('navigate', 'MON-03')">连接监控 (MON-03)</el-button>
-            <el-button size="small" @click="emit('navigate', 'LOG-05')">告警中心 (LOG-05)</el-button>
+            <el-button size="small" @click="emit('navigate', 'SEC-01')">查看基础防火墙</el-button>
+            <el-button size="small" type="primary" plain @click="emit('navigate', 'SEC-02')">前往 ACL 人工处置</el-button>
+            <el-button size="small" @click="emit('navigate', 'MON-03')">连接监控</el-button>
+            <el-button size="small" @click="emit('navigate', 'LOG-05')">告警中心</el-button>
           </div>
         </el-tab-pane>
       </el-tabs>
@@ -1194,7 +1194,7 @@
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
-          <el-button size="small" plain @click="emit('navigate', 'DNS-03')">默认上游 (DNS-03)</el-button>
+          <el-button size="small" plain @click="emit('navigate', 'DNS-03')">默认上游</el-button>
           <el-button size="small" :disabled="readonly" @click="openDnsPolDrawer(-1)">＋ 新增解析策略</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
@@ -1229,7 +1229,7 @@
         <div class="nx-notice-bar info" style="margin-top: 12px">
           <span>ⓘ</span>
           <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
-            <span>默认兜底：未命中以上域名规则的公网解析，统一交由「系统上游 DNS (DNS-03)」当前活动方案（<b>{{ cfg.dns.active_upstream_group || 'default' }}</b>）执行。</span>
+            <span>默认兜底：未命中以上域名规则的公网解析，统一交由「系统上游 DNS」当前活动方案（<b>{{ cfg.dns.active_upstream_group || 'default' }}</b>）执行。</span>
             <el-button link type="primary" size="small" @click="emit('navigate', 'DNS-03')">前往 DNS-03</el-button>
           </div>
         </div>
@@ -1245,7 +1245,7 @@
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
-          <el-button size="small" plain @click="emit('navigate', 'SEC-06')">访问限制 (SEC-06)</el-button>
+          <el-button size="small" plain @click="emit('navigate', 'SEC-06')">访问限制</el-button>
           <el-button size="small" plain @click="emit('navigate', 'DNS-07')">DNS 诊断</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
@@ -1396,7 +1396,7 @@
 
         <el-form-item label="高级：允许配置手动默认路由（0.0.0.0/0 或 ::/0）">
           <el-switch v-model="srAllowManualDefault" />
-          <span class="hint">默认 WAN 由「多 WAN 管理 (POL-02)」接管；存在默认 WAN 时手动默认路由将被拒绝。</span>
+          <span class="hint">默认 WAN 由「多 WAN 管理」接管；存在默认 WAN 时手动默认路由将被拒绝。</span>
         </el-form-item>
 
         <el-form-item label="备注">
@@ -1474,7 +1474,7 @@
             <el-option v-for="opt in objOpts.deviceOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="源设备组（OBJ-01，可选）">
+        <el-form-item label="源设备组（可选）">
           <el-select v-model="aclDraft.src_device_group" clearable filterable style="width: 100%">
             <el-option v-for="opt in objOpts.deviceGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
@@ -1504,14 +1504,14 @@
         </el-row>
         <el-row :gutter="12">
           <el-col :span="12">
-            <el-form-item label="端口组（OBJ-05，可选）">
+            <el-form-item label="端口组（可选）">
               <el-select v-model="aclDraft.port_group" clearable filterable style="width: 100%">
                 <el-option v-for="opt in objOpts.portGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="时间组（OBJ-07，可选）">
+            <el-form-item label="时间组（可选）">
               <el-select v-model="aclDraft.time_group" clearable filterable style="width: 100%">
                 <el-option v-for="opt in objOpts.timeGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
               </el-select>

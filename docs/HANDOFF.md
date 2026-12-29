@@ -1,11 +1,11 @@
 # NexVia — HANDOFF
 
-## 2026-12-29 SYS-03～SYS-07（SYS-D01）与 DIA 纯文本收尾检查点（Antigravity）
+## 2026-12-29 SYS-03～SYS-07（SYS-D01）与全站产品化文案收尾检查点（Antigravity）
 
-- 按用户确认的 `SYS-D01` 完成 `SYS-03：组件管理中心`（4 页签精简、Docker 走 Debian 源安装、在线 URL/GitHub 拉取 `.deb` 自动解析与风险确认、纯 YAML Compose 部署、离线 `.deb` 自动解析）、`SYS-04：Docker 管理`、`SYS-05：Debian 软件源及更新`（官方与常用国内源预设、结构化表格增删改启停与 `apt-get update` 失败回退）、`SYS-06`/`SYS-07` 与 `DIA-01`～`DIA-03` 终端纯文本输出收尾。
-- 分支 `feature/base-09-system-integration`（此前已按授权推送备份至 `bc49823`；本次新增本地 WIP 检查点尚未推送，跨电脑接力就绪：否）；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`。最新本地检查点以 `git log -1` 为准。
-- 预检 DEB `0.23.0-base09-test8-preflight-sys1` SHA256 `52ad761ba51f83860f49e1072141d7df3ab2998ad5a753de99767d074a83d225`（仅开发预检，未构建正式 ISO）。证据位于 `out/base09/test8-sys-ui/`（`verify-sys-report.json` 及 6 张截图）。独立来宾正常关机 `ExitCode=0`、`OOMKilled=false`。
-- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器独立运行中，未操作 N3710/J4125，未合入 dev。等待用户确认是否内置浏览器预览、推送本次检查点，或进入下一阶段。
+- 按用户确认的 `SYS-D01` 及预览反馈完成 `SYS-03：组件管理中心`（4 页签按「应用目录与已安装 / 在线安装 / 离线安装 / Compose 部署」排序、统一「在线安装」「离线安装」话术、任务列表自适应视口高度、Docker 走 Debian 源一键安装）、`SYS-04：Docker 管理`、`SYS-05：Debian 软件源及更新`（软件源列表置于内核卡片下方、修复 `cdrom:[...]` 含空格切分、官方与常用国内源预设及失败回退）、`SYS-06`/`SYS-07`、`DIA-01`～`DIA-03` 终端纯文本输出，以及全站 60 处面向用户文案清除内部文档/决策编号（`(D60/D69)`、`(D56)`、`(NET-XX)` 等）。
+- 分支 `feature/base-09-system-integration`，已按授权提交并推送至 `origin/feature/base-09-system-integration`（**跨电脑接力就绪：是**）；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`。按 `BASE-D11` 双轨验收门禁，暂未合入 `dev`。
+- 终版预检 DEB `0.23.0-base09-test8-preflight-sys1` SHA256 `e821b5d7d1c1bd3836b6a0d0fbe63c0d9083c35278383f2354232c184496a7b4`（仅开发预检，未构建正式 ISO）。证据位于 `out/base09/test8-sys-ui/`（`verify-sys-report.json` 及 6 张截图）。独立来宾正常关机 `ExitCode=0`、`OOMKilled=false`。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器独立运行中，未操作 N3710/J4125，未合入 dev。
 
 ## 2026-12-29 OVW / MON / DIA / LOG / SYS 运维类页面完成检查点（Antigravity）
 

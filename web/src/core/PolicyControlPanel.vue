@@ -43,7 +43,7 @@
             />
           </div>
           <div class="pol-stat-sub">
-            {{ runtimeProbe.d56_fallback_direct ? '当前一级分流自动保持原生直连（D56 保护）' : '代理整体接入健康，可接收非国内流量' }}
+            {{ runtimeProbe.d56_fallback_direct ? '当前一级分流自动保持原生直连' : '代理整体接入健康，可接收非国内流量' }}
           </div>
         </el-card>
         <el-card shadow="never" class="pol-stat-card">
@@ -72,9 +72,9 @@
       <div class="nx-flow">
         <div class="nx-flow-step"><b>1. 安全与本地豁免</b><span>ACL 底线、内网/组播与端口映射回程不入代理</span></div>
         <span class="nx-flow-arr">→</span>
-        <div class="nx-flow-step"><b>2. 自定义分流（POL-04）</b><span>按顺序首条匹配对象规则，优先级高于默认地址库</span></div>
+        <div class="nx-flow-step"><b>2. 自定义分流</b><span>按顺序首条匹配对象规则，优先级高于默认地址库</span></div>
         <span class="nx-flow-arr">→</span>
-        <div class="nx-flow-step"><b>3. 一级 IP 地址库（POL-01）</b><span>命中直连库走原生 WAN，其余在代理就绪时交付 TUN</span></div>
+        <div class="nx-flow-step"><b>3. 一级 IP 地址库</b><span>命中直连库走原生 WAN，其余在代理就绪时交付 TUN</span></div>
       </div>
 
       <el-card shadow="never">
@@ -83,7 +83,7 @@
             <el-switch v-model="cfg.policy.enable_level1_cn_v4" />
             <span class="hint">开启后未命中下方 IPv4 直连地址库的公网流量在代理就绪时交付 TUN</span>
           </el-form-item>
-          <el-form-item label="IPv4 直连 IP 地址库（OBJ-08）">
+          <el-form-item label="IPv4 直连 IP 地址库">
             <el-select v-model="cfg.policy.level1_v4_list_id" style="width: 340px" placeholder="默认 cn_ipv4">
               <el-option v-for="lib in v4Libraries" :key="lib.id" :label="`${lib.name} (${lib.id})`" :value="lib.id" />
             </el-select>
@@ -93,7 +93,7 @@
             <el-switch v-model="cfg.policy.enable_level1_cn_v6" />
             <span class="hint">与 IPv4 独立控制；IPv6 代理未就绪时自动保持原生直连</span>
           </el-form-item>
-          <el-form-item label="IPv6 直连 IP 地址库（OBJ-08）">
+          <el-form-item label="IPv6 直连 IP 地址库">
             <el-select v-model="cfg.policy.level1_v6_list_id" style="width: 340px" placeholder="默认 cn_ipv6">
               <el-option v-for="lib in v6Libraries" :key="lib.id" :label="`${lib.name} (${lib.id})`" :value="lib.id" />
             </el-select>
@@ -165,7 +165,7 @@
               <strong>{{ row.rule.name }}</strong>
             </template>
           </el-table-column>
-          <el-table-column label="来源条件（OBJ-01/02/03）" min-width="180">
+          <el-table-column label="来源条件" min-width="180">
             <template #default="{ row }">
               <div class="pol-match-cell">
                 <el-tag v-if="row.rule.src_device_group" size="small" type="success" effect="plain">设备组: {{ row.rule.src_device_group }}</el-tag>
@@ -176,7 +176,7 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="目的条件（OBJ-02/08）" min-width="180">
+          <el-table-column label="目的条件" min-width="180">
             <template #default="{ row }">
               <div class="pol-match-cell">
                 <el-tag v-if="row.rule.dst_ip_list" size="small" type="primary" effect="plain">地址库: {{ ipListLabel(row.rule.dst_ip_list) }}</el-tag>
@@ -321,8 +321,8 @@
         <el-card shadow="never" class="pol-stat-card">
           <div class="pol-stat-label">相关诊断工具</div>
           <div class="pol-stat-val" style="display: flex; gap: 8px; flex-wrap: wrap">
-            <el-button size="small" plain @click="emit('navigate', 'NET-08')">内核路由表查询 (NET-08)</el-button>
-            <el-button size="small" plain @click="emit('navigate', 'DIA-01')">连通性实测 (DIA-01)</el-button>
+            <el-button size="small" plain @click="emit('navigate', 'NET-08')">内核路由表查询</el-button>
+            <el-button size="small" plain @click="emit('navigate', 'DIA-01')">连通性实测</el-button>
           </div>
           <div class="pol-stat-sub">本页仅做控制面策略推演与应急处置，不主动发包探测公网</div>
         </el-card>
@@ -393,14 +393,14 @@
         <el-divider content-position="left">来源对象（可任选一项或组合）</el-divider>
         <el-row :gutter="10">
           <el-col :span="12">
-            <el-form-item label="来源设备组（OBJ-01）">
+            <el-form-item label="来源设备组">
               <el-select v-model="pathDraft.src_device_group" filterable clearable placeholder="可选" style="width: 100%" @change="drawerDirty.markDirty()">
                 <el-option v-for="opt in objOpts.deviceGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="来源 IP 地址组（OBJ-02）">
+            <el-form-item label="来源 IP 地址组">
               <el-select v-model="pathDraft.src_group" filterable clearable placeholder="可选" style="width: 100%" @change="drawerDirty.markDirty()">
                 <el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
               </el-select>
@@ -409,7 +409,7 @@
         </el-row>
         <el-row :gutter="10">
           <el-col :span="12">
-            <el-form-item label="来源 MAC 地址组（OBJ-03）">
+            <el-form-item label="来源 MAC 地址组">
               <el-select v-model="pathDraft.src_mac_group" filterable clearable placeholder="可选" style="width: 100%" @change="drawerDirty.markDirty()">
                 <el-option v-for="opt in objOpts.macGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
               </el-select>
@@ -427,14 +427,14 @@
         <el-divider content-position="left">目的对象（可任选一项或组合）</el-divider>
         <el-row :gutter="10">
           <el-col :span="12">
-            <el-form-item label="目的 IP 地址库（OBJ-08）">
+            <el-form-item label="目的 IP 地址库">
               <el-select v-model="pathDraft.dst_ip_list" filterable clearable placeholder="如中国联通/电信/移动/自定义库" style="width: 100%" @change="drawerDirty.markDirty()">
                 <el-option v-for="lib in ipLibraries" :key="lib.id" :label="`${lib.name} (${lib.id})`" :value="lib.id" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="目的 IP 地址组（OBJ-02）">
+            <el-form-item label="目的 IP 地址组">
               <el-select v-model="pathDraft.dst_group" filterable clearable placeholder="可选" style="width: 100%" @change="drawerDirty.markDirty()">
                 <el-option v-for="opt in objOpts.ipGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
               </el-select>
@@ -448,28 +448,28 @@
         <el-divider content-position="left">协议、端口与生效时间（可选）</el-divider>
         <el-row :gutter="10">
           <el-col :span="8">
-            <el-form-item label="协议组（OBJ-06）">
+            <el-form-item label="协议组">
               <el-select v-model="pathDraft.protocol_group" filterable clearable placeholder="全部协议" style="width: 100%" @change="drawerDirty.markDirty()">
                 <el-option v-for="opt in objOpts.protocolGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="端口组（OBJ-05）">
+            <el-form-item label="端口组">
               <el-select v-model="pathDraft.port_group" filterable clearable placeholder="全部端口" style="width: 100%" @change="drawerDirty.markDirty()">
                 <el-option v-for="opt in objOpts.portGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="时间组（OBJ-07）">
+            <el-form-item label="时间组">
               <el-select v-model="pathDraft.time_group" filterable clearable placeholder="全天生效" style="width: 100%" @change="drawerDirty.markDirty()">
                 <el-option v-for="opt in objOpts.timeGroupOptions.value" :key="opt.value" :label="opt.label" :value="opt.value" />
               </el-select>
             </el-form-item>
           </el-col>
         </el-row>
-        <div class="pol-drawer-hint">提示：至少填写一项匹配条件；空对象组匹配 0 流量，不会放大为全匹配。域名组（OBJ-04）归口 DNS 关联与独立代理组件（Omnia），不在基础三层路径规则中直接匹配。</div>
+        <div class="pol-drawer-hint">提示：至少填写一项匹配条件；空对象组匹配 0 流量，不会放大为全匹配。域名组归口 DNS 关联与独立代理组件（Omnia），不在基础三层路径规则中直接匹配。</div>
 
         <el-form-item label="路径动作" required style="margin-top: 12px">
           <el-select v-model="pathDraft.action" style="width: 100%" @change="drawerDirty.markDirty()">
@@ -686,7 +686,7 @@ function customActionTone(action?: string): 'ok' | 'warn' | 'info' {
 
 function decisionLabel(d?: string): string {
   const s = String(d || '').toUpperCase()
-  if (s === 'DIRECT_WAN_D56_FALLBACK') return '原生直连（代理未就绪/D56 回退）'
+  if (s === 'DIRECT_WAN_D56_FALLBACK') return '原生直连（代理未就绪，自动直连回退）'
   if (s === 'EMERGENCY_DIRECT_BYPASS') return '原生直连（应急直连生效）'
   if (s === 'LOCAL_OR_LAN_EXEMPT') return '本机/内网豁免'
   if (s.includes('PROXY')) return '交付代理'

@@ -13,8 +13,8 @@
     - `SYS-05` 升级为结构化软件源表格 + 官方源/清华 TUNA/中科大 USTC/阿里云/腾讯云一键快捷预设 + 自定义源抽屉 + 启停/删除/保存校验回退。
     - `SYS-06` 补齐 `useFormDirty`、严格代理诚实提示与离线 `.deb` 浏览器自动计算回填 SHA256；`SYS-07` 补齐标准页头与初始化后常用入口直达。
     - `DIA-01`～`DIA-03` 将后端 `output` 字段格式化为多行终端纯文本与顶部摘要，消除原始 JSON 转义 `\n`。
-- 独立验证与制品：Go `-race`（`internal/ops`、`internal/contract`、`cmd/nexvia-api` 含 OpenAPI 零差集与 `BASE-D08` 门禁测试、`cmd/nexvia-ctl`）与 Web `typecheck`/`vite build` 通过；预检 DEB `0.23.0-base09-test8-preflight-sys1` SHA256 `52ad761ba51f83860f49e1072141d7df3ab2998ad5a753de99767d074a83d225`（无正式 ISO）。独立 Debian 13.8 KVM 实测 6 项 API（Docker 状态、APT 源保存往返、离线 `verify_update` 失败自动回退、非法 `ftp://` 源拒绝、`nexvia-base` `.deb` 自动解析、`strict_proxy` 空代理拒绝）与 6 项 Chromium 页面断言（`SYS-03`～`SYS-07` 与 `DIA-01` 纯文本输出）全部通过且零严重控制台错误；来宾正常关机 `ExitCode=0`、`OOMKilled=false`。证据位于 `out/base09/test8-sys-ui/`（`verify-sys-report.json` 及 6 张截图）。
-- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器保持独立运行，未操作 N3710/J4125，未构建正式 ISO，未提前合入 dev。
+- 独立验证与制品：Go `-race`（`internal/ops` 含 `cdrom:` 含空格源解析单测、`internal/contract`、`cmd/nexvia-api` 含 OpenAPI 零差集与 `BASE-D08` 门禁测试、`cmd/nexvia-ctl`）与 Web `typecheck`/`vite build` 通过；终版预检 DEB `0.23.0-base09-test8-preflight-sys1` SHA256 `e821b5d7d1c1bd3836b6a0d0fbe63c0d9083c35278383f2354232c184496a7b4`（无正式 ISO）。同日按用户预览反馈完成收尾：① 修复 `cdrom:[Debian GNU/Linux ...]` 方括号含空格切分；② 统一 `SYS-03` 话术为「在线安装」「离线安装」并将 4 页签重排为「应用目录与已安装 / 在线安装 / 离线安装 / Compose 部署」、任务记录卡片取消固定高度自适应视口、清除提示条字面量反引号；③ `SYS-05` 将「Debian 软件源列表」移至「内核与更新边界」下方；④ 全站（60 处面向用户文案）清除 `(D60/D69)`、`(D56)`、`(NET-XX)`、`(SYS-XX)` 等内部文档/决策编号。独立 Debian 13.8 KVM 实测 6 项 API 与 6 项 Chromium 页面断言全部通过且零严重控制台错误；来宾正常关机 `ExitCode=0`、`OOMKilled=false`。证据位于 `out/base09/test8-sys-ui/`（`verify-sys-report.json` 及 6 张截图）。
+- `BASE-09：基础系统集成、安装制品及隔离长稳` 原 test8 容器保持独立运行，已按用户授权推送最新检查点至 `origin/feature/base-09-system-integration`（跨电脑接力就绪：是）；遵循 `BASE-D11` 双轨验收门禁（72h 隔离 + 168h N3710 实机双通过前不合入 `dev`），暂未合并推送至 `dev`。
 
 ## 2026-12-29 OVW / MON / DIA / LOG / SYS 运维类页面与视口自适应高度整改
 

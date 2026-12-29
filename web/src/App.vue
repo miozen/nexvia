@@ -242,11 +242,11 @@
           <el-card shadow="never">
             <template #header>初始化后常用配置直达</template>
             <div style="display: flex; gap: 10px; flex-wrap: wrap">
-              <el-button size="small" plain @click="onSelect('NET-02')">外网设置 (NET-02)</el-button>
-              <el-button size="small" plain @click="onSelect('NET-05')">DHCP 服务 (NET-05)</el-button>
-              <el-button size="small" plain @click="onSelect('SYS-05')">Debian 软件源及更新 (SYS-05)</el-button>
-              <el-button size="small" plain @click="onSelect('SYS-08')">创建首次加密备份 (SYS-08)</el-button>
-              <el-button size="small" plain @click="onSelect('SYS-09')">管理账号及 SSH 安全 (SYS-09)</el-button>
+              <el-button size="small" plain @click="onSelect('NET-02')">外网设置</el-button>
+              <el-button size="small" plain @click="onSelect('NET-05')">DHCP 服务</el-button>
+              <el-button size="small" plain @click="onSelect('SYS-05')">Debian 软件源及更新</el-button>
+              <el-button size="small" plain @click="onSelect('SYS-08')">创建首次加密备份</el-button>
+              <el-button size="small" plain @click="onSelect('SYS-09')">管理账号及 SSH 安全</el-button>
             </div>
           </el-card>
         </div>

@@ -167,7 +167,7 @@
           <div class="nx-kpi-value">{{ connectedWanCount }} / {{ Math.max(0, cfg.wans.length - connectedWanCount) }}</div>
         </div>
         <div class="nx-kpi-card">
-          <div class="nx-kpi-label">默认出站线路（POL-02 只读）</div>
+          <div class="nx-kpi-label">默认出站线路（只读）</div>
           <div class="nx-kpi-value" style="font-size: 16px; padding-top: 4px">
             {{ cfg.policy?.default_wan || cfg.wans[0]?.name || '未配置' }}
             <el-button link size="small" type="primary" @click="emit('navigate', 'POL-02')">多 WAN 管理</el-button>
@@ -555,7 +555,7 @@
           </el-form-item>
           <el-form-item label="跨 LAN 默认隔离">
             <el-switch v-model="cfg.security.cross_lan_isolated" />
-            <span class="hint">开启后不同独立 LAN 网段间默认禁止互访，需在「ACL 访问控制 (SEC-02)」显式放行（变更建议走 120 秒试生效）</span>
+            <span class="hint">开启后不同独立 LAN 网段间默认禁止互访，需在「ACL 访问控制」显式放行（变更建议走 120 秒试生效）</span>
           </el-form-item>
           <el-form-item label="桥接流量直通安全 (bridge-nf=0)">
             <el-switch v-model="cfg.policy.disable_bridge_nf" />
@@ -613,7 +613,7 @@
         </div>
         <div class="nx-pagehead-actions">
           <StatusBadge v-if="pageDirty.dirty.value" tone="warn" label="有未保存更改" />
-          <el-button size="small" plain @click="emit('navigate', 'SEC-04')">端口映射 (SEC-04)</el-button>
+          <el-button size="small" plain @click="emit('navigate', 'SEC-04')">端口映射</el-button>
           <el-button size="small" :disabled="readonly" @click="openNatDrawer(-1)">＋ 新增自定义规则</el-button>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="commitConfig">保存并应用</el-button>
         </div>
@@ -898,7 +898,7 @@
 
       <div class="nx-notice-bar info" style="margin-bottom: 12px">
         <span>ⓘ</span>
-        <div>当前本地域：<b class="nx-mono">{{ cfg.dns.local_domain || 'home.arpa' }}</b> · 同名支持多条 A/AAAA 记录，CNAME 与同主机名 A/AAAA 互斥；Split DNS 仅改变解析结果，不绕过安全 ACL（SEC-02）。</div>
+        <div>当前本地域：<b class="nx-mono">{{ cfg.dns.local_domain || 'home.arpa' }}</b> · 同名支持多条 A/AAAA 记录，CNAME 与同主机名 A/AAAA 互斥；Split DNS 仅改变解析结果，不绕过安全 ACL。</div>
       </div>
 
       <el-card shadow="never">
@@ -963,7 +963,7 @@
         <template v-if="wanDraft.mode === 'static'">
           <el-form-item label="静态 IPv4 / CIDR"><el-input v-model="wanDraft.static_cidr" placeholder="203.0.113.2/24" /></el-form-item>
           <el-form-item label="默认网关"><el-input v-model="wanDraft.gateway" placeholder="203.0.113.1" /></el-form-item>
-          <div class="muted" style="margin-bottom: 10px">系统上游 DNS 由「DNS 设置 → 上游服务器 (DNS-03)」统一管理，避免重复策略。</div>
+          <div class="muted" style="margin-bottom: 10px">系统上游 DNS 由「DNS 设置 → 上游服务器」统一管理，避免重复策略。</div>
         </template>
         <el-form-item label="启用 IPv6 DHCPv6-PD（详细前缀/RA 在 NET-04 管理）">
           <el-switch v-model="wanDraft.enable_ipv6_pd" :disabled="wanDraft.mode === 'static'" />
@@ -1761,11 +1761,11 @@ async function removeWan(idx: number) {
   const w = cfg.value.wans[idx]
   if (!w) return
   const refs: string[] = []
-  if (cfg.value.policy?.default_wan === w.name) refs.push('默认出站线路 (POL-02)')
-  if ((cfg.value.policy?.backup_wans || []).includes(w.name)) refs.push('备用 WAN 列表 (POL-02)')
-  if ((cfg.value.policy?.line_rules || []).some((r) => r.target_wan === w.name)) refs.push('线路分流规则 (POL-03)')
-  if ((cfg.value.security?.port_forwards || []).some((p) => p.wan_name === w.name)) refs.push('端口映射 (SEC-04)')
-  if ((cfg.value.static_routes || []).some((r) => r.interface === w.interface || (w.mode === 'pppoe' && r.interface === `nxppp${w.route_table}`))) refs.push('静态路由 (NET-07)')
+  if (cfg.value.policy?.default_wan === w.name) refs.push('默认出站线路')
+  if ((cfg.value.policy?.backup_wans || []).includes(w.name)) refs.push('备用 WAN 列表')
+  if ((cfg.value.policy?.line_rules || []).some((r) => r.target_wan === w.name)) refs.push('线路分流规则')
+  if ((cfg.value.security?.port_forwards || []).some((p) => p.wan_name === w.name)) refs.push('端口映射')
+  if ((cfg.value.static_routes || []).some((r) => r.interface === w.interface || (w.mode === 'pppoe' && r.interface === `nxppp${w.route_table}`))) refs.push('静态路由')
   if (refs.length) {
     notifyError(`无法删除外网线路「${w.name}」`, `仍被以下模块引用：${refs.join('、')}，请先解除引用。`)
     return
@@ -1785,9 +1785,9 @@ async function removeLan(idx: number, name: string) {
   const l = cfg.value.lans[idx]
   if (!l) return
   const refs: string[] = []
-  if ((cfg.value.vlans || []).some((v) => v.lan_name === l.name)) refs.push('VLAN 管理 (NET-06)')
-  if ((cfg.value.static_routes || []).some((r) => r.interface === l.bridge_name)) refs.push('静态路由 (NET-07)')
-  if ((cfg.value.security?.static_neighbors || []).some((n) => n.interface === l.bridge_name)) refs.push('静态邻居绑定 (SEC-05)')
+  if ((cfg.value.vlans || []).some((v) => v.lan_name === l.name)) refs.push('VLAN 管理')
+  if ((cfg.value.static_routes || []).some((r) => r.interface === l.bridge_name)) refs.push('静态路由')
+  if ((cfg.value.security?.static_neighbors || []).some((n) => n.interface === l.bridge_name)) refs.push('静态邻居绑定')
   if (refs.length) {
     notifyError(`无法删除内网「${formatLogicalName(name)}」`, `仍被以下模块引用：${refs.join('、')}，请先解除引用。`)
     return

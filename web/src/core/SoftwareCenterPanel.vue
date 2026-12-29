@@ -3,7 +3,7 @@
     <div class="nx-notice-bar" style="margin-bottom: 12px">
       <span>ⓘ</span>
       <div>
-        NexVia 组件中心统一管理系统公共能力（如 Docker 走 Debian 软件源安装）、在线 URL/GitHub 拉取安装、纯 Compose YAML 编排与离线 `.deb` 安装。基础路由默认不安装任何可选应用，应用独立备份与基础系统备份严格隔离。
+        NexVia 组件中心统一管理系统公共能力（如 Docker 走 Debian 软件源安装）、在线安装、离线安装与纯 Compose YAML 编排。基础路由默认不安装任何可选应用，应用独立备份与基础系统备份严格隔离。
       </div>
     </div>
 
@@ -55,8 +55,9 @@
             <el-radio-button value="available">可安装 ({{ apps.length - installedCount }})</el-radio-button>
           </el-radio-group>
           <span style="flex: 1" />
-          <el-button size="small" plain @click="activeTab = 'url'">在线拉取安装 (.deb URL)</el-button>
-          <el-button size="small" plain @click="activeTab = 'compose'">纯 YAML Compose 部署</el-button>
+          <el-button size="small" plain @click="activeTab = 'url'">在线安装</el-button>
+          <el-button size="small" plain @click="activeTab = 'offline'">离线安装</el-button>
+          <el-button size="small" plain @click="activeTab = 'compose'">Compose 部署</el-button>
           <el-button size="small" @click="loadAll">
             <NxIcon name="refresh" :size="14" style="margin-right: 4px" />刷新列表
           </el-button>
@@ -93,14 +94,14 @@
                   :disabled="!isSuperAdmin || busy"
                   @click="activeTab = app.manifest.deploy_type === 'docker_compose' ? 'compose' : 'url'"
                 >
-                  {{ app.manifest.deploy_type === 'docker_compose' ? 'Compose 部署' : '在线拉取安装' }}
+                  {{ app.manifest.deploy_type === 'docker_compose' ? 'Compose 部署' : '在线安装' }}
                 </el-button>
                 <el-button
                   v-if="app.manifest.deploy_type !== 'docker_compose'"
                   size="small"
                   :disabled="!isSuperAdmin || busy"
                   @click="activeTab = 'offline'"
-                >离线上传</el-button>
+                >离线安装</el-button>
               </template>
               <template v-else>
                 <el-button
@@ -129,12 +130,12 @@
         </div>
       </el-tab-pane>
 
-      <!-- Tab 2: 在线拉取安装（URL / GitHub Release .deb） -->
-      <el-tab-pane label="在线拉取安装 (URL / GitHub)" name="url">
+      <!-- Tab 2: 在线安装 -->
+      <el-tab-pane label="在线安装" name="url">
         <div class="nx-notice-bar" style="margin-bottom: 12px">
           <span>ⓘ</span>
           <div>
-            直接粘贴 `.deb` 下载链接（如 GitHub Releases 直链），后台按所选出站自动拉取、解析包信息并计算 SHA256，无需手动下载上传，也无需提供签名 URL；安装前由超级管理员确认风险即可执行。
+            直接粘贴 .deb 下载链接（如 GitHub Releases 直链），后台按所选出站自动拉取、解析包信息并计算 SHA256，无需先手动下载再上传；安装前由超级管理员确认风险即可执行。
           </div>
         </div>
 
@@ -157,7 +158,7 @@
           </el-form-item>
           <el-form-item>
             <el-button type="primary" :disabled="!isSuperAdmin || busy || !urlForm.url.trim()" :loading="busy" @click="inspectUrlDeb">
-              在线拉取并解析包信息
+              获取并解析包信息
             </el-button>
           </el-form-item>
         </el-form>
@@ -191,12 +192,69 @@
         </el-card>
       </el-tab-pane>
 
-      <!-- Tab 3: 纯 Compose YAML 部署（去掉独立 .env 框） -->
+      <!-- Tab 3: 离线安装 -->
+      <el-tab-pane label="离线安装" name="offline">
+        <div class="offline-fill-wrap">
+          <el-card shadow="never" style="margin-bottom: 14px">
+            <template #header>本地 .deb 离线安装（自动提取元数据，无需手写配置文件）</template>
+            <el-form label-width="130px" size="small" style="max-width: 760px">
+              <el-form-item label="选择本地 .deb">
+                <input type="file" accept=".deb" @change="onOfflineFilePicked" />
+                <div v-if="offlineForm.filename" class="nx-mono" style="font-size: 12px; margin-top: 4px; color: var(--nx-muted)">
+                  已选择：{{ offlineForm.filename }}（{{ formatSize(offlineForm.sizeBytes) }}）
+                </div>
+              </el-form-item>
+            </el-form>
+
+            <template v-if="offlineInspect">
+              <el-descriptions :column="2" border size="small" style="margin: 10px 0">
+                <el-descriptions-item label="包名"><span class="nx-mono">{{ offlineInspect.package }}</span></el-descriptions-item>
+                <el-descriptions-item label="版本"><span class="nx-mono">{{ offlineInspect.version }}</span></el-descriptions-item>
+                <el-descriptions-item label="架构">
+                  <StatusBadge :tone="offlineInspect.arch_ok ? 'ok' : 'err'" :label="offlineInspect.architecture" />
+                </el-descriptions-item>
+                <el-descriptions-item label="SHA256"><span class="nx-mono">{{ offlineInspect.sha256 }}</span></el-descriptions-item>
+                <el-descriptions-item label="简介" :span="2">{{ offlineInspect.description || '-' }}</el-descriptions-item>
+              </el-descriptions>
+              <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px">
+                <el-checkbox v-model="offlineRiskAccepted">我已核实该离线包的来源与 SHA256，确认自行承担 DEB 宿主机安装风险</el-checkbox>
+                <el-button
+                  type="warning"
+                  size="small"
+                  :disabled="!isSuperAdmin || busy || !offlineInspect.arch_ok || !offlineRiskAccepted"
+                  :loading="busy"
+                  @click="installOfflineDeb"
+                >确认风险并离线安装</el-button>
+              </div>
+            </template>
+          </el-card>
+
+          <el-card shadow="never" class="tasks-fill-card">
+            <template #header>应用安装与生命周期任务记录</template>
+            <el-table :data="tasks" size="small" border empty-text="暂无应用安装或生命周期任务记录" style="width: 100%; flex: 1">
+              <el-table-column prop="task_id" label="任务 ID" width="210" />
+              <el-table-column prop="app_id" label="应用 ID" width="130" />
+              <el-table-column prop="action" label="动作" width="100" />
+              <el-table-column label="状态" width="120">
+                <template #default="{ row }">
+                  <StatusBadge :tone="taskTone(row.status)" :label="row.status" />
+                </template>
+              </el-table-column>
+              <el-table-column label="开始时间" width="175">
+                <template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.started_at_utc) }}</span></template>
+              </el-table-column>
+              <el-table-column prop="error" label="失败/恢复说明" min-width="220" />
+            </el-table>
+          </el-card>
+        </div>
+      </el-tab-pane>
+
+      <!-- Tab 4: 纯 Compose YAML 部署（排在最后） -->
       <el-tab-pane label="Compose 部署" name="compose">
         <div class="nx-notice-bar" style="margin-bottom: 12px">
           <span>ⓘ</span>
           <div>
-            直接填写应用名称与标准 Docker Compose YAML（环境变量、端口与数据卷全部直接在 YAML 中配置，无需额外 `.env` 框），运行期默认不向 WAN 暴露。
+            直接填写应用名称与标准 Docker Compose YAML（环境变量、端口与数据卷全部直接在 YAML 中配置，无需额外 .env 框），运行期默认不向 WAN 暴露。
           </div>
         </div>
 
@@ -261,61 +319,6 @@
           show-icon
           :closable="false"
         />
-      </el-tab-pane>
-
-      <!-- Tab 4: 离线安装与任务记录 -->
-      <el-tab-pane label="离线安装与任务" name="offline">
-        <el-card shadow="never" style="margin-bottom: 14px">
-          <template #header>本地 `.deb` 离线安装（自动提取元数据，无需手写 JSON）</template>
-          <el-form label-width="130px" size="small" style="max-width: 760px">
-            <el-form-item label="选择本地 .deb">
-              <input type="file" accept=".deb" @change="onOfflineFilePicked" />
-              <div v-if="offlineForm.filename" class="nx-mono" style="font-size: 12px; margin-top: 4px; color: var(--nx-muted)">
-                已选择：{{ offlineForm.filename }}（{{ formatSize(offlineForm.sizeBytes) }}）
-              </div>
-            </el-form-item>
-          </el-form>
-
-          <template v-if="offlineInspect">
-            <el-descriptions :column="2" border size="small" style="margin: 10px 0">
-              <el-descriptions-item label="包名"><span class="nx-mono">{{ offlineInspect.package }}</span></el-descriptions-item>
-              <el-descriptions-item label="版本"><span class="nx-mono">{{ offlineInspect.version }}</span></el-descriptions-item>
-              <el-descriptions-item label="架构">
-                <StatusBadge :tone="offlineInspect.arch_ok ? 'ok' : 'err'" :label="offlineInspect.architecture" />
-              </el-descriptions-item>
-              <el-descriptions-item label="SHA256"><span class="nx-mono">{{ offlineInspect.sha256 }}</span></el-descriptions-item>
-              <el-descriptions-item label="简介" :span="2">{{ offlineInspect.description || '-' }}</el-descriptions-item>
-            </el-descriptions>
-            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px">
-              <el-checkbox v-model="offlineRiskAccepted">我已核实该离线包的来源与 SHA256，确认自行承担 DEB 宿主机安装风险</el-checkbox>
-              <el-button
-                type="warning"
-                size="small"
-                :disabled="!isSuperAdmin || busy || !offlineInspect.arch_ok || !offlineRiskAccepted"
-                :loading="busy"
-                @click="installOfflineDeb"
-              >确认风险并安装</el-button>
-            </div>
-          </template>
-        </el-card>
-
-        <el-card shadow="never">
-          <template #header>应用安装与生命周期任务记录</template>
-          <el-table :data="tasks" size="small" border empty-text="暂无应用安装或生命周期任务记录">
-            <el-table-column prop="task_id" label="任务 ID" width="210" />
-            <el-table-column prop="app_id" label="应用 ID" width="130" />
-            <el-table-column prop="action" label="动作" width="100" />
-            <el-table-column label="状态" width="120">
-              <template #default="{ row }">
-                <StatusBadge :tone="taskTone(row.status)" :label="row.status" />
-              </template>
-            </el-table-column>
-            <el-table-column label="开始时间" width="175">
-              <template #default="{ row }"><span class="nx-mono">{{ formatLocalDateTime(row.started_at_utc) }}</span></template>
-            </el-table-column>
-            <el-table-column prop="error" label="失败/恢复说明" min-width="220" />
-          </el-table>
-        </el-card>
       </el-tab-pane>
     </el-tabs>
 
@@ -843,6 +846,24 @@ onMounted(loadAll)
   flex-wrap: wrap;
   padding-top: 6px;
   border-top: 1px solid var(--nx-border);
+}
+
+.offline-fill-wrap {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - var(--nx-top-h, 57px) - 245px);
+}
+
+.tasks-fill-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.tasks-fill-card :deep(.el-card__body) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
 }
 
 .compose-yaml-input :deep(textarea) {

@@ -68,6 +68,17 @@ func TestAPTSourcesRoundTripAndValidation(t *testing.T) {
 	}
 }
 
+func TestParseAPTSourcesListCdromWithSpaces(t *testing.T) {
+	line := "deb cdrom:[Debian GNU/Linux 13.4.0 _Trixie_ - Official amd64 DVD Binary-1 20260314-09:50]/ trixie contrib main non-free-firmware\n"
+	parsed := ParseAPTSourcesList(line, false, "/etc/apt/sources.list")
+	if len(parsed) != 1 {
+		t.Fatalf("expected 1 cdrom entry, got %d", len(parsed))
+	}
+	if !strings.HasPrefix(parsed[0].URI, "cdrom:[Debian GNU/Linux") || parsed[0].Suites != "trixie" || parsed[0].Components != "contrib main non-free-firmware" {
+		t.Fatalf("unexpected cdrom parse result: %+v", parsed[0])
+	}
+}
+
 func TestInspectDEBFromURLStrictProxyRejectsEmptyProxy(t *testing.T) {
 	_, _, err := InspectDEBFromURL(context.Background(), "https://github.com/example/app/releases/download/v1.0/app.deb", "strict_proxy", "")
 	if err == nil || !strings.Contains(err.Error(), "拒绝降级直连") {

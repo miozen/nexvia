@@ -79,6 +79,37 @@ func ValidateAPTSourceEntry(e APTSourceEntry) error {
 	return nil
 }
 
+// splitAPTTokens splits an APT sources.list line into whitespace-delimited tokens
+// while keeping bracketed blocks (like [signed-by=...] or cdrom:[Debian GNU/Linux ...]) intact.
+func splitAPTTokens(s string) []string {
+	var tokens []string
+	var cur strings.Builder
+	inBracket := false
+	for _, r := range s {
+		switch r {
+		case '[':
+			inBracket = true
+			cur.WriteRune(r)
+		case ']':
+			inBracket = false
+			cur.WriteRune(r)
+		case ' ', '\t':
+			if inBracket {
+				cur.WriteRune(r)
+			} else if cur.Len() > 0 {
+				tokens = append(tokens, cur.String())
+				cur.Reset()
+			}
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	if cur.Len() > 0 {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens
+}
+
 // ParseAPTSourcesList parses a classic .list file into structured APTSourceEntry items.
 func ParseAPTSourcesList(content string, managed bool, origin string) []APTSourceEntry {
 	out := []APTSourceEntry{}
@@ -110,8 +141,7 @@ func ParseAPTSourcesList(content string, managed bool, origin string) []APTSourc
 				continue
 			}
 		}
-		// Strip optional [options] bracket block for simple parsing while preserving tokens.
-		fields := strings.Fields(body)
+		fields := splitAPTTokens(body)
 		if len(fields) < 4 {
 			pendingName = ""
 			continue
@@ -122,10 +152,7 @@ func ParseAPTSourcesList(content string, managed bool, origin string) []APTSourc
 			continue
 		}
 		pos := 1
-		if strings.HasPrefix(fields[pos], "[") {
-			for pos < len(fields) && !strings.HasSuffix(fields[pos], "]") {
-				pos++
-			}
+		if strings.HasPrefix(fields[pos], "[") && strings.HasSuffix(fields[pos], "]") {
 			pos++
 		}
 		if pos+2 >= len(fields) {
@@ -138,7 +165,11 @@ func ParseAPTSourcesList(content string, managed bool, origin string) []APTSourc
 		comps := strings.Join(fields[pos+2:], " ")
 		name := pendingName
 		if name == "" {
-			name = fmt.Sprintf("%s (%s)", uri, suite)
+			if strings.HasPrefix(uri, "cdrom:") {
+				name = fmt.Sprintf("本地安装介质 (%s)", suite)
+			} else {
+				name = fmt.Sprintf("%s (%s)", uri, suite)
+			}
 		}
 		out = append(out, APTSourceEntry{
 			ID:         fmt.Sprintf("%s-%d", filepath.Base(origin), idx),
