@@ -55,7 +55,8 @@ var DangerousLinuxCaps = map[string]bool{
 // ComposePolicyOptions governs final resolved Compose security inspection (R04).
 type ComposePolicyOptions struct {
 	AppID               string
-	RequirePinnedDigest bool // Enforce pinned @sha256: or reject :latest mutable tags
+	RequirePinnedDigest bool // Enforce pinned @sha256: digest
+	AllowMutableTag     bool // Allow official rolling tags like :latest (records warning; runtime still enforces --pull=never + digest lock)
 	AllowBuild          bool // Default false: prevents build bypass during up
 	AllowPrivileged     bool // Default false: explicit superadmin approval required
 	AllowHostNetwork    bool // Default false: explicit superadmin approval required
@@ -71,6 +72,7 @@ type ComposeInspectionReport struct {
 	Services              []string `json:"services"`
 	Images                []string `json:"images"`
 	Violations            []string `json:"violations,omitempty"`
+	Warnings              []string `json:"warnings,omitempty"`
 }
 
 // ResolvedComposeLock persists the verified snapshot hash & external resource hashes
@@ -150,7 +152,11 @@ func InspectResolvedComposeJSON(resolvedJSON []byte, opts ComposePolicyOptions) 
 			if opts.RequirePinnedDigest && !hasDigest {
 				addViolation("ERR_COMPOSE_UNPINNED_IMAGE", fmt.Sprintf("service %q image %q must be pinned by @sha256: digest", name, imgStr))
 			} else if !hasDigest && (strings.HasSuffix(imgStr, ":latest") || !strings.Contains(imgStr[strings.LastIndex(imgStr, "/")+1:], ":")) {
-				addViolation("ERR_COMPOSE_MUTABLE_TAG", fmt.Sprintf("service %q uses mutable :latest or untagged image %q", name, imgStr))
+				if opts.AllowMutableTag {
+					rep.Warnings = append(rep.Warnings, fmt.Sprintf("WARN_COMPOSE_MUTABLE_TAG: service %q uses rolling tag %q; NexVia will lock actual pulled digest and enforce --pull=never on restart", name, imgStr))
+				} else {
+					addViolation("ERR_COMPOSE_MUTABLE_TAG", fmt.Sprintf("service %q uses mutable :latest or untagged image %q", name, imgStr))
+				}
 			}
 		}
 
@@ -431,21 +437,41 @@ type ComposeTemplate struct {
 func BuiltinComposeTemplates() map[string]ComposeTemplate {
 	paopaoYAML := `services:
   paopaodns:
-    image: sliamb/paopaodns:2025.03
+    image: sliamb/paopaodns:latest
+    container_name: paopaodns
     restart: unless-stopped
     ports:
       - "127.0.0.1:5353:53/udp"
       - "127.0.0.1:5353:53/tcp"
+      # 如需供独立网络空间的 NexProxy (sing-box) 引用，可取消下方注释并替换为路由器 LAN 管理 IP（严禁 0.0.0.0）：
+      # - "10.10.10.1:5353:53/udp"
+      # - "10.10.10.1:5353:53/tcp"
     environment:
       - TZ=Asia/Shanghai
       - UPDATE=weekly
       - DNS_SERVERNAME=PaoPaoDNS
+      - CNAUTO=yes
+      - CNFALL=yes
+      - CN_TRACKER=yes
+      - IPV6=yes
+      - SHUFFLE=lite
+      - USE_HOSTS=no
+      - HTTP_FILE=no
+      - ADDINFO=no
+      # --- 进阶可选参数（按需取消注释，勿将 CUSTOM_FORWARD 指回路由器自身 :53 防回环）---
+      # - SOCKS5=127.0.0.1:1080
+      # - CUSTOM_FORWARD=127.0.0.1:5335
+      # - AUTO_FORWARD=no
+      # - AUTO_FORWARD_CHECK=no
+      # - USE_MARK_DATA=no
+      # - SAFEMODE=no
     volumes:
       - /var/lib/nexvia/apps/paopaodns/data:/data
 `
 	substoreYAML := `services:
   substore:
-    image: xream/sub-store:2.14.0
+    image: xream/sub-store:latest
+    container_name: substore
     restart: unless-stopped
     ports:
       - "127.0.0.1:3001:3001/tcp"
@@ -460,16 +486,16 @@ func BuiltinComposeTemplates() map[string]ComposeTemplate {
 		"paopaodns": {
 			AppID:           "paopaodns",
 			DisplayName:     "PaoPaoDNS",
-			Summary:         "可选本地递归与缓存 DNS 服务，默认仅监听 127.0.0.1:5353，不抢占系统 :53 端口，可作为系统 DNS 或代理服务的显式上游。",
-			ImageSource:     "docker.io/sliamb/paopaodns（建议生产按需固定为 @sha256: 摘要）",
-			VersionNote:     "固定版本标签 2025.03（禁止使用 :latest 可变标签）；仅绑定回环端口，基础软路由不依赖此组件。",
+			Summary:         "官方递归与智能分流 DNS 服务（sliamb/paopaodns:latest）；默认监听 127.0.0.1:5353，供 DNS-03（DHCP 链路）及 NexProxy (sing-box) 引用。",
+			ImageSource:     "docker.io/sliamb/paopaodns:latest（拉取后自动记录实际镜像摘要，平时重启强制 --pull=never 不漂移）",
+			VersionNote:     "官方滚动标签 latest；不抢占系统 :53，不向 WAN 暴露，基础软路由不依赖此组件。",
 			WebPort:         0,
 			RuntimeOutbound: "direct_wan",
 			UpdaterOutbound: "strict_proxy",
 			ComposeYAML:     paopaoYAML,
 			TemplateYAML:    paopaoYAML,
 			DefaultEnv: map[string]string{
-				"PAOPAO_IMAGE": "sliamb/paopaodns:2025.03",
+				"PAOPAO_IMAGE": "sliamb/paopaodns:latest",
 				"PAOPAO_PORT":  "5353",
 				"TZ":           "Asia/Shanghai",
 			},
@@ -478,15 +504,15 @@ func BuiltinComposeTemplates() map[string]ComposeTemplate {
 			AppID:           "substore",
 			DisplayName:     "Sub-Store",
 			Summary:         "可选独立订阅转换与聚合管理服务，默认仅监听 127.0.0.1:3001，不向 WAN 暴露，运行直连、拉取更新可独立选择代理。",
-			ImageSource:     "docker.io/xream/sub-store（建议生产按需固定为 @sha256: 摘要）",
-			VersionNote:     "固定版本标签 2.14.0（禁止使用 :latest 可变标签）；仅绑定回环端口，数据隔离于 /var/lib/nexvia/apps/substore/data。",
+			ImageSource:     "docker.io/xream/sub-store:latest（拉取后自动记录实际镜像摘要，平时重启强制 --pull=never 不漂移）",
+			VersionNote:     "官方滚动标签 latest；仅绑定回环端口，数据隔离于 /var/lib/nexvia/apps/substore/data。",
 			WebPort:         3001,
 			RuntimeOutbound: "direct_wan",
 			UpdaterOutbound: "strict_proxy",
 			ComposeYAML:     substoreYAML,
 			TemplateYAML:    substoreYAML,
 			DefaultEnv: map[string]string{
-				"SUBSTORE_IMAGE": "xream/sub-store:2.14.0",
+				"SUBSTORE_IMAGE": "xream/sub-store:latest",
 				"SUBSTORE_PORT":  "3001",
 				"TZ":             "Asia/Shanghai",
 			},

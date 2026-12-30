@@ -22,6 +22,11 @@
       <SoftwareCenterPanel :role="role" />
     </template>
 
+    <!-- DNS-02: 自建 DNS（PaoPaoDNS），与「扩展服务 → PaoPaoDNS」共享同一管理视图 -->
+    <template v-else-if="activeId === 'DNS-02'">
+      <PaoPaoDNSPanel :role="role" @navigate="(id) => emit('navigate', id)" />
+    </template>
+
     <!-- SYS-04: Docker 公共运行环境（优先通过官方 Debian 软件源安装，SYS-D01） -->
     <template v-else-if="activeId === 'SYS-04'">
       <el-card shadow="never" style="margin-bottom: 14px">
@@ -196,10 +201,12 @@ import { useFormDirty } from './composables'
 import { confirmDanger } from './confirm'
 import { notifyError, notifySuccess } from './notify'
 import NxIcon from './NxIcon.vue'
+import PaoPaoDNSPanel from './PaoPaoDNSPanel.vue'
 import SoftwareCenterPanel from './SoftwareCenterPanel.vue'
 import StatusBadge from './StatusBadge.vue'
 
 const props = defineProps<{ activeId: string; role: string }>()
+const emit = defineEmits<{ (e: 'navigate', id: string): void }>()
 const isSuperAdmin = computed(() => props.role === 'superadmin')
 const submitLock = createSubmitLock()
 const compDirty = useFormDirty('components-ext')

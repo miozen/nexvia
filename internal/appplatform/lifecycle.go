@@ -475,7 +475,7 @@ func BuiltinCatalogManifests() []AppManifest {
 			Artifacts:       ArtifactsSpec{SourceType: "official_online", Files: []ArtifactFile{{Path: "paopaodns.tar.gz", SHA256: placeholderDigest}}, Signature: SignatureSpec{Scheme: "minisign"}},
 			Runtime:         RuntimeSpec{HealthCheck: HealthCheckSpec{Type: "tcp", Target: "127.0.0.1:5353"}, OutboundDefaults: OutboundDefaults{Runtime: "direct_wan", Updater: "strict_proxy"}},
 			Network:         NetworkSpec{Listeners: []ListenerSpec{{Bind: "127.0.0.1", Port: 5353, Protocol: "both", Scope: "loopback"}}, DefaultWANExpose: false},
-			UIEntry:         UIEntrySpec{Mode: "background_service", MenuSlot: "none", ServiceEndpoints: []ServiceEndpoint{{Type: "dns", Address: "127.0.0.1:5353", Protocol: "both"}}},
+			UIEntry:         UIEntrySpec{Mode: "standard_schema", MenuSlot: "extensions", ServiceEndpoints: []ServiceEndpoint{{Type: "dns", Address: "127.0.0.1:5353", Protocol: "both"}}},
 			Capabilities:    []string{CapDNSProvider, CapOutboundPolicy, CapHealthReport, CapLogsAlerts},
 			Data:            DataSpec{ConfigDir: "/etc/nexvia/apps/paopaodns", DataDir: "/var/lib/nexvia/apps/paopaodns", UninstallKeepDataDefault: true},
 		},

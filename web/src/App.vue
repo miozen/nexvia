@@ -195,6 +195,7 @@
         <DynamicAppPanel
           v-else-if="activeId === 'EXT' || activeId.startsWith('APP:')"
           :entry="activeDynamicEntry"
+          :role="session.role"
           :readonly="session.role === 'readonly'"
           @navigate="onSelect"
         />
@@ -208,6 +209,7 @@
           v-else-if="R4_COMP_MENU_IDS.includes(activeId)"
           :active-id="activeId"
           :role="session.role"
+          @navigate="onSelect"
         />
         <div v-else-if="activeId === 'SYS-07'">
           <div class="nx-pagehead">

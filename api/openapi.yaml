@@ -660,6 +660,29 @@ paths:
       responses:
         "200":
           description: Resolved Compose inspection report
+  /api/v1/apps/paopaodns/status:
+    get:
+      summary: Inspect PaoPaoDNS container status, image digest, bound endpoints, and Compose YAML
+      responses:
+        "200":
+          description: PaoPaoDNS live status snapshot
+  /api/v1/apps/paopaodns/rules:
+    get:
+      summary: Read whitelisted PaoPaoDNS /data custom rule files
+      responses:
+        "200":
+          description: Whitelisted PaoPaoDNS rule files
+    post:
+      summary: Save or reset a whitelisted PaoPaoDNS /data custom rule file with LF normalization (BASE-D08 gated)
+      responses:
+        "200":
+          description: Updated rule file metadata
+  /api/v1/apps/paopaodns/diag:
+    post:
+      summary: Run read-only official PaoPaoDNS diagnostic tools (test.sh, whoami.03k.org, dig, container logs)
+      responses:
+        "200":
+          description: Diagnostic execution output
   /api/v1/apps/publishers:
     get:
       summary: List trusted publisher public keys (APP-02)

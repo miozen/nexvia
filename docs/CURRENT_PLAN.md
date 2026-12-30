@@ -1,5 +1,13 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-30 DNS-02：自建 DNS（PaoPaoDNS）官方接入方案与三页签管理界面落地（WIP，固定 test9 双轨继续）
+
+- 按用户确认方案完成 `DNS-02：自建 DNS（PaoPaoDNS）` / `SYS-03：组件管理中心` 的官方接入与精简管理界面落地：
+  - **Compose 模板与 `:latest` 策略**（`internal/appplatform/compose.go`、`cmd/nexvia-ctl/main.go`）：预置模板切换为官方 `sliamb/paopaodns:latest`（附带常用默认环境变量与注释好进阶参数及 LAN IP 绑定示例）；Compose 校验新增 `AllowMutableTag`（放行 `:latest` 并输出 `WARN_COMPOSE_MUTABLE_TAG`，运行时继续强制 `--pull=never` 与实际镜像摘要记录）并自动注入路由器真实 LAN IP 至 `AllowedLANBindIPs`（放行 `10.10.10.1:5353` 供 `NexProxy`/`sing-box` 引用，继续硬拒绝 `0.0.0.0` WAN 暴露与核心 53 端口冲突）。
+  - **后端状态、官方检测与 `/data` 规则白名单**（`internal/appplatform/paopaodns.go`、`paopaodns_test.go`、`cmd/nexvia-api/main.go`、`api/openapi.yaml`）：新增 `/api/v1/apps/paopaodns/{status,rules,diag}`（OpenAPI 双向零差集 149/149），提供容器状态/镜像摘要/端点与 `sing-box` 引用片段、官方 5 份 `/data` 自定义规则文件白名单 LF 归一化编辑与 `.bak` 恢复默认、以及官方 `test.sh` / `whoami.03k.org` / `dig` / 容器日志诊断；`paopaodns/rules` 写操作继续严格受 BASE-D08 门禁保护。
+  - **三页签精简管理界面与菜单归位**（`web/src/core/PaoPaoDNSPanel.vue`、`DynamicAppPanel.vue`、`ComponentsExtPanel.vue`、`lifecycle.go`）：将 `paopaodns` 的 `menu_slot` 设为 `extensions`（安装后自动注册到「应用服务 → 扩展服务 → PaoPaoDNS」，`DNS-02` 共享同一视图），分为「运行与检测」「自定义规则文件」「Compose 配置与备份」三页签。
+- 验证：全量 `go test -race -count=1 ./cmd/... ./internal/...`（20/20 包 PASS，含 OpenAPI 149/149 零差集）、Web `typecheck`/`vite build` PASS；开发预检 DEB `0.23.0-base09-test9-preflight-paopao1`（SHA256 `3cd2e9c41ec586cfaaf3ab430311e700b7798c0e51db9da998bdc35048153bef`）在独立 Debian 13.8 KVM + 无头 Chromium 通过 `PAOPAO_VERIFY_API_PASS` / `PAOPAO_VERIFY_BROWSER_PASS`（零 SEVERE 控制台错误、9 服务 active）。固定 test9 双轨与 test8 容器零干扰运行，未构建正式 ISO、未操作 N3710/J4125、未合入 `dev`。
+
 ## 2026-12-30 test9 现场记录 01～07 定向整改与独立验证收口（WIP，固定 test9 双轨继续）
 
 - Antigravity 已在任务分支 `feature/base-09-system-integration` 完成 [test9 现场记录 01～07](reviews/BASE09_TEST9_CANDIDATE_2026_12_29.md#6-n3710-用户实测待核查事项) 全部定向修复与独立 Debian 13.8 KVM + 无头 Chromium 真实验证，详细根因、改动、证据摘要与准入评估见 [现场整改与验证报告](reviews/TEST9_FIELD_REMEDIATION_2026_12_30.md)：

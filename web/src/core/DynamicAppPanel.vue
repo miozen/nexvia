@@ -33,6 +33,14 @@
         </div>
       </div>
 
+      <PaoPaoDNSPanel
+        v-if="entry.app_id === 'paopaodns'"
+        :role="role"
+        :readonly="readonly"
+        @navigate="(id) => emit('navigate', id)"
+      />
+
+      <template v-else>
       <el-card shadow="never" style="margin-bottom: 14px">
         <template #header>应用状态与访问边界</template>
         <el-descriptions :column="2" border size="small">
@@ -84,6 +92,7 @@
           <el-table-column prop="protocol" label="协议" width="100" />
         </el-table>
       </el-card>
+      </template>
     </template>
   </div>
 </template>
@@ -93,6 +102,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { apiRequest, formatErrorMessage } from './api'
 import JumpLink from './JumpLink.vue'
 import { notifyError, notifySuccess } from './notify'
+import PaoPaoDNSPanel from './PaoPaoDNSPanel.vue'
 import StatusBadge from './StatusBadge.vue'
 
 export interface DynamicServiceEntry {
@@ -114,6 +124,7 @@ export interface DynamicServiceEntry {
 
 const props = defineProps<{
   entry: DynamicServiceEntry | null
+  role?: string
   readonly: boolean
 }>()
 

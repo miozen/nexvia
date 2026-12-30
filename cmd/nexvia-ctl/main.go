@@ -1490,9 +1490,19 @@ func main() {
 				} else {
 					return nil, fmt.Errorf("compose_yaml or resolved_json is required")
 				}
+				var lanIPs []string
+				if curCfg, err := cfgStore.CurrentConfig(); err == nil {
+					for _, l := range curCfg.LANs {
+						if pfx, perr := netip.ParsePrefix(l.CIDR); perr == nil {
+							lanIPs = append(lanIPs, pfx.Addr().String())
+						}
+					}
+				}
 				rep, valErr := appplatform.InspectResolvedComposeJSON(resJSON, appplatform.ComposePolicyOptions{
 					AppID:               p.AppID,
 					RequirePinnedDigest: p.RequirePinnedDigest,
+					AllowMutableTag:     !p.RequirePinnedDigest,
+					AllowedLANBindIPs:   lanIPs,
 				})
 				errMsg := ""
 				if valErr != nil {
@@ -1506,10 +1516,52 @@ func main() {
 					resp["admitted"] = rep.Admitted
 					resp["resolved_sha256"] = rep.ResolvedSHA256
 					resp["violations"] = rep.Violations
+					resp["warnings"] = rep.Warnings
 					resp["services"] = rep.Services
 					resp["images"] = rep.Images
 				}
 				return resp, nil
+			},
+			"app_paopaodns_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				lanIP := ""
+				if curCfg, err := cfgStore.CurrentConfig(); err == nil {
+					for _, l := range curCfg.LANs {
+						if pfx, perr := netip.ParsePrefix(l.CIDR); perr == nil {
+							lanIP = pfx.Addr().String()
+							if l.IsManagement {
+								break
+							}
+						}
+					}
+				}
+				return appplatform.ReadPaoPaoStatus(ctx, appplatform.DefaultPaoPaoDataDir, appplatform.DefaultPaoPaoComposeDir, lanIP), nil
+			},
+			"app_paopaodns_rules_get": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return map[string]any{
+					"data_dir": appplatform.DefaultPaoPaoDataDir,
+					"files":    appplatform.ListPaoPaoRuleFiles(appplatform.DefaultPaoPaoDataDir),
+				}, nil
+			},
+			"app_paopaodns_rules_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					Name    string `json:"name"`
+					Content string `json:"content"`
+					Reset   bool   `json:"reset"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if p.Reset {
+					return appplatform.ResetPaoPaoRuleFile(appplatform.DefaultPaoPaoDataDir, p.Name)
+				}
+				return appplatform.SavePaoPaoRuleFile(appplatform.DefaultPaoPaoDataDir, p.Name, p.Content)
+			},
+			"app_paopaodns_diag": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p appplatform.PaoPaoDiagRequest
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return appplatform.RunPaoPaoDiag(ctx, p)
 			},
 			"app_publishers_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return map[string]any{"publishers": appPlatform.Trust.ListKeys()}, nil

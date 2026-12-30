@@ -178,6 +178,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/apps/rollback", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_rollback")))
 	mux.HandleFunc("/api/v1/apps/backup/list", s.requireAuth(true, nil, s.proxyCtl("app_backup_list")))
 	mux.HandleFunc("/api/v1/apps/backup/restore", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_backup_restore")))
+	// PaoPaoDNS extension diagnostics, live status & /data rule file management
+	mux.HandleFunc("/api/v1/apps/paopaodns/status", s.requireAuth(false, nil, s.proxyCtlGet("app_paopaodns_status")))
+	mux.HandleFunc("/api/v1/apps/paopaodns/rules", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			s.requireAuth(false, nil, s.proxyCtlGet("app_paopaodns_rules_get"))(w, r)
+		case http.MethodPost:
+			s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("app_paopaodns_rules_save"))(w, r)
+		default:
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		}
+	})
+	mux.HandleFunc("/api/v1/apps/paopaodns/diag", s.requireAuth(true, nil, s.proxyCtl("app_paopaodns_diag")))
 	// Omnia independent component UDS proxy layer (PRO-01..10)
 	mux.HandleFunc("/api/v1/omnia/health", s.requireAuth(false, nil, s.proxyOmniaGet("health")))
 	mux.HandleFunc("/api/v1/omnia/runtime", s.requireAuth(false, nil, s.proxyOmniaGet("runtime_status")))

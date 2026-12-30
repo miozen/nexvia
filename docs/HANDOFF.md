@@ -1,5 +1,13 @@
 # NexVia — HANDOFF
 
+## 2026-12-30 DNS-02：自建 DNS（PaoPaoDNS）官方接入与三页签管理界面检查点（WIP）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，任务分支 `feature/base-09-system-integration`，已同步推送至 `origin/feature/base-09-system-integration`（最新提交以 `git log -1` 为准，**未合入 `dev`**；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：完成 `DNS-02：自建 DNS（PaoPaoDNS）` 官方 `sliamb/paopaodns:latest` Compose 模板、`AllowMutableTag` 滚动标签校验（保留 `--pull=never` 与摘要记录）、路由器 LAN IP（供 `sing-box` / `NexProxy` 引用）绑定白名单、`/data` 五份官方自定义规则文件 LF 编辑器、官方 `test.sh` / `whoami.03k.org` / `dig` / 容器日志诊断 API（OpenAPI 149/149 零差集），以及「应用服务 → 扩展服务 → PaoPaoDNS」与 `DNS-02` 共享的三页签精简管理界面（`PaoPaoDNSPanel.vue`）；BASE-D08 服务端写门禁继续完整保留。
+- **验证与制品**：全量 `go test -race -count=1 ./cmd/... ./internal/...`（20/20 包 PASS）、Web `typecheck`/`vite build` PASS；开发预检 DEB `0.23.0-base09-test9-preflight-paopao1` SHA256 `3cd2e9c41ec586cfaaf3ab430311e700b7798c0e51db9da998bdc35048153bef`（仅开发预检，无正式 ISO），独立 Debian 13.8 KVM + 无头 Chromium 验证 `PAOPAO_VERIFY_API_PASS` / `PAOPAO_VERIFY_BROWSER_PASS`、零 SEVERE 控制台错误、9 服务 active；证据位于本机 `out/base09/test9-paopaodns/`。
+- **固定双轨保护**：`nexvia-base09-test9-uefi-runtime` 与 `nexvia-base09-test8-uefi-runtime` 零干扰持续运行；未操作 N3710/J4125，未构建正式新 ISO，未合入 `dev`。
+- **跨电脑接力就绪**：是（推送后经 `git ls-remote` 实证核验远端 HEAD）。下一步待用户确认是否继续接入 `EXT-01：Sub-Store`、是否授权在下一候选开放 Compose 应用部署的 BASE-D08 写门禁，或进入 `NexProxy` 迁移。
+
 ## 2026-12-30 Antigravity 现场记录 01～07 定向整改完成检查点（WIP）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，任务分支 `feature/base-09-system-integration`，已推送同步至 `origin/feature/base-09-system-integration`（最新提交以 `git log -1` 为准，**未合入 `dev`**；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
