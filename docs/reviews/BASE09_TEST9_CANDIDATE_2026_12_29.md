@@ -113,7 +113,7 @@ Get-Content (Join-Path $ev 'start.json')
 ## 5. 当前双轨状态与接力
 
 - test8 的 `BASE-09：基础系统集成、安装制品及隔离长稳` 已正式 PASS，[原始验收报告](BASE09_TEST8_ACCEPTANCE_2026_12_29.md)保留。只读容器检查确认仍 running/restart=0/OOM=false，原始 JSONL/summary/exit SHA256 与正式报告一致。
-- test9 的 `BASE-09：基础系统集成、安装制品及隔离长稳` 已正式启动 RUNNING，最早 2027-01-02 00:10:50 CST 满72h；`BASE-10：N3710 实机测试及长稳` 待用户全新安装及正式计时。
+- test9 的 `BASE-09：基础系统集成、安装制品及隔离长稳` 已正式启动 RUNNING，最早 2027-01-02 00:10:50 CST 满72h；`BASE-10：N3710 实机测试及长稳` 已由用户安装并授权启动 168h，LAN IPv6-PD 环境限制保留，详见 §7。
 - 本轮不合入 dev、不发布生产、不创建 release 分支。固定制品本机可用；任务分支安装及正式启动检查点 `5069d4309ac58df2190e9d545cb877b1f7eecfda` 已快进推送并独立核实远端 HEAD，接力文档同步，原始大制品与日志不纳入 Git。
 
 ## 6. N3710 用户实测待核查事项
@@ -124,3 +124,14 @@ Get-Content (Join-Path $ev 'start.json')
 - 实际现象（用户报告）：维护账号已经配置成功，但保存维护访问策略后仍弹出「保存维护访问策略失败」「系统控制服务暂不可用，请稍后重试或检查系统服务状态」。
 - 当前状态：待核查。账号配置成功是用户现场观察，尚无独立 API 响应、服务日志、持久化及 SSH 实际登录证据。需后续区分保存执行结果与返回提示不一致的具体原因，根因 UNKNOWN。与历史 AUD-FIELD-002 相关，是否同一根因待证。
 - 本轮用户仅授权登记此事项，暂不整改代码或制品，不干预正在进行的 test9 双轨测试。后续按用户授权开展定向核查及验收。
+
+
+## 7. N3710 168h 监测启动及环境限制
+
+2026-12-30 CST，用户确认现有网络拓扑的 PD 限制暂予记录，明确授权按该拓扑启动独立脚本 168h 长稳，重点监测 DNS 实际解析、IPv4 断流、整机卡死及资源占用。现场未修改网络或产品代码，未操作 J4125。
+
+- 实机 SSH 核验版本 `0.23.0-base09-test9`，Boot ID `749a0f67-e113-41c9-90a7-084146edf5e4`，八核心服务 active，无 failed unit；实测上游网关、WAN IPv4/IPv6、LAN IPv4、DNS A/AAAA 正常。WAN DHCPv6 客户端存在且取得地址，但 networkctl 租约 `Prefixes=[]`；LAN 仅链路本地地址，运行时 `RouterLifetimeSec=0`，PD 转发集合为空，Windows LAN 无 IPv6 公网路由。用户说明上游经 J4125 PPPoE 后一直有此情况；上游 PD 服务设置及确切原因尚未核实。本轮允许进行已具备条件的长稳观测，LAN IPv6 转发验收仍待补齐。
+- 启动前 DNS 日志实际记录 01:05:12–01:05:18、01:06:34–01:06:39 两个 DoT 主备同时 down 后恢复的窗口，另有个别健康探测超时。当前真实 A/AAAA 解析成功，未有连续客户端采样证明是否造成断流。临时 idle 诊断单元 12:25:07 启动，12:28:19 主动停止，1 条样本、0 错误，退出 143，原目录 `/var/log/nexvia-longstable/test9-pd-diagnostic-20261230T042507Z` 完整保留。
+- 内侧独立 systemd transient unit `nexvia-n3710-longstable.service`，PID 414680，2026-12-30 12:28:19 起算，最早 2027-01-06 12:28:19 满 168h，根目录 `/var/log/nexvia-longstable/test9-20261230T042819Z`。随候选脚本 SHA256 `a00049eb0f9a065250490e00d22a4e3755a03e55a665cc0aaef15a71f23d036a`，formal 60 秒采样，WAN enp4s0、网关 10.10.10.1、IPv4 1.1.1.1、IPv6 2606:4700:4700::1111、DNS example.com。首条六个探测均 OK，内存可用 7484732 kB，采样 1388 ms。
+- Windows 外侧独立 PowerShell PID 5344，2026-12-30 12:28:36.711 起算，最早 2027-01-06 12:28:36.711 满 168h。证据目录 `C:\Users\Wx\AppData\Local\NexVia-N3710-test9-20261230-122836`，脚本独立本地副本 SHA256 `64b92a13696470d200f99a7a39b2912cde54fff29886c811f816bcf572e33ad9`，ifIndex 4、LAN 网关 10.10.20.1，IPv4 1.1.1.1、DNS example.com、HTTPS/SSH 必查，LAN 10 秒、网络约 30 秒。首条分类 LAN_OK，IPv4 Success，DNS A/AAAA 有实际结果，HTTPS/SSH OK。外侧省略不可用的 IPv6 探测和默认网关参数，脚本正常完成且零异常时预计退出 2（覆盖范围未完整），退出 1 表示异常或采样间隔失败；最终保留原值并按用户确认范围审阅，不据此认定完整双栈 PASS。
+- 本机启动和预检原始证据 `out/base09/test9-n3710-preflight-20261230-1217/`，包含 SSH、IPv6 PD、DNS、启动及首条采样。两个进程独立于 AI 会话运行。实际连续时长、共同覆盖时段、最终报告、日志容量与故障事件均待终态核验；当前 RUNNING。历史 test8 证据保留。
