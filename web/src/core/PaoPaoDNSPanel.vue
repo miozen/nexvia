@@ -536,6 +536,10 @@ onMounted(loadAll)
   font-size: 12px;
   line-height: 1.5;
 }
+.pp-panel :deep(.el-descriptions__label) {
+  white-space: nowrap;
+  width: 96px;
+}
 .muted {
   color: var(--nx-muted);
   font-size: 12px;

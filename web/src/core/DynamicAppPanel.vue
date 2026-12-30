@@ -286,6 +286,10 @@ async function saveSchemaDraft() {
 .empty-guide {
   padding: 12px 4px;
 }
+.dyn-app-panel :deep(.el-descriptions__label) {
+  white-space: nowrap;
+  width: 112px;
+}
 .muted {
   color: var(--nx-muted);
   font-size: 13px;
