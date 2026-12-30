@@ -1,5 +1,13 @@
 # NexVia — HANDOFF
 
+## 2026-12-30 Codex → Antigravity 接力（WIP，定向整改）
+
+- 用户指定 Antigravity 接续开发及现场问题修复；Codex 本轮交接后暂停开发执行。项目 `/home/miozen/projects/nexvia`，仓库 `miozen/nexvia`，任务分支 `feature/base-09-system-integration`，交接前已实际核对本地与远程基线 `bf2075ee6ef1a1be99c0b003ab69d5614fcc28b1`，本轮接力检查点以包含本小节的最新远程 HEAD 为准。保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`。
+- 固定 test9 源码 `e051e8feeb8c92e90f9d926c617e32daba94b80d`，DEB 版本 `0.23.0-base09-test9`；ISO 及摘要、内外监测启动路径见下文及 [统一候选报告](reviews/BASE09_TEST9_CANDIDATE_2026_12_29.md)。2026-12-30 17:43 CST 交接只读复核：虚拟机容器 running、RestartCount=0、OOM=false，17:41 末条 elapsed=63627.52s，单一 Boot ID，双栈及 DNS 正常；N3710 315 条内部采样、原 Boot ID 和 PID 414680 持续、末条全部主动探测 OK；Windows 外部 PID 5344 和虚拟机保活 PID 12660 仍运行、末条 LAN_OK，外部 elapsed=18868.82s。新发现 17:24 docker0 链路出现，对应用户报告安装 Docker 的现场变化，原始事件保留。两轨均 RUNNING。
+- 17:15 CST 全量只读审阅原始快照 `out/base09/test9-readonly-check-20261230-1713/`（含单独校验清单）：虚拟机 1027 常规样本全正常，首轮计划切换 24.23s/回切 66.80s；N3710 286 内侧样本，284 全探测 OK、2 次 WAN IPv6 单采样失败后恢复，所有 IPv4/DNS 实际探测成功；Windows 1715 LAN_OK、572 IPv4/DNS 均成功。实机无重启或卡死证据，23 个 DoT 健康检查超时、1 次备用上游 down 约 5.4s 后恢复。12:38 DNS 四服务进程变化系用户确认的手动新增 AliDNS，脚本原始错误计数/终态照实保留。LAN 无委派前缀且未通过 IPv6 公网转发，本轮用户批准现有拓扑下长稳观测，完整双栈验收缺口保留。
+- 下一步按 [现场记录 01～07](reviews/BASE09_TEST9_CANDIDATE_2026_12_29.md#6-n3710-用户实测待核查事项) 及 [CURRENT_PLAN](CURRENT_PLAN.md) 执行定向整改；在线/离线安装暂未测试、门禁预期行为和真实安全缺陷需区分。固定候选监测继续，由 Codex/用户后续只读审阅，Antigravity 使用独立开发预检 chroot/VM/容器和新证据目录开展工作，避免占用或覆盖正式测试对象。接力提示词见 [ANTIGRAVITY_HANDOFF_2026_12_30.md](ANTIGRAVITY_HANDOFF_2026_12_30.md)。
+- 允许在既有设计及权限边界内完善已授权任务并完成回归；新候选构建正式 ISO、安装/升级 N3710、操作 J4125、正式解除 BASE-D08 门禁、合入 dev 或开展未经确认的新业务阶段，仍待用户单独授权。阶段验收检查点按工程规范更新文档、提交并同步任务分支。原 test8 全部证据保留。
+
 ## 2026-12-30 test9 统一候选正式启动（WIP 双轨验收）
 
 - 2026-12-30 用户报告 `SYS-09：管理账号及安全` 维护访问策略保存提示失败，但维护账号已配置成功；登记为 [test9 现场记录 01](reviews/BASE09_TEST9_CANDIDATE_2026_12_29.md#现场记录-012026-12-30-cst)，根因待核查，仅记录，暂不修改代码或干预双轨测试。
