@@ -4,7 +4,7 @@
 
 - 2026-12-30 用户报告 `SYS-09：管理账号及安全` 维护访问策略保存提示失败，但维护账号已配置成功；登记为 [test9 现场记录 01](reviews/BASE09_TEST9_CANDIDATE_2026_12_29.md#现场记录-012026-12-30-cst)，根因待核查，仅记录，暂不修改代码或干预双轨测试。
 
-- 2026-12-30 用户新增 `SYS-03：组件管理中心` 与 `SYS-04：Docker 管理` 三项现场反馈：Docker 管理安装后组件列表仍显示未安装/未运行，Compose 检查提示当前账号权限不足，在线与离线安装均无法执行且关联原因待核。均登记为 [test9 现场记录 02～04](reviews/BASE09_TEST9_CANDIDATE_2026_12_29.md#现场记录-022026-12-30-cst)，尚无独立复现，继续保留双轨长稳与既有门禁。
+- 2026-12-30 用户更新 `SYS-03：组件管理中心`、`SYS-04：Docker 管理`、`NET-02：外网设置` 现场反馈：Docker 状态不一致、Compose 检查权限不足；在线/离线安装更正为暂未测试（尚未确定测试应用或制品）；预制模板缺 PaoPaoDNS/Sub-Store，应用状态提示建议放在目录下方；光猫地址 192.168.1.1 保存和试生效均因 CIDR 校验失败。详见 [test9 现场记录 02～07](reviews/BASE09_TEST9_CANDIDATE_2026_12_29.md#现场记录-022026-12-30-cst)，等待后续统一调整。尚无独立复现，继续保留双轨长稳与既有门禁。
 
 - 用户授权的试验候选 test9 已固定：源码 `e051e8feeb8c92e90f9d926c617e32daba94b80d`、版本 `0.23.0-base09-test9`。洁净源码全量 Go race 20 个测试包、Web typecheck/build，以及基础 DEB + 132 依赖摘要通过。DEB SHA256 `51f8d0786140a4f02dccf34e0369fcf5491b5a13fa5fe9706a729088b62a5431`；唯一测试 ISO `out/base09/test9/nexvia-base-0.23.0-base09-test9-amd64.iso` SHA256 `dbe28e2a477eb5e31584bf82446fd05cb42b0da2aa81cfa8828bd201851e5c0b`。
 - Legacy 与 UEFI 实际全新离线安装、选盘/首次取消/再确认、未选盘摘要、启动控制台、Chrome 初始化及会话刷新、默认 SSH 禁用、维护 SSH、实际 LAN DHCP/IPv4 通过；最终 UEFI 原生双 WAN/PD IPv6/DNS A+AAAA、计划重启、双栈联合切换约20.5s/回切约72.6s、DNS 主备及全故障恢复、严格出站与 BASE-D08 拒绝、监测 formal/idle 实测通过。首次 UEFI Debian 安装器崩溃留证，使用同一 ISO 全新重试 PASS。完整证据及手动 N3710 安装说明见 [test9 统一候选报告](reviews/BASE09_TEST9_CANDIDATE_2026_12_29.md)。
