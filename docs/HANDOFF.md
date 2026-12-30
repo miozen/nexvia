@@ -1,5 +1,13 @@
 # NexVia — HANDOFF
 
+## 2026-12-30 EXT-01：Sub-Store 官方接入与扩展服务两页签界面检查点（WIP）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，任务分支 `feature/base-09-system-integration`，已同步推送至 `origin/feature/base-09-system-integration`（最新提交以 `git log -1` 为准，**未合入 `dev`**；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：完成 `EXT-01：Sub-Store` 官方 `xream/sub-store:http-meta` 预置模板（桥接隔离、`127.0.0.1:3001` + 动态路由器管理 LAN IP `:3001`、`http-meta` 容器内运行、自动生成 64 位随机 `SUB_STORE_FRONTEND_BACKEND_PATH`）、`/api/v1/apps/substore/{status,diag}` 后端与密钥脱敏日志（OpenAPI 151/151 零差集），以及「应用服务 → 扩展服务 → Sub-Store」两页签精简界面（`SubStorePanel.vue`，新标签独立来源打开）；BASE-D08 服务端写门禁继续完整保留。
+- **验证与预览**：全量 Go `-race`（20/20 包 PASS）、Web `typecheck`/`vite build`（1691 modules）PASS；临时预览容器 `nexvia-paopao-preview` + 本地 `http://127.0.0.1:18080` 已在内置浏览器打开「应用服务 → 扩展服务 → Sub-Store」并实测 `Compose 安全检查通过`。
+- **固定双轨保护**：`nexvia-base09-test9-uefi-runtime` 与 `nexvia-base09-test8-uefi-runtime` 零干扰持续运行；未操作 N3710/J4125，未构建正式新 ISO，未合入 `dev`。
+- **跨电脑接力就绪**：是（推送后经 `git ls-remote` 实证核验远端 HEAD）。下一步待用户确认是否继续接入 `EXT-02：cloudflared 隧道` / `EXT-03：DDNS 动态域名`、或评估开放 Compose 写门禁 / 推进 `NexProxy` 迁移。
+
 ## 2026-12-30 DNS-02：自建 DNS（PaoPaoDNS）官方接入与三页签管理界面检查点（WIP）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，任务分支 `feature/base-09-system-integration`，已同步推送至 `origin/feature/base-09-system-integration`（最新提交以 `git log -1` 为准，**未合入 `dev`**；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

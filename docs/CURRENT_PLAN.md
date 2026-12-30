@@ -1,5 +1,13 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-30 EXT-01：Sub-Store 官方 http-meta 模板与扩展服务两页签管理界面落地（WIP，固定 test9 双轨继续）
+
+- 按用户确认方案完成 `EXT-01：Sub-Store` 接入并同步收口 `DNS-02`（方案 A：移除「DNS 服务」菜单中的重复 `自建 DNS` 入口，所有已安装扩展应用统一归口「应用服务 → 扩展服务」）：
+  - **Compose 模板与安全策略**（`internal/appplatform/substore.go`、`compose.go`、`cmd/nexvia-ctl/main.go`）：预置官方 `xream/sub-store:http-meta` 模板，采用隔离桥接 + 双绑 `127.0.0.1:3001`（供 `cloudflared` 穿透）与动态读取的路由器内网管理 IP `:3001`（供局域网浏览器与 `NexProxy` 订阅拉取），`http-meta`（`127.0.0.1:9876`）留在容器内部不占宿主机端口，每次生成模板自动随机生成 64 位 `SUB_STORE_FRONTEND_BACKEND_PATH` 密钥路径。
+  - **后端状态与脱敏诊断**（`internal/appplatform/substore.go`、`substore_test.go`、`cmd/nexvia-api/main.go`、`api/openapi.yaml`）：新增 `/api/v1/apps/substore/{status,diag}`（OpenAPI 双向零差集 **151/151**），提供容器状态、镜像摘要、独立局域网入口链接、HTTP 连通性检测与自动脱敏容器日志（`/***REDACTED_PATH***`），BASE-D08 服务端写门禁继续完整保留。
+  - **扩展服务两页签精简界面**（`web/src/core/SubStorePanel.vue`、`DynamicAppPanel.vue`）：顶部提供「打开 Sub-Store」（独立来源新标签打开）、「复制带路径链接」与简洁引用说明；下方精简为「运行与日志」「Compose 配置」（含一键「生成随机密钥路径」与「配置安全检查」）。
+- 验证：全量 Go `-race`（20/20 包 PASS，含 OpenAPI 151/151 零差集与 `substore_test.go`）、Web `typecheck`/`vite build` PASS；独立临时预览 KVM 与内置浏览器实测 `应用服务 → 扩展服务 → Sub-Store` 及 `xream/sub-store:http-meta` Compose 安全检查绿色通过。固定 test9 双轨与 test8 容器零干扰运行，未构建正式 ISO、未操作 N3710/J4125、未合入 `dev`。
+
 ## 2026-12-30 DNS-02：自建 DNS（PaoPaoDNS）官方接入方案与三页签管理界面落地（WIP，固定 test9 双轨继续）
 
 - 按用户确认方案完成 `DNS-02：自建 DNS（PaoPaoDNS）` / `SYS-03：组件管理中心` 的官方接入与精简管理界面落地：

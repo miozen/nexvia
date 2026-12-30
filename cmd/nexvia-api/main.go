@@ -191,6 +191,9 @@ func (s *Server) Handler() http.Handler {
 		}
 	})
 	mux.HandleFunc("/api/v1/apps/paopaodns/diag", s.requireAuth(true, nil, s.proxyCtl("app_paopaodns_diag")))
+	// Sub-Store extension status & read-only probe/redacted logs
+	mux.HandleFunc("/api/v1/apps/substore/status", s.requireAuth(false, nil, s.proxyCtlGet("app_substore_status")))
+	mux.HandleFunc("/api/v1/apps/substore/diag", s.requireAuth(true, nil, s.proxyCtl("app_substore_diag")))
 	// Omnia independent component UDS proxy layer (PRO-01..10)
 	mux.HandleFunc("/api/v1/omnia/health", s.requireAuth(false, nil, s.proxyOmniaGet("health")))
 	mux.HandleFunc("/api/v1/omnia/runtime", s.requireAuth(false, nil, s.proxyOmniaGet("runtime_status")))

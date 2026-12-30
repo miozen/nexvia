@@ -40,6 +40,13 @@
         @navigate="(id) => emit('navigate', id)"
       />
 
+      <SubStorePanel
+        v-else-if="entry.app_id === 'substore'"
+        :role="role"
+        :readonly="readonly"
+        @navigate="(id) => emit('navigate', id)"
+      />
+
       <template v-else>
       <el-card shadow="never" style="margin-bottom: 14px">
         <template #header>应用状态与访问边界</template>
@@ -104,6 +111,7 @@ import JumpLink from './JumpLink.vue'
 import { notifyError, notifySuccess } from './notify'
 import PaoPaoDNSPanel from './PaoPaoDNSPanel.vue'
 import StatusBadge from './StatusBadge.vue'
+import SubStorePanel from './SubStorePanel.vue'
 
 export interface DynamicServiceEntry {
   app_id: string

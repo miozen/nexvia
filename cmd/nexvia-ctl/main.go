@@ -1451,7 +1451,26 @@ func main() {
 			},
 			// APP-03: Generic Compose Templates, Resolved Final Config Validation & Anti-Drift Lock
 			"app_compose_templates": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-				return map[string]any{"templates": appplatform.BuiltinComposeTemplateList()}, nil
+				lanIP := "10.10.10.1"
+				if curCfg, err := cfgStore.CurrentConfig(); err == nil {
+					for _, l := range curCfg.LANs {
+						if pfx, perr := netip.ParsePrefix(l.CIDR); perr == nil {
+							lanIP = pfx.Addr().String()
+							if l.IsManagement {
+								break
+							}
+						}
+					}
+				}
+				list := appplatform.BuiltinComposeTemplateList()
+				for i := range list {
+					if list[i].AppID == "substore" {
+						yml := appplatform.RenderSubStoreTemplate(lanIP, appplatform.GenerateSubStoreBackendPath())
+						list[i].ComposeYAML = yml
+						list[i].TemplateYAML = yml
+					}
+				}
+				return map[string]any{"templates": list}, nil
 			},
 			"app_compose_validate": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
@@ -1562,6 +1581,27 @@ func main() {
 					return nil, err
 				}
 				return appplatform.RunPaoPaoDiag(ctx, p)
+			},
+			"app_substore_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				lanIP := ""
+				if curCfg, err := cfgStore.CurrentConfig(); err == nil {
+					for _, l := range curCfg.LANs {
+						if pfx, perr := netip.ParsePrefix(l.CIDR); perr == nil {
+							lanIP = pfx.Addr().String()
+							if l.IsManagement {
+								break
+							}
+						}
+					}
+				}
+				return appplatform.ReadSubStoreStatus(ctx, appplatform.DefaultSubStoreDataDir, appplatform.DefaultSubStoreComposeDir, lanIP), nil
+			},
+			"app_substore_diag": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p appplatform.SubStoreDiagRequest
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return appplatform.RunSubStoreDiag(ctx, p, appplatform.DefaultSubStoreComposeDir)
 			},
 			"app_publishers_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return map[string]any{"publishers": appPlatform.Trust.ListKeys()}, nil

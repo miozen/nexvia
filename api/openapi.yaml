@@ -683,6 +683,18 @@ paths:
       responses:
         "200":
           description: Diagnostic execution output
+  /api/v1/apps/substore/status:
+    get:
+      summary: Inspect Sub-Store container status, image digest, LAN entry URL, and Compose YAML
+      responses:
+        "200":
+          description: Sub-Store live status snapshot
+  /api/v1/apps/substore/diag:
+    post:
+      summary: Run read-only Sub-Store HTTP connectivity probe or secret-redacted container logs
+      responses:
+        "200":
+          description: Diagnostic execution output
   /api/v1/apps/publishers:
     get:
       summary: List trusted publisher public keys (APP-02)

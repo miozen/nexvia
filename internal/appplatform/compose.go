@@ -468,27 +468,14 @@ func BuiltinComposeTemplates() map[string]ComposeTemplate {
     volumes:
       - /var/lib/nexvia/apps/paopaodns/data:/data
 `
-	substoreYAML := `services:
-  substore:
-    image: xream/sub-store:latest
-    container_name: substore
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:3001:3001/tcp"
-    environment:
-      - TZ=Asia/Shanghai
-      - SUB_STORE_BACKEND_SYNC_CRON=55 23 * * *
-      - SUB_STORE_FRONTEND_BACKEND_PATH=/api
-    volumes:
-      - /var/lib/nexvia/apps/substore/data:/opt/app/data
-`
+	substoreYAML := RenderSubStoreTemplate("10.10.10.1", GenerateSubStoreBackendPath())
 	return map[string]ComposeTemplate{
 		"paopaodns": {
 			AppID:           "paopaodns",
 			DisplayName:     "PaoPaoDNS",
-			Summary:         "官方递归与智能分流 DNS 服务（sliamb/paopaodns:latest）；默认监听 127.0.0.1:5353，供 DNS-03（DHCP 链路）及 NexProxy (sing-box) 引用。",
+			Summary:         "官方递归与智能分流 DNS 服务（sliamb/paopaodns:latest）；默认监听 127.0.0.1:5353，供系统上游 DNS 与代理服务引用。",
 			ImageSource:     "docker.io/sliamb/paopaodns:latest（拉取后自动记录实际镜像摘要，平时重启强制 --pull=never 不漂移）",
-			VersionNote:     "官方滚动标签 latest；不抢占系统 :53，不向 WAN 暴露，基础软路由不依赖此组件。",
+			VersionNote:     "官方滚动标签 latest；不抢占系统 53 端口，不向 WAN 暴露，基础软路由不依赖此组件。",
 			WebPort:         0,
 			RuntimeOutbound: "direct_wan",
 			UpdaterOutbound: "strict_proxy",
@@ -503,16 +490,16 @@ func BuiltinComposeTemplates() map[string]ComposeTemplate {
 		"substore": {
 			AppID:           "substore",
 			DisplayName:     "Sub-Store",
-			Summary:         "可选独立订阅转换与聚合管理服务，默认仅监听 127.0.0.1:3001，不向 WAN 暴露，运行直连、拉取更新可独立选择代理。",
-			ImageSource:     "docker.io/xream/sub-store:latest（拉取后自动记录实际镜像摘要，平时重启强制 --pull=never 不漂移）",
-			VersionNote:     "官方滚动标签 latest；仅绑定回环端口，数据隔离于 /var/lib/nexvia/apps/substore/data。",
+			Summary:         "官方订阅转换与聚合服务（xream/sub-store:http-meta），内置前端与 http-meta，仅绑定本机与内网管理地址。",
+			ImageSource:     "docker.io/xream/sub-store:http-meta（拉取后自动记录实际镜像摘要，平时重启强制 --pull=never 不漂移）",
+			VersionNote:     "官方 http-meta 镜像；自动生成随机后端密钥路径，http-meta 留在容器内运行不占宿主机端口。",
 			WebPort:         3001,
 			RuntimeOutbound: "direct_wan",
 			UpdaterOutbound: "strict_proxy",
 			ComposeYAML:     substoreYAML,
 			TemplateYAML:    substoreYAML,
 			DefaultEnv: map[string]string{
-				"SUBSTORE_IMAGE": "xream/sub-store:latest",
+				"SUBSTORE_IMAGE": "xream/sub-store:http-meta",
 				"SUBSTORE_PORT":  "3001",
 				"TZ":             "Asia/Shanghai",
 			},
