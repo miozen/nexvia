@@ -22,11 +22,6 @@
       <SoftwareCenterPanel :role="role" />
     </template>
 
-    <!-- DNS-02: 自建 DNS（PaoPaoDNS），与「扩展服务 → PaoPaoDNS」共享同一管理视图 -->
-    <template v-else-if="activeId === 'DNS-02'">
-      <PaoPaoDNSPanel :role="role" @navigate="(id) => emit('navigate', id)" />
-    </template>
-
     <!-- SYS-04: Docker 公共运行环境（优先通过官方 Debian 软件源安装，SYS-D01） -->
     <template v-else-if="activeId === 'SYS-04'">
       <el-card shadow="never" style="margin-bottom: 14px">
@@ -201,12 +196,10 @@ import { useFormDirty } from './composables'
 import { confirmDanger } from './confirm'
 import { notifyError, notifySuccess } from './notify'
 import NxIcon from './NxIcon.vue'
-import PaoPaoDNSPanel from './PaoPaoDNSPanel.vue'
 import SoftwareCenterPanel from './SoftwareCenterPanel.vue'
 import StatusBadge from './StatusBadge.vue'
 
 const props = defineProps<{ activeId: string; role: string }>()
-const emit = defineEmits<{ (e: 'navigate', id: string): void }>()
 const isSuperAdmin = computed(() => props.role === 'superadmin')
 const submitLock = createSubmitLock()
 const compDirty = useFormDirty('components-ext')
@@ -214,7 +207,6 @@ const compDirty = useFormDirty('components-ext')
 const titles: Record<string, string> = {
   'SYS-03': '组件管理中心',
   'SYS-04': 'Docker 管理',
-  'DNS-02': '自建 DNS（PaoPaoDNS）',
   'EXT-01': 'Sub-Store',
   'EXT-02': 'cloudflared 隧道',
   'EXT-03': 'DDNS 动态域名',
@@ -223,7 +215,6 @@ const titles: Record<string, string> = {
 const subtitles: Record<string, string> = {
   'SYS-03': '按需安装、启停与卸载独立可选组件，双出站策略各自独立。',
   'SYS-04': '管理 Docker 公共运行环境与网桥防火墙隔离边界。',
-  'DNS-02': '管理独立可选的 PaoPaoDNS 递归解析组件与本地回环绑定。',
   'EXT-01': '管理本地回环运行的 Sub-Store 订阅转换服务。',
   'EXT-02': '管理 Cloudflare Tunnel 内网穿透隧道与凭据保护。',
   'EXT-03': '管理动态域名解析与 CGNAT 环境提示。',
@@ -231,7 +222,6 @@ const subtitles: Record<string, string> = {
 
 const idMap: Record<string, string> = {
   'SYS-04': 'docker',
-  'DNS-02': 'paopaodns',
   'EXT-01': 'substore',
   'EXT-02': 'cloudflared',
   'EXT-03': 'ddns',

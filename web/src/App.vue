@@ -324,7 +324,7 @@ const R1C_MENU_IDS = ['NET-04', 'NET-06', 'NET-07', 'NET-08', 'POL-02', 'POL-03'
 const R2_SYS_MENU_IDS = ['SYS-01', 'SYS-02', 'SYS-09', 'SYS-11']
 const R3_SYS_MENU_IDS = ['SYS-05', 'SYS-06', 'SYS-08', 'SYS-10']
 const R4_POL_MENU_IDS = ['POL-01', 'POL-04', 'POL-05', 'POL-06']
-const R4_COMP_MENU_IDS = ['SYS-03', 'SYS-04', 'DNS-02', 'EXT-01', 'EXT-02', 'EXT-03']
+const R4_COMP_MENU_IDS = ['SYS-03', 'SYS-04', 'EXT-01', 'EXT-02', 'EXT-03']
 
 const bootLoading = ref(true)
 const initialized = ref(true)

@@ -5,7 +5,7 @@
       <template #header>
         <div class="pp-head-row">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-            <strong>PaoPaoDNS（官方递归与智能分流 DNS）</strong>
+            <strong>PaoPaoDNS</strong>
             <StatusBadge
               :tone="status?.container_state === 'running' ? 'ok' : status?.container_found ? 'warn' : 'neutral'"
               :label="containerStateLabel(status?.container_state)"
@@ -13,7 +13,7 @@
             <StatusBadge
               v-if="status?.container_state === 'running'"
               :tone="status?.dns_probe_ok ? 'ok' : 'err'"
-              :label="status?.dns_probe_ok ? '解析端点可达' : '解析端点不可达'"
+              :label="status?.dns_probe_ok ? '解析正常' : '解析不可达'"
             />
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap">
@@ -30,22 +30,22 @@
       <div v-if="status && !status.docker_installed" class="nx-notice-bar warn" style="margin-bottom: 10px">
         <span>ⓘ</span>
         <div>
-          尚未检测到 Docker 公共运行环境，请先前往「Docker 管理」通过 Debian 软件源一键安装 Docker。
+          未检测到 Docker 运行环境，请先前往「Docker 管理」通过 Debian 软件源一键安装。
           <JumpLink label="前往 Docker 管理" style="margin-left: 8px" @click="emit('navigate', 'SYS-04')" />
         </div>
       </div>
 
       <el-descriptions :column="2" border size="small">
-        <el-descriptions-item label="镜像版本">
+        <el-descriptions-item label="镜像">
           <span class="nx-mono">{{ status?.image_ref || 'sliamb/paopaodns:latest' }}</span>
         </el-descriptions-item>
-        <el-descriptions-item label="实际镜像摘要">
+        <el-descriptions-item label="镜像摘要">
           <span class="nx-mono">{{ shortDigest(status?.image_digest) }}</span>
         </el-descriptions-item>
-        <el-descriptions-item label="DNS 服务端点（DHCP 经上游引用）">
+        <el-descriptions-item label="服务端点">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
             <span class="nx-mono">{{ (status?.endpoints || ['127.0.0.1:5353']).join(' · ') }}</span>
-            <el-button link size="small" @click="copyText((status?.endpoints || ['127.0.0.1:5353'])[0], 'DNS 端点')">
+            <el-button link size="small" @click="copyText((status?.endpoints || ['127.0.0.1:5353'])[0], '服务端点')">
               <NxIcon name="copy" :size="12" />
             </el-button>
             <JumpLink label="在系统上游 DNS 中引用" @click="emit('navigate', 'DNS-03')" />
@@ -54,21 +54,20 @@
         <el-descriptions-item label="数据目录">
           <span class="nx-mono">{{ status?.data_dir || '/var/lib/nexvia/apps/paopaodns/data' }}</span>
         </el-descriptions-item>
-        <el-descriptions-item label="NexProxy (sing-box) 引用片段" :span="2">
-          <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 8px">
-            <pre class="pp-snippet">{{ status?.singbox_snippet || defaultSingBoxSnippet }}</pre>
-            <el-button link size="small" @click="copyText(status?.singbox_snippet || defaultSingBoxSnippet, 'sing-box 引用配置')">复制</el-button>
-          </div>
+        <el-descriptions-item label="引用说明" :span="2">
+          <span class="muted">
+            DHCP 终端在「系统上游 DNS」中选用此端点即可使用；代理服务在自身配置中直接填写本端点或路由器内网地址与端口即可引用。
+          </span>
         </el-descriptions-item>
       </el-descriptions>
     </el-card>
 
     <el-tabs v-model="activeTab" type="border-card">
-      <!-- 页签 1：运行与官方检测工具 -->
+      <!-- 页签 1：运行与检测 -->
       <el-tab-pane label="运行与检测" name="diag">
         <div class="pp-diag-bar">
-          <el-button size="small" type="primary" :loading="diagBusy" @click="runDiag('test_sh')">运行官方自检 (test.sh)</el-button>
-          <el-button size="small" type="primary" plain :loading="diagBusy" @click="runDiag('whoami')">出口与分流检测 (whoami.03k.org)</el-button>
+          <el-button size="small" type="primary" :loading="diagBusy" @click="runDiag('test_sh')">官方自检</el-button>
+          <el-button size="small" type="primary" plain :loading="diagBusy" @click="runDiag('whoami')">出口与分流检测</el-button>
           <el-divider direction="vertical" />
           <el-input v-model="digDomain" size="small" placeholder="输入测试域名，如 baidu.com" style="width: 220px" @keyup.enter="runDiag('dig')" />
           <el-select v-model="digQType" size="small" style="width: 90px">
@@ -77,7 +76,7 @@
             <el-option label="TXT" value="TXT" />
             <el-option label="CNAME" value="CNAME" />
           </el-select>
-          <el-button size="small" :loading="diagBusy" @click="runDiag('dig')">执行 dig 查询</el-button>
+          <el-button size="small" :loading="diagBusy" @click="runDiag('dig')">执行查询</el-button>
         </div>
 
         <div class="pp-quick-domains">
@@ -92,12 +91,12 @@
           <span>耗时：{{ diagMeta.latency_ms }} ms</span>
           <StatusBadge :tone="diagMeta.ok ? 'ok' : 'err'" :label="diagMeta.ok ? '执行成功' : '执行异常'" />
         </div>
-        <pre class="nx-terminal-box">{{ diagOutput || '点击上方按钮执行官方自检（test.sh）、whoami 出口验证或 dig 链路追踪（在 YAML 开启 ADDINFO=yes 可查看 ADDITIONAL SECTION 详细解析路径）。' }}</pre>
+        <pre class="nx-terminal-box">{{ diagOutput || '点击上方按钮执行官方自检、出口与分流检测或域名解析查询；在 Compose 中开启 ADDINFO=yes 可查看详细解析路径。' }}</pre>
 
         <el-card shadow="never" style="margin-top: 14px">
           <template #header>
             <div class="pp-head-row">
-              <strong>容器实时日志</strong>
+              <strong>容器日志</strong>
               <div style="display: flex; gap: 8px; align-items: center">
                 <el-input v-model="logFilter" size="small" placeholder="关键字筛选" clearable style="width: 180px" @keyup.enter="loadLogs" />
                 <el-select v-model="logLines" size="small" style="width: 100px" @change="loadLogs">
@@ -105,20 +104,20 @@
                   <el-option label="最近 200 行" :value="200" />
                   <el-option label="最近 500 行" :value="500" />
                 </el-select>
-                <el-button size="small" :loading="diagBusy" @click="loadLogs">刷新日志</el-button>
+                <el-button size="small" :loading="diagBusy" @click="loadLogs">刷新</el-button>
               </div>
             </div>
           </template>
-          <pre class="nx-terminal-box" style="min-height: 180px">{{ logOutput || '暂无容器日志（安装并启动 PaoPaoDNS 后点击「刷新日志」查看）。' }}</pre>
+          <pre class="nx-terminal-box" style="min-height: 180px">{{ logOutput || '暂无容器日志，启动服务后点击刷新查看。' }}</pre>
         </el-card>
       </el-tab-pane>
 
-      <!-- 页签 2：自定义规则文件 (/data 白名单编辑) -->
-      <el-tab-pane label="自定义规则文件" name="rules">
+      <!-- 页签 2：自定义规则 -->
+      <el-tab-pane label="自定义规则" name="rules">
         <div class="nx-notice-bar" style="margin-bottom: 12px">
           <span>ⓘ</span>
           <div>
-            直接编辑官方 <span class="nx-mono">/data</span> 自定义规则文件（后端自动统一写入 LF 换行并留存 <span class="nx-mono">.bak</span> 快照）。匹配优先级：<span class="nx-mono">custom_mod(top) &gt; force_forward &gt; force_dnscrypt &gt; force_recurse &gt; force_ttl &gt; 自动分流</span>。
+            编辑数据目录下的官方自定义规则文件，保存时自动统一为 LF 换行并留存备份；优先级依次为自定义模块、强制转发、强制加密、强制递归、自定义 TTL 与默认自动分流。
           </div>
         </div>
 
@@ -148,33 +147,33 @@
         />
       </el-tab-pane>
 
-      <!-- 页签 3：Compose 配置与备份 -->
-      <el-tab-pane label="Compose 配置与备份" name="compose">
+      <!-- 页签 3：Compose 配置 -->
+      <el-tab-pane label="Compose 配置" name="compose">
         <div class="nx-notice-bar" style="margin-bottom: 12px">
           <span>ⓘ</span>
           <div>
-            所有 PaoPaoDNS 环境变量（CNAUTO、IPV6、SOCKS5、CUSTOM_FORWARD、ADDINFO 等）与端口绑定均以本 YAML 为唯一配置源。官方使用 <span class="nx-mono">sliamb/paopaodns:latest</span>，保存时自动执行安全审计（禁 WAN 0.0.0.0 暴露、禁核心 53 端口冲突、允许绑定路由器 LAN IP 供 NexProxy 引用）。
+            全部环境变量与端口绑定均以本 YAML 为唯一配置源，默认使用官方 <span class="nx-mono">sliamb/paopaodns:latest</span>；保存前自动执行安全检查，禁止向 WAN 暴露或占用系统 53 端口。
           </div>
         </div>
 
         <el-form label-width="115px" size="small">
           <el-form-item label="镜像拉取出站">
-            <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
+            <div>
               <el-select v-model="updaterOutbound" style="width: 150px" :disabled="readonly">
                 <el-option label="直连" value="direct_wan" />
                 <el-option label="代理" value="strict_proxy" />
               </el-select>
-              <span class="muted">选择「代理」时，若代理服务不可用将报错中止，不会自动降级为直连。</span>
+              <div class="nx-field-hint">选择「代理」时，若代理服务不可用将报错中止，不会自动降级为直连。</div>
             </div>
           </el-form-item>
           <el-form-item label="Compose YAML">
             <el-input v-model="composeYAML" type="textarea" :rows="18" :disabled="readonly" class="pp-mono-editor" />
           </el-form-item>
           <el-form-item>
-            <el-button size="small" :loading="busy" @click="validateCompose">执行配置安全检查</el-button>
-            <el-button size="small" type="primary" :disabled="!isSuperAdmin || busy" :loading="busy" @click="applyCompose">部署 / 应用配置</el-button>
-            <el-button size="small" plain :disabled="readonly || busy" @click="loadOfficialTemplate">重置为官方推荐模板</el-button>
-            <JumpLink label="在组件管理中心执行备份与卸载" style="margin-left: 12px" @click="emit('navigate', 'SYS-03')" />
+            <el-button size="small" :loading="busy" @click="validateCompose">配置安全检查</el-button>
+            <el-button size="small" type="primary" :disabled="!isSuperAdmin || busy" :loading="busy" @click="applyCompose">应用配置</el-button>
+            <el-button size="small" plain :disabled="readonly || busy" @click="loadOfficialTemplate">重置默认模板</el-button>
+            <JumpLink label="前往组件管理中心备份或卸载" style="margin-left: 12px" @click="emit('navigate', 'SYS-03')" />
           </el-form-item>
         </el-form>
 
@@ -229,13 +228,6 @@ const quickDomains = ['baidu.com', 'google.com', 'github.com', 'whoami.03k.org']
 const composeYAML = ref('')
 const updaterOutbound = ref('strict_proxy')
 const composeCheck = ref<any>(null)
-
-const defaultSingBoxSnippet = `{
-  "tag": "paopao-dns",
-  "type": "udp",
-  "server": "127.0.0.1",
-  "server_port": 5353
-}`
 
 const currentRuleMeta = computed(() => ruleFiles.value.find((f) => f.name === selectedRuleName.value) || null)
 

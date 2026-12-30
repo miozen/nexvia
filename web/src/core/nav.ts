@@ -106,7 +106,6 @@ export const NAV_GROUPS: NavGroup[] = [
     iconPath: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-6 6-6 12 0 18 6-6 6-12 0-18z"/>',
     items: [
       { id: 'DNS-01', label: '基础设置', owner: 'base' },
-      { id: 'DNS-02', label: '自建 DNS', owner: 'ext' },
       { id: 'DNS-03', label: '系统上游 DNS', owner: 'base' },
       { id: 'DNS-04', label: '系统解析策略', owner: 'base' },
       { id: 'DNS-05', label: '本地 DNS', owner: 'base' },

@@ -334,7 +334,7 @@ function componentRoute(id: string): string {
     case 'omnia':
       return 'PRO-01'
     case 'paopaodns':
-      return 'DNS-02'
+      return 'SYS-03'
     case 'substore':
       return 'EXT-01'
     case 'cloudflared':
