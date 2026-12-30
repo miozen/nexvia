@@ -194,6 +194,18 @@ func (s *Server) Handler() http.Handler {
 	// Sub-Store extension status & read-only probe/redacted logs
 	mux.HandleFunc("/api/v1/apps/substore/status", s.requireAuth(false, nil, s.proxyCtlGet("app_substore_status")))
 	mux.HandleFunc("/api/v1/apps/substore/diag", s.requireAuth(true, nil, s.proxyCtl("app_substore_diag")))
+	// Unified non-hardcoded app update sources & upgrade
+	mux.HandleFunc("/api/v1/apps/sources", s.requireAuth(false, nil, s.proxyCtlGet("app_sources_list")))
+	mux.HandleFunc("/api/v1/apps/source", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_source_save")))
+	mux.HandleFunc("/api/v1/apps/upgrade", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_upgrade")))
+	// cloudflared extension (EXT-02)
+	mux.HandleFunc("/api/v1/apps/cloudflared/status", s.requireAuth(false, nil, s.proxyCtlGet("app_cloudflared_status")))
+	mux.HandleFunc("/api/v1/apps/cloudflared/config", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_cloudflared_config")))
+	mux.HandleFunc("/api/v1/apps/cloudflared/diag", s.requireAuth(true, nil, s.proxyCtl("app_cloudflared_diag")))
+	// DDNS (ddns-go) extension (EXT-03)
+	mux.HandleFunc("/api/v1/apps/ddns/status", s.requireAuth(false, nil, s.proxyCtlGet("app_ddns_status")))
+	mux.HandleFunc("/api/v1/apps/ddns/config", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_ddns_config")))
+	mux.HandleFunc("/api/v1/apps/ddns/diag", s.requireAuth(true, nil, s.proxyCtl("app_ddns_diag")))
 	// Omnia independent component UDS proxy layer (PRO-01..10)
 	mux.HandleFunc("/api/v1/omnia/health", s.requireAuth(false, nil, s.proxyOmniaGet("health")))
 	mux.HandleFunc("/api/v1/omnia/runtime", s.requireAuth(false, nil, s.proxyOmniaGet("runtime_status")))

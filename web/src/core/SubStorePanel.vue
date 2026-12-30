@@ -1,41 +1,32 @@
 <template>
-  <div class="ss-panel" v-loading="loading">
-    <!-- 顶部状态与独立入口卡片 -->
-    <el-card shadow="never" style="margin-bottom: 14px">
-      <template #header>
-        <div class="ss-head-row">
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-            <strong>Sub-Store</strong>
-            <StatusBadge
-              :tone="status?.container_state === 'running' ? 'ok' : status?.container_found ? 'warn' : 'neutral'"
-              :label="containerStateLabel(status?.container_state)"
-            />
-            <StatusBadge
-              v-if="status?.container_state === 'running'"
-              :tone="status?.http_probe_ok ? 'ok' : 'err'"
-              :label="status?.http_probe_ok ? '服务可达' : '服务不可达'"
-            />
-          </div>
-          <div style="display: flex; gap: 8px; flex-wrap: wrap">
-            <el-button
-              v-if="status?.open_url"
-              size="small"
-              type="primary"
-              tag="a"
-              :href="status.open_url"
-              target="_blank"
-              rel="noopener noreferrer"
-            >打开 Sub-Store</el-button>
-            <el-button v-if="status?.container_found && status?.container_state !== 'running'" size="small" type="success" plain :disabled="readonly || busy" @click="controlApp('start')">启动</el-button>
-            <el-button v-if="status?.container_state === 'running'" size="small" type="warning" plain :disabled="readonly || busy" @click="controlApp('stop')">停止</el-button>
-            <el-button v-if="status?.container_found" size="small" :disabled="readonly || busy" @click="controlApp('restart')">重启</el-button>
-            <el-button size="small" @click="loadAll">
-              <NxIcon name="refresh" :size="14" style="margin-right: 4px" />刷新
-            </el-button>
-          </div>
-        </div>
-      </template>
+  <ExtensionAppShell
+    app-id="substore"
+    display-name="Sub-Store"
+    :role="role"
+    :readonly="readonly"
+    :loading="loading"
+    :service-state="status?.container_state || 'not-installed'"
+    :service-ready="Boolean(status?.container_found)"
+    :enabled="autostartEnabled"
+    not-ready-hint="请先安装 Docker 并应用 Compose 配置"
+    primary-action-label="打开 Sub-Store"
+    :primary-action-href="status?.open_url || ''"
+    v-model:runtime-outbound="runtimeOutbound"
+    v-model:updater-outbound="updaterOutbound"
+    runtime-outbound-hint="容器运行期拉取订阅与对外访问路径"
+    updater-outbound-hint="镜像拉取与更新路径（代理不可用时中止）"
+    @refresh="loadAll"
+    @navigate="(id) => emit('navigate', id)"
+  >
+    <template #badges>
+      <StatusBadge
+        v-if="status?.container_state === 'running'"
+        :tone="status?.http_probe_ok ? 'ok' : 'err'"
+        :label="status?.http_probe_ok ? '服务可达' : '服务不可达'"
+      />
+    </template>
 
+    <template #notice>
       <div v-if="status && !status.docker_installed" class="nx-notice-bar warn" style="margin-bottom: 10px">
         <span>ⓘ</span>
         <div>
@@ -43,50 +34,35 @@
           <JumpLink label="前往 Docker 管理" style="margin-left: 8px" @click="emit('navigate', 'SYS-04')" />
         </div>
       </div>
+    </template>
 
-      <el-descriptions :column="2" border size="small">
-        <el-descriptions-item label="镜像">
-          <span class="nx-mono">{{ status?.image_ref || 'xream/sub-store:http-meta' }}</span>
-        </el-descriptions-item>
-        <el-descriptions-item label="镜像摘要">
-          <span class="nx-mono">{{ shortDigest(status?.image_digest) }}</span>
-        </el-descriptions-item>
-        <el-descriptions-item label="局域网入口">
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-            <span class="nx-mono">{{ status?.lan_base_url || 'http://10.10.10.1:3001' }}</span>
-            <el-button link size="small" @click="copyText(status?.lan_base_url || 'http://10.10.10.1:3001', 'Sub-Store 访问地址')">
-              <NxIcon name="copy" :size="12" />
-            </el-button>
-          </div>
-        </el-descriptions-item>
-        <el-descriptions-item label="数据目录">
-          <span class="nx-mono">{{ status?.data_dir || '/var/lib/nexvia/apps/substore/data' }}</span>
-        </el-descriptions-item>
-        <el-descriptions-item label="运行出站">
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-            <el-select v-model="runtimeOutbound" size="small" style="width: 110px" :disabled="!isSuperAdmin || busy" @change="saveOutbound">
-              <el-option label="直连" value="direct_wan" />
-              <el-option label="代理" value="strict_proxy" />
-            </el-select>
-            <span class="muted">容器运行期拉取订阅与对外访问路径</span>
-          </div>
-        </el-descriptions-item>
-        <el-descriptions-item label="更新出站">
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-            <el-select v-model="updaterOutbound" size="small" style="width: 110px" :disabled="!isSuperAdmin || busy" @change="saveOutbound">
-              <el-option label="直连" value="direct_wan" />
-              <el-option label="代理" value="strict_proxy" />
-            </el-select>
-            <span class="muted">镜像拉取与更新路径（代理不可用时中止）</span>
-          </div>
-        </el-descriptions-item>
-        <el-descriptions-item label="引用说明" :span="2">
-          <span class="muted">
-            点击「打开 Sub-Store」即可在局域网直接进入并自动连接后端，无需手动拼接路径。代理服务可在订阅配置中填写本服务内网订阅地址；内网穿透（cloudflared）可将目标指向本机 127.0.0.1:3001，无需向公网开放端口。
-          </span>
-        </el-descriptions-item>
-      </el-descriptions>
-    </el-card>
+    <template #meta>
+      <el-descriptions-item label="镜像">
+        <span class="nx-mono">{{ status?.image_ref || 'xream/sub-store:http-meta' }}</span>
+      </el-descriptions-item>
+      <el-descriptions-item label="镜像摘要">
+        <span class="nx-mono">{{ shortDigest(status?.image_digest) }}</span>
+      </el-descriptions-item>
+      <el-descriptions-item label="局域网入口">
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+          <span class="nx-mono">{{ status?.lan_base_url || 'http://10.10.10.1:3001' }}</span>
+          <el-button link size="small" @click="copyText(status?.lan_base_url || 'http://10.10.10.1:3001', 'Sub-Store 访问地址')">
+            <NxIcon name="copy" :size="12" />
+          </el-button>
+        </div>
+      </el-descriptions-item>
+      <el-descriptions-item label="数据目录">
+        <span class="nx-mono">{{ status?.data_dir || '/var/lib/nexvia/apps/substore/data' }}</span>
+      </el-descriptions-item>
+    </template>
+
+    <template #usage>
+      <el-descriptions-item label="引用说明" :span="2">
+        <span class="muted">
+          点击「打开 Sub-Store」即可在局域网直接进入并自动连接后端，无需手动拼接路径。代理服务可在订阅配置中填写本服务内网订阅地址；内网穿透（cloudflared）可将目标指向本机 127.0.0.1:3001，无需向公网开放端口。
+        </span>
+      </el-descriptions-item>
+    </template>
 
     <el-tabs v-model="activeTab" type="border-card">
       <!-- 页签 1：运行与日志 -->
@@ -104,7 +80,7 @@
             <div class="ss-head-row">
               <div style="display: flex; align-items: center; gap: 8px">
                 <strong>容器日志</strong>
-                <span class="muted">已自动脱敏遮蔽后端密钥路径</span>
+                <span class="muted">已自动脱敏遮蔽后端敏感路径</span>
               </div>
               <div style="display: flex; gap: 8px; align-items: center">
                 <el-input v-model="logFilter" size="small" placeholder="关键字筛选" clearable style="width: 180px" @keyup.enter="loadLogs" />
@@ -138,7 +114,6 @@
             <el-button size="small" :loading="busy" @click="validateCompose">配置安全检查</el-button>
             <el-button size="small" type="primary" :disabled="!isSuperAdmin || busy" :loading="busy" @click="applyCompose">应用配置</el-button>
             <el-button size="small" plain :disabled="readonly || busy" @click="loadOfficialTemplate">重置默认模板</el-button>
-            <JumpLink label="前往组件管理中心备份或卸载" style="margin-left: 12px" @click="emit('navigate', 'SYS-03')" />
           </el-form-item>
         </el-form>
 
@@ -148,13 +123,14 @@
         </div>
       </el-tab-pane>
     </el-tabs>
-  </div>
+  </ExtensionAppShell>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { apiRequest, formatErrorMessage } from './api'
 import { copyText } from './composables'
+import ExtensionAppShell from './ExtensionAppShell.vue'
 import JumpLink from './JumpLink.vue'
 import { notifyError, notifySuccess, notifyWarning } from './notify'
 import NxIcon from './NxIcon.vue'
@@ -172,6 +148,7 @@ const diagBusy = ref(false)
 const activeTab = ref('runtime')
 
 const status = ref<any>(null)
+const autostartEnabled = ref(false)
 const probeMeta = ref<any>(null)
 const logLines = ref(100)
 const logFilter = ref('')
@@ -193,14 +170,6 @@ const composeCheckDescription = computed(() => {
     : '配置符合安全规范，端口与目录隔离均已校验通过，可应用部署。'
 })
 
-function containerStateLabel(s?: string): string {
-  const v = String(s || '').toLowerCase()
-  if (v === 'running') return '运行中'
-  if (v === 'exited' || v === 'stopped') return '已停止'
-  if (v === 'not-installed' || !v) return '未部署'
-  return s || '未知'
-}
-
 function shortDigest(d?: string): string {
   if (!d) return '-'
   return d.length > 28 ? `${d.slice(0, 24)}...` : d
@@ -218,36 +187,17 @@ async function loadAll() {
       composeYAML.value = res?.compose_yaml || ''
     }
     const appEntry = (appsRes?.apps || []).find((a: any) => a?.manifest?.app_id === 'substore')
-    if (appEntry?.manifest?.runtime?.outbound_defaults) {
-      runtimeOutbound.value = appEntry.manifest.runtime.outbound_defaults.runtime || 'direct_wan'
-      updaterOutbound.value = appEntry.manifest.runtime.outbound_defaults.updater || 'strict_proxy'
+    if (appEntry) {
+      autostartEnabled.value = Boolean(appEntry.enabled)
+      if (appEntry.manifest?.runtime?.outbound_defaults) {
+        runtimeOutbound.value = appEntry.manifest.runtime.outbound_defaults.runtime || 'direct_wan'
+        updaterOutbound.value = appEntry.manifest.runtime.outbound_defaults.updater || 'strict_proxy'
+      }
     }
   } catch (e: any) {
     notifyError('加载 Sub-Store 状态失败', formatErrorMessage(e))
   } finally {
     loading.value = false
-  }
-}
-
-async function saveOutbound() {
-  busy.value = true
-  try {
-    await apiRequest('/api/v1/components/configure', {
-      method: 'POST',
-      body: JSON.stringify({
-        id: 'substore',
-        config: {
-          runtime_outbound: { mode: runtimeOutbound.value },
-          updater_outbound: { mode: updaterOutbound.value },
-        },
-      }),
-    })
-    notifySuccess('已更新 Sub-Store 出站策略')
-  } catch (e: any) {
-    notifyError('更新出站策略失败', formatErrorMessage(e))
-    await loadAll()
-  } finally {
-    busy.value = false
   }
 }
 
@@ -278,20 +228,6 @@ async function loadLogs() {
     notifyError('读取容器日志失败', formatErrorMessage(e))
   } finally {
     diagBusy.value = false
-  }
-}
-
-async function controlApp(action: 'start' | 'stop' | 'restart') {
-  busy.value = true
-  const labels: Record<string, string> = { start: '启动', stop: '停止', restart: '重启' }
-  try {
-    await apiRequest('/api/v1/apps/control', { method: 'POST', body: JSON.stringify({ app_id: 'substore', action }) })
-    notifySuccess(`Sub-Store 已${labels[action]}`)
-    await loadAll()
-  } catch (e: any) {
-    notifyError(`${labels[action]} Sub-Store 失败`, formatErrorMessage(e))
-  } finally {
-    busy.value = false
   }
 }
 
@@ -371,10 +307,6 @@ onMounted(loadAll)
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.5;
-}
-.ss-panel :deep(.el-descriptions__label) {
-  white-space: nowrap;
-  width: 96px;
 }
 .muted {
   color: var(--nx-muted);

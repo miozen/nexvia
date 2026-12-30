@@ -695,6 +695,60 @@ paths:
       responses:
         "200":
           description: Diagnostic execution output
+  /api/v1/apps/sources:
+    get:
+      summary: List externalized, user-editable app update sources with official defaults
+      responses:
+        "200":
+          description: Map of app update sources
+  /api/v1/apps/source:
+    post:
+      summary: Save or reset an app's externalized update source configuration
+      responses:
+        "200":
+          description: Saved or reset app update source
+  /api/v1/apps/upgrade:
+    post:
+      summary: Upgrade an installed optional app via its configured update source and updater outbound
+      responses:
+        "200":
+          description: Upgrade execution status
+  /api/v1/apps/cloudflared/status:
+    get:
+      summary: Inspect cloudflared service status, tunnel connectivity, masked token state, and update source
+      responses:
+        "200":
+          description: cloudflared live status snapshot
+  /api/v1/apps/cloudflared/config:
+    post:
+      summary: Save cloudflared tunnel token and transport protocol configuration
+      responses:
+        "200":
+          description: Updated cloudflared configuration summary
+  /api/v1/apps/cloudflared/diag:
+    post:
+      summary: Run read-only cloudflared tunnel probe or token-redacted service logs
+      responses:
+        "200":
+          description: Diagnostic execution output
+  /api/v1/apps/ddns/status:
+    get:
+      summary: Inspect ddns-go service status, LAN entry URL, host WAN interface IP/CGNAT reference, and update source
+      responses:
+        "200":
+          description: DDNS live status snapshot
+  /api/v1/apps/ddns/config:
+    post:
+      summary: Save ddns-go LAN listen port and sync interval configuration
+      responses:
+        "200":
+          description: Updated DDNS configuration
+  /api/v1/apps/ddns/diag:
+    post:
+      summary: Run read-only ddns-go HTTP connectivity probe or secret-redacted service logs
+      responses:
+        "200":
+          description: Diagnostic execution output
   /api/v1/apps/publishers:
     get:
       summary: List trusted publisher public keys (APP-02)

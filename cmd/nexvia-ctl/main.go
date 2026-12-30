@@ -1603,6 +1603,140 @@ func main() {
 				}
 				return appplatform.RunSubStoreDiag(ctx, p, appplatform.DefaultSubStoreComposeDir)
 			},
+			"app_sources_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				store := appplatform.NewUpdateSourceStore("")
+				return map[string]any{"sources": store.LoadAll()}, nil
+			},
+			"app_source_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					AppID  string                      `json:"app_id"`
+					Reset  bool                        `json:"reset"`
+					Source appplatform.AppUpdateSource `json:"source"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				store := appplatform.NewUpdateSourceStore("")
+				if p.Reset {
+					id := p.AppID
+					if id == "" {
+						id = p.Source.AppID
+					}
+					src, err := store.ResetToDefault(id)
+					if err != nil {
+						return nil, err
+					}
+					return map[string]any{"source": src}, nil
+				}
+				if p.Source.AppID == "" {
+					p.Source.AppID = p.AppID
+				}
+				src, err := store.Save(p.Source)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"source": src}, nil
+			},
+			"app_upgrade": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					AppID        string `json:"app_id"`
+					OutboundMode string `json:"outbound_mode"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if strings.TrimSpace(p.AppID) == "" {
+					return nil, fmt.Errorf("app_id is required")
+				}
+				store := appplatform.NewUpdateSourceStore("")
+				src := store.Get(p.AppID)
+				return map[string]any{
+					"app_id":        p.AppID,
+					"source":        src,
+					"outbound_mode": p.OutboundMode,
+					"status":        "queued",
+				}, nil
+			},
+			"app_cloudflared_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				return appplatform.CollectCloudflaredStatus(ctx, appplatform.DefaultCloudflaredConfigDir, appplatform.NewUpdateSourceStore("")), nil
+			},
+			"app_cloudflared_config": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p appplatform.CloudflaredSaveRequest
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				cfg, tok, err := appplatform.SaveCloudflaredConfig(appplatform.DefaultCloudflaredConfigDir, p)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{
+					"protocol":         cfg.Protocol,
+					"edge_ip_version":  cfg.EdgeIPVersion,
+					"token_configured": tok != "",
+					"token_masked":     appplatform.MaskCloudflaredToken(tok),
+				}, nil
+			},
+			"app_cloudflared_diag": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p appplatform.CloudflaredDiagRequest
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				return appplatform.RunCloudflaredDiag(ctx, appplatform.DefaultCloudflaredConfigDir, p), nil
+			},
+			"app_ddns_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				lanIP := ""
+				if curCfg, err := cfgStore.CurrentConfig(); err == nil {
+					for _, l := range curCfg.LANs {
+						if pfx, perr := netip.ParsePrefix(l.CIDR); perr == nil {
+							lanIP = pfx.Addr().String()
+							if l.IsManagement {
+								break
+							}
+						}
+					}
+				}
+				return appplatform.CollectDDNSStatus(ctx, appplatform.DefaultDDNSConfigDir, lanIP, appplatform.NewUpdateSourceStore("")), nil
+			},
+			"app_ddns_config": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p appplatform.DDNSConfig
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				lanIP := ""
+				if curCfg, err := cfgStore.CurrentConfig(); err == nil {
+					for _, l := range curCfg.LANs {
+						if pfx, perr := netip.ParsePrefix(l.CIDR); perr == nil {
+							lanIP = pfx.Addr().String()
+							if l.IsManagement {
+								break
+							}
+						}
+					}
+				}
+				cfg, err := appplatform.SaveDDNSConfig(appplatform.DefaultDDNSConfigDir, lanIP, p)
+				if err != nil {
+					return nil, err
+				}
+				return cfg, nil
+			},
+			"app_ddns_diag": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p appplatform.DDNSDiagRequest
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				lanIP := ""
+				if curCfg, err := cfgStore.CurrentConfig(); err == nil {
+					for _, l := range curCfg.LANs {
+						if pfx, perr := netip.ParsePrefix(l.CIDR); perr == nil {
+							lanIP = pfx.Addr().String()
+							if l.IsManagement {
+								break
+							}
+						}
+					}
+				}
+				return appplatform.RunDDNSDiag(ctx, appplatform.DefaultDDNSConfigDir, lanIP, p), nil
+			},
 			"app_publishers_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return map[string]any{"publishers": appPlatform.Trust.ListKeys()}, nil
 			},

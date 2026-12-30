@@ -1,5 +1,18 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 统一扩展应用公共底座与 EXT-02（cloudflared）/ EXT-03（DDNS）接入落地（WIP，固定 test9 双轨继续）
+
+- 按用户确认方案完成「扩展服务统一公共底座」及四款扩展应用的统一 UI 规范与专业化改造（`NexProxy` 按指示暂不实施）：
+  - **非硬编码更新源配置与统一升级接口**（`internal/appplatform/update_source.go`、`cmd/nexvia-ctl/main.go`、`cmd/nexvia-api/main.go`、`api/openapi.yaml`）：新增外置可编辑更新源配置（`/etc/nexvia/app_sources.json`），默认预置官方上游发布地址（`cloudflare/cloudflared`、`jeessy2/ddns-go`），支持在界面或配置文件中切换 Release API、下载加速前缀、自定义直链、系统 APT 软件源或离线 `.deb` 升级，无需修改源码；新增 `/api/v1/apps/sources`、`/api/v1/apps/source`、`/api/v1/apps/upgrade`，BASE-D08 服务端写门禁继续完整保留。
+  - **`EXT-02：cloudflared 隧道` 与 `EXT-03：DDNS 动态域名` 后端**（`internal/appplatform/cloudflared.go`、`ddns.go`、`extensions_test.go`）：
+    - `cloudflared`（`/api/v1/apps/cloudflared/{status,config,diag}`）：原生 systemd 服务管理，区分进程状态与真实隧道连接状态，Token 以 `0600` 权限落盘并全程脱敏，支持 `auto/quic/http2` 传输协议与 `auto/4/6` IP 族配置；
+    - `DDNS`（`/api/v1/apps/ddns/{status,config,diag}`）：原生 `ddns-go` systemd 服务管理，保留原生 Web UI（仅监听局域网管理地址，不向公网暴露），提供宿主机网络接口 IPv4/IPv6 与 CGNAT/私网地址实时参考表及脱敏日志。
+  - **前端统一公共底座与全量扩展页改造**（`web/src/core/ExtensionAppShell.vue`、`AppUpdateSourcePanel.vue`、`PaoPaoDNSPanel.vue`、`SubStorePanel.vue`、`CloudflaredPanel.vue`、`DdnsPanel.vue`、`DynamicAppPanel.vue`）：
+    - 统一顶栏常驻展示「启动」「停止」「重启」「更新」「刷新」与「更多 ▾（版本回退 / 独立加密备份与恢复 / 卸载应用）」；
+    - 统一两列信息卡（固定标签宽度不换行），内置「运行出站」「更新出站」「开机自启」交互控件；
+    - `DNS-02：自建 DNS（PaoPaoDNS）`、`EXT-01：Sub-Store`、`EXT-02：cloudflared 隧道`、`EXT-03：DDNS 动态域名` 及通用扩展页全面切换至同一公共底座。
+- 验证：全量 Go `-race`（20/20 包 PASS，含 OpenAPI 160/160 双向零差集与 `extensions_test.go`）、Web `typecheck` 与 `vite build`（1703 modules）全部 PASS。固定 test9 双轨与 test8 容器零干扰运行，未构建正式 ISO、未操作 N3710/J4125、未合入 `dev`。
+
 ## 2026-12-30 EXT-01：Sub-Store 官方 http-meta 模板与扩展服务两页签管理界面落地（WIP，固定 test9 双轨继续）
 
 - 按用户确认方案完成 `EXT-01：Sub-Store` 接入并同步收口 `DNS-02`（方案 A：移除「DNS 服务」菜单中的重复 `自建 DNS` 入口，所有已安装扩展应用统一归口「应用服务 → 扩展服务」）：

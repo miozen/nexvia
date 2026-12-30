@@ -1,5 +1,16 @@
 # NexVia — HANDOFF
 
+## 2026-12-31 统一扩展应用公共底座与 EXT-02（cloudflared）/ EXT-03（DDNS）接入检查点（WIP）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，任务分支 `feature/base-09-system-integration`，已同步推送至 `origin/feature/base-09-system-integration`（最新提交以 `git log -1` 为准，**未合入 `dev`**；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：
+  - 后端新增外置可编辑更新源配置 `/etc/nexvia/app_sources.json`（默认预置官方上游 URL、可随时自定义覆盖或重置，不写死在代码中）及统一升级接口（`/api/v1/apps/{sources,source,upgrade}`）；
+  - 新增 `EXT-02：cloudflared 隧道`（`/api/v1/apps/cloudflared/{status,config,diag}`，区分进程态与隧道连接态、`0600` Token 与日志脱敏）与 `EXT-03：DDNS 动态域名`（`/api/v1/apps/ddns/{status,config,diag}`，保留 `ddns-go` 原生局域网 UI、附宿主机接口 IP/CGNAT 参考表与脱敏日志）；OpenAPI 双向零差集 **160/160**；BASE-D08 服务端写门禁继续完整保留；
+  - 前端抽取统一公共底座 `ExtensionAppShell.vue`（常驻启停/重启/更新/刷新 + 更多菜单含回退/加密备份/卸载 + 信息卡内置运行/更新出站与开机自启）和 `AppUpdateSourcePanel.vue`，将 `DNS-02：自建 DNS（PaoPaoDNS）`、`EXT-01：Sub-Store`、`EXT-02：cloudflared 隧道`、`EXT-03：DDNS 动态域名` 及通用 `DynamicAppPanel.vue` 全部统一接入底座；`NexProxy` 暂未实施。
+- **验证**：全量 `go test -race -count=1 ./cmd/... ./internal/...`（20/20 包 PASS）、Web `npm run typecheck` 与 `npm run build`（1703 modules）全部 PASS；已清理临时预览容器 `nexvia-paopao-preview`。
+- **固定双轨保护**：`nexvia-base09-test9-uefi-runtime` 与 `nexvia-base09-test8-uefi-runtime` 零干扰持续运行；未操作 N3710/J4125，未构建正式新 ISO，未合入 `dev`。
+- **跨电脑接力就绪**：是（推送后经 `git ls-remote` 实证核验远端 HEAD）。
+
 ## 2026-12-30 EXT-01：Sub-Store 官方接入与扩展服务两页签界面检查点（WIP）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，任务分支 `feature/base-09-system-integration`，已同步推送至 `origin/feature/base-09-system-integration`（最新提交以 `git log -1` 为准，**未合入 `dev`**；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
