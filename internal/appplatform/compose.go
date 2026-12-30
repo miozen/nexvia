@@ -468,7 +468,7 @@ func BuiltinComposeTemplates() map[string]ComposeTemplate {
     volumes:
       - /var/lib/nexvia/apps/paopaodns/data:/data
 `
-	substoreYAML := RenderSubStoreTemplate("10.10.10.1", GenerateSubStoreBackendPath())
+	substoreYAML := RenderSubStoreTemplate("10.10.10.1", "/api")
 	return map[string]ComposeTemplate{
 		"paopaodns": {
 			AppID:           "paopaodns",

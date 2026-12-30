@@ -49,8 +49,6 @@
 
             <div class="sw-kv">
               <span>当前版本</span><span class="nx-mono">{{ app.installed_version || app.manifest.version }}</span>
-              <span>运行出站</span><span>{{ outboundLabel(app.manifest.runtime?.outbound_defaults?.runtime) }}</span>
-              <span>更新出站</span><span>{{ outboundLabel(app.manifest.runtime?.outbound_defaults?.updater) }}</span>
             </div>
 
             <div class="sw-card-foot">
@@ -142,11 +140,44 @@
                 <StatusBadge :tone="row.runTone" :label="row.runLabel" />
               </template>
             </el-table-column>
-            <el-table-column prop="version" label="版本" min-width="170" show-overflow-tooltip>
+            <el-table-column prop="version" label="版本" min-width="150" show-overflow-tooltip>
               <template #default="{ row }"><span class="nx-mono">{{ row.version || '-' }}</span></template>
             </el-table-column>
-            <el-table-column prop="detail" label="来源与隔离说明" min-width="220" show-overflow-tooltip />
+            <el-table-column label="运行出站" width="115">
+              <template #default="{ row }">
+                <el-select
+                  v-if="row.configurableOutbound"
+                  :model-value="row.runtimeOutbound"
+                  size="small"
+                  :disabled="!isSuperAdmin || busy"
+                  @change="(v: string) => saveAppOutbound(row.id, v, row.updaterOutbound)"
+                >
+                  <el-option label="直连" value="direct_wan" />
+                  <el-option label="代理" value="strict_proxy" />
+                </el-select>
+                <span v-else class="muted">直连</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="更新出站" width="115">
+              <template #default="{ row }">
+                <el-select
+                  v-if="row.configurableOutbound"
+                  :model-value="row.updaterOutbound"
+                  size="small"
+                  :disabled="!isSuperAdmin || busy"
+                  @change="(v: string) => saveAppOutbound(row.id, row.runtimeOutbound, v)"
+                >
+                  <el-option label="直连" value="direct_wan" />
+                  <el-option label="代理" value="strict_proxy" />
+                </el-select>
+                <span v-else class="muted">软件源</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="detail" label="说明" min-width="180" show-overflow-tooltip />
           </el-table>
+          <div class="nx-field-hint" style="margin-top: 8px">
+            已安装应用的运行出站与拉取/更新出站可在此独立调整；选择「代理」时，若代理服务不可用将报错中止，不会自动降级为直连。
+          </div>
         </el-card>
       </el-tab-pane>
 
@@ -344,14 +375,10 @@
           </el-form-item>
         </el-form>
 
-        <el-alert
-          v-if="composeValidation"
-          :type="composeValidation.admitted ? 'success' : 'error'"
-          :title="composeValidation.admitted ? 'Compose 安全检查通过' : 'Compose 安全检查未通过'"
-          :description="composeValidation.admitted ? `已锁定最终配置摘要：${composeValidation.resolved_sha256 || 'ok'}` : (composeValidation.violations || []).join('；')"
-          show-icon
-          :closable="false"
-        />
+        <div v-if="composeValidation" class="nx-notice-bar" :class="composeValidation.admitted ? 'ok' : 'err'" style="margin-top: 8px">
+          <StatusBadge :tone="composeValidation.admitted ? 'ok' : 'err'" :label="composeValidation.admitted ? '安全检查通过' : '安全检查未通过'" />
+          <div style="margin-left: 4px">{{ composeValidationText }}</div>
+        </div>
       </el-tab-pane>
     </el-tabs>
 
@@ -423,7 +450,7 @@ const composeForm = reactive({
   display_name: '',
   web_port: 0,
   runtime_outbound: 'direct_wan',
-  updater_outbound: 'direct_wan',
+  updater_outbound: 'strict_proxy',
   compose_yaml: '',
 })
 
@@ -448,8 +475,31 @@ const filteredApps = computed(() => {
 })
 const selectedTemplateMeta = computed(() => composeTemplates.value.find((t) => t.app_id === selectedTemplateId.value) || null)
 
+const composeValidationText = computed(() => {
+  if (!composeValidation.value) return ''
+  if (!composeValidation.value.admitted) {
+    return (composeValidation.value.violations || []).join('；') || composeValidation.value.error || '配置存在安全违规，请调整后重试'
+  }
+  const hasRolling = (composeValidation.value.warnings || []).some((w: string) => w.includes('WARN_COMPOSE_MUTABLE_TAG'))
+  return hasRolling
+    ? '配置符合安全规范，可应用部署（使用滚动标签镜像，部署后将记录实际摘要并在重启时固定版本）。'
+    : '配置符合安全规范，端口与目录隔离均已校验通过，可应用部署。'
+})
+
 const installedStatusRows = computed(() => {
-  const rows: Array<{ id: string; name: string; kind: string; installed: boolean; runTone: 'ok' | 'warn' | 'err' | 'neutral'; runLabel: string; version: string; detail: string }> = []
+  const rows: Array<{
+    id: string
+    name: string
+    kind: string
+    installed: boolean
+    runTone: 'ok' | 'warn' | 'err' | 'neutral'
+    runLabel: string
+    version: string
+    detail: string
+    configurableOutbound: boolean
+    runtimeOutbound: string
+    updaterOutbound: string
+  }> = []
   if (dockerHost.value?.installed) {
     const svc = dockerHost.value.service_state || 'unknown'
     const runT: 'ok' | 'warn' | 'err' | 'neutral' = svc === 'active' ? 'ok' : svc === 'failed' ? 'err' : 'neutral'
@@ -464,6 +514,9 @@ const installedStatusRows = computed(() => {
       runLabel: runL,
       version: verParts.join(' · ') || '-',
       detail: `${dockerHost.value.install_source || 'Debian 软件源 (APT)'} · 防火墙隔离：${dockerHost.value.bridge_nf_isolated ? '已开启' : '待检查'}`,
+      configurableOutbound: false,
+      runtimeOutbound: 'direct_wan',
+      updaterOutbound: 'direct_wan',
     })
   }
   for (const app of apps.value) {
@@ -477,11 +530,36 @@ const installedStatusRows = computed(() => {
       runTone: runTone(app.run_state, app.install_state),
       runLabel: runLabel(app.run_state, app.install_state),
       version: app.installed_version || app.manifest.version || '-',
-      detail: `运行出站：${outboundLabel(app.manifest.runtime?.outbound_defaults?.runtime)} · 更新出站：${outboundLabel(app.manifest.runtime?.outbound_defaults?.updater)}`,
+      detail: app.manifest.summary || '独立可选应用',
+      configurableOutbound: true,
+      runtimeOutbound: app.manifest.runtime?.outbound_defaults?.runtime || 'direct_wan',
+      updaterOutbound: app.manifest.runtime?.outbound_defaults?.updater || 'strict_proxy',
     })
   }
   return rows
 })
+
+async function saveAppOutbound(appID: string, runtimeMode: string, updaterMode: string) {
+  busy.value = true
+  try {
+    await apiRequest('/api/v1/components/configure', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: appID,
+        config: {
+          runtime_outbound: { mode: runtimeMode },
+          updater_outbound: { mode: updaterMode },
+        },
+      }),
+    })
+    notifySuccess('已更新应用出站策略')
+    await loadAll()
+  } catch (e: any) {
+    notifyError('更新应用出站策略失败', formatErrorMessage(e))
+  } finally {
+    busy.value = false
+  }
+}
 
 function openAppInstallTab(app: any) {
   if (app.manifest.deploy_type === 'docker_compose') {

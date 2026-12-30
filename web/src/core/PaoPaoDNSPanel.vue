@@ -177,14 +177,10 @@
           </el-form-item>
         </el-form>
 
-        <el-alert
-          v-if="composeCheck"
-          :type="composeCheck.admitted ? 'success' : 'error'"
-          :title="composeCheck.admitted ? 'Compose 安全检查通过' : 'Compose 安全检查未通过'"
-          :description="composeCheckDescription"
-          show-icon
-          :closable="false"
-        />
+        <div v-if="composeCheck" class="nx-notice-bar" :class="composeCheck.admitted ? 'ok' : 'err'" style="margin-top: 8px">
+          <StatusBadge :tone="composeCheck.admitted ? 'ok' : 'err'" :label="composeCheck.admitted ? '安全检查通过' : '安全检查未通过'" />
+          <div style="margin-left: 4px">{{ composeCheckDescription }}</div>
+        </div>
       </el-tab-pane>
     </el-tabs>
   </div>
@@ -234,10 +230,12 @@ const currentRuleMeta = computed(() => ruleFiles.value.find((f) => f.name === se
 const composeCheckDescription = computed(() => {
   if (!composeCheck.value) return ''
   if (!composeCheck.value.admitted) {
-    return (composeCheck.value.violations || []).join('；') || composeCheck.value.error || '配置存在安全违规'
+    return (composeCheck.value.violations || []).join('；') || composeCheck.value.error || '配置存在安全违规，请调整后重试'
   }
-  const warn = (composeCheck.value.warnings || []).length ? `；提示：${composeCheck.value.warnings.join('；')}` : ''
-  return `已生成最终配置校验摘要：${composeCheck.value.resolved_sha256 || 'ok'}${warn}`
+  const hasRolling = (composeCheck.value.warnings || []).some((w: string) => w.includes('WARN_COMPOSE_MUTABLE_TAG'))
+  return hasRolling
+    ? '配置符合安全规范，可应用部署（使用滚动标签镜像，部署后将记录实际摘要并在重启时固定版本）。'
+    : '配置符合安全规范，端口与目录隔离均已校验通过，可应用部署。'
 })
 
 function containerStateLabel(s?: string): string {

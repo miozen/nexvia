@@ -1465,7 +1465,7 @@ func main() {
 				list := appplatform.BuiltinComposeTemplateList()
 				for i := range list {
 					if list[i].AppID == "substore" {
-						yml := appplatform.RenderSubStoreTemplate(lanIP, appplatform.GenerateSubStoreBackendPath())
+						yml := appplatform.RenderSubStoreTemplate(lanIP, "/api")
 						list[i].ComposeYAML = yml
 						list[i].TemplateYAML = yml
 					}

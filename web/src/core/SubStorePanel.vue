@@ -54,8 +54,8 @@
         <el-descriptions-item label="局域网入口">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
             <span class="nx-mono">{{ status?.lan_base_url || 'http://10.10.10.1:3001' }}</span>
-            <el-button v-if="status?.open_url" link size="small" type="primary" @click="copyText(status.open_url, 'Sub-Store 完整入口链接')">
-              <NxIcon name="copy" :size="12" style="margin-right: 3px" />复制带路径链接
+            <el-button link size="small" @click="copyText(status?.lan_base_url || 'http://10.10.10.1:3001', 'Sub-Store 访问地址')">
+              <NxIcon name="copy" :size="12" />
             </el-button>
           </div>
         </el-descriptions-item>
@@ -64,7 +64,7 @@
         </el-descriptions-item>
         <el-descriptions-item label="引用说明" :span="2">
           <span class="muted">
-            代理服务可在订阅配置中填写本服务的内网订阅地址进行拉取与转换；内网穿透服务（cloudflared）可直接指向本机 127.0.0.1:3001，无需向公网开放端口。访问鉴权依赖随机密钥路径，请妥善保管。
+            点击「打开 Sub-Store」即可在局域网直接进入并自动连接后端，无需手动拼接路径。代理服务可在订阅配置中填写本服务内网订阅地址；内网穿透（cloudflared）可将目标指向本机 127.0.0.1:3001，无需向公网开放端口。
           </span>
         </el-descriptions-item>
       </el-descriptions>
@@ -126,7 +126,6 @@
             <el-input v-model="composeYAML" type="textarea" :rows="18" :disabled="readonly" class="ss-mono-editor" />
           </el-form-item>
           <el-form-item>
-            <el-button size="small" :disabled="readonly || busy" @click="regenerateSecretPath">生成随机密钥路径</el-button>
             <el-button size="small" :loading="busy" @click="validateCompose">配置安全检查</el-button>
             <el-button size="small" type="primary" :disabled="!isSuperAdmin || busy" :loading="busy" @click="applyCompose">应用配置</el-button>
             <el-button size="small" plain :disabled="readonly || busy" @click="loadOfficialTemplate">重置默认模板</el-button>
@@ -134,14 +133,10 @@
           </el-form-item>
         </el-form>
 
-        <el-alert
-          v-if="composeCheck"
-          :type="composeCheck.admitted ? 'success' : 'error'"
-          :title="composeCheck.admitted ? 'Compose 安全检查通过' : 'Compose 安全检查未通过'"
-          :description="composeCheckDescription"
-          show-icon
-          :closable="false"
-        />
+        <div v-if="composeCheck" class="nx-notice-bar" :class="composeCheck.admitted ? 'ok' : 'err'" style="margin-top: 8px">
+          <StatusBadge :tone="composeCheck.admitted ? 'ok' : 'err'" :label="composeCheck.admitted ? '安全检查通过' : '安全检查未通过'" />
+          <div style="margin-left: 4px">{{ composeCheckDescription }}</div>
+        </div>
       </el-tab-pane>
     </el-tabs>
   </div>
@@ -180,10 +175,12 @@ const composeCheck = ref<any>(null)
 const composeCheckDescription = computed(() => {
   if (!composeCheck.value) return ''
   if (!composeCheck.value.admitted) {
-    return (composeCheck.value.violations || []).join('；') || composeCheck.value.error || '配置存在安全违规'
+    return (composeCheck.value.violations || []).join('；') || composeCheck.value.error || '配置存在安全违规，请调整后重试'
   }
-  const warn = (composeCheck.value.warnings || []).length ? `；提示：${composeCheck.value.warnings.join('；')}` : ''
-  return `已生成最终配置校验摘要：${composeCheck.value.resolved_sha256 || 'ok'}${warn}`
+  const hasRolling = (composeCheck.value.warnings || []).some((w: string) => w.includes('WARN_COMPOSE_MUTABLE_TAG'))
+  return hasRolling
+    ? '配置符合安全规范，可应用部署（使用滚动标签镜像，部署后将记录实际摘要并在重启时固定版本）。'
+    : '配置符合安全规范，端口与目录隔离均已校验通过，可应用部署。'
 })
 
 function containerStateLabel(s?: string): string {
@@ -197,26 +194,6 @@ function containerStateLabel(s?: string): string {
 function shortDigest(d?: string): string {
   if (!d) return '-'
   return d.length > 28 ? `${d.slice(0, 24)}...` : d
-}
-
-function randomHexPath(): string {
-  const bytes = new Uint8Array(32)
-  crypto.getRandomValues(bytes)
-  return '/' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
-}
-
-function regenerateSecretPath() {
-  const nextPath = randomHexPath()
-  if (/SUB_STORE_FRONTEND_BACKEND_PATH\s*[:=]\s*[^\s]+/.test(composeYAML.value)) {
-    composeYAML.value = composeYAML.value.replace(
-      /(SUB_STORE_FRONTEND_BACKEND_PATH\s*[:=]\s*)[^\s]+/,
-      `$1${nextPath}`,
-    )
-    composeCheck.value = null
-    notifySuccess('已生成新的 64 位随机密钥路径', '请点击「应用配置」使新路径生效')
-  } else {
-    notifyWarning('未在当前 YAML 中找到 SUB_STORE_FRONTEND_BACKEND_PATH 字段')
-  }
 }
 
 async function loadAll() {

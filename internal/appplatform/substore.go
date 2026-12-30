@@ -32,7 +32,8 @@ func GenerateSubStoreBackendPath() string {
 }
 
 // RenderSubStoreTemplate renders the official xream/sub-store:http-meta Compose YAML using the router's
-// actual management LAN IP and a freshly generated random backend secret path.
+// actual management LAN IP. Defaults to /api for seamless zero-friction LAN access (built-in frontend
+// connects to backend automatically without manual URL assembly).
 func RenderSubStoreTemplate(lanIP, backendPath string) string {
 	ip := strings.TrimSpace(lanIP)
 	if ip == "" || net.ParseIP(ip) == nil {
@@ -40,7 +41,7 @@ func RenderSubStoreTemplate(lanIP, backendPath string) string {
 	}
 	path := strings.TrimSpace(backendPath)
 	if path == "" || !strings.HasPrefix(path, "/") {
-		path = GenerateSubStoreBackendPath()
+		path = "/api"
 	}
 	return fmt.Sprintf(`services:
   sub-store:
@@ -58,7 +59,7 @@ func RenderSubStoreTemplate(lanIP, backendPath string) string {
       - SUB_STORE_BACKEND_API_HOST=127.0.0.1
       - SUB_STORE_BACKEND_API_PORT=3001
       - SUB_STORE_BACKEND_MERGE=true
-      # 访问密钥路径（自动随机生成，请勿泄露）
+      # 内网使用默认 /api 即可自动直连后端；若穿透到公网建议改为自定义长路径并配合 Access 验证
       - SUB_STORE_FRONTEND_BACKEND_PATH=%s
       - SUB_STORE_BACKEND_SYNC_CRON=55 23 * * *
       # http-meta 仅在容器内部回环运行，不占用宿主机端口
@@ -156,7 +157,7 @@ func ReadSubStoreStatus(ctx context.Context, dataDir, composeDir, lanIP string) 
 		LANBaseURL:     fmt.Sprintf("http://%s:3001", ip),
 		OpenURL:        fmt.Sprintf("http://%s:3001", ip),
 		DataDir:        dataDir,
-		ComposeYAML:    RenderSubStoreTemplate(ip, GenerateSubStoreBackendPath()),
+		ComposeYAML:    RenderSubStoreTemplate(ip, "/api"),
 	}
 	for _, cand := range []string{
 		filepath.Join(composeDir, "docker-compose.yml"),
@@ -172,7 +173,6 @@ func ReadSubStoreStatus(ctx context.Context, dataDir, composeDir, lanIP string) 
 	secretPath := ExtractSubStoreBackendPath(snap.ComposeYAML)
 	if secretPath != "" {
 		snap.BackendPathSet = true
-		snap.OpenURL = fmt.Sprintf("%s?api=%s%s", snap.LANBaseURL, snap.LANBaseURL, secretPath)
 	}
 
 	dockerBin, err := exec.LookPath("docker")
@@ -248,10 +248,6 @@ func ReadSubStoreStatus(ctx context.Context, dataDir, composeDir, lanIP string) 
 				snap.Endpoints = eps
 				if lanHostPort != "" {
 					snap.LANBaseURL = "http://" + lanHostPort
-				}
-				if secretPath != "" {
-					snap.OpenURL = fmt.Sprintf("%s?api=%s%s", snap.LANBaseURL, snap.LANBaseURL, secretPath)
-				} else {
 					snap.OpenURL = snap.LANBaseURL
 				}
 				if c.State.Running {
