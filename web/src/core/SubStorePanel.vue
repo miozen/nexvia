@@ -62,6 +62,24 @@
         <el-descriptions-item label="数据目录">
           <span class="nx-mono">{{ status?.data_dir || '/var/lib/nexvia/apps/substore/data' }}</span>
         </el-descriptions-item>
+        <el-descriptions-item label="运行出站">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+            <el-select v-model="runtimeOutbound" size="small" style="width: 110px" :disabled="!isSuperAdmin || busy" @change="saveOutbound">
+              <el-option label="直连" value="direct_wan" />
+              <el-option label="代理" value="strict_proxy" />
+            </el-select>
+            <span class="muted">容器运行期拉取订阅与对外访问路径</span>
+          </div>
+        </el-descriptions-item>
+        <el-descriptions-item label="更新出站">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+            <el-select v-model="updaterOutbound" size="small" style="width: 110px" :disabled="!isSuperAdmin || busy" @change="saveOutbound">
+              <el-option label="直连" value="direct_wan" />
+              <el-option label="代理" value="strict_proxy" />
+            </el-select>
+            <span class="muted">镜像拉取与更新路径（代理不可用时中止）</span>
+          </div>
+        </el-descriptions-item>
         <el-descriptions-item label="引用说明" :span="2">
           <span class="muted">
             点击「打开 Sub-Store」即可在局域网直接进入并自动连接后端，无需手动拼接路径。代理服务可在订阅配置中填写本服务内网订阅地址；内网穿透（cloudflared）可将目标指向本机 127.0.0.1:3001，无需向公网开放端口。
@@ -113,15 +131,6 @@
         </div>
 
         <el-form label-width="115px" size="small">
-          <el-form-item label="镜像拉取出站">
-            <div>
-              <el-select v-model="updaterOutbound" style="width: 150px" :disabled="readonly">
-                <el-option label="直连" value="direct_wan" />
-                <el-option label="代理" value="strict_proxy" />
-              </el-select>
-              <div class="nx-field-hint">选择「代理」时，若代理服务不可用将报错中止，不会自动降级为直连。</div>
-            </div>
-          </el-form-item>
           <el-form-item label="Compose YAML">
             <el-input v-model="composeYAML" type="textarea" :rows="18" :disabled="readonly" class="ss-mono-editor" />
           </el-form-item>
@@ -169,6 +178,7 @@ const logFilter = ref('')
 const logOutput = ref('')
 
 const composeYAML = ref('')
+const runtimeOutbound = ref('direct_wan')
 const updaterOutbound = ref('strict_proxy')
 const composeCheck = ref<any>(null)
 
@@ -199,15 +209,45 @@ function shortDigest(d?: string): string {
 async function loadAll() {
   loading.value = true
   try {
-    const res = await apiRequest<any>('/api/v1/apps/substore/status')
+    const [res, appsRes] = await Promise.all([
+      apiRequest<any>('/api/v1/apps/substore/status'),
+      apiRequest<any>('/api/v1/apps').catch(() => null),
+    ])
     status.value = res
     if (!composeYAML.value || res?.compose_from_disk) {
       composeYAML.value = res?.compose_yaml || ''
+    }
+    const appEntry = (appsRes?.apps || []).find((a: any) => a?.manifest?.app_id === 'substore')
+    if (appEntry?.manifest?.runtime?.outbound_defaults) {
+      runtimeOutbound.value = appEntry.manifest.runtime.outbound_defaults.runtime || 'direct_wan'
+      updaterOutbound.value = appEntry.manifest.runtime.outbound_defaults.updater || 'strict_proxy'
     }
   } catch (e: any) {
     notifyError('加载 Sub-Store 状态失败', formatErrorMessage(e))
   } finally {
     loading.value = false
+  }
+}
+
+async function saveOutbound() {
+  busy.value = true
+  try {
+    await apiRequest('/api/v1/components/configure', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: 'substore',
+        config: {
+          runtime_outbound: { mode: runtimeOutbound.value },
+          updater_outbound: { mode: updaterOutbound.value },
+        },
+      }),
+    })
+    notifySuccess('已更新 Sub-Store 出站策略')
+  } catch (e: any) {
+    notifyError('更新出站策略失败', formatErrorMessage(e))
+    await loadAll()
+  } finally {
+    busy.value = false
   }
 }
 
@@ -263,7 +303,7 @@ async function loadOfficialTemplate() {
     if (tpl) {
       composeYAML.value = tpl.compose_yaml || tpl.template_yaml || ''
       composeCheck.value = null
-      notifySuccess('已加载 Sub-Store 官方默认模板（已生成新随机密钥路径）')
+      notifySuccess('已加载 Sub-Store 官方默认模板')
     }
   } catch (e: any) {
     notifyError('加载官方模板失败', formatErrorMessage(e))
@@ -299,7 +339,7 @@ async function applyCompose() {
           app_id: 'substore',
           display_name: 'Sub-Store',
           web_port: 3001,
-          runtime_outbound: 'direct_wan',
+          runtime_outbound: runtimeOutbound.value,
           updater_outbound: updaterOutbound.value,
         },
         compose_yaml: composeYAML.value,

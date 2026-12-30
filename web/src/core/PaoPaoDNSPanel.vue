@@ -54,6 +54,24 @@
         <el-descriptions-item label="数据目录">
           <span class="nx-mono">{{ status?.data_dir || '/var/lib/nexvia/apps/paopaodns/data' }}</span>
         </el-descriptions-item>
+        <el-descriptions-item label="运行出站">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+            <el-select v-model="runtimeOutbound" size="small" style="width: 110px" :disabled="!isSuperAdmin || busy" @change="saveOutbound">
+              <el-option label="直连" value="direct_wan" />
+              <el-option label="代理" value="strict_proxy" />
+            </el-select>
+            <span class="muted">容器运行期对外访问路径</span>
+          </div>
+        </el-descriptions-item>
+        <el-descriptions-item label="更新出站">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+            <el-select v-model="updaterOutbound" size="small" style="width: 110px" :disabled="!isSuperAdmin || busy" @change="saveOutbound">
+              <el-option label="直连" value="direct_wan" />
+              <el-option label="代理" value="strict_proxy" />
+            </el-select>
+            <span class="muted">镜像拉取与更新路径（代理不可用时中止）</span>
+          </div>
+        </el-descriptions-item>
         <el-descriptions-item label="引用说明" :span="2">
           <span class="muted">
             DHCP 终端在「系统上游 DNS」中选用此端点即可使用；代理服务在自身配置中直接填写本端点或路由器内网地址与端口即可引用。
@@ -157,15 +175,6 @@
         </div>
 
         <el-form label-width="115px" size="small">
-          <el-form-item label="镜像拉取出站">
-            <div>
-              <el-select v-model="updaterOutbound" style="width: 150px" :disabled="readonly">
-                <el-option label="直连" value="direct_wan" />
-                <el-option label="代理" value="strict_proxy" />
-              </el-select>
-              <div class="nx-field-hint">选择「代理」时，若代理服务不可用将报错中止，不会自动降级为直连。</div>
-            </div>
-          </el-form-item>
           <el-form-item label="Compose YAML">
             <el-input v-model="composeYAML" type="textarea" :rows="18" :disabled="readonly" class="pp-mono-editor" />
           </el-form-item>
@@ -222,6 +231,7 @@ const logOutput = ref('')
 const quickDomains = ['baidu.com', 'google.com', 'github.com', 'whoami.03k.org']
 
 const composeYAML = ref('')
+const runtimeOutbound = ref('direct_wan')
 const updaterOutbound = ref('strict_proxy')
 const composeCheck = ref<any>(null)
 
@@ -259,13 +269,19 @@ function onRuleSelected() {
 async function loadAll() {
   loading.value = true
   try {
-    const [stRes, rulesRes] = await Promise.all([
+    const [stRes, rulesRes, appsRes] = await Promise.all([
       apiRequest<any>('/api/v1/apps/paopaodns/status'),
       apiRequest<any>('/api/v1/apps/paopaodns/rules'),
+      apiRequest<any>('/api/v1/apps').catch(() => null),
     ])
     status.value = stRes
     if (!composeYAML.value || stRes?.compose_from_disk) {
       composeYAML.value = stRes?.compose_yaml || ''
+    }
+    const appEntry = (appsRes?.apps || []).find((a: any) => a?.manifest?.app_id === 'paopaodns')
+    if (appEntry?.manifest?.runtime?.outbound_defaults) {
+      runtimeOutbound.value = appEntry.manifest.runtime.outbound_defaults.runtime || 'direct_wan'
+      updaterOutbound.value = appEntry.manifest.runtime.outbound_defaults.updater || 'strict_proxy'
     }
     ruleFiles.value = rulesRes?.files || []
     if (!ruleFiles.value.some((f) => f.name === selectedRuleName.value) && ruleFiles.value.length > 0) {
@@ -276,6 +292,28 @@ async function loadAll() {
     notifyError('加载 PaoPaoDNS 状态失败', formatErrorMessage(e))
   } finally {
     loading.value = false
+  }
+}
+
+async function saveOutbound() {
+  busy.value = true
+  try {
+    await apiRequest('/api/v1/components/configure', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: 'paopaodns',
+        config: {
+          runtime_outbound: { mode: runtimeOutbound.value },
+          updater_outbound: { mode: updaterOutbound.value },
+        },
+      }),
+    })
+    notifySuccess('已更新 PaoPaoDNS 出站策略')
+  } catch (e: any) {
+    notifyError('更新出站策略失败', formatErrorMessage(e))
+    await loadAll()
+  } finally {
+    busy.value = false
   }
 }
 
@@ -422,7 +460,7 @@ async function applyCompose() {
           app_id: 'paopaodns',
           display_name: 'PaoPaoDNS',
           web_port: 0,
-          runtime_outbound: 'direct_wan',
+          runtime_outbound: runtimeOutbound.value,
           updater_outbound: updaterOutbound.value,
         },
         compose_yaml: composeYAML.value,

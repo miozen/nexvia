@@ -61,6 +61,18 @@
           <el-descriptions-item label="健康状态">
             <StatusBadge :tone="healthTone(entry.health_state)" :label="healthLabel(entry.health_state)" />
           </el-descriptions-item>
+          <el-descriptions-item label="运行出站">
+            <el-select v-model="runtimeOutbound" size="small" style="width: 110px" :disabled="!isSuperAdmin || saving" @change="saveOutbound">
+              <el-option label="直连" value="direct_wan" />
+              <el-option label="代理" value="strict_proxy" />
+            </el-select>
+          </el-descriptions-item>
+          <el-descriptions-item label="更新出站">
+            <el-select v-model="updaterOutbound" size="small" style="width: 110px" :disabled="!isSuperAdmin || saving" @change="saveOutbound">
+              <el-option label="直连" value="direct_wan" />
+              <el-option label="代理" value="strict_proxy" />
+            </el-select>
+          </el-descriptions-item>
         </el-descriptions>
       </el-card>
 
@@ -137,14 +149,32 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ (e: 'navigate', id: string): void }>()
+const isSuperAdmin = computed(() => props.role === 'superadmin')
 const draft = reactive<Record<string, string>>({})
 const saving = ref(false)
+const runtimeOutbound = ref('direct_wan')
+const updaterOutbound = ref('strict_proxy')
 
 watch(
   () => props.entry,
   async (e) => {
     Object.keys(draft).forEach((k) => delete draft[k])
-    if (!e?.config_schema) return
+    runtimeOutbound.value = 'direct_wan'
+    updaterOutbound.value = 'strict_proxy'
+    if (!e) return
+    if (e.app_id !== 'paopaodns' && e.app_id !== 'substore') {
+      try {
+        const appsRes = await apiRequest<any>('/api/v1/apps')
+        const found = (appsRes?.apps || []).find((a: any) => a?.manifest?.app_id === e.app_id)
+        if (found?.manifest?.runtime?.outbound_defaults) {
+          runtimeOutbound.value = found.manifest.runtime.outbound_defaults.runtime || 'direct_wan'
+          updaterOutbound.value = found.manifest.runtime.outbound_defaults.updater || 'strict_proxy'
+        }
+      } catch {
+        // keep defaults
+      }
+    }
+    if (!e.config_schema) return
     for (const f of e.config_schema) {
       draft[String(f.key)] = f.default !== undefined ? String(f.default) : ''
     }
@@ -164,6 +194,28 @@ watch(
   },
   { immediate: true },
 )
+
+async function saveOutbound() {
+  if (!props.entry) return
+  saving.value = true
+  try {
+    await apiRequest('/api/v1/components/configure', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: props.entry.app_id,
+        config: {
+          runtime_outbound: { mode: runtimeOutbound.value },
+          updater_outbound: { mode: updaterOutbound.value },
+        },
+      }),
+    })
+    notifySuccess(`已更新 ${props.entry.display_name} 出站策略`)
+  } catch (e: any) {
+    notifyError('更新出站策略失败', formatErrorMessage(e))
+  } finally {
+    saving.value = false
+  }
+}
 
 const managementHref = computed(() => {
   const m = props.entry?.management_url
