@@ -189,7 +189,9 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 				b.WriteString("DHCP=ipv4\n")
 			}
 			if w.ModemMgmtCIDR != "" {
-				fmt.Fprintf(&b, "Address=%s\n", w.ModemMgmtCIDR)
+				if spec, err := domain.ResolveModemMgmt(w.ModemMgmtCIDR); err == nil {
+					fmt.Fprintf(&b, "Address=%s\n", spec.RouterPrefix.String())
+				}
 			}
 			// Let networkd perform RFC 5227 address conflict detection and
 			// reject a DHCP lease whose address is already in use.
@@ -201,7 +203,9 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		case domain.WANModeStatic:
 			fmt.Fprintf(&b, "Address=%s\n", w.StaticCIDR)
 			if w.ModemMgmtCIDR != "" {
-				fmt.Fprintf(&b, "Address=%s\n", w.ModemMgmtCIDR)
+				if spec, err := domain.ResolveModemMgmt(w.ModemMgmtCIDR); err == nil {
+					fmt.Fprintf(&b, "Address=%s\n", spec.RouterPrefix.String())
+				}
 			}
 			for _, d := range w.DNSServers {
 				fmt.Fprintf(&b, "DNS=%s\n", d)
@@ -212,7 +216,9 @@ func RenderNetworkd(cfg domain.BaseConfig) map[string]string {
 		case domain.WANModePPPoE:
 			b.WriteString("DHCP=no\nIPv6AcceptRA=no\nLinkLocalAddressing=no\n")
 			if w.ModemMgmtCIDR != "" {
-				fmt.Fprintf(&b, "Address=%s\n", w.ModemMgmtCIDR)
+				if spec, err := domain.ResolveModemMgmt(w.ModemMgmtCIDR); err == nil {
+					fmt.Fprintf(&b, "Address=%s\n", spec.RouterPrefix.String())
+				}
 			}
 			var ppp strings.Builder
 			fmt.Fprintf(&ppp, "[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nKeepConfiguration=yes\n", wanSessionInterface(w))
@@ -737,6 +743,14 @@ func RenderNftablesWithHandoff(cfg domain.BaseConfig, v4Deliverable, v6Deliverab
 	b.WriteString("        ip6 daddr { ::1/128, fc00::/7, fe80::/10 } accept\n")
 	b.WriteString("        ip daddr { 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255 } accept\n")
 	b.WriteString("        ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } accept\n")
+	for _, w := range cfg.WANs {
+		if w.ModemMgmtCIDR == "" {
+			continue
+		}
+		if spec, err := domain.ResolveModemMgmt(w.ModemMgmtCIDR); err == nil {
+			fmt.Fprintf(&b, "        ip daddr %s accept\n", spec.TargetSubnet.String())
+		}
+	}
 	if !emergDirect {
 		// POL-04 custom path rules (evaluated before default Level-1 CN IP split, LAN-scoped for proxy_tun/inherit_default)
 		for _, cp := range cfg.Policy.CustomPaths {

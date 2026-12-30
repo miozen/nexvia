@@ -1,5 +1,16 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-30 test9 现场记录 01～07 定向整改与独立验证收口（WIP，固定 test9 双轨继续）
+
+- Antigravity 已在任务分支 `feature/base-09-system-integration` 完成 [test9 现场记录 01～07](reviews/BASE09_TEST9_CANDIDATE_2026_12_29.md#6-n3710-用户实测待核查事项) 全部定向修复与独立 Debian 13.8 KVM + 无头 Chromium 真实验证，详细根因、改动、证据摘要与准入评估见 [现场整改与验证报告](reviews/TEST9_FIELD_REMEDIATION_2026_12_30.md)：
+  1. `SYS-09：管理账号及安全` / `BASE-08：SSH、本地维护、备份及恢复`：`maint_ssh_save` IPC 时限提升至 90s、离线安装加非交互环境变量、`maint_ssh_get` 实时回读 `ssh.service`、前端失败回读真实状态；实测 API 200、无效公钥 400、真实 SSH 公钥登录与 sudo 通过、WAN 侧 22/443 阻断。
+  2. `SYS-03：组件管理中心` / `SYS-04：Docker 管理`：`apps_list`/`sys_docker_status`/`sys_docker_install_apt` 实时同步宿主机 Docker 状态至 `appPlatform`，并修复 `SYS-03` 切换 `SYS-04` 时未重新拉取 `loadDockerHost()` 的前端缺陷；实测三端接口在运行→停止→恢复三态 100% 一致，普通转发与双栈网桥隔离正常。
+  3. `SYS-03：组件管理中心` Compose 检查与门禁：`IsOptionalOperationDisabled` 仅放行只读干跑 `app_compose_validate`，全部可选写操作（`app_install`/`app_url_install`/`app_control` 等）严格维持 BASE-D08 门禁；前端 `api.ts` 区分 `optional_operation_disabled` 与 RBAC 403；补齐 `docker compose`→`docker-compose` 回退与前后端参数对齐。
+  4. `SYS-03：组件管理中心` 在线/离线安装与预制模板：补全 `app_url_install` 规范 Manifest；选定 Debian 13 官方最小无特权包 `tini_0.19.0-3+b8_amd64.deb` 完成在线/离线解析、`strict_proxy` 拒降级及独立 Debian 13 错架构/安装/幂等/卸载生命周期验证；完善 `PaoPaoDNS` 与 `Sub-Store` 纯 Compose YAML 模板、来源/版本/隔离元信息及数组返回格式，双模板通过真实 `docker compose config` 安全校验。
+  5. `SYS-03：组件管理中心` 页面布局：将「已安装应用与公共能力状态」列表统一布置于应用目录下方，真实 Chromium 1440×960 与 1024×768 布局断言及零严重控制台错误通过。
+  6. `NET-02：外网设置` / `BASE-03：WAN、PPPoE、IPv6-PD、实际路由切换`：新增 `ResolveModemMgmt` 同时支持单个光猫 IPv4 地址（如 `192.168.1.1`，自动在 WAN 口分配不冲突本地源地址 `.254/24`）与显式 IPv4 CIDR（如 `192.168.1.2/24`），校验 LAN/WAN/多 WAN 冲突并在 `prerouting_divert` 显式免进 TUN；实测 LAN 客户端 HTTP 访问模拟光猫 `192.168.1.1` 返回 `MODEM_MGMT_OK`、试生效与回退通过、WAN 管理入口阻断。
+- 全量 `go test -race -count=1 ./cmd/... ./internal/...`（20/20 测试包，含 OpenAPI 146/146 双向零差集与 BASE-D08 门禁）、Web `typecheck`/`vite build` 及独立预检 DEB `0.23.0-base09-test9-preflight-field2`（SHA256 `af6d9055667c8f1d2a0297ac14206747970507f333ee90792b3094f6c679fe78`）验证通过。固定 test9 双轨长稳与 test8 容器零干扰继续运行；未构建新正式 ISO、未操作 N3710/J4125、未合入 `dev`，等待用户确认下一统一候选或后续阶段授权。
+
 ## 2026-12-30 Antigravity 接续定向整改（WIP，固定 test9 双轨继续）
 
 - 用户指定 Antigravity 接续开发期间的其他任务并修复已发现问题。沿 `feature/base-09-system-integration` 继续，在独立 Debian 环境及开发预检制品上执行。固定 test9 运行制品、监测脚本、原始证据和原始退出状态保留，当前不构建正式新 ISO，不操作 N3710/J4125，不合入 dev。

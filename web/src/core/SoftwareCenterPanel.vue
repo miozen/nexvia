@@ -15,39 +15,6 @@
     <el-tabs v-model="activeTab" type="border-card" class="sw-tabs">
       <!-- Tab 1: 应用目录与已安装 -->
       <el-tab-pane label="应用目录与已安装" name="apps">
-        <!-- 系统基础平台能力：Docker（Debian 软件源一键安装） -->
-        <el-card shadow="never" style="margin-bottom: 14px">
-          <template #header>
-            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px">
-              <div style="display: flex; align-items: center; gap: 8px">
-                <strong>Docker / Docker Compose（系统公共基础能力）</strong>
-                <StatusBadge :tone="dockerHost?.installed ? 'ok' : 'neutral'" :label="dockerHost?.installed ? '已安装' : '未安装'" />
-                <StatusBadge
-                  v-if="dockerHost?.installed"
-                  :tone="dockerHost?.service_state === 'active' ? 'ok' : 'warn'"
-                  :label="dockerHost?.service_state === 'active' ? '运行中' : dockerHost?.service_state || '未知'"
-                />
-              </div>
-              <div style="display: flex; gap: 8px">
-                <el-button
-                  v-if="isSuperAdmin && !dockerHost?.installed"
-                  size="small"
-                  type="primary"
-                  :loading="busy"
-                  @click="installDockerFromAPT"
-                >通过 Debian 软件源一键安装</el-button>
-                <el-button size="small" @click="loadAll">刷新</el-button>
-              </div>
-            </div>
-          </template>
-          <div class="sw-docker-meta">
-            <span>来源：<strong>{{ dockerHost?.install_source || 'Debian 官方/镜像软件源 (APT)' }}</strong></span>
-            <span v-if="dockerHost?.docker_version">Docker：<span class="nx-mono">{{ dockerHost.docker_version }}</span></span>
-            <span v-if="dockerHost?.compose_version">Compose：<span class="nx-mono">{{ dockerHost.compose_version }}</span></span>
-            <span :title="dockerHost?.bridge_nf_value || 'bridge-nf-call-iptables=0'">防火墙隔离：<strong>{{ dockerHost?.bridge_nf_isolated ? '已开启' : '待检查' }}</strong></span>
-          </div>
-        </el-card>
-
         <div class="sw-toolbar">
           <el-radio-group v-model="filterMode" size="small">
             <el-radio-button value="all">全部 ({{ apps.length }})</el-radio-button>
@@ -89,19 +56,31 @@
             <div class="sw-card-foot">
               <template v-if="app.install_state !== 'INSTALLED'">
                 <el-button
+                  v-if="app.manifest.app_id === 'docker'"
                   size="small"
                   type="primary"
                   :disabled="!isSuperAdmin || busy"
-                  @click="activeTab = app.manifest.deploy_type === 'docker_compose' ? 'compose' : 'url'"
+                  :loading="busy"
+                  @click="installDockerFromAPT"
+                >通过 Debian 软件源安装</el-button>
+                <el-button
+                  v-else
+                  size="small"
+                  type="primary"
+                  :disabled="!isSuperAdmin || busy"
+                  @click="openAppInstallTab(app)"
                 >
                   {{ app.manifest.deploy_type === 'docker_compose' ? 'Compose 部署' : '在线安装' }}
                 </el-button>
                 <el-button
-                  v-if="app.manifest.deploy_type !== 'docker_compose'"
+                  v-if="app.manifest.app_id !== 'docker' && app.manifest.deploy_type !== 'docker_compose'"
                   size="small"
                   :disabled="!isSuperAdmin || busy"
                   @click="activeTab = 'offline'"
                 >离线安装</el-button>
+              </template>
+              <template v-else-if="app.manifest.app_id === 'docker'">
+                <el-button size="small" plain @click="loadAll">同步状态</el-button>
               </template>
               <template v-else>
                 <el-button
@@ -128,6 +107,47 @@
             </div>
           </section>
         </div>
+
+        <!-- 统一布置于应用目录下方：已安装应用与系统公共能力状态列表 -->
+        <el-card shadow="never" style="margin-top: 16px">
+          <template #header>
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px">
+              <div style="display: flex; align-items: center; gap: 8px">
+                <strong>已安装应用与公共能力状态</strong>
+                <StatusBadge :tone="installedStatusRows.length > 0 ? 'ok' : 'neutral'" :label="`${installedStatusRows.length} 项已就绪`" />
+              </div>
+              <div style="display: flex; gap: 8px">
+                <el-button
+                  v-if="isSuperAdmin && !dockerHost?.installed"
+                  size="small"
+                  type="primary"
+                  plain
+                  :loading="busy"
+                  @click="installDockerFromAPT"
+                >通过 Debian 软件源一键安装 Docker</el-button>
+                <el-button size="small" @click="loadAll">刷新状态</el-button>
+              </div>
+            </div>
+          </template>
+          <el-table :data="installedStatusRows" size="small" border empty-text="当前未安装任何可选应用或 Docker 公共能力（基础软路由独立运行，不依赖可选应用）">
+            <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
+            <el-table-column prop="kind" label="类别" width="120" />
+            <el-table-column label="安装状态" width="95">
+              <template #default="{ row }">
+                <StatusBadge :tone="row.installed ? 'ok' : 'neutral'" :label="row.installed ? '已安装' : '未安装'" />
+              </template>
+            </el-table-column>
+            <el-table-column label="运行状态" width="100">
+              <template #default="{ row }">
+                <StatusBadge :tone="row.runTone" :label="row.runLabel" />
+              </template>
+            </el-table-column>
+            <el-table-column prop="version" label="版本" min-width="170" show-overflow-tooltip>
+              <template #default="{ row }"><span class="nx-mono">{{ row.version || '-' }}</span></template>
+            </el-table-column>
+            <el-table-column prop="detail" label="来源与隔离说明" min-width="220" show-overflow-tooltip />
+          </el-table>
+        </el-card>
       </el-tab-pane>
 
       <!-- Tab 2: 在线安装 -->
@@ -273,6 +293,16 @@
             </el-form-item>
           </div>
 
+          <div v-if="selectedTemplateMeta" class="nx-notice-bar" style="margin: 0 0 12px 120px">
+            <span>ⓘ</span>
+            <div>
+              <div><strong>{{ selectedTemplateMeta.display_name }}</strong>：{{ selectedTemplateMeta.summary }}</div>
+              <div style="font-size: 12px; color: var(--nx-muted); margin-top: 2px">
+                来源：{{ selectedTemplateMeta.image_source }} · {{ selectedTemplateMeta.version_note }}
+              </div>
+            </div>
+          </div>
+
           <el-form-item label="Compose YAML">
             <el-input
               v-model="composeForm.compose_yaml"
@@ -416,6 +446,54 @@ const filteredApps = computed(() => {
   if (filterMode.value === 'available') return apps.value.filter((a) => a.install_state !== 'INSTALLED')
   return apps.value
 })
+const selectedTemplateMeta = computed(() => composeTemplates.value.find((t) => t.app_id === selectedTemplateId.value) || null)
+
+const installedStatusRows = computed(() => {
+  const rows: Array<{ id: string; name: string; kind: string; installed: boolean; runTone: 'ok' | 'warn' | 'err' | 'neutral'; runLabel: string; version: string; detail: string }> = []
+  if (dockerHost.value?.installed) {
+    const svc = dockerHost.value.service_state || 'unknown'
+    const runT: 'ok' | 'warn' | 'err' | 'neutral' = svc === 'active' ? 'ok' : svc === 'failed' ? 'err' : 'neutral'
+    const runL = svc === 'active' ? '运行中' : svc === 'inactive' ? '已停止' : svc === 'failed' ? '异常' : svc
+    const verParts = [dockerHost.value.docker_version, dockerHost.value.compose_version].filter(Boolean)
+    rows.push({
+      id: 'docker',
+      name: 'Docker / Docker Compose',
+      kind: '系统公共能力',
+      installed: true,
+      runTone: runT,
+      runLabel: runL,
+      version: verParts.join(' · ') || '-',
+      detail: `${dockerHost.value.install_source || 'Debian 软件源 (APT)'} · 防火墙隔离：${dockerHost.value.bridge_nf_isolated ? '已开启' : '待检查'}`,
+    })
+  }
+  for (const app of apps.value) {
+    if (app.install_state !== 'INSTALLED') continue
+    if (app.manifest.app_id === 'docker' && dockerHost.value?.installed) continue
+    rows.push({
+      id: app.manifest.app_id,
+      name: app.manifest.display_name,
+      kind: app.manifest.deploy_type === 'docker_compose' ? 'Compose 应用' : 'DEB 应用',
+      installed: true,
+      runTone: runTone(app.run_state, app.install_state),
+      runLabel: runLabel(app.run_state, app.install_state),
+      version: app.installed_version || app.manifest.version || '-',
+      detail: `运行出站：${outboundLabel(app.manifest.runtime?.outbound_defaults?.runtime)} · 更新出站：${outboundLabel(app.manifest.runtime?.outbound_defaults?.updater)}`,
+    })
+  }
+  return rows
+})
+
+function openAppInstallTab(app: any) {
+  if (app.manifest.deploy_type === 'docker_compose') {
+    activeTab.value = 'compose'
+    if (composeTemplates.value.some((t) => t.app_id === app.manifest.app_id)) {
+      selectedTemplateId.value = app.manifest.app_id
+      applyComposeTemplate(app.manifest.app_id)
+    }
+    return
+  }
+  activeTab.value = 'url'
+}
 
 function formatSize(n?: number): string {
   const b = Number(n || 0)
@@ -470,7 +548,8 @@ async function loadAll() {
     ])
     apps.value = appRes?.apps || []
     tasks.value = (taskRes?.tasks || []).slice().reverse()
-    composeTemplates.value = tplRes?.templates || []
+    const rawTpls = tplRes?.templates
+    composeTemplates.value = Array.isArray(rawTpls) ? rawTpls : rawTpls && typeof rawTpls === 'object' ? Object.values(rawTpls) : []
     dockerHost.value = dockerRes
   } catch (e: any) {
     loadErr.value = formatErrorMessage(e)
@@ -491,8 +570,10 @@ async function installDockerFromAPT() {
     const res = await apiRequest<any>('/api/v1/system/docker/install-apt', { method: 'POST', body: '{}' })
     dockerHost.value = res.status || dockerHost.value
     notifySuccess('Docker 已通过 Debian 软件源安装完成')
+    await loadAll()
   } catch (e: any) {
     notifyError('安装 Docker 失败', formatErrorMessage(e))
+    await loadAll()
   } finally {
     busy.value = false
   }
@@ -554,7 +635,10 @@ function applyComposeTemplate(id: string) {
   if (!tpl) return
   composeForm.app_id = tpl.app_id
   composeForm.display_name = tpl.display_name
-  composeForm.compose_yaml = tpl.compose_yaml || ''
+  composeForm.web_port = Number(tpl.web_port || 0)
+  composeForm.runtime_outbound = tpl.runtime_outbound || 'direct_wan'
+  composeForm.updater_outbound = tpl.updater_outbound || 'strict_proxy'
+  composeForm.compose_yaml = tpl.compose_yaml || tpl.template_yaml || ''
   composeValidation.value = null
 }
 
@@ -563,15 +647,18 @@ async function validateComposeYAML() {
     notifyWarning('请先填写 Compose YAML 内容')
     return
   }
+  autoFillComposeId()
   busy.value = true
   try {
-    composeValidation.value = await apiRequest<any>('/api/v1/apps/compose/validate', {
+    const res = await apiRequest<any>('/api/v1/apps/compose/validate', {
       method: 'POST',
       body: JSON.stringify({
+        app_id: composeForm.app_id || 'custom-compose',
         compose_yaml: composeForm.compose_yaml,
         env: {},
       }),
     })
+    composeValidation.value = res?.report ? { ...res.report, error: res.error } : res
   } catch (e: any) {
     notifyError('Compose 检查失败', formatErrorMessage(e))
   } finally {

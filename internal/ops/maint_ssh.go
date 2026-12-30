@@ -442,7 +442,9 @@ func ApplyMaintSSH(ctx context.Context, paths MaintSSHPaths, cfg MaintSSHConfig,
 func ensureMaintSSHD(ctx context.Context) error {
 	if _, err := exec.LookPath("sshd"); err != nil {
 		if _, statErr := os.Stat("/etc/apt/sources.list.d/nexvia-offline.list"); statErr == nil {
-			if out, aptErr := exec.CommandContext(ctx, "apt-get", "-o", "Dir::Etc::sourcelist=/etc/apt/sources.list.d/nexvia-offline.list", "-o", "Dir::Etc::sourceparts=-", "install", "-y", "--no-install-recommends", "openssh-server").CombinedOutput(); aptErr != nil {
+			cmd := exec.CommandContext(ctx, "apt-get", "-o", "Dir::Etc::sourcelist=/etc/apt/sources.list.d/nexvia-offline.list", "-o", "Dir::Etc::sourceparts=-", "install", "-y", "--no-install-recommends", "openssh-server")
+			cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+			if out, aptErr := cmd.CombinedOutput(); aptErr != nil {
 				return fmt.Errorf("openssh-server offline install failed: %w: %s", aptErr, out)
 			}
 		}
@@ -455,6 +457,11 @@ func ensureMaintSSHD(ctx context.Context) error {
 	}
 	ensureSSHHostKeys(ctx)
 	return nil
+}
+
+// ProbeMaintSSHServiceStatus returns the live systemd status of ssh.service for readback.
+func ProbeMaintSSHServiceStatus(ctx context.Context) string {
+	return probeSSHServiceStatus(ctx)
 }
 
 func checkMaintSSHD(ctx context.Context, cfg MaintSSHConfig) error {

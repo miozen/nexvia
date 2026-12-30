@@ -586,7 +586,11 @@ func main() {
 						HomeBaseDir:   filepath.Join(*renderDir, "home"),
 					}
 				}
-				return ops.LoadMaintSSHConfig(paths), nil
+				cfg := ops.LoadMaintSSHConfig(paths)
+				if *applySystem {
+					cfg.ServiceStatus = ops.ProbeMaintSSHServiceStatus(ctx)
+				}
+				return cfg, nil
 			},
 			"maint_ssh_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				writeMu.Lock()
@@ -787,10 +791,19 @@ func main() {
 				return st, nil
 			},
 			"sys_docker_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-				return ops.ReadDockerHostStatus(ctx), nil
+				st := ops.ReadDockerHostStatus(ctx)
+				if *applySystem {
+					syncDockerAppStatus(ctx, appPlatform, &st)
+				}
+				return st, nil
 			},
 			"sys_docker_install_apt": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-				return ops.InstallDockerFromAPT(ctx)
+				res, err := ops.InstallDockerFromAPT(ctx)
+				if *applySystem {
+					live := ops.ReadDockerHostStatus(ctx)
+					syncDockerAppStatus(ctx, appPlatform, &live)
+				}
+				return res, err
 			},
 			"sys_upgrade_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				res := adapter.ReadHostResources()
@@ -1389,6 +1402,9 @@ func main() {
 			},
 			// APP-02: Unified Software Center & App Lifecycle endpoints
 			"apps_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				if *applySystem {
+					syncDockerAppStatus(ctx, appPlatform, nil)
+				}
 				return map[string]any{
 					"contract_version": appplatform.CurrentContractVersion,
 					"apps":             appPlatform.ListApps(),
@@ -1435,7 +1451,7 @@ func main() {
 			},
 			// APP-03: Generic Compose Templates, Resolved Final Config Validation & Anti-Drift Lock
 			"app_compose_templates": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-				return map[string]any{"templates": appplatform.BuiltinComposeTemplates()}, nil
+				return map[string]any{"templates": appplatform.BuiltinComposeTemplateList()}, nil
 			},
 			"app_compose_validate": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
@@ -1447,6 +1463,9 @@ func main() {
 				}
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
+				}
+				if strings.TrimSpace(p.AppID) == "" {
+					p.AppID = "custom-compose"
 				}
 				var resJSON []byte
 				if len(p.ResolvedJSON) > 0 {
@@ -1479,10 +1498,18 @@ func main() {
 				if valErr != nil {
 					errMsg = valErr.Error()
 				}
-				return map[string]any{
+				resp := map[string]any{
 					"report": rep,
 					"error":  errMsg,
-				}, nil
+				}
+				if rep != nil {
+					resp["admitted"] = rep.Admitted
+					resp["resolved_sha256"] = rep.ResolvedSHA256
+					resp["violations"] = rep.Violations
+					resp["services"] = rep.Services
+					resp["images"] = rep.Images
+				}
+				return resp, nil
 			},
 			"app_publishers_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return map[string]any{"publishers": appPlatform.Trust.ListKeys()}, nil
@@ -1612,12 +1639,22 @@ func main() {
 				}
 				installReq := appplatform.HostInstallRequest{
 					Manifest: &appplatform.AppManifest{
-						SchemaVersion: "1.0",
-						AppID:         res.Package,
-						DisplayName:   res.Package,
-						Version:       res.Version,
-						DeployType:    "deb",
-						Summary:       res.Description,
+						SchemaVersion:   appplatform.SupportedSchemaVersion,
+						ContractVersion: appplatform.CurrentContractVersion,
+						AppID:           res.Package,
+						DisplayName:     res.Package,
+						Summary:         res.Description,
+						Version:         res.Version,
+						VersionScheme:   "deb",
+						Publisher:       appplatform.PublisherSpec{ID: "url-custom", Name: res.Maintainer, License: "Third-Party"},
+						NexViaCompat:    appplatform.NexViaCompat{MinVersion: "0.12.0", MaxVersion: "<1.0.0", Arch: []string{appplatform.CurrentPlatformArch}},
+						DeployType:      "deb",
+						Deb:             &appplatform.DebSpec{PackageName: res.Package},
+						Artifacts:       appplatform.ArtifactsSpec{SourceType: "offline_bundle", Files: []appplatform.ArtifactFile{{Path: res.Package + ".deb", SHA256: res.SHA256}}, Signature: appplatform.SignatureSpec{Scheme: "none"}},
+						Runtime:         appplatform.RuntimeSpec{HealthCheck: appplatform.HealthCheckSpec{Type: "none"}, OutboundDefaults: appplatform.OutboundDefaults{Runtime: "direct_wan", Updater: p.OutboundMode}},
+						Network:         appplatform.NetworkSpec{DefaultWANExpose: false},
+						UIEntry:         appplatform.UIEntrySpec{Mode: "background_service", MenuSlot: "none"},
+						Data:            appplatform.DataSpec{ConfigDir: "/etc/nexvia/apps/" + res.Package, DataDir: "/var/lib/nexvia/apps/" + res.Package, UninstallKeepDataDefault: true},
 					},
 					DebBase64:          base64.StdEncoding.EncodeToString(raw),
 					ExpectedSHA:        res.SHA256,
@@ -2245,4 +2282,84 @@ func matchPolicyIPMember(raw string, addr netip.Addr) bool {
 		return a == addr
 	}
 	return false
+}
+
+// syncDockerAppStatus reconciles the "docker" entry in PlatformManager with real host dpkg/systemd/daemon state
+// so SYS-03 (apps list) and SYS-04 (Docker host status) always report consistent installed/running status.
+func syncDockerAppStatus(ctx context.Context, pm *appplatform.PlatformManager, precomputed *ops.DockerHostStatus) {
+	if pm == nil {
+		return
+	}
+	var st ops.DockerHostStatus
+	if precomputed != nil {
+		st = *precomputed
+	} else {
+		st = ops.ReadDockerHostStatus(ctx)
+	}
+	rec, ok := pm.GetApp("docker")
+	if !ok {
+		return
+	}
+	changed := false
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	if st.Installed {
+		if rec.InstallState != appplatform.InstallInstalled {
+			rec.InstallState = appplatform.InstallInstalled
+			changed = true
+		}
+		ver := strings.TrimSpace(st.DockerVersion)
+		if ver != "" && rec.InstalledVersion != ver {
+			rec.InstalledVersion = ver
+			changed = true
+		}
+		nextEnable := appplatform.EnableEnabled
+		if sbin, err := exec.LookPath("systemctl"); err == nil {
+			if exec.CommandContext(ctx, sbin, "is-enabled", "--quiet", "docker.service").Run() != nil {
+				nextEnable = appplatform.EnableDisabled
+			}
+		}
+		if rec.EnableState != nextEnable {
+			rec.EnableState = nextEnable
+			changed = true
+		}
+		nextRun := appplatform.RunStopped
+		nextHealth := appplatform.HealthUnknown
+		switch st.ServiceState {
+		case "active":
+			nextRun = appplatform.RunRunning
+			if st.BridgeNfIsolated {
+				nextHealth = appplatform.HealthHealthy
+			} else {
+				nextHealth = appplatform.HealthDegraded
+			}
+		case "activating":
+			nextRun = appplatform.RunStarting
+		case "deactivating":
+			nextRun = appplatform.RunStopping
+		case "failed":
+			nextRun = appplatform.RunFailed
+			nextHealth = appplatform.HealthUnhealthy
+		}
+		if rec.RunState != nextRun || rec.HealthState != nextHealth {
+			rec.RunState = nextRun
+			rec.HealthState = nextHealth
+			rec.LastHealthAtUTC = now
+			changed = true
+		}
+	} else {
+		if rec.InstallState != appplatform.InstallNotInstalled || rec.RunState != appplatform.RunStopped || rec.InstalledVersion != "" {
+			rec.InstallState = appplatform.InstallNotInstalled
+			rec.EnableState = appplatform.EnableDisabled
+			rec.RunState = appplatform.RunStopped
+			rec.HealthState = appplatform.HealthUnknown
+			rec.InstalledVersion = ""
+			rec.LastHealthAtUTC = now
+			changed = true
+		}
+	}
+
+	if changed {
+		_ = pm.UpdateAppRecord(rec)
+	}
 }

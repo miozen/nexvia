@@ -974,7 +974,10 @@
           <el-col :span="12"><el-form-item label="MSS Clamp（0 为自动）"><el-input-number v-model="wanDraft.mss_clamp" :min="0" :max="1460" style="width: 100%" /></el-form-item></el-col>
         </el-row>
         <el-form-item label="策略路由表 ID（101–250，各 WAN 唯一）"><el-input-number v-model="wanDraft.route_table" :min="101" :max="250" style="width: 100%" /></el-form-item>
-        <el-form-item label="光猫管理网段 CIDR（可选，原生直连不入 TUN，禁止与 LAN/WAN 冲突）"><el-input v-model="wanDraft.modem_mgmt_cidr" placeholder="192.168.1.2/24" /></el-form-item>
+        <el-form-item label="光猫管理地址（可选，原生直连不入代理，禁止与 LAN/WAN 冲突）">
+          <el-input v-model="wanDraft.modem_mgmt_cidr" placeholder="例如 192.168.1.1 或 192.168.1.2/24" />
+          <div class="nx-field-hint">支持填单个光猫 IPv4 地址（如 192.168.1.1，系统自动在 WAN 口分配同网段 .254/24 本地源地址）或直接填 WAN 侧本地管理 CIDR（如 192.168.1.2/24）。</div>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="wanDrawerOpen = false">取消</el-button>
@@ -1759,9 +1762,47 @@ function openWanDrawer(idx: number) {
   wanDrawerOpen.value = true
 }
 
+function validateModemMgmtInput(raw: string): string | null {
+  const s = raw.trim()
+  if (!s) return null
+  const ipv4Re = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/
+  if (!s.includes('/')) {
+    const m = ipv4Re.exec(s)
+    if (!m) return '光猫管理地址须为合法 IPv4 地址（如 192.168.1.1）或 IPv4 CIDR（如 192.168.1.2/24）'
+    const oct = m.slice(1).map(Number)
+    if (oct.some((n) => n < 0 || n > 255)) return '光猫管理地址包含越界网段'
+    if (oct[0] === 0 || oct[0] === 127 || oct[0] >= 224) return '光猫管理地址须为有效单播 IPv4 地址'
+    if (oct[3] === 0 || oct[3] === 255) return '单个光猫 IP 不能为 /24 网络地址或广播地址'
+    return null
+  }
+  const parts = s.split('/')
+  if (parts.length !== 2) return '光猫管理 CIDR 格式无效'
+  const m = ipv4Re.exec(parts[0])
+  const prefixLen = Number(parts[1])
+  if (!m || !Number.isInteger(prefixLen) || prefixLen < 8 || prefixLen > 30) {
+    return '光猫管理 CIDR 须为合法 IPv4/掩码（前缀长度 /8～/30，如 192.168.1.2/24）'
+  }
+  const oct = m.slice(1).map(Number)
+  if (oct.some((n) => n < 0 || n > 255)) return '光猫管理 CIDR 包含越界网段'
+  if (oct[0] === 0 || oct[0] === 127 || oct[0] >= 224) return '光猫管理 CIDR 须为有效单播 IPv4 地址'
+  const ipNum = ((oct[0] << 24) | (oct[1] << 16) | (oct[2] << 8) | oct[3]) >>> 0
+  const hostMask = (0xffffffff >>> prefixLen) >>> 0
+  const netNum = (ipNum & (~hostMask >>> 0)) >>> 0
+  const bcastNum = (netNum | hostMask) >>> 0
+  if (ipNum === netNum || ipNum === bcastNum) {
+    return '光猫管理 CIDR 须填写路由器主机地址（如 192.168.1.2/24），不能为网络地址或广播地址'
+  }
+  return null
+}
+
 function saveWanDraft() {
   if (!cfg.value) return
-  const copy: WANConfig = { ...wanDraft }
+  const modemErr = validateModemMgmtInput(wanDraft.modem_mgmt_cidr || '')
+  if (modemErr) {
+    notifyError('光猫管理地址格式有误', modemErr)
+    return
+  }
+  const copy: WANConfig = { ...wanDraft, modem_mgmt_cidr: (wanDraft.modem_mgmt_cidr || '').trim() }
   if (wanEditIdx.value >= 0) cfg.value.wans[wanEditIdx.value] = copy
   else cfg.value.wans.push(copy)
   pageDirty.markDirty()

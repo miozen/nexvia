@@ -57,3 +57,18 @@ func TestUDSPeerCredWhitelistAndRedaction(t *testing.T) {
 		t.Fatalf("secret leaked in redacted log: %s", red)
 	}
 }
+
+func TestActionResponseTimeout(t *testing.T) {
+	if got := ActionResponseTimeout("maint_ssh_save"); got != 90*time.Second {
+		t.Fatalf("expected 90s timeout for maint_ssh_save, got %v", got)
+	}
+	if got := ActionResponseTimeout("sys_apt_sources_save"); got != 90*time.Second {
+		t.Fatalf("expected 90s timeout for sys_apt_sources_save, got %v", got)
+	}
+	if got := ActionResponseTimeout("sys_docker_install_apt"); got != 10*time.Minute {
+		t.Fatalf("expected 10m timeout for sys_docker_install_apt, got %v", got)
+	}
+	if got := ActionResponseTimeout("get_base_config"); got != 15*time.Second {
+		t.Fatalf("expected 15s default timeout, got %v", got)
+	}
+}

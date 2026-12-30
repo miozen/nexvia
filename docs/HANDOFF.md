@@ -1,5 +1,18 @@
 # NexVia — HANDOFF
 
+## 2026-12-30 Antigravity 现场记录 01～07 定向整改完成检查点（WIP）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，任务分支 `feature/base-09-system-integration`，已推送同步至 `origin/feature/base-09-system-integration`（最新提交以 `git log -1` 为准，**未合入 `dev`**；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **已完成整改与独立验证**：全部关闭 [test9 现场记录 01～07](reviews/BASE09_TEST9_CANDIDATE_2026_12_29.md#6-n3710-用户实测待核查事项)（详见 [现场整改与验证报告](reviews/TEST9_FIELD_REMEDIATION_2026_12_30.md)）：
+  - `SYS-09` / `BASE-08`：`maint_ssh_save` IPC 90s 时限、离线 `apt-get` 非交互、`maint_ssh_get` 实时服务状态回读及前端失败状态回读；
+  - `SYS-03` / `SYS-04`：`syncDockerAppStatus` 实时同步宿主机 Docker 状态至 `appPlatform`、`SYS-03→SYS-04` 切换自动刷新、安装状态列表统一移至应用目录下方；
+  - `SYS-03` Compose 与模板：仅放行只读干跑 `app_compose_validate`（BASE-D08 全部可选写门禁继续严格保持）、前端区分 `optional_operation_disabled` 与 RBAC 403、完善 `PaoPaoDNS`/`Sub-Store` 纯 Compose YAML 模板并修正数组返回格式；
+  - `SYS-03` 在线/离线 `.deb`：补全 `app_url_install` Manifest，以 Debian 13 官方 `tini_0.19.0-3+b8_amd64.deb` 完成在线/离线解析、`strict_proxy` 拒降级及独立 Debian 13 生命周期验证；
+  - `NET-02` / `BASE-03`：新增 `ResolveModemMgmt` 支持单 IP（`192.168.1.1` → WAN 口自动配 `.254/24`）与 CIDR、LAN/WAN 冲突校验、TUN 豁免、实网光猫 HTTP 访问及试生效回退。
+- **验证与制品**：全量 `go test -race -count=1 ./cmd/... ./internal/...`（20/20 包 PASS，含 OpenAPI 146/146 双向零差集与 BASE-D08）、Web `typecheck`/`vite build` PASS；终版开发预检 DEB `0.23.0-base09-test9-preflight-field2` SHA256 `af6d9055667c8f1d2a0297ac14206747970507f333ee90792b3094f6c679fe78`（仅开发预检，未构建正式 ISO）。独立 Debian 13.8 KVM + 无头 Chromium 回归 `FIELD_VERIFY_API_PASS` / `FIELD_VERIFY_BROWSER_PASS` / `FIELD04_ISOLATED_DEB_LIFECYCLE_PASS`，零 SEVERE 控制台错误，9 服务 active，独立来宾正常关机 `exit=0, oom=false`；证据位于本机 `out/base09/test9-field-remediation/`。
+- **固定双轨保护**：只读复核 `nexvia-base09-test9-uefi-runtime`（Up 21 hours）与 `nexvia-base09-test8-uefi-runtime`（Up 4 days）零干扰运行；未操作 N3710/J4125，未构建正式新 ISO，未合入 `dev`，不将本轮修复结果计入 test9 时长。
+- **跨电脑接力就绪**：是（待本轮推送后由 `git ls-remote` 实证核验远端 HEAD；本机大制品与测试日志保留在 `out/base09/test9-field-remediation/`）。下一步待用户确认是否锁定下一统一候选、是否解除部分 BASE-D08 门禁或推进下一阶段 `NexProxy` 迁移。
+
 ## 2026-12-30 Codex → Antigravity 接力（WIP，定向整改）
 
 - 用户指定 Antigravity 接续开发及现场问题修复；Codex 本轮交接后暂停开发执行。项目 `/home/miozen/projects/nexvia`，仓库 `miozen/nexvia`，任务分支 `feature/base-09-system-integration`，交接前已实际核对本地与远程基线 `bf2075ee6ef1a1be99c0b003ab69d5614fcc28b1`，本轮接力检查点以包含本小节的最新远程 HEAD 为准。保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`。

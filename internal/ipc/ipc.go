@@ -191,11 +191,11 @@ func writeResp(conn net.Conn, r Response) {
 	_ = json.NewEncoder(conn).Encode(r)
 }
 
-// ActionResponseTimeout allows the bounded native package and URL operations to
-// complete before their IPC response deadline. Other actions retain the original timeout.
+// ActionResponseTimeout allows the bounded native package, maintenance SSH, and URL
+// operations to complete before their IPC response deadline. Other actions retain the original timeout.
 func ActionResponseTimeout(action string) time.Duration {
 	switch action {
-	case "sys_apt_sources_save", "app_url_inspect":
+	case "sys_apt_sources_save", "app_url_inspect", "maint_ssh_save":
 		return 90 * time.Second
 	case "sys_docker_install_apt":
 		return 10 * time.Minute

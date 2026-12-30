@@ -589,6 +589,7 @@ async function saveMaintSSH() {
       notifySuccess(res.enabled ? `已启用 Debian 维护账号 ${res.username}` : '已保存维护 SSH 配置（当前服务关闭）')
     } catch (e: any) {
       notifyError('保存维护访问策略失败', formatErrorMessage(e))
+      await loadMaintSSH()
     } finally {
       saving.value = false
     }

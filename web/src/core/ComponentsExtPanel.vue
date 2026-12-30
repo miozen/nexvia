@@ -492,7 +492,12 @@ async function uninstallComp(id: string, displayName?: string) {
   })
 }
 
-watch(() => props.activeId, syncForm)
+watch(() => props.activeId, () => {
+  syncForm()
+  if (props.activeId === 'SYS-04') {
+    void loadDockerHost()
+  }
+})
 onMounted(load)
 </script>
 

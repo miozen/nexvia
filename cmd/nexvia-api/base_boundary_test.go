@@ -50,4 +50,31 @@ func TestBaseRouterDisablesOptionalDeliveryAndAppOrigin(t *testing.T) {
 			}
 		})
 	}
+
+	// Read-only compose validate must NOT be blocked by BASE-D08 optional_operation_disabled for superadmin/operator
+	// (hits unavailable ctl socket -> 502 instead of 403 optional_operation_disabled), while readonly still gets 403 forbidden.
+	if err := am.CreateUser("auditor", "AuditTest#123456!", auth.RoleReadOnly); err != nil {
+		t.Fatal(err)
+	}
+	roSess, err := am.Login("127.0.0.1", "auditor", "AuditTest#123456!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqAdmin := httptest.NewRequest(http.MethodPost, "/api/v1/apps/compose/validate", strings.NewReader(`{"app_id":"substore","compose_yaml":"services: {}"}`))
+	reqAdmin.AddCookie(&http.Cookie{Name: "nexvia_sid", Value: session.ID})
+	reqAdmin.Header.Set("X-CSRF-Token", session.CSRFToken)
+	recAdmin := httptest.NewRecorder()
+	h.ServeHTTP(recAdmin, reqAdmin)
+	if recAdmin.Code == http.StatusForbidden {
+		t.Fatalf("expected compose validate to bypass BASE-D08 write gate for superadmin, got %d %s", recAdmin.Code, recAdmin.Body.String())
+	}
+
+	reqRO := httptest.NewRequest(http.MethodPost, "/api/v1/apps/compose/validate", strings.NewReader(`{"app_id":"substore","compose_yaml":"services: {}"}`))
+	reqRO.AddCookie(&http.Cookie{Name: "nexvia_sid", Value: roSess.ID})
+	reqRO.Header.Set("X-CSRF-Token", roSess.CSRFToken)
+	recRO := httptest.NewRecorder()
+	h.ServeHTTP(recRO, reqRO)
+	if recRO.Code != http.StatusForbidden || strings.Contains(recRO.Body.String(), contract.OptionalOperationDisabled) {
+		t.Fatalf("expected RBAC 403 (not BASE-D08) for readonly user on compose validate, got %d %s", recRO.Code, recRO.Body.String())
+	}
 }

@@ -211,9 +211,16 @@ func (c BaseConfig) Validate() error {
 			seenPrefixes = append(seenPrefixes, p.Masked())
 		}
 		if w.ModemMgmtCIDR != "" {
-			if _, err := netip.ParsePrefix(w.ModemMgmtCIDR); err != nil {
+			spec, err := ResolveModemMgmt(w.ModemMgmtCIDR)
+			if err != nil {
 				return fmt.Errorf("invalid WAN modem_mgmt_cidr %q: %w", w.ModemMgmtCIDR, err)
 			}
+			for _, prev := range seenPrefixes {
+				if prev.Overlaps(spec.TargetSubnet) {
+					return fmt.Errorf("WAN %q modem_mgmt_cidr %q (%s) overlaps %s", w.Name, w.ModemMgmtCIDR, spec.TargetSubnet, prev)
+				}
+			}
+			seenPrefixes = append(seenPrefixes, spec.TargetSubnet)
 		}
 		if w.PPPoEUser != "" && !isSafeToken(w.PPPoEUser) {
 			return fmt.Errorf("unsafe PPPoE username in WAN %q", w.Name)
@@ -605,6 +612,85 @@ func RestoreRedactedSecrets(prev, next BaseConfig) BaseConfig {
 		}
 	}
 	return next
+}
+
+// ModemMgmtSpec captures the resolved router WAN-side local interface prefix and modem subnet.
+// Supports both:
+//   - Bare single IPv4 modem management IP (e.g. "192.168.1.1"): targets /24 subnet and assigns a
+//     non-conflicting router host address (.254/24, or .253/24 if modem is .254) on the WAN carrier.
+//   - Explicit IPv4 CIDR (e.g. "192.168.1.2/24"): uses the specified router interface address and subnet.
+type ModemMgmtSpec struct {
+	RouterPrefix netip.Prefix
+	TargetSubnet netip.Prefix
+	TargetIP     netip.Addr
+	IsSingleIP   bool
+}
+
+// ResolveModemMgmt validates and resolves WAN modem management input (NET-02 / D12).
+func ResolveModemMgmt(raw string) (ModemMgmtSpec, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ModemMgmtSpec{}, fmt.Errorf("empty modem management address")
+	}
+	if !strings.Contains(s, "/") {
+		addr, err := netip.ParseAddr(s)
+		if err != nil {
+			return ModemMgmtSpec{}, fmt.Errorf("invalid IPv4 address %q: %w", s, err)
+		}
+		if !addr.Is4() || addr.Is4In6() || addr.Zone() != "" {
+			return ModemMgmtSpec{}, fmt.Errorf("modem management address %q must be an IPv4 address", s)
+		}
+		if addr.IsUnspecified() || addr.IsLoopback() || addr.IsMulticast() {
+			return ModemMgmtSpec{}, fmt.Errorf("modem management address %q is not a valid unicast host IP", s)
+		}
+		octets := addr.As4()
+		if octets[3] == 0 || octets[3] == 255 {
+			return ModemMgmtSpec{}, fmt.Errorf("modem management address %q cannot be a /24 network or broadcast address", s)
+		}
+		routerOctets := octets
+		if octets[3] == 254 {
+			routerOctets[3] = 253
+		} else {
+			routerOctets[3] = 254
+		}
+		routerAddr := netip.AddrFrom4(routerOctets)
+		routerPfx := netip.PrefixFrom(routerAddr, 24)
+		return ModemMgmtSpec{
+			RouterPrefix: routerPfx,
+			TargetSubnet: routerPfx.Masked(),
+			TargetIP:     addr,
+			IsSingleIP:   true,
+		}, nil
+	}
+
+	pfx, err := netip.ParsePrefix(s)
+	if err != nil {
+		return ModemMgmtSpec{}, err
+	}
+	addr := pfx.Addr()
+	if !addr.Is4() || addr.Is4In6() || addr.Zone() != "" {
+		return ModemMgmtSpec{}, fmt.Errorf("modem management CIDR %q must be IPv4", s)
+	}
+	if pfx.Bits() < 8 || pfx.Bits() > 30 {
+		return ModemMgmtSpec{}, fmt.Errorf("modem management CIDR %q prefix length must be between /8 and /30", s)
+	}
+	if addr.IsUnspecified() || addr.IsLoopback() || addr.IsMulticast() {
+		return ModemMgmtSpec{}, fmt.Errorf("modem management CIDR %q is not a valid unicast address", s)
+	}
+	masked := pfx.Masked()
+	if addr == masked.Addr() {
+		return ModemMgmtSpec{}, fmt.Errorf("modem management CIDR %q must specify a router host IP, not the subnet network address", s)
+	}
+	// Reject subnet broadcast address.
+	bcast := ipv4Broadcast(masked)
+	if addr == bcast {
+		return ModemMgmtSpec{}, fmt.Errorf("modem management CIDR %q cannot use the subnet broadcast address", s)
+	}
+	return ModemMgmtSpec{
+		RouterPrefix: pfx,
+		TargetSubnet: masked,
+		IsSingleIP:   false,
+	}, nil
 }
 
 func isSafeToken(s string) bool {

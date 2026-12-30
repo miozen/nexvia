@@ -62,6 +62,9 @@ export function translateApiError(raw: string, status = 0): string {
     return '当前登录密码校验未通过，请重新输入'
   }
   if (lower.includes('csrf')) return '安全校验令牌已失效，请刷新页面后重试'
+  if (lower.includes('optional_operation_disabled')) {
+    return '当前基础版按安全门禁暂未开放可选应用安装与写操作（仅允许只读查询与安全预检）'
+  }
   if (lower.includes('forbidden') || status === 403) {
     return '当前账号权限不足，无法执行此操作'
   }

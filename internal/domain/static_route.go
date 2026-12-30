@@ -40,9 +40,9 @@ func (c BaseConfig) validateStaticRoutes(
 			}
 		}
 		if w.ModemMgmtCIDR != "" {
-			if p, err := netip.ParsePrefix(w.ModemMgmtCIDR); err == nil {
-				routerAddrs[p.Addr()] = true
-				connectedByIface[w.Interface] = append(connectedByIface[w.Interface], p.Masked())
+			if spec, err := ResolveModemMgmt(w.ModemMgmtCIDR); err == nil {
+				routerAddrs[spec.RouterPrefix.Addr()] = true
+				connectedByIface[w.Interface] = append(connectedByIface[w.Interface], spec.TargetSubnet)
 			}
 		}
 	}

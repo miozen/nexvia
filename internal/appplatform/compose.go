@@ -269,26 +269,49 @@ func isWithinDir(target, base string) bool {
 	return target == base || strings.HasPrefix(target, base+string(os.PathSeparator))
 }
 
-// ResolveComposeWithCLI invokes real `docker compose config --format json` (and YAML)
-// to expand all variables, includes, extends, and overrides before inspection.
+// ResolveComposeWithCLI invokes real `docker compose config --format json` (and YAML),
+// falling back to standalone `docker-compose` if needed, to expand all variables,
+// includes, extends, and overrides before inspection.
 func ResolveComposeWithCLI(ctx context.Context, composeFile, envFile string) (resolvedJSON, resolvedYAML []byte, err error) {
-	bin, err := exec.LookPath("docker")
-	if err != nil {
-		return nil, nil, fmt.Errorf("docker binary not found")
+	dockerBin, dockerErr := exec.LookPath("docker")
+	standaloneBin, standaloneErr := exec.LookPath("docker-compose")
+	if dockerErr != nil && standaloneErr != nil {
+		return nil, nil, fmt.Errorf("未检测到 Docker / Docker Compose，请先在「Docker 管理」或组件中心通过 Debian 软件源安装 Docker")
 	}
-	runCfg := func(format string) ([]byte, error) {
-		args := []string{"compose", "-f", composeFile}
+	buildCmd := func(useStandalone bool, format string) (string, []string) {
+		var args []string
+		bin := dockerBin
+		if useStandalone {
+			bin = standaloneBin
+		} else {
+			args = append(args, "compose")
+		}
+		args = append(args, "-f", composeFile)
 		if envFile != "" {
 			if _, statErr := os.Stat(envFile); statErr == nil {
 				args = append(args, "--env-file", envFile)
 			}
 		}
 		args = append(args, "config", "--format", format)
+		return bin, args
+	}
+	runCfg := func(format string) ([]byte, error) {
 		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
+		if dockerErr == nil {
+			bin, args := buildCmd(false, format)
+			out, err := exec.CommandContext(cctx, bin, args...).CombinedOutput()
+			if err == nil {
+				return out, nil
+			}
+			if standaloneErr != nil {
+				return nil, fmt.Errorf("docker compose config --format %s failed: %w: %s", format, err, strings.TrimSpace(string(out)))
+			}
+		}
+		bin, args := buildCmd(true, format)
 		out, err := exec.CommandContext(cctx, bin, args...).CombinedOutput()
 		if err != nil {
-			return nil, fmt.Errorf("docker compose config --format %s failed: %w: %s", format, err, strings.TrimSpace(string(out)))
+			return nil, fmt.Errorf("docker-compose config --format %s failed: %w: %s", format, err, strings.TrimSpace(string(out)))
 		}
 		return out, nil
 	}
@@ -391,58 +414,99 @@ func ComposeUpArgs(projectName, resolvedYAMLPath string) []string {
 
 // ComposeTemplate defines an official NexVia pre-configured Compose template (Single Source of Truth).
 type ComposeTemplate struct {
-	AppID        string            `json:"app_id"`
-	DisplayName  string            `json:"display_name"`
-	TemplateYAML string            `json:"template_yaml"`
-	DefaultEnv   map[string]string `json:"default_env"`
+	AppID           string            `json:"app_id"`
+	DisplayName     string            `json:"display_name"`
+	Summary         string            `json:"summary,omitempty"`
+	ImageSource     string            `json:"image_source,omitempty"`
+	VersionNote     string            `json:"version_note,omitempty"`
+	WebPort         int               `json:"web_port,omitempty"`
+	RuntimeOutbound string            `json:"runtime_outbound,omitempty"`
+	UpdaterOutbound string            `json:"updater_outbound,omitempty"`
+	ComposeYAML     string            `json:"compose_yaml"`
+	TemplateYAML    string            `json:"template_yaml"`
+	DefaultEnv      map[string]string `json:"default_env"`
 }
 
-// BuiltinComposeTemplates provides official templates for PaoPaoDNS and Sub-Store (APP-03).
+// BuiltinComposeTemplates provides official templates for PaoPaoDNS and Sub-Store (APP-03 / SYS-03).
 func BuiltinComposeTemplates() map[string]ComposeTemplate {
+	paopaoYAML := `services:
+  paopaodns:
+    image: sliamb/paopaodns:2025.03
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5353:53/udp"
+      - "127.0.0.1:5353:53/tcp"
+    environment:
+      - TZ=Asia/Shanghai
+      - UPDATE=weekly
+      - DNS_SERVERNAME=PaoPaoDNS
+    volumes:
+      - /var/lib/nexvia/apps/paopaodns/data:/data
+`
+	substoreYAML := `services:
+  substore:
+    image: xream/sub-store:2.14.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3001/tcp"
+    environment:
+      - TZ=Asia/Shanghai
+      - SUB_STORE_BACKEND_SYNC_CRON=55 23 * * *
+      - SUB_STORE_FRONTEND_BACKEND_PATH=/api
+    volumes:
+      - /var/lib/nexvia/apps/substore/data:/opt/app/data
+`
 	return map[string]ComposeTemplate{
 		"paopaodns": {
-			AppID:       "paopaodns",
-			DisplayName: "PaoPaoDNS",
+			AppID:           "paopaodns",
+			DisplayName:     "PaoPaoDNS",
+			Summary:         "可选本地递归与缓存 DNS 服务，默认仅监听 127.0.0.1:5353，不抢占系统 :53 端口，可作为系统 DNS 或代理服务的显式上游。",
+			ImageSource:     "docker.io/sliamb/paopaodns（建议生产按需固定为 @sha256: 摘要）",
+			VersionNote:     "固定版本标签 2025.03（禁止使用 :latest 可变标签）；仅绑定回环端口，基础软路由不依赖此组件。",
+			WebPort:         0,
+			RuntimeOutbound: "direct_wan",
+			UpdaterOutbound: "strict_proxy",
+			ComposeYAML:     paopaoYAML,
+			TemplateYAML:    paopaoYAML,
 			DefaultEnv: map[string]string{
-				"PAOPAO_IMAGE": "public.ecr.aws/sliamb/paopaodns@sha256:2222222222222222222222222222222222222222222222222222222222222222",
+				"PAOPAO_IMAGE": "sliamb/paopaodns:2025.03",
 				"PAOPAO_PORT":  "5353",
 				"TZ":           "Asia/Shanghai",
 			},
-			TemplateYAML: `services:
-  paopaodns:
-    image: ${PAOPAO_IMAGE}
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:${PAOPAO_PORT}:53/udp"
-      - "127.0.0.1:${PAOPAO_PORT}:53/tcp"
-    environment:
-      - TZ=${TZ}
-    volumes:
-      - /var/lib/nexvia/apps/paopaodns/data:/data
-`,
 		},
 		"substore": {
-			AppID:       "substore",
-			DisplayName: "Sub-Store",
+			AppID:           "substore",
+			DisplayName:     "Sub-Store",
+			Summary:         "可选独立订阅转换与聚合管理服务，默认仅监听 127.0.0.1:3001，不向 WAN 暴露，运行直连、拉取更新可独立选择代理。",
+			ImageSource:     "docker.io/xream/sub-store（建议生产按需固定为 @sha256: 摘要）",
+			VersionNote:     "固定版本标签 2.14.0（禁止使用 :latest 可变标签）；仅绑定回环端口，数据隔离于 /var/lib/nexvia/apps/substore/data。",
+			WebPort:         3001,
+			RuntimeOutbound: "direct_wan",
+			UpdaterOutbound: "strict_proxy",
+			ComposeYAML:     substoreYAML,
+			TemplateYAML:    substoreYAML,
 			DefaultEnv: map[string]string{
-				"SUBSTORE_IMAGE": "xream/sub-store@sha256:3333333333333333333333333333333333333333333333333333333333333333",
+				"SUBSTORE_IMAGE": "xream/sub-store:2.14.0",
 				"SUBSTORE_PORT":  "3001",
 				"TZ":             "Asia/Shanghai",
 			},
-			TemplateYAML: `services:
-  substore:
-    image: ${SUBSTORE_IMAGE}
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:${SUBSTORE_PORT}:3001/tcp"
-    environment:
-      - TZ=${TZ}
-      - SUB_STORE_BACKEND_SYNC_CRON=55 23 * * *
-    volumes:
-      - /var/lib/nexvia/apps/substore/data:/opt/app/data
-`,
 		},
 	}
+}
+
+// BuiltinComposeTemplateList returns BuiltinComposeTemplates as a deterministic sorted slice for API consumers.
+func BuiltinComposeTemplateList() []ComposeTemplate {
+	m := BuiltinComposeTemplates()
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]ComposeTemplate, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, m[k])
+	}
+	return out
 }
 
 // RenderDotEnv atomically serializes template params into a sorted .env file.
