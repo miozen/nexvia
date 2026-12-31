@@ -138,7 +138,7 @@
       </aside>
 
       <main class="nx-main">
-        <OmniaMount
+        <NexProxyMount
           v-if="activeId.startsWith('PRO-')"
           :active-id="activeId"
           :installed="Boolean(overview?.omnia_installed)"
@@ -317,7 +317,7 @@ import FullBaseNetworkPanel from './core/FullBaseNetworkPanel.vue'
 import PolicyControlPanel from './core/PolicyControlPanel.vue'
 import ComponentsExtPanel from './core/ComponentsExtPanel.vue'
 import DynamicAppPanel, { type DynamicServiceEntry } from './core/DynamicAppPanel.vue'
-import OmniaMount from './modules/omnia/OmniaMount.vue'
+import NexProxyMount from './modules/nexproxy/NexProxyMount.vue'
 
 const R1B_MENU_IDS = ['NET-01', 'NET-02', 'NET-03', 'NET-05', 'SEC-01', 'SEC-03', 'DNS-01', 'DNS-03', 'DNS-05']
 const R1C_MENU_IDS = ['NET-04', 'NET-06', 'NET-07', 'NET-08', 'POL-02', 'POL-03', 'SEC-02', 'SEC-04', 'SEC-05', 'SEC-06', 'SEC-07', 'DNS-04', 'DNS-06']

@@ -12,6 +12,9 @@ import (
 
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/ipc"
+	npcore "github.com/miozen/nexvia/internal/nexproxy/coremgr"
+	npstore "github.com/miozen/nexvia/internal/nexproxy/storage"
+	npsup "github.com/miozen/nexvia/internal/nexproxy/supervisor"
 	"github.com/miozen/nexvia/internal/omnia/convert"
 	omniart "github.com/miozen/nexvia/internal/omnia/runtime"
 	"github.com/miozen/nexvia/internal/store"
@@ -27,6 +30,8 @@ type Daemon struct {
 	RuleSets    *omniart.RuleSetManager
 	Notify      *omniart.NotifyDispatcher
 	Supervisor  *SingBoxSupervisor
+	DomainStore *npstore.DomainStore
+	CoreMgr     *npcore.Manager
 
 	mu         sync.Mutex
 	faultState contract.FaultState
@@ -35,15 +40,18 @@ type Daemon struct {
 }
 
 func NewDaemon(sockPath, dataDir, singBoxBin string) *Daemon {
+	ds := npstore.NewDomainStore(filepath.Join(dataDir, "domains"))
 	return &Daemon{
-		SocketPath: sockPath,
-		SingBoxBin: singBoxBin,
-		Store:      &DataStore{DataDir: dataDir},
-		Profiles:   &omniart.ProfileManager{DataDir: dataDir},
-		RuleSets:   &omniart.RuleSetManager{DataDir: dataDir},
-		Notify:     omniart.NewNotifyDispatcher(5 * time.Minute),
-		Supervisor: NewSingBoxSupervisor(singBoxBin),
-		faultState: contract.FaultNone,
+		SocketPath:  sockPath,
+		SingBoxBin:  singBoxBin,
+		Store:       &DataStore{DataDir: dataDir},
+		Profiles:    &omniart.ProfileManager{DataDir: dataDir},
+		RuleSets:    &omniart.RuleSetManager{DataDir: dataDir},
+		Notify:      omniart.NewNotifyDispatcher(5 * time.Minute),
+		Supervisor:  NewSingBoxSupervisor(singBoxBin),
+		DomainStore: ds,
+		CoreMgr:     npcore.NewManager(ds),
+		faultState:  contract.FaultNone,
 	}
 }
 
@@ -100,8 +108,99 @@ func (d *Daemon) Server() *ipc.Server {
 			"ruleset_policy_get":  d.handleRuleSetPolicyGet,
 			"ruleset_policy_save": d.handleRuleSetPolicySave,
 			"connectivity_probe":  d.handleConnectivityProbe,
+			// NexProxy modular F1 (PRO-01/02): live core status, non-hardcoded sing-box source & TUN/Clash settings
+			"core_status":        d.handleCoreStatus,
+			"core_source_save":   d.handleCoreSourceSave,
+			"core_settings_save": d.handleCoreSettingsSave,
 		},
 	}
+}
+
+func (d *Daemon) handleCoreStatus(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	st, err := d.Store.Load()
+	if err != nil {
+		return nil, err
+	}
+	supSt := d.Supervisor.Status()
+	settings := d.CoreMgr.GetRuntimeSettings()
+	source := d.CoreMgr.GetSource()
+	binPath, binVer, binFound := npcore.ProbeSingBoxBinary(ctx, d.SingBoxBin)
+
+	var startedAt time.Time
+	if supSt.StartedAtUTC != "" {
+		startedAt, _ = time.Parse(time.RFC3339, supSt.StartedAtUTC)
+	}
+	metrics := npsup.CollectProcessMetrics(supSt.PID, startedAt, settings.TUNInterface)
+
+	d.mu.Lock()
+	fault := d.faultState
+	tunV4 := d.tunV4Ready || metrics.TUNIPv4Up
+	tunV6 := d.tunV6Ready || metrics.TUNIPv6Up
+	d.mu.Unlock()
+
+	nodesSnap, _ := d.Store.LoadNodes()
+	ex := d.Store.LoadExtra()
+	return map[string]any{
+		"nexproxy_version": OmniaVersion,
+		"contract_version": contract.ContractVersion,
+		"running":          supSt.Running,
+		"manual_stopped":   st.ManualStopped,
+		"pid":              supSt.PID,
+		"uptime":           metrics.Uptime,
+		"cpu_percent":      metrics.CPUPercent,
+		"memory_usage":     metrics.MemoryUsage,
+		"tun_ipv4_ready":   tunV4,
+		"tun_ipv6_ready":   tunV6,
+		"fault_state":      fault,
+		"singbox_found":    binFound,
+		"singbox_path":     binPath,
+		"singbox_version":  binVer,
+		"singbox_channel":  source.Channel,
+		"singbox_source":   source,
+		"core_settings":    settings,
+		"subscriptions":    len(ex.Subscriptions),
+		"nodes":            len(nodesSnap.Nodes),
+		"policy_groups":    len(ex.PolicyGroups),
+	}, nil
+}
+
+func (d *Daemon) handleCoreSourceSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Reset   bool                       `json:"reset"`
+		Channel string                     `json:"channel"`
+		Source  npcore.SingBoxSourceConfig `json:"source"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	if p.Reset {
+		ch := p.Channel
+		if ch == "" {
+			ch = p.Source.Channel
+		}
+		saved, err := d.CoreMgr.ResetSource(ch)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"singbox_source": saved}, nil
+	}
+	saved, err := d.CoreMgr.SaveSource(p.Source)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"singbox_source": saved}, nil
+}
+
+func (d *Daemon) handleCoreSettingsSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p npcore.CoreRuntimeSettings
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	saved, err := d.CoreMgr.SaveRuntimeSettings(p)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"core_settings": saved}, nil
 }
 
 func (d *Daemon) handleHealth(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

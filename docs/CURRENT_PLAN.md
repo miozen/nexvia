@@ -1,5 +1,14 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 NexProxy 内部模块化架构落地与 F1（PRO-01/02：概览、核心与 TUN 控制面）完成（独立分支 WIP，固定 test9 双轨继续）
+
+- 已创建独立迁移分支 `feature/omnia-nexproxy-migration`（基于 `9373d16`，零干扰 `feature/base-09-system-integration` 与固定 `test9` 双轨），并实证核对本机只读上游 `/home/miozen/projects/Omnia` 与 `origin/dev`（`78ad0860bf6959a59dc4211dd4a5f732a0156388`）完全一致。
+- **顶层架构与去历史命名**：编写 [NexProxy 内部模块化架构与逐步迁移方案](NEXPROXY_MIGRATION_ARCHITECTURE.md)，确立后端 `internal/nexproxy/` 4 层按域解耦架构与独立前端 `web/src/modules/nexproxy/` 模块化目录（去除历史命名痕迹），按 F1→F10 逐功能闭环迁移。
+- **F1（`PRO-01/02：概览、核心与 TUN 控制面`）实施**：
+  - 后端新建独立子包 `internal/nexproxy/storage`（按业务域独立文件与读写锁）、`internal/nexproxy/coremgr`（外置非硬编码 `sing-box` 更新源，默认 SagerNet 官方 Release API、支持稳定版推荐/测试版/离线与自定义覆盖/恢复默认，以及 TUN 与禁止 `0.0.0.0` 暴露的 Clash API 控制面设置）、`internal/nexproxy/supervisor`（实时进程运行时长/内存与 TUN 双栈探针）；新增 `/api/v1/nexproxy/core/{status,source,settings}`（OpenAPI 双向零差集 **163/163**）。
+  - 前端新建 `web/src/modules/nexproxy/`（`NexProxyMount.vue`、`standalone_main.ts`、`NexProxyShell.vue`、`ProxyOverviewView.vue`、`CoreTunView.vue`），将 `web/src/App.vue` 与 `web/nexproxy.html` 切换至纯 `NexProxy` 入口；`PRO-01` 采用统一 4 格实时运行指标卡与启停/人工暂停控制，`PRO-02` 提供通道/外置更新源与 TUN/Clash API 控制面配置。
+- 验证：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（7/7 包 PASS）、Web `typecheck`/`vite build`（1703 modules）PASS。下一步按单功能节奏进入 **F2（`PRO-03：原生订阅转换引擎与订阅管理`）**。
+
 ## 2026-12-31 EXT-03：DDNS（ddns-go）统一切换官方 Docker Compose 部署方式（WIP，固定 test9 双轨继续）
 
 - 按用户确认将 `EXT-03：DDNS 动态域名` 从原生 DEB 统一切换为官方 Docker Compose（`jeessy/ddns-go:latest`），与 `PaoPaoDNS`、`Sub-Store` 共享同一套 Compose 安全校验、`PullImageWithOutbound` 严格出站拉取与回退模型（仅 `cloudflared` 保持原生 DEB）：

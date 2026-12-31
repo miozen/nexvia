@@ -1,5 +1,15 @@
 # NexVia — HANDOFF
 
+## 2026-12-31 NexProxy 模块化架构与 F1（PRO-01/02）检查点（WIP，独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，当前迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：
+  - 核对只读基准 `/home/miozen/projects/Omnia` 与远端 `origin/dev`（`78ad0860bf6959a59dc4211dd4a5f732a0156388`）一致，固化 [NexProxy 架构与迁移方案](NEXPROXY_MIGRATION_ARCHITECTURE.md)；
+  - 落地全新解耦后端基础包 `internal/nexproxy/{storage,coremgr,supervisor}` 与 `/api/v1/nexproxy/core/{status,source,settings}`（OpenAPI 163/163 零差集），落地纯 `NexProxy` 模块化前端 `web/src/modules/nexproxy/`（`NexProxyMount.vue`、`standalone_main.ts`、`NexProxyShell.vue`、`ProxyOverviewView.vue`、`CoreTunView.vue`）并切换 `App.vue` 与 `nexproxy.html` 入口。
+- **验证**：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（7/7 包 PASS）、Web `typecheck`/`vite build`（1703 modules）PASS。
+- **固定双轨保护**：`nexvia-base09-test9-uefi-runtime`（Up 45h）与 `nexvia-base09-test8-uefi-runtime`（Up 5d）零干扰持续运行；未操作 N3710/J4125，未构建正式 ISO，未合入 `dev`。
+- **跨电脑接力就绪**：是（推送后经 `git ls-remote` 实证核验远端 HEAD）。下一步按 F2 推进 `PRO-03：原生订阅转换引擎与订阅管理`。
+
 ## 2026-12-31 EXT-03：DDNS 统一切换官方 Docker Compose 检查点（WIP）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，任务分支 `feature/base-09-system-integration`，已同步推送至 `origin/feature/base-09-system-integration`（最新提交以 `git log -1` 为准，**未合入 `dev`**；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

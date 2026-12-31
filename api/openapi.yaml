@@ -418,6 +418,24 @@ paths:
       responses:
         "200":
           description: Component uninstalled
+  /api/v1/nexproxy/core/status:
+    get:
+      summary: NexProxy live core status, runtime metrics, sing-box source, and TUN/control-plane settings (PRO-01/02)
+      responses:
+        "200":
+          description: NexProxy live core status snapshot
+  /api/v1/nexproxy/core/source:
+    post:
+      summary: Save or reset externalized sing-box core update source configuration (PRO-02)
+      responses:
+        "200":
+          description: Updated sing-box source configuration
+  /api/v1/nexproxy/core/settings:
+    post:
+      summary: Save NexProxy TUN and Clash API control-plane settings (PRO-02)
+      responses:
+        "200":
+          description: Updated TUN and control-plane settings
   /api/v1/omnia/health:
     get:
       summary: Omnia UDS contract health report (PRO-01; 503 if not installed)
