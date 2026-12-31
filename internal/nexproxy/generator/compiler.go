@@ -593,7 +593,33 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 		}
 	}
 
-	// 7. Inject experimental.clash_api from PanelSettings (preserving template's own experimental fields)
+	// 7. Inject official sing-box API service (default) & experimental.clash_api from PanelSettings
+	if in.Panel.SingBoxAPIEnabled && strings.TrimSpace(in.Panel.SingBoxAPIListen) != "" {
+		host, portStr, splitErr := strings.Cut(strings.TrimSpace(in.Panel.SingBoxAPIListen), ":")
+		if splitErr && host != "" {
+			if port, pErr := strconv.Atoi(portStr); pErr == nil && port > 0 && port <= 65535 {
+				services, _ := doc["services"].([]any)
+				hasAPI := false
+				for _, s := range services {
+					if m, ok := s.(map[string]any); ok {
+						if t, _ := m["type"].(string); t == "api" {
+							hasAPI = true
+							break
+						}
+					}
+				}
+				if !hasAPI {
+					services = append(services, map[string]any{
+						"type":        "api",
+						"tag":         "singbox-api",
+						"listen":      host,
+						"listen_port": port,
+					})
+					doc["services"] = services
+				}
+			}
+		}
+	}
 	if in.Panel.ClashAPIEnabled && strings.TrimSpace(in.Panel.ClashAPIListen) != "" {
 		exp, _ := doc["experimental"].(map[string]any)
 		if exp == nil {

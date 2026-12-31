@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,6 +199,7 @@ func (d *Daemon) Server() *ipc.Server {
 			"np_rulesets_sync_missing":    d.handleNPRuleSetsSyncMissing,
 			"np_core_upgrade":             d.handleNPCoreUpgrade,
 			"np_core_rollback":            d.handleNPCoreRollback,
+			"np_overview_metrics":         d.handleNPOverviewMetrics,
 		},
 	}
 }
@@ -462,6 +464,49 @@ func (d *Daemon) handleNPCoreUpgrade(ctx context.Context, peer ipc.PeerCred, req
 
 func (d *Daemon) handleNPCoreRollback(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 	return d.CoreMgr.RollbackBinary(ctx)
+}
+
+func (d *Daemon) handleNPOverviewMetrics(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	sb := d.Supervisor.Status()
+	panel := d.CoreMgr.GetRuntimeSettings()
+	sbAPIOK := false
+	if sb.Running && panel.SingBoxAPIEnabled && strings.TrimSpace(panel.SingBoxAPIListen) != "" {
+		if conn, err := net.DialTimeout("tcp", strings.TrimSpace(panel.SingBoxAPIListen), 600*time.Millisecond); err == nil {
+			_ = conn.Close()
+			sbAPIOK = true
+		}
+	}
+	clashOK := false
+	connCount := 0
+	var upTotal, downTotal int64
+	if sb.Running && panel.ClashAPIEnabled && strings.TrimSpace(panel.ClashAPIListen) != "" {
+		cp := npcp.NewClient(panel.ClashAPIListen, panel.ClashAPISecret)
+		if snap, err := cp.ListConnections(ctx); err == nil {
+			clashOK = true
+			connCount = len(snap.Connections)
+			upTotal = snap.UploadTotal
+			downTotal = snap.DownloadTotal
+		}
+	}
+	sourceAPI := "sing-box API (未运行)"
+	if sbAPIOK {
+		sourceAPI = "sing-box API"
+	} else if clashOK {
+		sourceAPI = "Clash API"
+	} else if sb.Running {
+		sourceAPI = "sing-box API (不可用)"
+	}
+	return map[string]any{
+		"source_api":            sourceAPI,
+		"singbox_api_available": sbAPIOK,
+		"clash_api_available":   clashOK,
+		"available":             sbAPIOK || clashOK,
+		"connections": map[string]any{
+			"count":          connCount,
+			"upload_total":   upTotal,
+			"download_total": downTotal,
+		},
+	}, nil
 }
 
 func (d *Daemon) handleNPRuleSetsList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

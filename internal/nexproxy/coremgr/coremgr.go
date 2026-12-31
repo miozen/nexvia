@@ -62,7 +62,7 @@ func DefaultPanelSettings() PanelSettings {
 		DefaultMode:       "rule",
 		DashboardEnabled:  false,
 		DashboardURL:      DefaultDashboardURL,
-		SingBoxAPIEnabled: false,
+		SingBoxAPIEnabled: true,
 		SingBoxAPIListen:  "127.0.0.1:20123",
 	}
 }

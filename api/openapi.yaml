@@ -764,6 +764,12 @@ paths:
       responses:
         "200":
           description: Rollback result
+  /api/v1/nexproxy/overview/metrics:
+    get:
+      summary: Poll live NexProxy traffic totals and connection count preferring sing-box API
+      responses:
+        "200":
+          description: Live traffic and API availability snapshot
   /api/v1/omnia/health:
     get:
       summary: Omnia UDS contract health report (PRO-01; 503 if not installed)
