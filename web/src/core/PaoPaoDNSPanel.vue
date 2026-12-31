@@ -2,17 +2,18 @@
   <ExtensionAppShell
     app-id="paopaodns"
     display-name="PaoPaoDNS"
+    deploy-type="docker_compose"
+    :version="status?.image_ref || 'sliamb/paopaodns:latest'"
     :role="role"
     :readonly="readonly"
     :loading="loading"
     :service-state="status?.container_state || 'not-installed'"
     :service-ready="Boolean(status?.container_found)"
     :enabled="autostartEnabled"
-    not-ready-hint="请先安装 Docker 并应用 Compose 配置"
-    v-model:runtime-outbound="runtimeOutbound"
-    v-model:updater-outbound="updaterOutbound"
-    runtime-outbound-hint="容器运行期对外访问路径"
-    updater-outbound-hint="镜像拉取与更新路径（代理不可用时中止）"
+    :uptime="status?.uptime"
+    :cpu-percent="status?.cpu_percent"
+    :memory-usage="status?.memory_usage"
+    not-ready-hint="请先在组件管理中心完成 Docker 安装与 Compose 部署"
     @refresh="loadAll"
     @navigate="(id) => emit('navigate', id)"
   >
@@ -25,96 +26,49 @@
     </template>
 
     <template #notice>
-      <div v-if="status && !status.docker_installed" class="nx-notice-bar warn" style="margin-bottom: 10px">
+      <div v-if="status && !status.docker_installed" class="nx-notice-bar warn" style="margin-bottom: 12px">
         <span>ⓘ</span>
         <div>
-          未检测到 Docker 运行环境，请先前往「Docker 管理」通过 Debian 软件源一键安装。
+          未检测到 Docker 运行环境，请先前往「Docker 管理」完成安装。
           <JumpLink label="前往 Docker 管理" style="margin-left: 8px" @click="emit('navigate', 'SYS-04')" />
         </div>
       </div>
     </template>
 
-    <template #meta>
-      <el-descriptions-item label="镜像">
-        <span class="nx-mono">{{ status?.image_ref || 'sliamb/paopaodns:latest' }}</span>
-      </el-descriptions-item>
-      <el-descriptions-item label="镜像摘要">
-        <span class="nx-mono">{{ shortDigest(status?.image_digest) }}</span>
-      </el-descriptions-item>
-      <el-descriptions-item label="服务端点">
-        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-          <span class="nx-mono">{{ (status?.endpoints || ['127.0.0.1:5353']).join(' · ') }}</span>
-          <el-button link size="small" @click="copyText((status?.endpoints || ['127.0.0.1:5353'])[0], '服务端点')">
-            <NxIcon name="copy" :size="12" />
-          </el-button>
-          <JumpLink label="在系统上游 DNS 中引用" @click="emit('navigate', 'DNS-03')" />
+    <el-tabs v-model="activeTab" class="ext-clean-tabs">
+      <!-- 页签 1：运行管理 -->
+      <el-tab-pane label="运行管理" name="runtime">
+        <div class="info-section-title">服务信息</div>
+        <div class="info-kv-list">
+          <div class="info-kv-row">
+            <span class="info-k">服务地址</span>
+            <span class="info-v nx-mono">{{ primaryEndpoint }}</span>
+          </div>
+          <div class="info-kv-row">
+            <span class="info-k">服务协议</span>
+            <span class="info-v nx-mono">UDP / TCP</span>
+          </div>
+          <div class="info-kv-row">
+            <span class="info-k">镜像摘要</span>
+            <span class="info-v nx-mono">{{ shortDigest(status?.image_digest) }}</span>
+          </div>
+          <div class="info-kv-row">
+            <span class="info-k">数据目录</span>
+            <span class="info-v nx-mono">{{ status?.data_dir || '/var/lib/nexvia/apps/paopaodns/data' }}</span>
+          </div>
+          <div class="info-kv-row">
+            <span class="info-k">引用说明</span>
+            <span class="info-v muted">DHCP 终端在「系统上游 DNS」中选用此端点即可使用；代理服务在自身配置中直接填写本端点即可引用。</span>
+          </div>
         </div>
-      </el-descriptions-item>
-      <el-descriptions-item label="数据目录">
-        <span class="nx-mono">{{ status?.data_dir || '/var/lib/nexvia/apps/paopaodns/data' }}</span>
-      </el-descriptions-item>
-    </template>
-
-    <template #usage>
-      <el-descriptions-item label="引用说明" :span="2">
-        <span class="muted">
-          DHCP 终端在「系统上游 DNS」中选用此端点即可使用；代理服务在自身配置中直接填写本端点或路由器内网地址与端口即可引用。
-        </span>
-      </el-descriptions-item>
-    </template>
-
-    <el-tabs v-model="activeTab" type="border-card">
-      <!-- 页签 1：运行与检测 -->
-      <el-tab-pane label="运行与检测" name="diag">
-        <div class="pp-diag-bar">
-          <el-button size="small" type="primary" :loading="diagBusy" @click="runDiag('test_sh')">官方自检</el-button>
-          <el-button size="small" type="primary" plain :loading="diagBusy" @click="runDiag('whoami')">出口与分流检测</el-button>
-          <el-divider direction="vertical" />
-          <el-input v-model="digDomain" size="small" placeholder="输入测试域名，如 baidu.com" style="width: 220px" @keyup.enter="runDiag('dig')" />
-          <el-select v-model="digQType" size="small" style="width: 90px">
-            <el-option label="A" value="A" />
-            <el-option label="AAAA" value="AAAA" />
-            <el-option label="TXT" value="TXT" />
-            <el-option label="CNAME" value="CNAME" />
-          </el-select>
-          <el-button size="small" :loading="diagBusy" @click="runDiag('dig')">执行查询</el-button>
+        <div class="info-actions">
+          <el-button size="small" @click="copyText(primaryEndpoint, '服务地址')">复制服务地址</el-button>
+          <el-button size="small" plain @click="emit('navigate', 'DNS-03')">前往系统上游 DNS</el-button>
         </div>
-
-        <div class="pp-quick-domains">
-          <span class="muted">快捷测试：</span>
-          <el-button v-for="d in quickDomains" :key="d" size="small" link @click="digDomain = d; runDiag('dig')">{{ d }}</el-button>
-          <span style="flex: 1" />
-          <el-button v-if="diagOutput" size="small" link @click="copyText(diagOutput, '检测输出')">复制输出</el-button>
-        </div>
-
-        <div v-if="diagMeta" class="pp-diag-meta nx-mono">
-          <span>命令：{{ diagMeta.command }}</span>
-          <span>耗时：{{ diagMeta.latency_ms }} ms</span>
-          <StatusBadge :tone="diagMeta.ok ? 'ok' : 'err'" :label="diagMeta.ok ? '执行成功' : '执行异常'" />
-        </div>
-        <pre class="nx-terminal-box">{{ diagOutput || '点击上方按钮执行官方自检、出口与分流检测或域名解析查询；在 Compose 中开启 ADDINFO=yes 可查看详细解析路径。' }}</pre>
-
-        <el-card shadow="never" style="margin-top: 14px">
-          <template #header>
-            <div class="pp-head-row">
-              <strong>容器日志</strong>
-              <div style="display: flex; gap: 8px; align-items: center">
-                <el-input v-model="logFilter" size="small" placeholder="关键字筛选" clearable style="width: 180px" @keyup.enter="loadLogs" />
-                <el-select v-model="logLines" size="small" style="width: 100px" @change="loadLogs">
-                  <el-option label="最近 100 行" :value="100" />
-                  <el-option label="最近 200 行" :value="200" />
-                  <el-option label="最近 500 行" :value="500" />
-                </el-select>
-                <el-button size="small" :loading="diagBusy" @click="loadLogs">刷新</el-button>
-              </div>
-            </div>
-          </template>
-          <pre class="nx-terminal-box" style="min-height: 180px">{{ logOutput || '暂无容器日志，启动服务后点击刷新查看。' }}</pre>
-        </el-card>
       </el-tab-pane>
 
-      <!-- 页签 2：自定义规则 -->
-      <el-tab-pane label="自定义规则" name="rules">
+      <!-- 页签 2：自定义 -->
+      <el-tab-pane label="自定义" name="rules">
         <div class="nx-notice-bar" style="margin-bottom: 12px">
           <span>ⓘ</span>
           <div>
@@ -141,37 +95,59 @@
         <el-input
           v-model="ruleDraft"
           type="textarea"
-          :rows="16"
+          :rows="14"
           :disabled="readonly"
           class="pp-mono-editor"
           placeholder="当前文件尚未创建或为空；可直接按语法逐行输入规则后保存。"
         />
       </el-tab-pane>
 
-      <!-- 页签 3：Compose 配置 -->
-      <el-tab-pane label="Compose 配置" name="compose">
-        <div class="nx-notice-bar" style="margin-bottom: 12px">
-          <span>ⓘ</span>
-          <div>
-            全部环境变量与端口绑定均以本 YAML 为唯一配置源，默认使用官方 <span class="nx-mono">sliamb/paopaodns:latest</span>；如需切换镜像仓库或锁定标签可直接在此修改。
+      <!-- 页签 3：运行日志 -->
+      <el-tab-pane label="运行日志" name="logs">
+        <div class="pp-head-row" style="margin-bottom: 10px">
+          <span class="muted">容器标准输出日志</span>
+          <div style="display: flex; gap: 8px; align-items: center">
+            <el-input v-model="logFilter" size="small" placeholder="关键字筛选" clearable style="width: 180px" @keyup.enter="loadLogs" />
+            <el-select v-model="logLines" size="small" style="width: 105px" @change="loadLogs">
+              <el-option label="最近 100 行" :value="100" />
+              <el-option label="最近 200 行" :value="200" />
+              <el-option label="最近 500 行" :value="500" />
+            </el-select>
+            <el-button size="small" :loading="diagBusy" @click="loadLogs">刷新日志</el-button>
           </div>
         </div>
+        <pre class="nx-terminal-box" style="min-height: 240px">{{ logOutput || '暂无容器日志，启动服务后点击刷新查看。' }}</pre>
+      </el-tab-pane>
 
-        <el-form label-width="115px" size="small">
-          <el-form-item label="Compose YAML">
-            <el-input v-model="composeYAML" type="textarea" :rows="18" :disabled="readonly" class="pp-mono-editor" />
-          </el-form-item>
-          <el-form-item>
-            <el-button size="small" :loading="busy" @click="validateCompose">配置安全检查</el-button>
-            <el-button size="small" type="primary" :disabled="!isSuperAdmin || busy" :loading="busy" @click="applyCompose">应用配置</el-button>
-            <el-button size="small" plain :disabled="readonly || busy" @click="loadOfficialTemplate">重置默认模板</el-button>
-          </el-form-item>
-        </el-form>
-
-        <div v-if="composeCheck" class="nx-notice-bar" :class="composeCheck.admitted ? 'ok' : 'err'" style="margin-top: 8px">
-          <StatusBadge :tone="composeCheck.admitted ? 'ok' : 'err'" :label="composeCheck.admitted ? '安全检查通过' : '安全检查未通过'" />
-          <div style="margin-left: 4px">{{ composeCheckDescription }}</div>
+      <!-- 页签 4：服务诊断 -->
+      <el-tab-pane label="服务诊断" name="diag">
+        <div class="pp-diag-bar">
+          <el-button size="small" type="primary" :loading="diagBusy" @click="runDiag('test_sh')">官方自检</el-button>
+          <el-button size="small" type="primary" plain :loading="diagBusy" @click="runDiag('whoami')">出口与分流检测</el-button>
+          <el-divider direction="vertical" />
+          <el-input v-model="digDomain" size="small" placeholder="输入测试域名，如 baidu.com" style="width: 220px" @keyup.enter="runDiag('dig')" />
+          <el-select v-model="digQType" size="small" style="width: 90px">
+            <el-option label="A" value="A" />
+            <el-option label="AAAA" value="AAAA" />
+            <el-option label="TXT" value="TXT" />
+            <el-option label="CNAME" value="CNAME" />
+          </el-select>
+          <el-button size="small" :loading="diagBusy" @click="runDiag('dig')">执行查询</el-button>
         </div>
+
+        <div class="pp-quick-domains">
+          <span class="muted">快捷测试：</span>
+          <el-button v-for="d in quickDomains" :key="d" size="small" link @click="digDomain = d; runDiag('dig')">{{ d }}</el-button>
+          <span style="flex: 1" />
+          <el-button v-if="diagOutput" size="small" link @click="copyText(diagOutput, '诊断输出')">复制输出</el-button>
+        </div>
+
+        <div v-if="diagMeta" class="pp-diag-meta nx-mono">
+          <span>命令：{{ diagMeta.command }}</span>
+          <span>耗时：{{ diagMeta.latency_ms }} ms</span>
+          <StatusBadge :tone="diagMeta.ok ? 'ok' : 'err'" :label="diagMeta.ok ? '执行成功' : '执行异常'" />
+        </div>
+        <pre class="nx-terminal-box" style="min-height: 220px">{{ diagOutput || '点击上方按钮执行官方自检、出口与分流检测或域名解析查询。' }}</pre>
       </el-tab-pane>
     </el-tabs>
   </ExtensionAppShell>
@@ -185,19 +161,17 @@ import { confirmDanger } from './confirm'
 import ExtensionAppShell from './ExtensionAppShell.vue'
 import JumpLink from './JumpLink.vue'
 import { notifyError, notifySuccess, notifyWarning } from './notify'
-import NxIcon from './NxIcon.vue'
 import StatusBadge from './StatusBadge.vue'
 
 const props = defineProps<{ role?: string; readonly?: boolean }>()
 const emit = defineEmits<{ (e: 'navigate', id: string): void }>()
 
 const readonly = computed(() => props.readonly || props.role === 'readonly')
-const isSuperAdmin = computed(() => props.role === 'superadmin')
 
 const loading = ref(false)
 const busy = ref(false)
 const diagBusy = ref(false)
-const activeTab = ref('diag')
+const activeTab = ref('runtime')
 
 const status = ref<any>(null)
 const autostartEnabled = ref(false)
@@ -214,26 +188,11 @@ const logFilter = ref('')
 const logOutput = ref('')
 const quickDomains = ['baidu.com', 'google.com', 'github.com', 'whoami.03k.org']
 
-const composeYAML = ref('')
-const runtimeOutbound = ref('direct_wan')
-const updaterOutbound = ref('strict_proxy')
-const composeCheck = ref<any>(null)
-
+const primaryEndpoint = computed(() => (status.value?.endpoints || ['127.0.0.1:5353'])[0])
 const currentRuleMeta = computed(() => ruleFiles.value.find((f) => f.name === selectedRuleName.value) || null)
 
-const composeCheckDescription = computed(() => {
-  if (!composeCheck.value) return ''
-  if (!composeCheck.value.admitted) {
-    return (composeCheck.value.violations || []).join('；') || composeCheck.value.error || '配置存在安全违规，请调整后重试'
-  }
-  const hasRolling = (composeCheck.value.warnings || []).some((w: string) => w.includes('WARN_COMPOSE_MUTABLE_TAG'))
-  return hasRolling
-    ? '配置符合安全规范，可应用部署（使用滚动标签镜像，部署后将记录实际摘要并在重启时固定版本）。'
-    : '配置符合安全规范，端口与目录隔离均已校验通过，可应用部署。'
-})
-
 function shortDigest(d?: string): string {
-  if (!d) return '-'
+  if (!d) return '—'
   return d.length > 28 ? `${d.slice(0, 24)}...` : d
 }
 
@@ -251,17 +210,8 @@ async function loadAll() {
       apiRequest<any>('/api/v1/apps').catch(() => null),
     ])
     status.value = stRes
-    if (!composeYAML.value || stRes?.compose_from_disk) {
-      composeYAML.value = stRes?.compose_yaml || ''
-    }
     const appEntry = (appsRes?.apps || []).find((a: any) => a?.manifest?.app_id === 'paopaodns')
-    if (appEntry) {
-      autostartEnabled.value = Boolean(appEntry.enabled)
-      if (appEntry.manifest?.runtime?.outbound_defaults) {
-        runtimeOutbound.value = appEntry.manifest.runtime.outbound_defaults.runtime || 'direct_wan'
-        updaterOutbound.value = appEntry.manifest.runtime.outbound_defaults.updater || 'strict_proxy'
-      }
-    }
+    if (appEntry) autostartEnabled.value = Boolean(appEntry.enabled)
     ruleFiles.value = rulesRes?.files || []
     if (!ruleFiles.value.some((f) => f.name === selectedRuleName.value) && ruleFiles.value.length > 0) {
       selectedRuleName.value = ruleFiles.value[0].name
@@ -281,14 +231,13 @@ async function runDiag(action: 'test_sh' | 'whoami' | 'dig') {
   }
   diagBusy.value = true
   try {
-    const ep = (status.value?.endpoints || ['127.0.0.1:5353'])[0]
     const res = await apiRequest<any>('/api/v1/apps/paopaodns/diag', {
       method: 'POST',
       body: JSON.stringify({
         action,
         domain: action === 'dig' ? digDomain.value.trim() : action === 'whoami' ? 'whoami.03k.org' : '',
         qtype: action === 'dig' ? digQType.value : action === 'whoami' ? 'TXT' : '',
-        endpoint: ep,
+        endpoint: primaryEndpoint.value,
       }),
     })
     diagMeta.value = res
@@ -359,71 +308,41 @@ async function resetRuleFile() {
   }
 }
 
-async function loadOfficialTemplate() {
-  try {
-    const res = await apiRequest<any>('/api/v1/apps/compose/templates')
-    const list = Array.isArray(res?.templates) ? res.templates : Object.values(res?.templates || {})
-    const tpl = list.find((t: any) => t.app_id === 'paopaodns')
-    if (tpl) {
-      composeYAML.value = tpl.compose_yaml || tpl.template_yaml || ''
-      composeCheck.value = null
-      notifySuccess('已加载 PaoPaoDNS 官方默认模板')
-    }
-  } catch (e: any) {
-    notifyError('加载官方模板失败', formatErrorMessage(e))
-  }
-}
-
-async function validateCompose() {
-  if (!composeYAML.value.trim()) {
-    notifyWarning('请先填写 Compose YAML')
-    return
-  }
-  busy.value = true
-  try {
-    const res = await apiRequest<any>('/api/v1/apps/compose/validate', {
-      method: 'POST',
-      body: JSON.stringify({ app_id: 'paopaodns', compose_yaml: composeYAML.value, env: {} }),
-    })
-    composeCheck.value = res?.report ? { ...res.report, error: res.error } : res
-  } catch (e: any) {
-    notifyError('Compose 安全检查失败', formatErrorMessage(e))
-  } finally {
-    busy.value = false
-  }
-}
-
-async function applyCompose() {
-  busy.value = true
-  try {
-    await apiRequest('/api/v1/apps/install', {
-      method: 'POST',
-      body: JSON.stringify({
-        generic_compose: {
-          app_id: 'paopaodns',
-          display_name: 'PaoPaoDNS',
-          web_port: 0,
-          runtime_outbound: runtimeOutbound.value,
-          updater_outbound: updaterOutbound.value,
-        },
-        compose_yaml: composeYAML.value,
-        compose_env: {},
-        outbound_mode: updaterOutbound.value,
-      }),
-    })
-    notifySuccess('PaoPaoDNS Compose 配置已应用')
-    await loadAll()
-  } catch (e: any) {
-    notifyError('应用 PaoPaoDNS 配置失败', formatErrorMessage(e))
-  } finally {
-    busy.value = false
-  }
-}
-
 onMounted(loadAll)
 </script>
 
 <style scoped>
+.info-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+.info-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.info-kv-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 13px;
+}
+.info-k {
+  color: var(--nx-muted);
+  white-space: nowrap;
+}
+.info-v {
+  text-align: right;
+  color: var(--nx-text);
+}
+.info-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .pp-head-row {
   display: flex;
   align-items: center;

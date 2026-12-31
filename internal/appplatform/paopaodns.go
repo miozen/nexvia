@@ -173,6 +173,9 @@ type PaoPaoStatusSnapshot struct {
 	ImageDigest      string   `json:"image_digest,omitempty"`
 	DNSProbeOK       bool     `json:"dns_probe_ok"`
 	DNSProbeDetail   string   `json:"dns_probe_detail,omitempty"`
+	Uptime           string   `json:"uptime,omitempty"`
+	CPUPercent       string   `json:"cpu_percent,omitempty"`
+	MemoryUsage      string   `json:"memory_usage,omitempty"`
 	Endpoints        []string `json:"endpoints"`
 	SingBoxSnippet   string   `json:"singbox_snippet,omitempty"`
 	DataDir          string   `json:"data_dir"`
@@ -292,6 +295,12 @@ func ReadPaoPaoStatus(ctx context.Context, dataDir, composeDir, lanIP string) Pa
 			}
 			if len(eps) > 0 {
 				snap.Endpoints = eps
+			}
+			if c.State.Running {
+				m := CollectContainerMetrics(ctx, cname)
+				snap.Uptime = m.Uptime
+				snap.CPUPercent = m.CPUPercent
+				snap.MemoryUsage = m.MemoryUsage
 			}
 			if c.State.Running && len(snap.Endpoints) > 0 {
 				ok, detail := probeDNSEndpoint(ctx, snap.Endpoints[0])

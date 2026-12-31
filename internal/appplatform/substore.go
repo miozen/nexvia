@@ -102,6 +102,9 @@ type SubStoreStatusSnapshot struct {
 	ImageDigest      string   `json:"image_digest,omitempty"`
 	HTTPProbeOK      bool     `json:"http_probe_ok"`
 	HTTPProbeDetail  string   `json:"http_probe_detail,omitempty"`
+	Uptime           string   `json:"uptime,omitempty"`
+	CPUPercent       string   `json:"cpu_percent,omitempty"`
+	MemoryUsage      string   `json:"memory_usage,omitempty"`
 	Endpoints        []string `json:"endpoints"`
 	LANBaseURL       string   `json:"lan_base_url"`
 	OpenURL          string   `json:"open_url"`
@@ -251,6 +254,10 @@ func ReadSubStoreStatus(ctx context.Context, dataDir, composeDir, lanIP string) 
 					snap.OpenURL = snap.LANBaseURL
 				}
 				if c.State.Running {
+					m := CollectContainerMetrics(ctx, cname)
+					snap.Uptime = m.Uptime
+					snap.CPUPercent = m.CPUPercent
+					snap.MemoryUsage = m.MemoryUsage
 					ok, detail := probeSubStoreHTTP(ctx, "http://"+eps[0]+"/")
 					snap.HTTPProbeOK = ok
 					snap.HTTPProbeDetail = detail

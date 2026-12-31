@@ -33,6 +33,9 @@ type CloudflaredStatusSnapshot struct {
 	Version          string          `json:"version,omitempty"`
 	TunnelState      string          `json:"tunnel_state"` // connected | reconnecting | disconnected
 	TunnelDetail     string          `json:"tunnel_detail,omitempty"`
+	Uptime           string          `json:"uptime,omitempty"`
+	CPUPercent       string          `json:"cpu_percent,omitempty"`
+	MemoryUsage      string          `json:"memory_usage,omitempty"`
 	TokenConfigured  bool            `json:"token_configured"`
 	TokenMasked      string          `json:"token_masked,omitempty"`
 	Protocol         string          `json:"protocol"`
@@ -228,6 +231,10 @@ func CollectCloudflaredStatus(ctx context.Context, configDir string, sourceStore
 
 	if state == "running" {
 		snap.TunnelState, snap.TunnelDetail = detectCloudflaredTunnelState(ctx)
+		m := CollectSystemdMetrics(ctx, "cloudflared.service")
+		snap.Uptime = m.Uptime
+		snap.CPUPercent = m.CPUPercent
+		snap.MemoryUsage = m.MemoryUsage
 	} else if !installed {
 		snap.TunnelDetail = "未安装 cloudflared 服务"
 	} else {

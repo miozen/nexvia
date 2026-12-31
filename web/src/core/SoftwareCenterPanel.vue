@@ -173,7 +173,26 @@
                 <span v-else class="muted">软件源</span>
               </template>
             </el-table-column>
-            <el-table-column prop="detail" label="说明" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="detail" label="说明" min-width="150" show-overflow-tooltip />
+            <el-table-column label="维护操作" width="195" fixed="right">
+              <template #default="{ row }">
+                <div v-if="row.appObj" style="display: flex; align-items: center; gap: 6px; flex-wrap: nowrap">
+                  <el-button size="small" type="primary" link @click="openDeployDrawer(row.appObj)">部署配置</el-button>
+                  <el-button size="small" link :disabled="!isSuperAdmin || busy" @click="upgradeApp(row.appObj)">更新</el-button>
+                  <el-dropdown trigger="click" @command="(cmd: string) => onInstalledRowCommand(cmd, row.appObj)">
+                    <el-button size="small" link :disabled="busy">更多 ▾</el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="rollback" :disabled="!isSuperAdmin">版本回退</el-dropdown-item>
+                        <el-dropdown-item command="backup" :disabled="readonly">备份与恢复</el-dropdown-item>
+                        <el-dropdown-item command="uninstall" divided :disabled="!isSuperAdmin" style="color: var(--el-color-danger)">卸载应用</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                </div>
+                <span v-else class="muted">—</span>
+              </template>
+            </el-table-column>
           </el-table>
           <div class="nx-field-hint" style="margin-top: 8px">
             已安装应用的运行出站与拉取/更新出站可在此独立调整；选择「代理」时，若代理服务不可用将报错中止，不会自动降级为直连。
@@ -412,12 +431,91 @@
         </el-table-column>
       </el-table>
     </el-drawer>
+
+    <!-- 统一应用部署配置抽屉（Compose YAML / 更新来源 / 出站策略 / 部署级参数） -->
+    <el-drawer
+      v-model="deployDrawerOpen"
+      :title="`部署配置：${deployTarget?.manifest?.display_name || ''}`"
+      size="min(760px, 100vw)"
+    >
+      <div v-if="deployTarget" v-loading="deployLoading" style="display: flex; flex-direction: column; gap: 14px">
+        <el-card shadow="never">
+          <template #header><strong>出站策略与基础信息</strong></template>
+          <el-descriptions :column="2" border size="small">
+            <el-descriptions-item label="应用标识"><span class="nx-mono">{{ deployTarget.manifest.app_id }}</span></el-descriptions-item>
+            <el-descriptions-item label="部署方式">
+              <StatusBadge tone="info" :label="deployTarget.manifest.deploy_type === 'docker_compose' ? 'Docker Compose' : '原生服务 (DEB)'" />
+            </el-descriptions-item>
+            <el-descriptions-item label="运行出站">
+              <el-select v-model="deployRuntimeOutbound" size="small" style="width: 120px" :disabled="!isSuperAdmin || busy" @change="saveDeployOutbound">
+                <el-option label="直连" value="direct_wan" />
+                <el-option label="代理" value="strict_proxy" />
+              </el-select>
+            </el-descriptions-item>
+            <el-descriptions-item label="更新出站">
+              <el-select v-model="deployUpdaterOutbound" size="small" style="width: 120px" :disabled="!isSuperAdmin || busy" @change="saveDeployOutbound">
+                <el-option label="直连" value="direct_wan" />
+                <el-option label="代理" value="strict_proxy" />
+              </el-select>
+            </el-descriptions-item>
+          </el-descriptions>
+          <div class="nx-field-hint" style="margin-top: 8px">选择「代理」时，若代理服务不可用将报错中止，不会自动降级为直连。</div>
+        </el-card>
+
+        <!-- Compose 类应用：Compose YAML 唯一配置源 -->
+        <el-card v-if="deployTarget.manifest.deploy_type === 'docker_compose'" shadow="never">
+          <template #header>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px">
+              <strong>Compose 部署配置</strong>
+              <el-button size="small" plain :disabled="readonly || busy" @click="resetDeployComposeTemplate">重置官方默认模板</el-button>
+            </div>
+          </template>
+          <el-input v-model="deployComposeYAML" type="textarea" :rows="16" :disabled="readonly" class="compose-yaml-input" />
+          <div style="display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap">
+            <el-button size="small" :loading="busy" @click="validateDeployCompose">配置安全检查</el-button>
+            <el-button size="small" type="primary" :disabled="!isSuperAdmin || busy" :loading="busy" @click="applyDeployCompose">应用部署配置</el-button>
+          </div>
+          <div v-if="deployComposeCheck" class="nx-notice-bar" :class="deployComposeCheck.admitted ? 'ok' : 'err'" style="margin-top: 10px">
+            <StatusBadge :tone="deployComposeCheck.admitted ? 'ok' : 'err'" :label="deployComposeCheck.admitted ? '安全检查通过' : '安全检查未通过'" />
+            <div style="margin-left: 6px">{{ deployComposeCheckText }}</div>
+          </div>
+        </el-card>
+
+        <!-- 原生应用：非硬编码更新来源 + DDNS 部署级端口参数 -->
+        <template v-else>
+          <el-card v-if="deployTarget.manifest.app_id === 'ddns'" shadow="never">
+            <template #header><strong>本地监听与同步参数</strong></template>
+            <el-form label-width="120px" size="small">
+              <el-form-item label="局域网监听端口">
+                <el-input-number v-model="deployDdnsPort" :min="1024" :max="65535" :disabled="!isSuperAdmin" />
+                <div class="nx-field-hint">仅绑定路由器局域网管理地址，禁止暴露至 WAN。</div>
+              </el-form-item>
+              <el-form-item label="检查同步间隔">
+                <el-input-number v-model="deployDdnsInterval" :min="30" :max="86400" :step="30" :disabled="!isSuperAdmin" />
+                <span class="muted" style="margin-left: 8px">秒（对应 ddns-go -f 参数）</span>
+              </el-form-item>
+              <el-form-item>
+                <el-button size="small" type="primary" :disabled="!isSuperAdmin || busy" :loading="busy" @click="saveDeployDdnsConfig">保存服务参数</el-button>
+              </el-form-item>
+            </el-form>
+          </el-card>
+
+          <AppUpdateSourcePanel
+            :app-id="deployTarget.manifest.app_id"
+            :role="role"
+            :source="appSources[deployTarget.manifest.app_id]"
+            @updated="loadAll"
+          />
+        </template>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { apiRequest, formatErrorMessage } from './api'
+import AppUpdateSourcePanel from './AppUpdateSourcePanel.vue'
 import { confirmDanger } from './confirm'
 import { notifyError, notifySuccess, notifyWarning } from './notify'
 import NxIcon from './NxIcon.vue'
@@ -438,8 +536,30 @@ const dockerHost = ref<any>(null)
 const apps = ref<any[]>([])
 const tasks = ref<any[]>([])
 const composeTemplates = ref<any[]>([])
+const appSources = ref<Record<string, any>>({})
 const selectedTemplateId = ref('')
 const composeValidation = ref<any>(null)
+
+const deployDrawerOpen = ref(false)
+const deployLoading = ref(false)
+const deployTarget = ref<any>(null)
+const deployRuntimeOutbound = ref('direct_wan')
+const deployUpdaterOutbound = ref('strict_proxy')
+const deployComposeYAML = ref('')
+const deployComposeCheck = ref<any>(null)
+const deployDdnsPort = ref(9876)
+const deployDdnsInterval = ref(300)
+
+const deployComposeCheckText = computed(() => {
+  if (!deployComposeCheck.value) return ''
+  if (!deployComposeCheck.value.admitted) {
+    return (deployComposeCheck.value.violations || []).join('；') || deployComposeCheck.value.error || '配置存在安全违规，请调整后重试'
+  }
+  const hasRolling = (deployComposeCheck.value.warnings || []).some((w: string) => w.includes('WARN_COMPOSE_MUTABLE_TAG'))
+  return hasRolling
+    ? '配置符合安全规范，可应用部署（使用滚动标签镜像，部署后将记录实际摘要并在重启时固定版本）。'
+    : '配置符合安全规范，端口与目录隔离均已校验通过，可应用部署。'
+})
 
 const urlForm = reactive({ url: '', outbound_mode: 'direct_wan', proxy_url: '' })
 const urlInspect = ref<any>(null)
@@ -499,6 +619,7 @@ const installedStatusRows = computed(() => {
     configurableOutbound: boolean
     runtimeOutbound: string
     updaterOutbound: string
+    appObj?: any
   }> = []
   if (dockerHost.value?.installed) {
     const svc = dockerHost.value.service_state || 'unknown'
@@ -534,6 +655,7 @@ const installedStatusRows = computed(() => {
       configurableOutbound: true,
       runtimeOutbound: app.manifest.runtime?.outbound_defaults?.runtime || 'direct_wan',
       updaterOutbound: app.manifest.runtime?.outbound_defaults?.updater || 'strict_proxy',
+      appObj: app,
     })
   }
   return rows
@@ -618,17 +740,33 @@ async function loadAll() {
   loading.value = true
   loadErr.value = ''
   try {
-    const [appRes, taskRes, tplRes, dockerRes] = await Promise.all([
+    const [appRes, taskRes, tplRes, dockerRes, srcRes] = await Promise.all([
       apiRequest<any>('/api/v1/apps'),
       apiRequest<any>('/api/v1/apps/tasks'),
       apiRequest<any>('/api/v1/apps/compose/templates'),
       apiRequest<any>('/api/v1/system/docker/status').catch(() => null),
+      apiRequest<any>('/api/v1/apps/sources').catch(() => null),
     ])
     apps.value = appRes?.apps || []
     tasks.value = (taskRes?.tasks || []).slice().reverse()
     const rawTpls = tplRes?.templates
     composeTemplates.value = Array.isArray(rawTpls) ? rawTpls : rawTpls && typeof rawTpls === 'object' ? Object.values(rawTpls) : []
     dockerHost.value = dockerRes
+    appSources.value = srcRes?.sources || {}
+
+    try {
+      const pendingApp = window.sessionStorage.getItem('nexvia_open_deploy_app')
+      if (pendingApp) {
+        window.sessionStorage.removeItem('nexvia_open_deploy_app')
+        const found = apps.value.find((a) => a?.manifest?.app_id === pendingApp)
+        if (found) {
+          activeTab.value = 'apps'
+          void openDeployDrawer(found)
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
   } catch (e: any) {
     loadErr.value = formatErrorMessage(e)
   } finally {
@@ -941,6 +1079,151 @@ async function restoreAppBackup(file: string) {
   } finally {
     busy.value = false
   }
+}
+
+async function openDeployDrawer(app: any) {
+  deployTarget.value = app
+  deployRuntimeOutbound.value = app?.manifest?.runtime?.outbound_defaults?.runtime || 'direct_wan'
+  deployUpdaterOutbound.value = app?.manifest?.runtime?.outbound_defaults?.updater || 'strict_proxy'
+  deployComposeCheck.value = null
+  deployComposeYAML.value = ''
+  deployDrawerOpen.value = true
+  deployLoading.value = true
+  const id = app?.manifest?.app_id
+  try {
+    if (app?.manifest?.deploy_type === 'docker_compose') {
+      if (id === 'paopaodns') {
+        const st = await apiRequest<any>('/api/v1/apps/paopaodns/status')
+        deployComposeYAML.value = st?.compose_yaml || ''
+      } else if (id === 'substore') {
+        const st = await apiRequest<any>('/api/v1/apps/substore/status')
+        deployComposeYAML.value = st?.compose_yaml || ''
+      } else {
+        const tpl = composeTemplates.value.find((t) => t.app_id === id)
+        deployComposeYAML.value = tpl?.compose_yaml || tpl?.template_yaml || ''
+      }
+    } else if (id === 'ddns') {
+      const st = await apiRequest<any>('/api/v1/apps/ddns/status').catch(() => null)
+      if (st) {
+        deployDdnsPort.value = Number(st.listen_port || 9876)
+        deployDdnsInterval.value = Number(st.sync_interval_sec || 300)
+      }
+    }
+  } catch (e: any) {
+    notifyError('加载部署配置失败', formatErrorMessage(e))
+  } finally {
+    deployLoading.value = false
+  }
+}
+
+async function saveDeployOutbound() {
+  if (!deployTarget.value) return
+  await saveAppOutbound(deployTarget.value.manifest.app_id, deployRuntimeOutbound.value, deployUpdaterOutbound.value)
+}
+
+function resetDeployComposeTemplate() {
+  if (!deployTarget.value) return
+  const id = deployTarget.value.manifest.app_id
+  const tpl = composeTemplates.value.find((t) => t.app_id === id)
+  if (tpl) {
+    deployComposeYAML.value = tpl.compose_yaml || tpl.template_yaml || ''
+    deployComposeCheck.value = null
+    notifySuccess(`已加载 ${deployTarget.value.manifest.display_name} 官方默认模板`)
+  }
+}
+
+async function validateDeployCompose() {
+  if (!deployTarget.value || !deployComposeYAML.value.trim()) {
+    notifyWarning('请先填写 Compose YAML')
+    return
+  }
+  busy.value = true
+  try {
+    const res = await apiRequest<any>('/api/v1/apps/compose/validate', {
+      method: 'POST',
+      body: JSON.stringify({ app_id: deployTarget.value.manifest.app_id, compose_yaml: deployComposeYAML.value, env: {} }),
+    })
+    deployComposeCheck.value = res?.report ? { ...res.report, error: res.error } : res
+  } catch (e: any) {
+    notifyError('Compose 安全检查失败', formatErrorMessage(e))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function applyDeployCompose() {
+  if (!deployTarget.value) return
+  busy.value = true
+  try {
+    await apiRequest('/api/v1/apps/install', {
+      method: 'POST',
+      body: JSON.stringify({
+        generic_compose: {
+          app_id: deployTarget.value.manifest.app_id,
+          display_name: deployTarget.value.manifest.display_name,
+          web_port: deployTarget.value.manifest.app_id === 'substore' ? 3001 : 0,
+          runtime_outbound: deployRuntimeOutbound.value,
+          updater_outbound: deployUpdaterOutbound.value,
+        },
+        compose_yaml: deployComposeYAML.value,
+        compose_env: {},
+        outbound_mode: deployUpdaterOutbound.value,
+      }),
+    })
+    notifySuccess(`${deployTarget.value.manifest.display_name} 部署配置已应用`)
+    await loadAll()
+  } catch (e: any) {
+    notifyError('应用部署配置失败', formatErrorMessage(e))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function saveDeployDdnsConfig() {
+  busy.value = true
+  try {
+    await apiRequest('/api/v1/apps/ddns/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        listen_port: deployDdnsPort.value,
+        sync_interval_sec: deployDdnsInterval.value,
+      }),
+    })
+    notifySuccess('已保存 DDNS 监听与同步参数')
+  } catch (e: any) {
+    notifyError('保存服务参数失败', formatErrorMessage(e))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function upgradeApp(app: any) {
+  const outboundMode = app?.manifest?.runtime?.outbound_defaults?.updater || 'strict_proxy'
+  const ok = await confirmDanger({
+    title: `更新 ${app.manifest.display_name}`,
+    message: `将按当前更新出站（${outboundMode === 'strict_proxy' ? '代理' : '直连'}）检查并拉取新版本，升级前自动留存旧版本以便回退。确认继续？`,
+    confirmText: '确认更新',
+  })
+  if (!ok) return
+  busy.value = true
+  try {
+    await apiRequest('/api/v1/apps/upgrade', {
+      method: 'POST',
+      body: JSON.stringify({ app_id: app.manifest.app_id, outbound_mode: outboundMode }),
+    })
+    notifySuccess(`${app.manifest.display_name} 更新任务已提交`)
+    await loadAll()
+  } catch (e: any) {
+    notifyError('更新失败', formatErrorMessage(e))
+  } finally {
+    busy.value = false
+  }
+}
+
+function onInstalledRowCommand(cmd: string, app: any) {
+  if (cmd === 'rollback') return rollbackApp(app)
+  if (cmd === 'backup') return openBackupDrawer(app)
+  if (cmd === 'uninstall') return openUninstallDialog(app)
 }
 
 onMounted(loadAll)

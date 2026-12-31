@@ -1,5 +1,12 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 组件管理中心与扩展服务职责边界收口（WIP，固定 test9 双轨继续）
+
+- 按用户确认的清晰边界完成 `SYS-03：组件管理中心` 与「应用服务 → 扩展服务」的前后端重构（菜单名保留「组件管理中心」，`NexProxy` 继续暂不实施）：
+  - **组件管理中心（安装、部署配置与版本维护中心）**（`web/src/core/SoftwareCenterPanel.vue`）：已安装应用表新增「维护操作」列（`部署配置`、`更新`、`更多 ▾：版本回退 / 独立加密备份与恢复 / 卸载`），新增统一「部署配置」抽屉集中承载出站策略（运行/更新出站）、Compose YAML 安全检查与部署、原生应用非硬编码更新来源（官方默认 Release API + 可编辑覆盖/APT/离线 `.deb`）及 `DDNS` 监听参数，支持从任意扩展服务页底部一键直达对应应用的部署抽屉。
+  - **扩展服务（纯运行管理与日常使用中心）**（`internal/appplatform/metrics.go`、`web/src/core/ExtensionAppShell.vue`、`PaoPaoDNSPanel.vue`、`SubStorePanel.vue`、`CloudflaredPanel.vue`、`DdnsPanel.vue`、`DynamicAppPanel.vue`）：统一运行概览区采用 4 格实时指标卡（运行状态/运行时间/CPU 占用/内存占用）+ 常驻「启动/停止/重启」+「开机自启」+ 精简业务页签（`运行管理` / `自定义`或`接口对照` / `运行日志` / `服务诊断`）+ 底部「部署配置 · 前往组件管理中心管理 ›」直达入口；彻底移除扩展页中重复的 Compose/更新源/更新/回退/备份/卸载入口。
+- 验证：Go `-race`（`internal/appplatform`、`cmd/nexvia-api`）与 Web `typecheck`/`vite build`（1703 modules）全部 PASS；已同步部署至预览环境并核验双向联动。固定 test9 双轨与 test8 容器零干扰运行，未构建正式 ISO、未操作 N3710/J4125、未合入 `dev`。
+
 ## 2026-12-31 统一扩展应用公共底座与 EXT-02（cloudflared）/ EXT-03（DDNS）接入落地（WIP，固定 test9 双轨继续）
 
 - 按用户确认方案完成「扩展服务统一公共底座」及四款扩展应用的统一 UI 规范与专业化改造（`NexProxy` 按指示暂不实施）：

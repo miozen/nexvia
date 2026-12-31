@@ -1,5 +1,14 @@
 # NexVia — HANDOFF
 
+## 2026-12-31 组件管理中心与扩展服务职责边界收口检查点（WIP）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，任务分支 `feature/base-09-system-integration`，已同步推送至 `origin/feature/base-09-system-integration`（最新提交以 `git log -1` 为准，**未合入 `dev`**；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：
+  - 彻底明确两处边界（菜单保持「组件管理中心」不变）：`SYS-03：组件管理中心` 统一承接安装、部署配置抽屉（运行/更新出站、Compose YAML 安全检查、非硬编码更新源、DDNS 端口参数）、更新、回退、加密备份恢复与卸载；「应用服务 → 扩展服务」统一采用 4 格实时运行指标卡（新增 `internal/appplatform/metrics.go`）+ 启停重启 + 开机自启 + 纯日常使用页签（运行管理 / 自定义 / 运行日志 / 服务诊断）+ 底部「部署配置 · 前往组件管理中心管理 ›」一键直达对应部署抽屉。
+- **验证**：Go `-race`（`internal/appplatform`、`cmd/nexvia-api`）与 Web `typecheck`/`vite build`（1703 modules）全部 PASS。
+- **固定双轨保护**：`nexvia-base09-test9-uefi-runtime` 与 `nexvia-base09-test8-uefi-runtime` 零干扰持续运行；未操作 N3710/J4125，未构建正式新 ISO，未合入 `dev`。
+- **跨电脑接力就绪**：是（推送后经 `git ls-remote` 实证核验远端 HEAD）。
+
 ## 2026-12-31 统一扩展应用公共底座与 EXT-02（cloudflared）/ EXT-03（DDNS）接入检查点（WIP）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，任务分支 `feature/base-09-system-integration`，已同步推送至 `origin/feature/base-09-system-integration`（最新提交以 `git log -1` 为准，**未合入 `dev`**；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

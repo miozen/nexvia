@@ -48,6 +48,9 @@ type DDNSStatusSnapshot struct {
 	Version          string             `json:"version,omitempty"`
 	HTTPProbeOK      bool               `json:"http_probe_ok"`
 	HTTPProbeDetail  string             `json:"http_probe_detail,omitempty"`
+	Uptime           string             `json:"uptime,omitempty"`
+	CPUPercent       string             `json:"cpu_percent,omitempty"`
+	MemoryUsage      string             `json:"memory_usage,omitempty"`
 	ListenPort       int                `json:"listen_port"`
 	SyncIntervalSec  int                `json:"sync_interval_sec"`
 	LANBaseURL       string             `json:"lan_base_url"`
@@ -253,6 +256,10 @@ func CollectDDNSStatus(ctx context.Context, configDir, lanIP string, sourceStore
 
 	if state == "running" {
 		snap.HTTPProbeOK, snap.HTTPProbeDetail = probeLocalHTTP(ctx, snap.OpenURL)
+		m := CollectSystemdMetrics(ctx, "ddns-go.service")
+		snap.Uptime = m.Uptime
+		snap.CPUPercent = m.CPUPercent
+		snap.MemoryUsage = m.MemoryUsage
 	}
 	return snap
 }

@@ -4,7 +4,7 @@
       <div class="nx-pagehead">
         <div>
           <h1>扩展服务</h1>
-          <div class="nx-pagehead-sub">仅展示已安装且声明了管理入口的扩展应用；未安装的普通应用不占用此菜单。</div>
+          <div class="nx-pagehead-sub">仅展示已安装的扩展应用，提供日常运行控制、业务配置、日志与诊断。</div>
         </div>
         <div class="nx-pagehead-actions">
           <JumpLink label="前往组件管理中心安装" @click="emit('navigate', 'SYS-03')" />
@@ -14,7 +14,7 @@
         <div class="empty-guide">
           <StatusBadge tone="neutral" label="暂无已安装扩展应用" />
           <p class="muted" style="margin: 10px 0 14px">
-            通过「系统管理 → 组件管理中心」在线或离线安装应用后，声明管理入口的应用将自动注册到此处，卸载后立即撤销。
+            请先前往「系统管理 → 组件管理中心」完成应用安装与部署配置，安装后将自动出现在此处。
           </p>
           <el-button type="primary" size="small" @click="emit('navigate', 'SYS-03')">前往组件管理中心</el-button>
         </div>
@@ -25,10 +25,7 @@
       <div class="nx-pagehead">
         <div>
           <h1>{{ entry.display_name }}</h1>
-          <div class="nx-pagehead-sub">{{ entry.summary }} · 版本 <span class="nx-mono">{{ entry.version || '未知' }}</span></div>
-        </div>
-        <div class="nx-pagehead-actions">
-          <JumpLink label="组件管理中心" @click="emit('navigate', 'SYS-03')" />
+          <div class="nx-pagehead-sub">{{ entry.summary }}</div>
         </div>
       </div>
 
@@ -64,6 +61,7 @@
         v-else
         :app-id="entry.app_id"
         :display-name="entry.display_name"
+        :version="entry.version || ''"
         :role="role"
         :readonly="readonly"
         :service-state="genericServiceState"
@@ -71,8 +69,6 @@
         :enabled="autostartEnabled"
         :primary-action-label="entry.mode === 'independent_webui' && managementHref ? `打开 ${entry.display_name}` : ''"
         :primary-action-href="entry.mode === 'independent_webui' ? managementHref : ''"
-        v-model:runtime-outbound="runtimeOutbound"
-        v-model:updater-outbound="updaterOutbound"
         @refresh="reloadGenericMeta"
         @navigate="(id) => emit('navigate', id)"
       >
@@ -80,36 +76,38 @@
           <StatusBadge :tone="healthTone(entry.health_state)" :label="healthLabel(entry.health_state)" />
         </template>
 
-        <template #meta>
-          <el-descriptions-item label="接入模式">
-            <StatusBadge tone="info" :label="modeLabel(entry.mode)" />
-          </el-descriptions-item>
-          <el-descriptions-item label="公网暴露">
-            <StatusBadge :tone="entry.wan_exposed ? 'warn' : 'ok'" :label="entry.wan_exposed ? '已开放' : '默认禁止'" />
-          </el-descriptions-item>
-        </template>
+        <el-tabs v-model="genericTab" class="ext-clean-tabs">
+          <el-tab-pane label="运行管理" name="runtime">
+            <div class="info-kv-list">
+              <div class="info-kv-row">
+                <span class="info-k">接入模式</span>
+                <span class="info-v">{{ modeLabel(entry.mode) }}</span>
+              </div>
+              <div class="info-kv-row">
+                <span class="info-k">公网暴露</span>
+                <span class="info-v">{{ entry.wan_exposed ? '已开放' : '默认禁止' }}</span>
+              </div>
+              <div v-if="managementHref" class="info-kv-row">
+                <span class="info-k">管理入口</span>
+                <span class="info-v nx-mono">{{ managementHref }}</span>
+              </div>
+            </div>
+            <el-table v-if="entry.service_endpoints && entry.service_endpoints.length > 0" :data="entry.service_endpoints" size="small" border style="margin-top: 12px">
+              <el-table-column prop="type" label="服务类型" width="120" />
+              <el-table-column label="监听端点"><template #default="{ row }"><span class="nx-mono">{{ row.address }}</span></template></el-table-column>
+              <el-table-column prop="protocol" label="协议" width="100" />
+            </el-table>
+          </el-tab-pane>
 
-        <el-card v-if="entry.mode === 'standard_schema'" shadow="never" style="margin-bottom: 14px">
-          <template #header>标准参数配置</template>
-          <div v-if="!entry.config_schema || entry.config_schema.length === 0" class="muted">
-            该应用未声明额外界面参数，可通过上方控制栏执行启停、更新、备份与卸载。
-          </div>
-          <el-form v-else label-position="top" size="small" style="max-width: 560px">
-            <el-form-item v-for="field in entry.config_schema" :key="String(field.key)" :label="String(field.label || field.key)">
-              <el-input v-model="draft[String(field.key)]" :placeholder="String(field.default ?? '')" :disabled="readonly" />
-            </el-form-item>
-            <el-button type="primary" size="small" :loading="saving" :disabled="readonly" @click="saveSchemaDraft">保存配置</el-button>
-          </el-form>
-        </el-card>
-
-        <el-card v-if="entry.service_endpoints && entry.service_endpoints.length > 0" shadow="never">
-          <template #header>业务服务端点</template>
-          <el-table :data="entry.service_endpoints" size="small" border>
-            <el-table-column prop="type" label="服务类型" width="120" />
-            <el-table-column label="监听端点"><template #default="{ row }"><span class="nx-mono">{{ row.address }}</span></template></el-table-column>
-            <el-table-column prop="protocol" label="协议" width="100" />
-          </el-table>
-        </el-card>
+          <el-tab-pane v-if="entry.mode === 'standard_schema' && entry.config_schema && entry.config_schema.length > 0" label="自定义" name="custom">
+            <el-form label-position="top" size="small" style="max-width: 560px">
+              <el-form-item v-for="field in entry.config_schema" :key="String(field.key)" :label="String(field.label || field.key)">
+                <el-input v-model="draft[String(field.key)]" :placeholder="String(field.default ?? '')" :disabled="readonly" />
+              </el-form-item>
+              <el-button type="primary" size="small" :loading="saving" :disabled="readonly" @click="saveSchemaDraft">保存配置</el-button>
+            </el-form>
+          </el-tab-pane>
+        </el-tabs>
       </ExtensionAppShell>
     </template>
   </div>
@@ -153,9 +151,8 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'navigate', id: string): void }>()
 const draft = reactive<Record<string, string>>({})
 const saving = ref(false)
-const runtimeOutbound = ref('direct_wan')
-const updaterOutbound = ref('strict_proxy')
 const autostartEnabled = ref(false)
+const genericTab = ref('runtime')
 
 const isCustomPanel = (id: string) => ['paopaodns', 'substore', 'cloudflared', 'ddns'].includes(id)
 
@@ -172,13 +169,7 @@ async function reloadGenericMeta() {
   try {
     const appsRes = await apiRequest<any>('/api/v1/apps')
     const found = (appsRes?.apps || []).find((a: any) => a?.manifest?.app_id === e.app_id)
-    if (found) {
-      autostartEnabled.value = Boolean(found.enabled)
-      if (found.manifest?.runtime?.outbound_defaults) {
-        runtimeOutbound.value = found.manifest.runtime.outbound_defaults.runtime || 'direct_wan'
-        updaterOutbound.value = found.manifest.runtime.outbound_defaults.updater || 'strict_proxy'
-      }
-    }
+    if (found) autostartEnabled.value = Boolean(found.enabled)
   } catch {
     // keep defaults
   }
@@ -188,9 +179,8 @@ watch(
   () => props.entry,
   async (e) => {
     Object.keys(draft).forEach((k) => delete draft[k])
-    runtimeOutbound.value = 'direct_wan'
-    updaterOutbound.value = 'strict_proxy'
     autostartEnabled.value = false
+    genericTab.value = 'runtime'
     if (!e) return
     await reloadGenericMeta()
     if (!e.config_schema) return
@@ -270,6 +260,26 @@ async function saveSchemaDraft() {
 <style scoped>
 .empty-guide {
   padding: 12px 4px;
+}
+.info-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.info-kv-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 13px;
+}
+.info-k {
+  color: var(--nx-muted);
+  white-space: nowrap;
+}
+.info-v {
+  text-align: right;
+  color: var(--nx-text);
 }
 .muted {
   color: var(--nx-muted);
