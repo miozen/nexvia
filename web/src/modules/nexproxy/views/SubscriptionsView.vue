@@ -1,128 +1,284 @@
 <template>
   <div class="np-subs" v-loading="loading">
+    <!-- 顶部全局操作栏（对齐原版 subscriptions.js，统一 NexVia 术语） -->
+    <div class="np-top-bar">
+      <div class="muted">管理远程订阅与本地节点源、区域矩阵勾选、源级 DNS 与过滤策略；刷新仅写入节点快照。</div>
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+        <el-select v-model="globalRefreshMode" size="small" style="width: 112px" :disabled="readonly">
+          <el-option label="直连刷新" value="direct_wan" />
+          <el-option label="代理刷新" value="strict_proxy" />
+        </el-select>
+        <el-button size="small" type="success" plain :disabled="readonly || busy" :loading="savingAll" @click="saveAllSettings">
+          保存订阅设置
+        </el-button>
+        <el-button size="small" :disabled="busy" @click="openSnapshotPreview('__all__')">
+          预览快照节点 ({{ totalNodes }})
+        </el-button>
+        <el-button size="small" type="primary" :disabled="readonly || busy" :loading="refreshingAll" @click="refreshAllSources">
+          刷新节点快照
+        </el-button>
+      </div>
+    </div>
+
+    <!-- 核心主表：订阅源区域矩阵（同一张表统一管理远程与本地节点） -->
     <el-card shadow="never" style="margin-bottom: 14px">
       <template #header>
         <div class="np-card-head">
-          <div style="display: flex; align-items: center; gap: 8px">
-            <strong>订阅列表</strong>
-            <StatusBadge tone="info" :label="`共 ${subscriptions.length} 条订阅 · ${totalNodes} 个节点`" />
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+            <strong>订阅源区域矩阵</strong>
+            <span class="muted">共 {{ subscriptions.length }} 个订阅源 · {{ totalNodes }} 个节点</span>
           </div>
-          <div style="display: flex; gap: 8px">
-            <el-button size="small" type="primary" :disabled="readonly" @click="openEditor(null)">新增订阅</el-button>
-            <el-button size="small" @click="loadAll">
-              <NxIcon name="refresh" :size="14" style="margin-right: 4px" />刷新
-            </el-button>
-          </div>
+          <el-button size="small" type="primary" plain :disabled="readonly" @click="openDrawer()">
+            添加订阅源
+          </el-button>
         </div>
       </template>
 
-      <div class="nx-notice-bar" style="margin-bottom: 12px">
-        <span>ⓘ</span>
-        <div>
-          内置原生订阅转换引擎，自动识别 Clash YAML / sing-box JSON / URI 列表 / Base64；拉取失败或节点数为 0 时自动保留上一次有效节点快照，不破坏当前运行配置。
-        </div>
-      </div>
+      <el-table :data="subscriptions" size="small" border empty-text="暂无订阅源，点击右上角「添加订阅源」添加远程订阅或本地节点">
+        <el-table-column label="名称" min-width="260">
+          <template #default="{ row }">
+            <div class="np-src-name">{{ row.name }}</div>
+            <div class="np-src-sub">
+              <el-tag v-if="row.type === 'local'" size="small" type="primary" effect="dark">本地节点</el-tag>
+              <span v-else class="nx-mono muted" :title="row.url">{{ shortUrl(row.url) }}</span>
+            </div>
+            <div v-if="row.dns && row.dns.mode && row.dns.mode !== 'none'" class="np-src-badges">
+              <el-tag size="small" type="success" effect="plain">
+                {{ row.dns.mode === 'profile' ? `模板 DNS: ${row.dns.tag || '-'}` : `自建 DNS: ${row.dns.server || row.dns.tag || '-'}` }}
+              </el-tag>
+              <el-tag v-if="(row.operators || []).length > 0" size="small" type="warning" effect="plain">
+                {{ row.operators.length }} 算子
+              </el-tag>
+            </div>
+            <div v-else-if="(row.operators || []).length > 0" class="np-src-badges">
+              <el-tag size="small" type="warning" effect="plain">{{ row.operators.length }} 算子</el-tag>
+            </div>
+            <div v-if="row.traffic && row.traffic.total_bytes > 0" class="muted nx-mono" style="margin-top: 2px">
+              已用 {{ formatBytes(row.traffic.used_bytes) }} / {{ formatBytes(row.traffic.total_bytes) }}
+            </div>
+            <div v-if="row.last_status === 'error' && row.last_error" class="np-err-text">
+              {{ row.last_error }}
+            </div>
+          </template>
+        </el-table-column>
 
-      <el-table :data="subscriptions" size="small" border empty-text="尚未添加订阅，点击右上角「新增订阅」开始配置">
-        <el-table-column prop="name" label="名称" min-width="130" show-overflow-tooltip />
-        <el-table-column label="出站策略" width="90">
+        <el-table-column label="启用" width="60" align="center">
           <template #default="{ row }">
-            <StatusBadge :tone="row.outbound_mode === 'strict_proxy' ? 'info' : 'neutral'" :label="row.outbound_mode === 'strict_proxy' ? '代理' : '直连'" />
+            <el-checkbox v-model="row.enabled" :disabled="readonly" />
           </template>
         </el-table-column>
-        <el-table-column label="节点数" width="80">
-          <template #default="{ row }"><span class="nx-mono">{{ row.node_count || 0 }}</span></template>
-        </el-table-column>
-        <el-table-column label="流量与到期" min-width="190">
+
+        <el-table-column
+          v-for="reg in regionColumns"
+          :key="reg"
+          :label="regionLabel(reg)"
+          width="74"
+          align="center"
+        >
           <template #default="{ row }">
-            <span v-if="row.traffic" class="nx-mono" style="font-size: 12px">
-              已用 {{ formatBytes(row.traffic.used) }} / {{ row.traffic.total ? formatBytes(row.traffic.total) : '不限' }}
-              <template v-if="row.traffic.expire"> · {{ formatDate(row.traffic.expire) }}</template>
-            </span>
-            <span v-else class="muted">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="95">
-          <template #default="{ row }">
-            <StatusBadge
-              :tone="row.last_status === 'ok' ? 'ok' : row.last_status === 'error' ? 'err' : 'neutral'"
-              :label="row.last_status === 'ok' ? '正常' : row.last_status === 'error' ? '失败' : '待拉取'"
+            <el-checkbox
+              :model-value="hasRegion(row, reg)"
+              :disabled="readonly"
+              @change="(val: any) => toggleRegion(row, reg, !!val)"
             />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="185" fixed="right">
+
+        <el-table-column label="节点" width="68" align="right">
           <template #default="{ row }">
-            <el-button size="small" type="primary" link :disabled="readonly || busy" @click="fetchSub(row)">拉取更新</el-button>
-            <el-button size="small" link :disabled="readonly" @click="openEditor(row)">编辑</el-button>
-            <el-button size="small" type="danger" link :disabled="readonly || busy" @click="deleteSub(row)">删除</el-button>
+            <span class="nx-mono">{{ row.node_count || 0 }}</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="操作" width="248" align="right" fixed="right">
+          <template #default="{ row }">
+            <div class="np-row-ops">
+              <el-button size="small" link @click="openDrawer(row)">编辑</el-button>
+              <el-button size="small" link @click="testRow(row)">测试</el-button>
+              <el-button size="small" link @click="openSnapshotPreview(row.id)">预览</el-button>
+              <el-button size="small" link type="primary" :disabled="readonly || busy" @click="refreshOne(row)">刷新</el-button>
+              <el-button size="small" link type="danger" :disabled="readonly || busy" @click="deleteRow(row)">删除</el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
     </el-card>
 
-    <!-- 原文 / 离线转换预览 -->
-    <el-card shadow="never">
-      <template #header>
-        <div class="np-card-head">
-          <strong>原生转换引擎测试预览</strong>
-          <el-button size="small" type="primary" plain :loading="busy" @click="runPreview">执行转换预览</el-button>
+    <!-- 折叠高级策略区（默认收起，保持主表清爽） -->
+    <el-collapse v-model="expandedPolicies">
+      <el-collapse-item title="区域关键词、倍率过滤与测速参数" name="matrix">
+        <el-form :model="matrix" label-width="130px" style="max-width: 760px" :disabled="readonly">
+          <el-form-item label="区域列管理">
+            <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center">
+              <el-tag
+                v-for="reg in regionColumns"
+                :key="reg"
+                closable
+                size="small"
+                @close="removeRegionColumn(reg)"
+              >
+                {{ regionLabel(reg) }}
+              </el-tag>
+              <el-input v-model="newRegionCode" size="small" placeholder="代码 如 KR" style="width: 96px" />
+              <el-input v-model="newRegionKws" size="small" placeholder="关键词 逗号分隔" style="width: 180px" />
+              <el-button size="small" @click="addRegionColumn">添加区域</el-button>
+            </div>
+          </el-form-item>
+
+          <el-form-item label="倍率过滤">
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+              <el-switch v-model="matrix.rate_filter.enabled" />
+              <span>过滤倍率 &ge;</span>
+              <el-input-number v-model="matrix.rate_filter.threshold" :min="1" :max="20" :step="0.5" size="small" style="width: 106px" />
+            </div>
+          </el-form-item>
+
+          <el-form-item label="禁用关键词正则">
+            <el-input v-model="matrix.banned_keywords" placeholder="expire|expired|traffic|到期|剩余流量" />
+          </el-form-item>
+
+          <el-form-item label="自动测速参数">
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; width: 100%">
+              <el-input v-model="matrix.urltest_url" placeholder="测速 URL" style="flex: 2; min-width: 220px" />
+              <el-input v-model="matrix.urltest_interval" placeholder="3m" style="width: 88px" />
+              <el-input-number v-model="matrix.urltest_tolerance" :min="20" :max="1000" size="small" style="width: 112px" />
+            </div>
+          </el-form-item>
+        </el-form>
+      </el-collapse-item>
+    </el-collapse>
+
+    <!-- NexVia 统一右侧抽屉：添加 / 编辑订阅源（远程订阅与本地节点合一） -->
+    <el-drawer
+      v-model="drawerOpen"
+      :title="editForm.id ? '编辑订阅源' : '添加订阅源'"
+      size="560px"
+      destroy-on-close
+    >
+      <el-form :model="editForm" label-position="top" :disabled="readonly">
+        <el-form-item label="订阅源名称" required>
+          <el-input v-model="editForm.name" placeholder="例如：主力机场 / 自建节点" />
+        </el-form-item>
+
+        <el-form-item label="订阅类型">
+          <el-radio-group v-model="editForm.type" size="small">
+            <el-radio-button value="remote">远程订阅 (URL)</el-radio-button>
+            <el-radio-button value="local">本地节点 (文本导入)</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+
+        <template v-if="editForm.type === 'remote'">
+          <el-form-item label="订阅地址 (URL)" required>
+            <el-input v-model="editForm.url" placeholder="https://..." />
+          </el-form-item>
+          <el-form-item label="拉取出站">
+            <el-radio-group v-model="editForm.outbound_mode" size="small">
+              <el-radio-button value="direct_wan">直连</el-radio-button>
+              <el-radio-button value="strict_proxy">代理</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item label="User-Agent（可选）">
+            <el-input v-model="editForm.user_agent" placeholder="默认 sing-box/1.15，可填 clash.meta" />
+          </el-form-item>
+        </template>
+
+        <template v-else>
+          <el-form-item label="节点内容（支持多行 URI / Clash YAML / sing-box JSON / Base64）" required>
+            <el-input
+              v-model="editForm.payload"
+              type="textarea"
+              :rows="8"
+              class="nx-mono"
+              placeholder="粘贴 vless:// / vmess:// / trojan:// / ss:// / hysteria2:// 节点链接或 JSON..."
+            />
+          </el-form-item>
+        </template>
+
+        <el-form-item label="启用并参与区域分组">
+          <div style="display: flex; flex-direction: column; gap: 8px; width: 100%">
+            <el-switch v-model="editForm.enabled" active-text="启用此订阅源" />
+            <el-checkbox-group v-model="editForm.allowed_regions">
+              <el-checkbox v-for="reg in regionColumns" :key="reg" :value="reg">{{ regionLabel(reg) }}</el-checkbox>
+            </el-checkbox-group>
+          </div>
+        </el-form-item>
+
+        <el-divider content-position="left">节点域名解析 DNS</el-divider>
+
+        <el-form-item label="DNS 绑定模式">
+          <el-radio-group v-model="editForm.dns.mode" size="small">
+            <el-radio-button value="none">跟随默认</el-radio-button>
+            <el-radio-button value="profile">模板已有 DNS</el-radio-button>
+            <el-radio-button value="dedicated">专用自建 DNS</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+
+        <el-form-item v-if="editForm.dns.mode === 'profile'" label="模板 DNS 标签">
+          <el-select v-model="editForm.dns.tag" placeholder="选择 main-profile.json 中的 DNS 标签" style="width: 100%">
+            <el-option v-for="t in profileDnsTags" :key="t" :label="t" :value="t" />
+          </el-select>
+        </el-form-item>
+
+        <template v-if="editForm.dns.mode === 'dedicated'">
+          <el-form-item label="协议与服务器地址">
+            <div style="display: flex; gap: 8px; width: 100%">
+              <el-select v-model="editForm.dns.type" style="width: 110px">
+                <el-option label="DoH" value="https" />
+                <el-option label="DoT" value="tls" />
+                <el-option label="UDP" value="udp" />
+                <el-option label="TCP" value="tcp" />
+              </el-select>
+              <el-input v-model="editForm.dns.server" placeholder="例如 dns.example.com 或 223.5.5.5" style="flex: 1" />
+            </div>
+          </el-form-item>
+          <el-form-item label="前置解析器（当服务器为域名时）">
+            <el-select v-model="editForm.dns.domain_resolver" clearable allow-create filterable placeholder="例如 Ali-DNS" style="width: 100%">
+              <el-option v-for="t in profileDnsTags" :key="t" :label="t" :value="t" />
+            </el-select>
+          </el-form-item>
+        </template>
+
+        <div v-if="drawerTestMsg" class="nx-notice-bar" :class="{ warn: !drawerTestOk }" style="margin-top: 8px">
+          <span>ⓘ</span>
+          <div>{{ drawerTestMsg }}</div>
+        </div>
+      </el-form>
+
+      <template #footer>
+        <div style="display: flex; justify-content: space-between; width: 100%; gap: 8px; flex-wrap: wrap">
+          <el-button size="small" :loading="testingDrawer" @click="testDrawerSource">测试连通性</el-button>
+          <div style="display: flex; gap: 8px">
+            <el-button size="small" @click="drawerOpen = false">取消</el-button>
+            <el-button size="small" type="primary" :disabled="readonly" :loading="savingDrawer" @click="saveDrawer">
+              保存订阅源
+            </el-button>
+          </div>
         </div>
       </template>
-      <el-input
-        v-model="previewRaw"
-        type="textarea"
-        :rows="5"
-        placeholder="粘贴任意 Clash YAML、sing-box JSON、URI 列表或 Base64 订阅原文测试解析与算子效果（不会落盘）"
-        class="np-mono-input"
-      />
-      <div v-if="previewResult" class="nx-notice-bar ok" style="margin-top: 10px">
-        <StatusBadge tone="ok" :label="`识别格式：${previewResult.format}`" />
-        <div style="margin-left: 6px">
-          原始解析 {{ previewResult.raw_count }} 个节点，转换输出 {{ previewResult.final_count }} 个节点（跳过 {{ previewResult.skipped }}）。
-        </div>
-      </div>
-    </el-card>
-
-    <!-- 新增 / 编辑订阅抽屉 -->
-    <el-drawer v-model="editorOpen" :title="editForm.id ? `编辑订阅：${editForm.name}` : '新增订阅'" size="min(620px, 100vw)">
-      <el-form label-width="105px" size="small">
-        <el-form-item label="订阅名称">
-          <el-input v-model="editForm.name" placeholder="例如 主机场订阅 或 Sub-Store 内网订阅" />
-        </el-form-item>
-        <el-form-item label="订阅地址">
-          <el-input v-model="editForm.url" placeholder="https://... 或 http://10.10.10.1:3001/..." />
-        </el-form-item>
-        <el-form-item label="拉取出站">
-          <el-select v-model="editForm.outbound_mode" style="width: 130px">
-            <el-option label="直连" value="direct_wan" />
-            <el-option label="代理" value="strict_proxy" />
-          </el-select>
-          <div class="nx-field-hint">选择「代理」时，若代理不可用将报错中止并保留旧快照，不会自动降级直连。</div>
-        </el-form-item>
-        <el-form-item label="User-Agent">
-          <el-input v-model="editForm.user_agent" placeholder="可选，默认 NexProxy/1.0 sing-box" />
-        </el-form-item>
-        <el-divider>内置转换算子</el-divider>
-        <el-form-item label="排除正则">
-          <el-input v-model="opExcludeRegex" placeholder="可选，例如 /过期|剩余|官网/i" />
-        </el-form-item>
-        <el-form-item label="国旗标注">
-          <el-switch v-model="opAddFlag" />
-          <span class="muted" style="margin-left: 8px">自动根据地区关键字补齐国旗 Emoji</span>
-        </el-form-item>
-        <el-form-item label="同名去重">
-          <el-select v-model="opDedupMode" style="width: 160px">
-            <el-option label="不处理" value="" />
-            <el-option label="自动编号重命名" value="rename" />
-            <el-option label="删除重复节点" value="delete" />
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="busy" @click="saveSub">保存订阅</el-button>
-          <el-button @click="editorOpen = false">取消</el-button>
-        </el-form-item>
-      </el-form>
     </el-drawer>
+
+    <!-- 快照节点预览弹窗（按源标签分页） -->
+    <el-dialog v-model="snapshotOpen" title="快照节点预览" width="76%" top="6vh">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; flex-wrap: wrap">
+        <el-radio-group v-model="snapshotSourceFilter" size="small">
+          <el-radio-button value="__all__">全部 ({{ allSnapshotNodes.length }})</el-radio-button>
+          <el-radio-button v-for="s in subscriptions" :key="s.id" :value="s.id">
+            {{ s.name }} ({{ countBySource(s.id) }})
+          </el-radio-button>
+        </el-radio-group>
+        <el-input v-model="snapshotKeyword" size="small" clearable placeholder="搜索节点..." style="width: 200px" />
+      </div>
+
+      <el-table :data="filteredSnapshotNodes" size="small" border max-height="55vh" empty-text="暂无节点快照">
+        <el-table-column prop="name" label="节点名称" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="type" label="协议" width="100" />
+        <el-table-column label="服务器" min-width="180" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span class="nx-mono">{{ row.server }}:{{ row.port }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 
@@ -130,196 +286,415 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { apiRequest, formatErrorMessage } from '../../../core/api'
 import { confirmDanger } from '../../../core/confirm'
-import { notifyError, notifySuccess, notifyWarning } from '../../../core/notify'
-import NxIcon from '../../../core/NxIcon.vue'
-import StatusBadge from '../../../core/StatusBadge.vue'
+import { notifyError, notifySuccess } from '../../../core/notify'
 
 const props = defineProps<{ role?: string }>()
 const readonly = computed(() => props.role === 'readonly')
 
 const loading = ref(false)
-const busy = ref(false)
+const savingAll = ref(false)
+const refreshingAll = ref(false)
+const savingDrawer = ref(false)
+const testingDrawer = ref(false)
+const busy = computed(() => savingAll.value || refreshingAll.value || savingDrawer.value)
+
+const globalRefreshMode = ref<'direct_wan' | 'strict_proxy'>('direct_wan')
 const subscriptions = ref<any[]>([])
 const totalNodes = ref(0)
+const profileDnsTags = ref<string[]>([])
+const expandedPolicies = ref<string[]>([])
 
-const editorOpen = ref(false)
+const matrix = reactive({
+  region_keywords: {
+    HK: ['HK', 'Hong Kong', 'HongKong', '香港'],
+    TW: ['TW', 'Taiwan', '台湾', '台灣'],
+    SG: ['SG', 'Singapore', '新加坡', '狮城'],
+    JP: ['JP', 'Japan', '日本'],
+    US: ['US', 'USA', 'United States', '美国', '美國'],
+  } as Record<string, string[]>,
+  banned_keywords: '',
+  urltest_url: 'https://www.gstatic.com/generate_204',
+  urltest_interval: '3m',
+  urltest_tolerance: 150,
+  rate_filter: { enabled: true, threshold: 1.5 },
+})
+
+const newRegionCode = ref('')
+const newRegionKws = ref('')
+
+const drawerOpen = ref(false)
+const drawerTestMsg = ref('')
+const drawerTestOk = ref(true)
 const editForm = reactive({
   id: '',
   name: '',
+  type: 'remote' as 'remote' | 'local',
   url: '',
-  enabled: true,
-  outbound_mode: 'direct_wan',
+  payload: '',
+  outbound_mode: 'direct_wan' as 'direct_wan' | 'strict_proxy',
   user_agent: '',
+  enabled: true,
+  allowed_regions: ['HK', 'TW', 'SG', 'JP', 'US'] as string[],
+  dns: {
+    mode: 'none' as 'none' | 'profile' | 'dedicated',
+    tag: '',
+    type: 'https',
+    server: '',
+    domain_resolver: '',
+  },
 })
-const opExcludeRegex = ref('')
-const opAddFlag = ref(true)
-const opDedupMode = ref('rename')
 
-const previewRaw = ref('')
-const previewResult = ref<any>(null)
+const snapshotOpen = ref(false)
+const snapshotSourceFilter = ref('__all__')
+const snapshotKeyword = ref('')
+const allSnapshotNodes = ref<any[]>([])
 
-function formatBytes(b?: number): string {
-  const n = Number(b || 0)
-  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GiB`
-  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MiB`
-  return `${n} B`
+const flagMap: Record<string, string> = {
+  HK: '🇭🇰',
+  TW: '🇹🇼',
+  SG: '🇸🇬',
+  JP: '🇯🇵',
+  US: '🇺🇸',
+  KR: '🇰🇷',
+  UK: '🇬🇧',
+  DE: '🇩🇪',
+  FR: '🇫🇷',
 }
 
-function formatDate(ts?: number): string {
-  if (!ts) return ''
-  return new Date(ts * 1000).toLocaleDateString('zh-CN')
+const regionColumns = computed(() => Object.keys(matrix.region_keywords || {}))
+
+function regionLabel(code: string): string {
+  return flagMap[code] ? `${flagMap[code]} ${code}` : code
+}
+
+function shortUrl(u?: string): string {
+  if (!u) return '-'
+  const clean = u.replace(/^https?:\/\//i, '')
+  return clean.length > 64 ? `${clean.slice(0, 61)}...` : clean
+}
+
+function formatBytes(n?: number): string {
+  const b = Number(n || 0)
+  if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(1)} GB`
+  if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`
+  return `${Math.round(b / 1024)} KB`
+}
+
+function hasRegion(row: any, reg: string): boolean {
+  return Array.isArray(row.allowed_regions) && row.allowed_regions.includes(reg)
+}
+
+function toggleRegion(row: any, reg: string, checked: boolean) {
+  const cur = new Set<string>(Array.isArray(row.allowed_regions) ? row.allowed_regions : [])
+  if (checked) cur.add(reg)
+  else cur.delete(reg)
+  row.allowed_regions = Array.from(cur)
+}
+
+function addRegionColumn() {
+  const code = newRegionCode.value.trim().toUpperCase()
+  if (!/^[A-Z0-9_-]{2,8}$/.test(code)) {
+    notifyError('区域代码格式无效', '仅支持 2-8 位字母或数字，如 KR、DE')
+    return
+  }
+  if (matrix.region_keywords[code]) {
+    notifyError('区域代码已存在', code)
+    return
+  }
+  const kws = newRegionKws.value
+    .split(/[,，]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  matrix.region_keywords[code] = kws.length > 0 ? kws : [code]
+  newRegionCode.value = ''
+  newRegionKws.value = ''
+}
+
+function removeRegionColumn(code: string) {
+  delete matrix.region_keywords[code]
+  for (const s of subscriptions.value) {
+    if (Array.isArray(s.allowed_regions)) {
+      s.allowed_regions = s.allowed_regions.filter((r: string) => r !== code)
+    }
+  }
 }
 
 async function loadAll() {
   loading.value = true
   try {
     const res = await apiRequest<any>('/api/v1/nexproxy/subscriptions')
-    subscriptions.value = res?.subscriptions || []
-    totalNodes.value = Number(res?.total_nodes || 0)
+    subscriptions.value = (res?.subscriptions || []).map((s: any) => ({
+      ...s,
+      type: s.type || 'remote',
+      allowed_regions: Array.isArray(s.allowed_regions) ? s.allowed_regions : [...regionColumns.value],
+    }))
+    totalNodes.value = res?.total_nodes || 0
+    profileDnsTags.value = res?.profile_dns_tags || []
+    if (res?.matrix) {
+      if (res.matrix.region_keywords && Object.keys(res.matrix.region_keywords).length > 0) {
+        matrix.region_keywords = res.matrix.region_keywords
+      }
+      matrix.banned_keywords = res.matrix.banned_keywords || ''
+      matrix.urltest_url = res.matrix.urltest_url || 'https://www.gstatic.com/generate_204'
+      matrix.urltest_interval = res.matrix.urltest_interval || '3m'
+      matrix.urltest_tolerance = res.matrix.urltest_tolerance || 150
+      if (res.matrix.rate_filter) Object.assign(matrix.rate_filter, res.matrix.rate_filter)
+    }
   } catch (e: any) {
-    notifyError('加载订阅列表失败', formatErrorMessage(e))
+    notifyError('加载订阅管理失败', formatErrorMessage(e))
   } finally {
     loading.value = false
   }
 }
 
-function openEditor(row: any) {
-  if (!row) {
+async function saveAllSettings() {
+  savingAll.value = true
+  try {
+    const rows = subscriptions.value.map((s) => ({
+      id: s.id,
+      enabled: !!s.enabled,
+      allowed_regions: Array.isArray(s.allowed_regions) ? s.allowed_regions : [],
+    }))
+    await Promise.all([
+      apiRequest('/api/v1/nexproxy/subscriptions/matrix', { method: 'POST', body: JSON.stringify({ rows }) }),
+      apiRequest('/api/v1/nexproxy/matrix', { method: 'POST', body: JSON.stringify({ ...matrix }) }),
+    ])
+    notifySuccess('已保存订阅矩阵与过滤设置')
+    await loadAll()
+  } catch (e: any) {
+    notifyError('保存订阅设置失败', formatErrorMessage(e))
+  } finally {
+    savingAll.value = false
+  }
+}
+
+async function refreshAllSources() {
+  refreshingAll.value = true
+  try {
+    const res = await apiRequest<any>('/api/v1/nexproxy/subscriptions/refresh-all', { method: 'POST', body: '{}' })
+    if ((res?.fail_count || 0) > 0) {
+      notifyError(`刷新完成：成功 ${res.ok_count || 0} / 失败 ${res.fail_count}`, (res.errors || []).slice(0, 2).join('；'))
+    } else {
+      notifySuccess(`节点快照刷新完成（共 ${res?.total_nodes || 0} 个节点）`)
+    }
+    await loadAll()
+  } catch (e: any) {
+    notifyError('刷新节点快照失败', formatErrorMessage(e))
+  } finally {
+    refreshingAll.value = false
+  }
+}
+
+function openDrawer(row?: any) {
+  drawerTestMsg.value = ''
+  if (row) {
+    editForm.id = row.id
+    editForm.name = row.name || ''
+    editForm.type = row.type === 'local' ? 'local' : 'remote'
+    editForm.url = row.url || ''
+    editForm.payload = row.payload || ''
+    editForm.outbound_mode = row.outbound_mode === 'strict_proxy' ? 'strict_proxy' : 'direct_wan'
+    editForm.user_agent = row.user_agent || ''
+    editForm.enabled = row.enabled !== false
+    editForm.allowed_regions = Array.isArray(row.allowed_regions) ? [...row.allowed_regions] : [...regionColumns.value]
+    editForm.dns = {
+      mode: row.dns?.mode || 'none',
+      tag: row.dns?.tag || '',
+      type: row.dns?.type || 'https',
+      server: row.dns?.server || '',
+      domain_resolver: row.dns?.domain_resolver || '',
+    }
+  } else {
     editForm.id = ''
     editForm.name = ''
+    editForm.type = 'remote'
     editForm.url = ''
-    editForm.enabled = true
-    editForm.outbound_mode = 'direct_wan'
+    editForm.payload = ''
+    editForm.outbound_mode = globalRefreshMode.value
     editForm.user_agent = ''
-    opExcludeRegex.value = ''
-    opAddFlag.value = true
-    opDedupMode.value = 'rename'
-  } else {
-    editForm.id = row.id
-    editForm.name = row.name
-    editForm.url = row.url
-    editForm.enabled = row.enabled !== false
-    editForm.outbound_mode = row.outbound_mode || 'direct_wan'
-    editForm.user_agent = row.user_agent || ''
-    const ops = Array.isArray(row.operators) ? row.operators : []
-    const ex = ops.find((o: any) => o.type === 'regex_filter' && o.inverse)
-    opExcludeRegex.value = ex?.pattern || ''
-    opAddFlag.value = ops.some((o: any) => o.type === 'flag' && o.mode !== 'remove')
-    const dd = ops.find((o: any) => o.type === 'handle_duplicate')
-    opDedupMode.value = dd?.mode || ''
+    editForm.enabled = true
+    editForm.allowed_regions = [...regionColumns.value]
+    editForm.dns = { mode: 'none', tag: '', type: 'https', server: '', domain_resolver: '' }
   }
-  editorOpen.value = true
+  drawerOpen.value = true
 }
 
-function buildOperators() {
-  const ops: any[] = []
-  if (opExcludeRegex.value.trim()) {
-    ops.push({ type: 'regex_filter', pattern: opExcludeRegex.value.trim(), inverse: true })
-  }
-  if (opAddFlag.value) {
-    ops.push({ type: 'flag', mode: 'add' })
-  }
-  if (opDedupMode.value) {
-    ops.push({ type: 'handle_duplicate', mode: opDedupMode.value })
-  }
-  return ops
-}
-
-async function saveSub() {
-  if (!editForm.name.trim() || !editForm.url.trim()) {
-    notifyWarning('请填写订阅名称与地址')
-    return
-  }
-  busy.value = true
+async function testDrawerSource() {
+  testingDrawer.value = true
+  drawerTestMsg.value = ''
   try {
+    const res = await apiRequest<any>('/api/v1/nexproxy/subscriptions/test', {
+      method: 'POST',
+      body: JSON.stringify({
+        type: editForm.type,
+        url: editForm.url,
+        payload: editForm.payload,
+        user_agent: editForm.user_agent,
+        outbound_mode: editForm.outbound_mode,
+      }),
+    })
+    drawerTestOk.value = true
+    drawerTestMsg.value = `测试通过：识别格式 ${res?.format || '-'}，解析出 ${res?.node_count || 0} 个有效节点${res?.latency_ms != null ? `（耗时 ${res.latency_ms} ms）` : ''}`
+  } catch (e: any) {
+    drawerTestOk.value = false
+    drawerTestMsg.value = formatErrorMessage(e)
+  } finally {
+    testingDrawer.value = false
+  }
+}
+
+async function saveDrawer() {
+  savingDrawer.value = true
+  try {
+    const payload: any = {
+      id: editForm.id,
+      name: editForm.name,
+      type: editForm.type,
+      url: editForm.type === 'remote' ? editForm.url : '',
+      payload: editForm.type === 'local' ? editForm.payload : '',
+      outbound_mode: editForm.outbound_mode,
+      user_agent: editForm.user_agent,
+      enabled: editForm.enabled,
+      allowed_regions: editForm.allowed_regions,
+      dns: editForm.dns.mode === 'none' ? { mode: 'none' } : { ...editForm.dns },
+    }
     await apiRequest('/api/v1/nexproxy/subscriptions', {
       method: 'POST',
-      body: JSON.stringify({ ...editForm, operators: buildOperators() }),
+      body: JSON.stringify(payload),
     })
-    editorOpen.value = false
-    notifySuccess('已保存订阅配置')
+    drawerOpen.value = false
+    notifySuccess(editForm.id ? '已更新订阅源' : '已添加订阅源')
     await loadAll()
   } catch (e: any) {
-    notifyError('保存订阅失败', formatErrorMessage(e))
+    notifyError('保存订阅源失败', formatErrorMessage(e))
   } finally {
-    busy.value = false
+    savingDrawer.value = false
   }
 }
 
-async function fetchSub(row: any) {
-  busy.value = true
+async function testRow(row: any) {
   try {
-    const res = await apiRequest<any>('/api/v1/nexproxy/subscriptions/fetch', {
+    const res = await apiRequest<any>('/api/v1/nexproxy/subscriptions/test', {
       method: 'POST',
-      body: JSON.stringify({ id: row.id }),
+      body: JSON.stringify({
+        type: row.type || 'remote',
+        url: row.url,
+        payload: row.payload,
+        user_agent: row.user_agent,
+        outbound_mode: row.outbound_mode || globalRefreshMode.value,
+      }),
     })
-    notifySuccess(`订阅「${row.name}」刷新成功，获取 ${res.final_count} 个节点`)
-    await loadAll()
+    notifySuccess(`${row.name} 测试通过`, `识别 ${res?.format || '-'}，解析 ${res?.node_count || 0} 个节点`)
   } catch (e: any) {
-    notifyError(`刷新订阅「${row.name}」失败（已保留旧快照）`, formatErrorMessage(e))
-    await loadAll()
-  } finally {
-    busy.value = false
+    notifyError(`${row.name} 测试失败`, formatErrorMessage(e))
   }
 }
 
-async function deleteSub(row: any) {
+async function refreshOne(row: any) {
+  try {
+    if (row.type === 'local') {
+      await apiRequest('/api/v1/nexproxy/subscriptions', { method: 'POST', body: JSON.stringify(row) })
+      notifySuccess(`已重新解析本地节点源 ${row.name}`)
+    } else {
+      const res = await apiRequest<any>('/api/v1/nexproxy/subscriptions/fetch', {
+        method: 'POST',
+        body: JSON.stringify({ id: row.id }),
+      })
+      notifySuccess(`${row.name} 刷新成功`, `有效节点 ${res?.final_count || 0} 个`)
+    }
+    await loadAll()
+  } catch (e: any) {
+    notifyError(`${row.name} 刷新失败（已保留旧快照）`, formatErrorMessage(e))
+    await loadAll()
+  }
+}
+
+async function deleteRow(row: any) {
   const ok = await confirmDanger({
-    title: `删除订阅：${row.name}`,
-    message: '删除后将同步清除该订阅对应的节点快照。确认继续？',
+    title: '删除订阅源',
+    message: `确认删除订阅源「${row.name}」及其关联节点快照？`,
     confirmText: '确认删除',
   })
   if (!ok) return
-  busy.value = true
   try {
     await apiRequest('/api/v1/nexproxy/subscriptions/delete', {
       method: 'POST',
       body: JSON.stringify({ id: row.id }),
     })
-    notifySuccess(`已删除订阅「${row.name}」`)
+    notifySuccess(`已删除订阅源 ${row.name}`)
     await loadAll()
   } catch (e: any) {
-    notifyError('删除订阅失败', formatErrorMessage(e))
-  } finally {
-    busy.value = false
+    notifyError('删除订阅源失败', formatErrorMessage(e))
   }
 }
 
-async function runPreview() {
-  if (!previewRaw.value.trim()) {
-    notifyWarning('请先粘贴订阅原文')
-    return
-  }
-  busy.value = true
+async function openSnapshotPreview(sourceId: string) {
+  snapshotSourceFilter.value = sourceId
+  snapshotKeyword.value = ''
+  snapshotOpen.value = true
   try {
-    previewResult.value = await apiRequest<any>('/api/v1/nexproxy/subscriptions/preview', {
-      method: 'POST',
-      body: JSON.stringify({ raw: previewRaw.value, operators: buildOperators() }),
-    })
+    const res = await apiRequest<any>('/api/v1/nexproxy/nodes')
+    allSnapshotNodes.value = res?.nodes || []
   } catch (e: any) {
-    notifyError('转换预览失败', formatErrorMessage(e))
-  } finally {
-    busy.value = false
+    notifyError('读取节点快照失败', formatErrorMessage(e))
   }
 }
+
+function countBySource(sourceId: string): number {
+  return allSnapshotNodes.value.filter((n) => n.source === sourceId).length
+}
+
+const filteredSnapshotNodes = computed(() => {
+  const kw = snapshotKeyword.value.trim().toLowerCase()
+  return allSnapshotNodes.value.filter((n) => {
+    if (snapshotSourceFilter.value !== '__all__' && n.source !== snapshotSourceFilter.value) return false
+    if (!kw) return true
+    return String(n.name || '').toLowerCase().includes(kw) || String(n.server || '').toLowerCase().includes(kw)
+  })
+})
 
 onMounted(loadAll)
 </script>
 
 <style scoped>
+.np-top-bar,
 .np-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
 }
-.np-mono-input :deep(textarea) {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+.np-top-bar {
+  margin-bottom: 12px;
+}
+.np-src-name {
+  font-weight: 600;
+  color: var(--nx-text, #0f172a);
+}
+.np-src-sub {
+  margin-top: 2px;
   font-size: 12px;
 }
+.np-src-badges {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.np-err-text {
+  font-size: 12px;
+  color: #dc2626;
+  margin-top: 2px;
+}
+.np-row-ops {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
 .muted {
-  color: var(--nx-muted);
+  color: var(--nx-muted, #64748b);
   font-size: 12px;
 }
 </style>

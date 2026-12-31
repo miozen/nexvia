@@ -471,6 +471,24 @@ paths:
       responses:
         "200":
           description: Conversion pipeline report
+  /api/v1/nexproxy/subscriptions/matrix:
+    post:
+      summary: Batch save inline enabled and allowed_regions selections for the subscription region matrix
+      responses:
+        "200":
+          description: Updated subscriptions list
+  /api/v1/nexproxy/subscriptions/test:
+    post:
+      summary: Test connectivity or parse local payload for a subscription source without mutating snapshots
+      responses:
+        "200":
+          description: Connectivity and parsed node preview
+  /api/v1/nexproxy/subscriptions/refresh-all:
+    post:
+      summary: Refresh all enabled remote and local subscription sources into node snapshots
+      responses:
+        "200":
+          description: Batch refresh summary
   /api/v1/nexproxy/nodes:
     get:
       summary: List merged NexProxy manual and subscription nodes (PRO-04)

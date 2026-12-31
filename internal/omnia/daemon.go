@@ -139,8 +139,11 @@ func (d *Daemon) Server() *ipc.Server {
 			"np_subs_list":    d.handleNPSubsList,
 			"np_subs_save":    d.handleNPSubsSave,
 			"np_subs_delete":  d.handleNPSubsDelete,
-			"np_subs_fetch":   d.handleNPSubsFetch,
-			"np_subs_preview": d.handleNPSubsPreview,
+			"np_subs_fetch":       d.handleNPSubsFetch,
+			"np_subs_preview":     d.handleNPSubsPreview,
+			"np_subs_matrix_save": d.handleNPSubsMatrixSave,
+			"np_subs_test":        d.handleNPSubsTest,
+			"np_subs_refresh_all": d.handleNPSubsRefreshAll,
 			// NexProxy modular F3 (PRO-04): node inventory, manual CRUD/import, and Clash API / TCP delay probe
 			"np_nodes_list":         d.handleNPNodesList,
 			"np_node_manual_save":   d.handleNPNodeManualSave,
@@ -235,19 +238,119 @@ func (d *Daemon) buildTemplateCompileInput() npgen.TemplateCompileInput {
 	snap, _ := d.ProfMgr.Get()
 	subs, _ := d.SubMgr.List()
 	srcNames := map[string]string{}
+	srcRegions := map[string][]string{}
 	for _, s := range subs {
+		if !s.Enabled {
+			continue
+		}
 		srcNames[s.ID] = s.Name
+		srcRegions[s.ID] = s.AllowedRegions
 	}
 	pol := d.RuleSetMgr.GetPolicy()
 	return npgen.TemplateCompileInput{
 		ProfileJSON:     snap.Content,
 		Nodes:           d.SubMgr.ListAllMergedNodes(),
 		SourceNames:     srcNames,
+		SourceRegions:   srcRegions,
 		Matrix:          d.GenMgr.GetMatrixPolicy(),
 		Panel:           d.CoreMgr.GetRuntimeSettings(),
 		RuleSetMode:     pol.Mode,
 		RuleSetCacheDir: d.RuleSetMgr.CacheDir,
 	}
+}
+
+func (d *Daemon) templateDNSTags() []string {
+	snap, err := d.ProfMgr.Get()
+	if err != nil {
+		return nil
+	}
+	doc, err := npprof.ValidateContent(snap.Content)
+	if err != nil {
+		return nil
+	}
+	dnsObj, _ := doc["dns"].(map[string]any)
+	servers, _ := dnsObj["servers"].([]any)
+	var tags []string
+	for _, s := range servers {
+		if m, ok := s.(map[string]any); ok {
+			if t, _ := m["tag"].(string); strings.TrimSpace(t) != "" {
+				tags = append(tags, t)
+			}
+		}
+	}
+	return tags
+}
+
+func (d *Daemon) handleNPSubsMatrixSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Rows []npsub.MatrixRowUpdate `json:"rows"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	subs, err := d.SubMgr.SaveMatrix(p.Rows)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"subscriptions": subs}, nil
+}
+
+func (d *Daemon) handleNPSubsTest(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Type         string `json:"type"`
+		URL          string `json:"url"`
+		Payload      string `json:"payload"`
+		UserAgent    string `json:"user_agent"`
+		OutboundMode string `json:"outbound_mode"`
+		ProxyURL     string `json:"proxy_url,omitempty"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	return d.SubMgr.TestSource(ctx, p.Type, p.URL, p.Payload, p.UserAgent, p.OutboundMode, p.ProxyURL)
+}
+
+func (d *Daemon) handleNPSubsRefreshAll(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		ProxyURL string `json:"proxy_url,omitempty"`
+	}
+	if len(req.Payload) > 0 {
+		_ = json.Unmarshal(req.Payload, &p)
+	}
+	subs, err := d.SubMgr.List()
+	if err != nil {
+		return nil, err
+	}
+	okCnt, failCnt := 0, 0
+	var errs []string
+	for _, s := range subs {
+		if !s.Enabled {
+			continue
+		}
+		if s.Type == "local" {
+			if _, sErr := d.SubMgr.Save(s); sErr != nil {
+				failCnt++
+				errs = append(errs, fmt.Sprintf("%s: %v", s.Name, sErr))
+			} else {
+				okCnt++
+			}
+			continue
+		}
+		if _, fErr := d.SubMgr.Fetch(ctx, s.ID, p.ProxyURL); fErr != nil {
+			failCnt++
+			errs = append(errs, fmt.Sprintf("%s: %v", s.Name, fErr))
+		} else {
+			okCnt++
+		}
+	}
+	updatedSubs, _ := d.SubMgr.List()
+	return map[string]any{
+		"ok_count":      okCnt,
+		"fail_count":    failCnt,
+		"errors":        errs,
+		"subscriptions": updatedSubs,
+		"total_nodes":   len(d.SubMgr.ListAllMergedNodes()),
+	}, nil
 }
 
 func (d *Daemon) handleNPTemplateGet(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -1138,8 +1241,10 @@ func (d *Daemon) handleNPSubsList(ctx context.Context, peer ipc.PeerCred, req ip
 		return nil, err
 	}
 	return map[string]any{
-		"subscriptions": list,
-		"total_nodes":   len(d.SubMgr.ListAllNodes()),
+		"subscriptions":    list,
+		"total_nodes":      len(d.SubMgr.ListAllMergedNodes()),
+		"profile_dns_tags": d.templateDNSTags(),
+		"matrix":           d.GenMgr.GetMatrixPolicy(),
 	}, nil
 }
 

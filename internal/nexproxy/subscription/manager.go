@@ -15,21 +15,45 @@ import (
 	"github.com/miozen/nexvia/internal/nexproxy/storage"
 )
 
-// Subscription defines one managed proxy subscription source with strict outbound and conversion operators.
+// SourceDNSConfig defines per-source node domain resolver DNS binding (aligned with upstream).
+type SourceDNSConfig struct {
+	Mode           string `json:"mode"` // none | profile | dedicated
+	Tag            string `json:"tag,omitempty"`
+	Type           string `json:"type,omitempty"` // https | tls | udp | tcp | quic | h3
+	Server         string `json:"server,omitempty"`
+	ServerPort     int    `json:"server_port,omitempty"`
+	Path           string `json:"path,omitempty"`
+	Detour         string `json:"detour,omitempty"`
+	DomainResolver string `json:"domain_resolver,omitempty"`
+	Strategy       string `json:"strategy,omitempty"`
+}
+
+// Subscription defines one managed proxy subscription source (remote URL or local node payload).
 type Subscription struct {
-	ID            string                 `json:"id"`
-	Name          string                 `json:"name"`
-	URL           string                 `json:"url"`
-	Enabled       bool                   `json:"enabled"`
-	OutboundMode  string                 `json:"outbound_mode"` // direct_wan | strict_proxy
-	UserAgent     string                 `json:"user_agent,omitempty"`
-	Operators     []convert.OperatorSpec `json:"operators,omitempty"`
-	NodeCount     int                    `json:"node_count"`
-	LastFormat    string                 `json:"last_format,omitempty"`
-	LastStatus    string                 `json:"last_status,omitempty"` // ok | error | idle
-	LastError     string                 `json:"last_error,omitempty"`
-	LastUpdatedAt string                 `json:"last_updated_at,omitempty"`
-	Traffic       *convert.TrafficInfo   `json:"traffic,omitempty"`
+	ID             string                 `json:"id"`
+	Name           string                 `json:"name"`
+	Type           string                 `json:"type"` // remote | local
+	URL            string                 `json:"url,omitempty"`
+	Payload        string                 `json:"payload,omitempty"`
+	Enabled        bool                   `json:"enabled"`
+	AllowedRegions []string               `json:"allowed_regions"`
+	OutboundMode   string                 `json:"outbound_mode"` // direct_wan | strict_proxy
+	UserAgent      string                 `json:"user_agent,omitempty"`
+	DNS            *SourceDNSConfig       `json:"dns,omitempty"`
+	Operators      []convert.OperatorSpec `json:"operators,omitempty"`
+	NodeCount      int                    `json:"node_count"`
+	LastFormat     string                 `json:"last_format,omitempty"`
+	LastStatus     string                 `json:"last_status,omitempty"` // ok | error | idle
+	LastError      string                 `json:"last_error,omitempty"`
+	LastUpdatedAt  string                 `json:"last_updated_at,omitempty"`
+	Traffic        *convert.TrafficInfo   `json:"traffic,omitempty"`
+}
+
+// MatrixRowUpdate updates inline enabled and allowed_regions flags for one source row.
+type MatrixRowUpdate struct {
+	ID             string   `json:"id"`
+	Enabled        bool     `json:"enabled"`
+	AllowedRegions []string `json:"allowed_regions"`
 }
 
 type subsDoc struct {
@@ -77,18 +101,44 @@ func (m *Manager) Save(sub Subscription) (Subscription, error) {
 	sub.Name = strings.TrimSpace(sub.Name)
 	sub.URL = strings.TrimSpace(sub.URL)
 	if sub.Name == "" {
-		return Subscription{}, fmt.Errorf("subscription name is required")
+		return Subscription{}, fmt.Errorf("订阅名称不能为空")
 	}
-	u, err := url.Parse(sub.URL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return Subscription{}, fmt.Errorf("subscription url must be a valid http(s) URL")
+	if sub.Type != "local" {
+		sub.Type = "remote"
+		u, err := url.Parse(sub.URL)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return Subscription{}, fmt.Errorf("远程订阅 URL 必须为有效的 http(s) 地址")
+		}
 	}
 	if sub.OutboundMode != "strict_proxy" {
 		sub.OutboundMode = "direct_wan"
 	}
-	if sub.ID == "" {
+	isNew := sub.ID == ""
+	if isNew {
 		sub.ID = fmt.Sprintf("sub-%d", time.Now().UnixNano())
 		sub.LastStatus = "idle"
+		if sub.AllowedRegions == nil {
+			sub.AllowedRegions = []string{"HK", "TW", "SG", "JP", "US"}
+		}
+	}
+	if sub.AllowedRegions == nil {
+		sub.AllowedRegions = []string{}
+	}
+
+	var localNodes []convert.NodeIR
+	var localFmt string
+	if sub.Type == "local" && strings.TrimSpace(sub.Payload) != "" {
+		rep, err := convert.RunPipeline(sub.Payload, sub.ID, sub.Operators, false)
+		if err != nil {
+			return Subscription{}, fmt.Errorf("本地节点解析失败: %w", err)
+		}
+		localNodes = rep.Nodes
+		localFmt = rep.Format
+		sub.NodeCount = len(localNodes)
+		sub.LastFormat = localFmt
+		sub.LastStatus = "ok"
+		sub.LastError = ""
+		sub.LastUpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	}
 
 	m.mu.Lock()
@@ -98,13 +148,14 @@ func (m *Manager) Save(sub Subscription) (Subscription, error) {
 	updated := false
 	for i := range doc.Subscriptions {
 		if doc.Subscriptions[i].ID == sub.ID {
-			// Preserve runtime telemetry fields on metadata edit
-			sub.NodeCount = doc.Subscriptions[i].NodeCount
-			sub.LastFormat = doc.Subscriptions[i].LastFormat
-			sub.LastStatus = doc.Subscriptions[i].LastStatus
-			sub.LastError = doc.Subscriptions[i].LastError
-			sub.LastUpdatedAt = doc.Subscriptions[i].LastUpdatedAt
-			sub.Traffic = doc.Subscriptions[i].Traffic
+			if sub.Type != "local" {
+				sub.NodeCount = doc.Subscriptions[i].NodeCount
+				sub.LastFormat = doc.Subscriptions[i].LastFormat
+				sub.LastStatus = doc.Subscriptions[i].LastStatus
+				sub.LastError = doc.Subscriptions[i].LastError
+				sub.LastUpdatedAt = doc.Subscriptions[i].LastUpdatedAt
+				sub.Traffic = doc.Subscriptions[i].Traffic
+			}
 			doc.Subscriptions[i] = sub
 			updated = true
 			break
@@ -116,7 +167,107 @@ func (m *Manager) Save(sub Subscription) (Subscription, error) {
 	if err := m.Store.Save("subscriptions", doc); err != nil {
 		return Subscription{}, err
 	}
+	if sub.Type == "local" {
+		var snap nodesSnapshotDoc
+		_, _ = m.Store.Load("nodes_snapshot", &snap)
+		if snap.BySource == nil {
+			snap.BySource = map[string][]convert.NodeIR{}
+		}
+		snap.BySource[sub.ID] = localNodes
+		_ = m.Store.Save("nodes_snapshot", snap)
+	}
 	return sub, nil
+}
+
+// SaveMatrix atomically persists inline enabled + allowed_regions selections from the region matrix table.
+func (m *Manager) SaveMatrix(rows []MatrixRowUpdate) ([]Subscription, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var doc subsDoc
+	_, _ = m.Store.Load("subscriptions", &doc)
+	byID := map[string]MatrixRowUpdate{}
+	for _, r := range rows {
+		byID[r.ID] = r
+	}
+	for i := range doc.Subscriptions {
+		if u, ok := byID[doc.Subscriptions[i].ID]; ok {
+			doc.Subscriptions[i].Enabled = u.Enabled
+			if u.AllowedRegions == nil {
+				doc.Subscriptions[i].AllowedRegions = []string{}
+			} else {
+				doc.Subscriptions[i].AllowedRegions = u.AllowedRegions
+			}
+		}
+	}
+	if err := m.Store.Save("subscriptions", doc); err != nil {
+		return nil, err
+	}
+	return doc.Subscriptions, nil
+}
+
+// TestSource probes a remote URL (or parses local payload) without mutating saved snapshots.
+func (m *Manager) TestSource(ctx context.Context, typ, rawURL, payload, ua, outboundMode, explicitProxyURL string) (map[string]any, error) {
+	if typ == "local" {
+		rep, err := convert.RunPipeline(payload, "test", nil, false)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"ok":         true,
+			"format":     rep.Format,
+			"node_count": rep.FinalCount,
+			"nodes":      rep.Nodes,
+		}, nil
+	}
+	mode := outboundMode
+	if mode != "strict_proxy" {
+		mode = "direct_wan"
+	}
+	proxyURL := strings.TrimSpace(explicitProxyURL)
+	if mode == "strict_proxy" && proxyURL == "" {
+		proxyURL = "http://127.0.0.1:7890"
+	}
+	client, _, err := appplatform.BuildIsolatedHTTPClient(appplatform.OutboundPullPolicy{
+		Mode:     mode,
+		ProxyURL: proxyURL,
+	}, 20*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("出站 %s 不可用（拒绝降级）: %w", mode, err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(rawURL), nil)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(ua) != "" {
+		req.Header.Set("User-Agent", ua)
+	} else {
+		req.Header.Set("User-Agent", "sing-box/1.15")
+	}
+	start := time.Now()
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("订阅源返回 HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	rep, err := convert.RunPipeline(string(raw), "test", nil, false)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"ok":          true,
+		"latency_ms":  time.Since(start).Milliseconds(),
+		"format":      rep.Format,
+		"node_count":  rep.FinalCount,
+		"traffic":     convert.ParseSubscriptionUserinfo(resp.Header.Get("Subscription-Userinfo")),
+		"nodes":       rep.Nodes,
+	}, nil
 }
 
 func (m *Manager) Delete(id string) error {

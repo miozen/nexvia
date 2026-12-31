@@ -5,7 +5,6 @@
     </el-tab-pane>
     <el-tab-pane label="订阅管理" name="subscriptions">
       <SubscriptionsView :role="role" />
-      <MatrixAndSnapshotPanel :role="role" style="margin-top: 14px" />
     </el-tab-pane>
     <el-tab-pane label="规则集" name="rulesets">
       <RuleSetsView :role="role" />
@@ -18,7 +17,6 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import MatrixAndSnapshotPanel from './MatrixAndSnapshotPanel.vue'
 import PanelSettingsView from './PanelSettingsView.vue'
 import RuleSetsView from './RuleSetsView.vue'
 import SubscriptionsView from './SubscriptionsView.vue'
