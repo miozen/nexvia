@@ -60,3 +60,34 @@ func TestCompileAndAtomicApplyRollback(t *testing.T) {
 		t.Fatalf("Rollback did not restore v1 sha: got=%s want=%s err=%v", rbSt.ActiveSHA256, out1.SHA256, err)
 	}
 }
+
+func TestDNSConfigPersistenceAndNormalization(t *testing.T) {
+	dir := t.TempDir()
+	mgr := NewManager(dir, storage.NewDomainStore(dir))
+
+	def := mgr.GetDNSConfig()
+	if def.Mode != "dedicated" || def.Strategy != "prefer_ipv4" {
+		t.Fatalf("unexpected default DNS config: %+v", def)
+	}
+
+	saved, err := mgr.SaveDNSConfig(DNSConfig{
+		Mode:              "invalid_mode",
+		UsePaoPaoDomestic: true,
+		PaoPaoEndpoint:    "127.0.0.1:5353",
+		DomesticDNS:       "223.5.5.5",
+		RemoteDNS:         "https://8.8.8.8/dns-query",
+		FakeIPEnabled:     true,
+		Strategy:          "prefer_ipv6",
+	})
+	if err != nil {
+		t.Fatalf("SaveDNSConfig failed: %v", err)
+	}
+	if saved.Mode != "dedicated" || saved.Strategy != "prefer_ipv6" {
+		t.Fatalf("expected normalized mode/strategy, got %+v", saved)
+	}
+
+	reloaded := mgr.GetDNSConfig()
+	if !reloaded.UsePaoPaoDomestic || reloaded.PaoPaoEndpoint != "127.0.0.1:5353" || !reloaded.FakeIPEnabled || reloaded.RemoteDNS != "https://8.8.8.8/dns-query" {
+		t.Fatalf("reloaded DNS config mismatch: %+v", reloaded)
+	}
+}

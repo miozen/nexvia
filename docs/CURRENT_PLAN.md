@@ -1,5 +1,12 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 NexProxy F7（PRO-08：代理内部 DNS）完成（独立分支 WIP，固定 test9 双轨继续）
+
+- 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F7（`PRO-08：代理内部 DNS`）** 前后端闭环：
+  - **代理内部 DNS 独立域存储与编译联动**（`internal/nexproxy/generator/compiler.go`、`compiler_test.go`）：对齐上游 `78ad086` 独立/复用双模式与基础系统 DNS 彻底解耦边界，支持一键对接本机 `PaoPaoDNS`（`udp://127.0.0.1:5353`，经 `direct` 出站）、国内/远端 DoH 上游、IP 解析策略（`prefer_ipv4`/`prefer_ipv6`/`ipv4_only`）与 FakeIP（`198.18.0.0/15` + `fc00::/18`）。
+  - **API 与独立视图**（`internal/omnia/daemon.go`、`cmd/nexvia-api/main.go`、`api/openapi.yaml`、`web/src/modules/nexproxy/views/ProxyDnsView.vue`、`NexProxyShell.vue`）：新增 `GET/POST /api/v1/nexproxy/dns`（OpenAPI 双向零差集 **183/183**），前端提供直观边界说明与一键对接 `PaoPaoDNS` 开关。
+- 验证：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（13/13 包 PASS）、Web `typecheck`/`vite build`（1703 modules）PASS。
+
 ## 2026-12-31 NexProxy F6（PRO-07：规则集管理与同步）完成（独立分支 WIP，固定 test9 双轨继续）
 
 - 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F6（`PRO-07：规则集管理与同步`）** 前后端闭环：

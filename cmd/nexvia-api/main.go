@@ -233,6 +233,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/nexproxy/rulesets", s.handleOmniaDual("np_rulesets_list", "np_rulesets_save"))
 	mux.HandleFunc("/api/v1/nexproxy/rulesets/delete", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("np_rulesets_delete")))
 	mux.HandleFunc("/api/v1/nexproxy/rulesets/sync", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("np_rulesets_sync")))
+	mux.HandleFunc("/api/v1/nexproxy/dns", s.handleOmniaDual("np_dns_get", "np_dns_save"))
 	// Omnia independent component UDS proxy layer (PRO-01..10)
 	mux.HandleFunc("/api/v1/omnia/health", s.requireAuth(false, nil, s.proxyOmniaGet("health")))
 	mux.HandleFunc("/api/v1/omnia/runtime", s.requireAuth(false, nil, s.proxyOmniaGet("runtime_status")))

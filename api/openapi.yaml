@@ -565,6 +565,17 @@ paths:
       responses:
         "200":
           description: Synced rule-set metadata
+  /api/v1/nexproxy/dns:
+    get:
+      summary: Get NexProxy internal proxy DNS settings including PaoPaoDNS integration (PRO-08)
+      responses:
+        "200":
+          description: Proxy internal DNS config
+    post:
+      summary: Save NexProxy internal proxy DNS settings isolated from base router DNS (PRO-08)
+      responses:
+        "200":
+          description: Saved proxy internal DNS config
   /api/v1/omnia/health:
     get:
       summary: Omnia UDS contract health report (PRO-01; 503 if not installed)

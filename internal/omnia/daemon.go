@@ -153,6 +153,9 @@ func (d *Daemon) Server() *ipc.Server {
 			"np_rulesets_save":   d.handleNPRuleSetsSave,
 			"np_rulesets_delete": d.handleNPRuleSetsDelete,
 			"np_rulesets_sync":   d.handleNPRuleSetsSync,
+			// NexProxy modular F7 (PRO-08): proxy internal DNS (with PaoPaoDNS integration)
+			"np_dns_get":  d.handleNPDNSGet,
+			"np_dns_save": d.handleNPDNSSave,
 		},
 	}
 }
@@ -210,6 +213,18 @@ func (d *Daemon) handleNPRuleSetsSync(ctx context.Context, peer ipc.PeerCred, re
 		return nil, err
 	}
 	return map[string]any{"synced": true, "item": item}, nil
+}
+
+func (d *Daemon) handleNPDNSGet(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	return d.GenMgr.GetDNSConfig(), nil
+}
+
+func (d *Daemon) handleNPDNSSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var cfg npgen.DNSConfig
+	if err := json.Unmarshal(req.Payload, &cfg); err != nil {
+		return nil, err
+	}
+	return d.GenMgr.SaveDNSConfig(cfg)
 }
 
 func (d *Daemon) handleNPProfileStatus(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
