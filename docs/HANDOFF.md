@@ -1,5 +1,13 @@
 # NexVia — HANDOFF
 
+## 2026-12-31 NexProxy F2（PRO-03：原生订阅转换引擎与订阅管理）检查点（WIP，独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，当前迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：完成纯 Go 零外部依赖的 `internal/nexproxy/convert/`（多格式嗅探、7 协议解析、7 算子流水线、`Subscription-Userinfo` 解析、`sing-box` 出站编译）、`internal/nexproxy/subscription/`（严格出站隔离、失败保旧快照）、`/api/v1/nexproxy/subscriptions{,/delete,/fetch,/preview}`（OpenAPI 167/167 零差集）及独立视图 `web/src/modules/nexproxy/views/SubscriptionsView.vue`。
+- **验证**：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（9/9 包 PASS）、Web `typecheck`/`vite build`（1703 modules）PASS。
+- **固定双轨保护**：`nexvia-base09-test9-uefi-runtime` 与 `nexvia-base09-test8-uefi-runtime` 零干扰持续运行；未操作 N3710/J4125，未构建正式 ISO，未合入 `dev`。
+- **跨电脑接力就绪**：是（推送后经 `git ls-remote` 实证核验远端 HEAD）。下一步按 F3 推进 `PRO-04：节点管理与真实测速`。
+
 ## 2026-12-31 NexProxy 模块化架构与 F1（PRO-01/02）检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，当前迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

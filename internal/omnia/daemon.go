@@ -13,7 +13,9 @@ import (
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/ipc"
 	npcore "github.com/miozen/nexvia/internal/nexproxy/coremgr"
+	npconv "github.com/miozen/nexvia/internal/nexproxy/convert"
 	npstore "github.com/miozen/nexvia/internal/nexproxy/storage"
+	npsub "github.com/miozen/nexvia/internal/nexproxy/subscription"
 	npsup "github.com/miozen/nexvia/internal/nexproxy/supervisor"
 	"github.com/miozen/nexvia/internal/omnia/convert"
 	omniart "github.com/miozen/nexvia/internal/omnia/runtime"
@@ -32,6 +34,7 @@ type Daemon struct {
 	Supervisor  *SingBoxSupervisor
 	DomainStore *npstore.DomainStore
 	CoreMgr     *npcore.Manager
+	SubMgr      *npsub.Manager
 
 	mu         sync.Mutex
 	faultState contract.FaultState
@@ -51,6 +54,7 @@ func NewDaemon(sockPath, dataDir, singBoxBin string) *Daemon {
 		Supervisor:  NewSingBoxSupervisor(singBoxBin),
 		DomainStore: ds,
 		CoreMgr:     npcore.NewManager(ds),
+		SubMgr:      npsub.NewManager(ds),
 		faultState:  contract.FaultNone,
 	}
 }
@@ -112,8 +116,72 @@ func (d *Daemon) Server() *ipc.Server {
 			"core_status":        d.handleCoreStatus,
 			"core_source_save":   d.handleCoreSourceSave,
 			"core_settings_save": d.handleCoreSettingsSave,
+			// NexProxy modular F2 (PRO-03): native conversion & subscription management
+			"np_subs_list":    d.handleNPSubsList,
+			"np_subs_save":    d.handleNPSubsSave,
+			"np_subs_delete":  d.handleNPSubsDelete,
+			"np_subs_fetch":   d.handleNPSubsFetch,
+			"np_subs_preview": d.handleNPSubsPreview,
 		},
 	}
+}
+
+func (d *Daemon) handleNPSubsList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	list, err := d.SubMgr.List()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"subscriptions": list,
+		"total_nodes":   len(d.SubMgr.ListAllNodes()),
+	}, nil
+}
+
+func (d *Daemon) handleNPSubsSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p npsub.Subscription
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	saved, err := d.SubMgr.Save(p)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"subscription": saved}, nil
+}
+
+func (d *Daemon) handleNPSubsDelete(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	if err := d.SubMgr.Delete(p.ID); err != nil {
+		return nil, err
+	}
+	return map[string]any{"deleted": true, "id": p.ID}, nil
+}
+
+func (d *Daemon) handleNPSubsFetch(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		ID       string `json:"id"`
+		ProxyURL string `json:"proxy_url,omitempty"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	return d.SubMgr.Fetch(ctx, p.ID, p.ProxyURL)
+}
+
+func (d *Daemon) handleNPSubsPreview(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Raw       string                `json:"raw"`
+		Operators []npconv.OperatorSpec `json:"operators,omitempty"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	return npconv.RunPipeline(p.Raw, "preview", p.Operators, true)
 }
 
 func (d *Daemon) handleCoreStatus(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

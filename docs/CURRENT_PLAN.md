@@ -1,5 +1,13 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 NexProxy F2（PRO-03：原生订阅转换引擎与订阅管理）完成（独立分支 WIP，固定 test9 双轨继续）
+
+- 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F2（`PRO-03：原生订阅转换引擎与订阅管理`）** 独立子包与前端视图闭环：
+  - **纯函数原生转换引擎**（`internal/nexproxy/convert/`，零外部依赖）：自动嗅探 `sing-box JSON` / `Clash YAML` / `URI 列表` / `Base64 URI`，支持 Sub-Store 兼容 `VLESS`（Reality/WS/gRPC/HTTPUpgrade/flow）、`VMess`、`Trojan`、`Shadowsocks`、`Hysteria2`、`TUIC`、`AnyTLS` 解析归一化；实现 7 类有序算子流水线（正则过滤、协议筛选、正则重命名、地区国旗标注、快捷属性、去重重命名/删除、地区与名称排序）与 `Subscription-Userinfo` 流量/到期头解析及 `sing-box` 出站编译。
+  - **订阅管理与严格出站**（`internal/nexproxy/subscription/`）：基于 `DomainStore` 独立存储 `subscriptions.json` 与 `nodes_snapshot.json`，经 `BuildIsolatedHTTPClient` 执行严格出站拉取（`strict_proxy` 不可用时零泄漏直连），任何拉取或转换异常均自动保留上一次有效节点快照；接入 `/api/v1/nexproxy/subscriptions{,/delete,/fetch,/preview}`（OpenAPI 双向零差集 **167/167**）。
+  - **独立前端视图**（`web/src/modules/nexproxy/views/SubscriptionsView.vue`、`NexProxyShell.vue`）：提供订阅列表、流量/到期展示、新增/编辑抽屉（含严格出站与内置转换算子配置）及原文转换预览。
+- 验证：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（9/9 包 PASS，含 `strict_proxy` 零泄漏与失败保旧快照实测）、Web `typecheck`/`vite build`（1703 modules）PASS。下一步按单功能节奏进入 **F3（`PRO-04：节点管理与真实测速`）**。
+
 ## 2026-12-31 NexProxy 内部模块化架构落地与 F1（PRO-01/02：概览、核心与 TUN 控制面）完成（独立分支 WIP，固定 test9 双轨继续）
 
 - 已创建独立迁移分支 `feature/omnia-nexproxy-migration`（基于 `9373d16`，零干扰 `feature/base-09-system-integration` 与固定 `test9` 双轨），并实证核对本机只读上游 `/home/miozen/projects/Omnia` 与 `origin/dev`（`78ad0860bf6959a59dc4211dd4a5f732a0156388`）完全一致。

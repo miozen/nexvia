@@ -436,6 +436,35 @@ paths:
       responses:
         "200":
           description: Updated TUN and control-plane settings
+  /api/v1/nexproxy/subscriptions:
+    get:
+      summary: List NexProxy subscriptions and merged node count (PRO-03)
+      responses:
+        "200":
+          description: Subscription list
+    post:
+      summary: Create or update a NexProxy subscription and operator pipeline (PRO-03)
+      responses:
+        "200":
+          description: Saved subscription
+  /api/v1/nexproxy/subscriptions/delete:
+    post:
+      summary: Delete a NexProxy subscription and its node snapshot (PRO-03)
+      responses:
+        "200":
+          description: Deletion result
+  /api/v1/nexproxy/subscriptions/fetch:
+    post:
+      summary: Fetch and convert a NexProxy subscription via strict outbound with fail-safe snapshot retention (PRO-03)
+      responses:
+        "200":
+          description: Fetch and conversion summary
+  /api/v1/nexproxy/subscriptions/preview:
+    post:
+      summary: Dry-run native subscription parser and operator pipeline preview (PRO-03)
+      responses:
+        "200":
+          description: Conversion pipeline report
   /api/v1/omnia/health:
     get:
       summary: Omnia UDS contract health report (PRO-01; 503 if not installed)
