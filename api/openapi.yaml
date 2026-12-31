@@ -518,6 +518,30 @@ paths:
       responses:
         "200":
           description: Switch result
+  /api/v1/nexproxy/profile/status:
+    get:
+      summary: Inspect active and rollback sing-box config digests (PRO-06)
+      responses:
+        "200":
+          description: Profile active/rollback status
+  /api/v1/nexproxy/profile/compile:
+    post:
+      summary: Compile candidate sing-box JSON and run sing-box check if installed (PRO-06)
+      responses:
+        "200":
+          description: Compiled sing-box config and check report
+  /api/v1/nexproxy/profile/apply:
+    post:
+      summary: Atomically apply verified sing-box config and retain last_good backup (PRO-06)
+      responses:
+        "200":
+          description: Atomic apply result
+  /api/v1/nexproxy/profile/rollback:
+    post:
+      summary: Atomically roll back active sing-box config to last_good.json (PRO-06)
+      responses:
+        "200":
+          description: Rollback status
   /api/v1/omnia/health:
     get:
       summary: Omnia UDS contract health report (PRO-01; 503 if not installed)

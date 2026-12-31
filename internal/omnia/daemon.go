@@ -15,6 +15,7 @@ import (
 	npcp "github.com/miozen/nexvia/internal/nexproxy/controlplane"
 	npcore "github.com/miozen/nexvia/internal/nexproxy/coremgr"
 	npconv "github.com/miozen/nexvia/internal/nexproxy/convert"
+	npgen "github.com/miozen/nexvia/internal/nexproxy/generator"
 	npsel "github.com/miozen/nexvia/internal/nexproxy/selector"
 	npstore "github.com/miozen/nexvia/internal/nexproxy/storage"
 	npsub "github.com/miozen/nexvia/internal/nexproxy/subscription"
@@ -38,6 +39,7 @@ type Daemon struct {
 	CoreMgr     *npcore.Manager
 	SubMgr      *npsub.Manager
 	SelMgr      *npsel.Manager
+	GenMgr      *npgen.Manager
 
 	mu         sync.Mutex
 	faultState contract.FaultState
@@ -59,6 +61,7 @@ func NewDaemon(sockPath, dataDir, singBoxBin string) *Daemon {
 		CoreMgr:     npcore.NewManager(ds),
 		SubMgr:      npsub.NewManager(ds),
 		SelMgr:      npsel.NewManager(ds),
+		GenMgr:      npgen.NewManager(filepath.Join(dataDir, "generated"), ds),
 		faultState:  contract.FaultNone,
 	}
 }
@@ -137,8 +140,55 @@ func (d *Daemon) Server() *ipc.Server {
 			"np_selectors_save":   d.handleNPSelectorsSave,
 			"np_selectors_delete": d.handleNPSelectorsDelete,
 			"np_selectors_switch": d.handleNPSelectorsSwitch,
+			// NexProxy modular F5 (PRO-06): pure sing-box config compiler, check, atomic apply & rollback
+			"np_profile_status":   d.handleNPProfileStatus,
+			"np_profile_compile":  d.handleNPProfileCompile,
+			"np_profile_apply":    d.handleNPProfileApply,
+			"np_profile_rollback": d.handleNPProfileRollback,
 		},
 	}
+}
+
+func (d *Daemon) buildCompileInput() npgen.CompileInput {
+	nodes := d.SubMgr.ListAllMergedNodes()
+	rgs, pgs, _ := d.SelMgr.ResolveAll(nodes)
+	mainSel, _ := d.SelMgr.List()
+	return npgen.CompileInput{
+		Core:         d.CoreMgr.GetRuntimeSettings(),
+		Nodes:        nodes,
+		RegionGroups: rgs,
+		PolicyGroups: pgs,
+		DNS:          d.GenMgr.GetDNSConfig(),
+		DefaultFinal: mainSel,
+	}
+}
+
+func (d *Daemon) handleNPProfileStatus(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	return d.GenMgr.Status(), nil
+}
+
+func (d *Daemon) handleNPProfileCompile(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	return d.GenMgr.CompileAndCheck(ctx, d.buildCompileInput(), d.SingBoxBin)
+}
+
+func (d *Daemon) handleNPProfileApply(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	out, err := d.GenMgr.ApplyAtomic(ctx, d.buildCompileInput(), d.SingBoxBin)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"applied": true,
+		"result":  out,
+		"status":  d.GenMgr.Status(),
+	}, nil
+}
+
+func (d *Daemon) handleNPProfileRollback(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	st, err := d.GenMgr.Rollback()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"rolled_back": true, "status": st}, nil
 }
 
 func (d *Daemon) handleNPSelectorsList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

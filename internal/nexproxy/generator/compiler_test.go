@@ -1,0 +1,62 @@
+package generator
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/miozen/nexvia/internal/nexproxy/convert"
+	"github.com/miozen/nexvia/internal/nexproxy/coremgr"
+	"github.com/miozen/nexvia/internal/nexproxy/selector"
+	"github.com/miozen/nexvia/internal/nexproxy/storage"
+)
+
+func TestCompileAndAtomicApplyRollback(t *testing.T) {
+	dir := t.TempDir()
+	mgr := NewManager(dir, storage.NewDomainStore(dir))
+
+	nodes := []convert.NodeIR{
+		{ID: "1", Name: "🇭🇰 香港 01", Type: "vless", Server: "hk.example.com", Port: 443, Params: map[string]string{"uuid": "11111111-1111-1111-1111-111111111111", "security": "tls"}},
+	}
+	selMgr := selector.NewManager(storage.NewDomainStore(dir))
+	rgs, pgs, _ := selMgr.ResolveAll(nodes)
+
+	dnsCfg := DefaultDNSConfig()
+	dnsCfg.UsePaoPaoDomestic = true
+	dnsCfg.PaoPaoEndpoint = "127.0.0.1:5353"
+
+	in1 := CompileInput{
+		Core:         coremgr.DefaultCoreRuntimeSettings(),
+		Nodes:        nodes,
+		RegionGroups: rgs,
+		PolicyGroups: pgs,
+		DNS:          dnsCfg,
+		RuleSets:     []RuleSetRef{{Tag: "geosite-cn", Type: "local", Format: "binary", Path: "/var/lib/nexvia/apps/nexproxy/rulesets/geosite-cn.srs", Action: "direct"}},
+	}
+
+	out1, err := mgr.ApplyAtomic(context.Background(), in1, "nonexistent-sing-box-bin")
+	if err != nil {
+		t.Fatalf("ApplyAtomic v1 failed: %v", err)
+	}
+	if !strings.Contains(out1.ConfigJSON, "udp://127.0.0.1:5353") || !strings.Contains(out1.ConfigJSON, "geosite-cn") {
+		t.Fatalf("expected PaoPaoDNS and ruleset in compiled JSON: %s", out1.ConfigJSON)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(out1.ConfigJSON), &parsed); err != nil {
+		t.Fatalf("compiled JSON invalid: %v", err)
+	}
+
+	// Apply v2 with FakeIP enabled -> then rollback to v1
+	in2 := in1
+	in2.DNS.FakeIPEnabled = true
+	out2, err := mgr.ApplyAtomic(context.Background(), in2, "nonexistent-sing-box-bin")
+	if err != nil || out2.SHA256 == out1.SHA256 {
+		t.Fatalf("ApplyAtomic v2 failed or same sha: err=%v", err)
+	}
+
+	rbSt, err := mgr.Rollback()
+	if err != nil || rbSt.ActiveSHA256 != out1.SHA256 {
+		t.Fatalf("Rollback did not restore v1 sha: got=%s want=%s err=%v", rbSt.ActiveSHA256, out1.SHA256, err)
+	}
+}

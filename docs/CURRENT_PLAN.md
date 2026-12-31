@@ -1,5 +1,12 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 NexProxy F5（PRO-06：Profile 与 sing-box 配置生成器）完成（独立分支 WIP，固定 test9 双轨继续）
+
+- 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F5（`PRO-06：Profile 与 sing-box 配置生成器`）** 前后端闭环：
+  - **纯函数编译器与原子生效引擎**（`internal/nexproxy/generator/compiler.go`、`compiler_test.go`）：无 IO 纯函数 `Compile` 汇总全部节点快照、自动地区组、用户策略组、规则集、代理内部 DNS（含一键 `PaoPaoDNS` 与 FakeIP）及 TUN/Clash API 控制面生成标准 `sing-box` JSON；`Manager` 实现 `candidate.json` → `sing-box check` → 原子备份 `last_good.json` → 替换 `active.json` 及一键回退。
+  - **API 与独立视图**（`internal/omnia/daemon.go`、`cmd/nexvia-api/main.go`、`api/openapi.yaml`、`web/src/modules/nexproxy/views/ProfilesView.vue`）：新增 `/api/v1/nexproxy/profile/{status,compile,apply,rollback}`（OpenAPI 双向零差集 **179/179**），前端提供编译校验预览、原子生效与回退操作。
+- 验证：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（12/12 包 PASS）、Web `typecheck`/`vite build`（1703 modules）PASS。
+
 ## 2026-12-31 NexProxy F4（PRO-05：策略组与动态选择器）完成（独立分支 WIP，固定 test9 双轨继续）
 
 - 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F4（`PRO-05：策略组与动态选择器`）** 前后端闭环：
