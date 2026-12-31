@@ -1638,24 +1638,11 @@ func main() {
 				return map[string]any{"source": src}, nil
 			},
 			"app_upgrade": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-				var p struct {
-					AppID        string `json:"app_id"`
-					OutboundMode string `json:"outbound_mode"`
-				}
+				var p appplatform.AppUpgradeRequest
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
-				if strings.TrimSpace(p.AppID) == "" {
-					return nil, fmt.Errorf("app_id is required")
-				}
-				store := appplatform.NewUpdateSourceStore("")
-				src := store.Get(p.AppID)
-				return map[string]any{
-					"app_id":        p.AppID,
-					"source":        src,
-					"outbound_mode": p.OutboundMode,
-					"status":        "queued",
-				}, nil
+				return appHostDriver.UpgradeFromSource(ctx, appplatform.NewUpdateSourceStore(""), p)
 			},
 			"app_cloudflared_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return appplatform.CollectCloudflaredStatus(ctx, appplatform.DefaultCloudflaredConfigDir, appplatform.NewUpdateSourceStore("")), nil

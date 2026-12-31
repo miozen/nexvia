@@ -1,5 +1,18 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 `app_upgrade` 真实后端执行器补齐与隔离 Debian 安装/升级/回退/卸载闭环验证（WIP，固定 test9 双轨继续）
+
+- 补齐可选应用统一升级的真实后端执行器（不再是骨架）并优化组件管理中心部署抽屉体验：
+  - **真实升级执行器**（`internal/appplatform/upgrade.go`、`host_driver.go`、`cmd/nexvia-ctl/main.go`）：
+    - Compose 应用（`PaoPaoDNS`、`Sub-Store` 等）：解析 Compose 镜像引用 → 经 `PullImageWithOutbound` 按严格出站策略（`direct_wan` / `strict_proxy`，代理不可用时报错中止不降级）拉取镜像 tar → 留存回退快照并通过 `HostDriver.InstallOrUpgrade`（放行 `:latest` 等滚动标签同时维持运行期 `--pull=never`）校验重建；
+    - 原生 DEB 应用（`cloudflared`、`DDNS` 等）：从外置 `/etc/nexvia/app_sources.json` 读取更新源，支持 `github_release`（调用 Release API 按通配符匹配资产并支持加速前缀）、`custom_url` 与系统 `apt` 源升级，严格按 `updater_outbound` 隔离下载、校验 SHA256 与架构、自动缓存旧包支持一键回退；
+  - **前端优化**（`web/src/core/SoftwareCenterPanel.vue`）：在「部署配置」抽屉顶部卡片新增「立即检查并更新」按钮，修改更新源后可直接触发更新。
+- **验证**（`internal/appplatform/upgrade_test.go`）：
+  - Go `-race` 测试：`TestResolveGitHubReleaseAssetAndMirrorPrefix`、`TestUpgradeFromSourceStrictProxyFailClosed`（确认代理不可用时直连零泄漏）、`TestUpgradeFromSourceNativeDebSuccessAndRollbackOnFailure`、`internal/appplatform` 与 `cmd/nexvia-api`（OpenAPI 160/160）全部 PASS；
+  - **隔离 Debian 真实 `dpkg` 闭环验证**（`NEXVIA_REAL_DEB_TEST=1`，独立 `--rm` Debian 容器内 `TestRealIsolatedDebianDebInstallUpgradeRollback`）：真实构建 `v1.0.0` / `v2.0.0` `.deb` → `dpkg -i` 安装 `v1.0.0` 并实测二进制输出 → 经外置 `app_sources.json` + 本地 HTTP Release API 调用 `UpgradeFromSource` 升级至 `v2.0.0` 并实测输出 → 调用 `RollbackApp` 回退至 `v1.0.0` 并实测输出 → `UninstallApp` 彻底卸载，全部 PASS；
+  - Web `typecheck` / `vite build`（1703 modules）PASS。
+- **边界保持**：`BASE-D08` 服务端默认写门禁继续保留，固定 `test9` 双轨与 `test8` 容器零干扰，未构建正式 ISO、未操作 N3710/J4125、未合入 `dev`。
+
 ## 2026-12-31 组件管理中心与扩展服务职责边界收口（WIP，固定 test9 双轨继续）
 
 - 按用户确认的清晰边界完成 `SYS-03：组件管理中心` 与「应用服务 → 扩展服务」的前后端重构（菜单名保留「组件管理中心」，`NexProxy` 继续暂不实施）：

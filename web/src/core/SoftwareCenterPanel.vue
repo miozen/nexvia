@@ -440,7 +440,12 @@
     >
       <div v-if="deployTarget" v-loading="deployLoading" style="display: flex; flex-direction: column; gap: 14px">
         <el-card shadow="never">
-          <template #header><strong>出站策略与基础信息</strong></template>
+          <template #header>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px">
+              <strong>出站策略与版本维护</strong>
+              <el-button size="small" type="primary" plain :disabled="!isSuperAdmin || busy" :loading="busy" @click="upgradeApp(deployTarget)">立即检查并更新</el-button>
+            </div>
+          </template>
           <el-descriptions :column="2" border size="small">
             <el-descriptions-item label="应用标识"><span class="nx-mono">{{ deployTarget.manifest.app_id }}</span></el-descriptions-item>
             <el-descriptions-item label="部署方式">

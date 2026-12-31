@@ -1,5 +1,17 @@
 # NexVia — HANDOFF
 
+## 2026-12-31 `app_upgrade` 真实执行器与隔离 Debian 安装/升级/回退闭环验证检查点（WIP）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，任务分支 `feature/base-09-system-integration`，已同步推送至 `origin/feature/base-09-system-integration`（最新提交以 `git log -1` 为准，**未合入 `dev`**；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：
+  - 完整实现 `internal/appplatform/upgrade.go`（`HostDriver.UpgradeFromSource` + `ResolveGitHubReleaseAsset`）并接入 `cmd/nexvia-ctl/main.go` 的 `app_upgrade` 动作，替代原骨架实现；同步允许 `executeComposeInstall` 放行滚动标签（保持 `--pull=never` 运行边界）；
+  - `SoftwareCenterPanel.vue` 的「部署配置」抽屉顶部新增「立即检查并更新」按钮，支持改完更新源直接更新。
+- **验证**：
+  - 在隔离 `--rm` Debian 容器（`NEXVIA_REAL_DEB_TEST=1`）中跑通 `TestRealIsolatedDebianDebInstallUpgradeRollback`（真实 `dpkg-deb` / `dpkg -i` v1.0.0 → 经外置 `app_sources.json` + 本地 Release API 升级 v2.0.0 → `RollbackApp` 回退 v1.0.0 → `UninstallApp` 彻底卸载），以及 `strict_proxy` 断连零泄漏与失败注入单测、`internal/appplatform` 与 `cmd/nexvia-api` 全量 `-race` PASS；
+  - Web `typecheck` / `vite build`（1703 modules）PASS。
+- **固定双轨保护**：`BASE-D08` 服务端默认写门禁保持关闭，`nexvia-base09-test9-uefi-runtime` 与 `nexvia-base09-test8-uefi-runtime` 零干扰运行；未操作 N3710/J4125，未构建正式新 ISO，未合入 `dev`。
+- **跨电脑接力就绪**：是（推送后经 `git ls-remote` 实证核验远端 HEAD）。
+
 ## 2026-12-31 组件管理中心与扩展服务职责边界收口检查点（WIP）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，任务分支 `feature/base-09-system-integration`，已同步推送至 `origin/feature/base-09-system-integration`（最新提交以 `git log -1` 为准，**未合入 `dev`**；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

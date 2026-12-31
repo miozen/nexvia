@@ -510,6 +510,7 @@ func (d *HostDriver) executeComposeInstall(ctx context.Context, m *AppManifest, 
 	secRep, err := InspectResolvedComposeJSON([]byte(resolvedJSONStr), ComposePolicyOptions{
 		AppID:               m.AppID,
 		RequirePinnedDigest: true,
+		AllowMutableTag:     true,
 		AllowBuild:          false,
 		AllowPrivileged:     req.AllowHighRisk,
 		AllowHostNetwork:    req.AllowHighRisk,
