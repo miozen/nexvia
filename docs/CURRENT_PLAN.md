@@ -1,5 +1,12 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 NexProxy F8（PRO-09：面板、实时连接与诊断）完成（独立分支 WIP，固定 test9 双轨继续）
+
+- 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F8（`PRO-09：面板、实时连接与诊断`）** 前后端闭环：
+  - **诊断与连通性子包**（`internal/nexproxy/diagnostics/diag.go`、`diag_test.go`）：对齐上游 `connectivity.uc` / `diagnostics.uc`，实现 TUN 与控制面就绪检查（D56 分层故障定位：`proxy_stopped` / `clash_api_unreachable` / `tun_not_ready`）、多目标并发连通性探测（代理走严格出站零降级 + 直连走基础 WAN）及 ANSI 清理与敏感凭据自动脱敏日志采集（本地日志或 Debian `journalctl`）。
+  - **API 与独立视图**（`internal/omnia/daemon.go`、`cmd/nexvia-api/main.go`、`api/openapi.yaml`、`web/src/modules/nexproxy/views/DiagnosticsView.vue`、`NexProxyShell.vue`）：新增 `/api/v1/nexproxy/diagnostics/{overview,connections,connections/close,probe,logs}`（OpenAPI 双向零差集 **188/188**），前端提供「就绪诊断与连通性」「实时连接（支持单条/全量断开）」「运行日志（自适应满屏高度脱敏日志框）」3 页签。
+- 验证：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（14/14 包 PASS）、Web `typecheck`/`vite build`（1703 modules）PASS。
+
 ## 2026-12-31 NexProxy F7（PRO-06/PRO-08：代理内部 DNS 并入 Profile 原生 sing-box 配置）完成（独立分支 WIP，固定 test9 双轨继续）
 
 - 按用户确认（方案 B，对齐原版行为），移除冗余独立 `PRO-08：代理内部 DNS` 菜单与独立表单页，将代理内部 DNS 统一归口至 **PRO-06（`Profile 管理`）** 的 `sing-box` 原生配置中：

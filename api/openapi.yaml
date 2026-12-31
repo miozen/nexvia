@@ -567,15 +567,45 @@ paths:
           description: Synced rule-set metadata
   /api/v1/nexproxy/dns:
     get:
-      summary: Get NexProxy internal proxy DNS settings including PaoPaoDNS integration (PRO-08)
+      summary: Get NexProxy internal proxy DNS settings including raw sing-box dns JSON (PRO-06)
       responses:
         "200":
           description: Proxy internal DNS config
     post:
-      summary: Save NexProxy internal proxy DNS settings isolated from base router DNS (PRO-08)
+      summary: Save NexProxy internal proxy DNS settings isolated from base router DNS (PRO-06)
       responses:
         "200":
           description: Saved proxy internal DNS config
+  /api/v1/nexproxy/diagnostics/overview:
+    get:
+      summary: Inspect NexProxy TUN readiness, Clash API status, and D56 layered fault classification (PRO-09)
+      responses:
+        "200":
+          description: Readiness and fault report
+  /api/v1/nexproxy/diagnostics/connections:
+    get:
+      summary: List live NexProxy connections via Clash API (PRO-09)
+      responses:
+        "200":
+          description: Live connection snapshot
+  /api/v1/nexproxy/diagnostics/connections/close:
+    post:
+      summary: Close one or all active NexProxy connections via Clash API (PRO-09)
+      responses:
+        "200":
+          description: Close result
+  /api/v1/nexproxy/diagnostics/probe:
+    post:
+      summary: Run concurrent multi-target proxy and direct connectivity probes (PRO-09)
+      responses:
+        "200":
+          description: Connectivity probe results
+  /api/v1/nexproxy/diagnostics/logs:
+    get:
+      summary: Read redacted recent sing-box and NexProxy runtime logs (PRO-09)
+      responses:
+        "200":
+          description: Redacted log lines
   /api/v1/omnia/health:
     get:
       summary: Omnia UDS contract health report (PRO-01; 503 if not installed)

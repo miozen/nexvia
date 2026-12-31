@@ -15,6 +15,7 @@ import (
 	npcp "github.com/miozen/nexvia/internal/nexproxy/controlplane"
 	npcore "github.com/miozen/nexvia/internal/nexproxy/coremgr"
 	npconv "github.com/miozen/nexvia/internal/nexproxy/convert"
+	npdiag "github.com/miozen/nexvia/internal/nexproxy/diagnostics"
 	npgen "github.com/miozen/nexvia/internal/nexproxy/generator"
 	nprs "github.com/miozen/nexvia/internal/nexproxy/ruleset"
 	npsel "github.com/miozen/nexvia/internal/nexproxy/selector"
@@ -153,9 +154,15 @@ func (d *Daemon) Server() *ipc.Server {
 			"np_rulesets_save":   d.handleNPRuleSetsSave,
 			"np_rulesets_delete": d.handleNPRuleSetsDelete,
 			"np_rulesets_sync":   d.handleNPRuleSetsSync,
-			// NexProxy modular F7 (PRO-08): proxy internal DNS (with PaoPaoDNS integration)
+			// NexProxy modular F7 (PRO-08 -> merged into PRO-06): proxy internal DNS JSON
 			"np_dns_get":  d.handleNPDNSGet,
 			"np_dns_save": d.handleNPDNSSave,
+			// NexProxy modular F8 (PRO-09): live connections, TUN readiness, connectivity probe & redacted logs
+			"np_diag_overview":         d.handleNPDiagOverview,
+			"np_diag_connections":      d.handleNPDiagConnections,
+			"np_diag_connection_close": d.handleNPDiagConnectionClose,
+			"np_diag_probe":            d.handleNPDiagProbe,
+			"np_diag_logs":             d.handleNPDiagLogs,
 		},
 	}
 }
@@ -225,6 +232,79 @@ func (d *Daemon) handleNPDNSSave(ctx context.Context, peer ipc.PeerCred, req ipc
 		return nil, err
 	}
 	return d.GenMgr.SaveDNSConfig(cfg)
+}
+
+func (d *Daemon) handleNPDiagOverview(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	sb := d.Supervisor.Status()
+	core := d.CoreMgr.GetRuntimeSettings()
+	clashOK := false
+	if core.ClashAPIEnabled && core.ClashAPIListen != "" {
+		cp := npcp.NewClient(core.ClashAPIListen, core.ClashAPISecret)
+		if _, err := cp.Version(ctx); err == nil {
+			clashOK = true
+		}
+	}
+	readiness := npdiag.ProbeTUNReadiness(ctx, core.TUNInterface, sb.Running, clashOK)
+	return map[string]any{
+		"readiness":         readiness,
+		"singbox":           sb,
+		"clash_api_enabled": core.ClashAPIEnabled,
+		"clash_api_listen":  core.ClashAPIListen,
+	}, nil
+}
+
+func (d *Daemon) handleNPDiagConnections(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	core := d.CoreMgr.GetRuntimeSettings()
+	if !core.ClashAPIEnabled || core.ClashAPIListen == "" {
+		return map[string]any{"online": false, "connections": []any{}, "error": "Clash API 控制面未启用"}, nil
+	}
+	cp := npcp.NewClient(core.ClashAPIListen, core.ClashAPISecret)
+	snap, err := cp.ListConnections(ctx)
+	if err != nil {
+		return map[string]any{"online": false, "connections": []any{}, "error": err.Error()}, nil
+	}
+	return map[string]any{
+		"online":         true,
+		"connections":    snap.Connections,
+		"upload_total":   snap.UploadTotal,
+		"download_total": snap.DownloadTotal,
+	}, nil
+}
+
+func (d *Daemon) handleNPDiagConnectionClose(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	core := d.CoreMgr.GetRuntimeSettings()
+	if !core.ClashAPIEnabled || core.ClashAPIListen == "" {
+		return nil, fmt.Errorf("Clash API 控制面未启用")
+	}
+	cp := npcp.NewClient(core.ClashAPIListen, core.ClashAPISecret)
+	if err := cp.CloseConnection(ctx, p.ID); err != nil {
+		return nil, err
+	}
+	return map[string]any{"closed": true, "id": p.ID}, nil
+}
+
+func (d *Daemon) handleNPDiagProbe(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Targets  []npdiag.ProbeTarget `json:"targets,omitempty"`
+		ProxyURL string               `json:"proxy_url,omitempty"`
+	}
+	if len(req.Payload) > 0 {
+		_ = json.Unmarshal(req.Payload, &p)
+	}
+	results := npdiag.ProbeConnectivity(ctx, p.Targets, p.ProxyURL)
+	return map[string]any{"results": results}, nil
+}
+
+func (d *Daemon) handleNPDiagLogs(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	logPath := filepath.Join(d.Store.DataDir, "sing-box.log")
+	lines, src := npdiag.ReadRecentLogs(ctx, logPath, 150)
+	return map[string]any{"lines": lines, "source": src}, nil
 }
 
 func (d *Daemon) handleNPProfileStatus(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
