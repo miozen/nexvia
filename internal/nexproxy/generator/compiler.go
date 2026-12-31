@@ -22,7 +22,7 @@ import (
 	"github.com/miozen/nexvia/internal/nexproxy/storage"
 )
 
-const ManualSelectorTag = "🖐 手动选择"
+const ManualSelectorTag = "🍭 手动选择"
 
 // RateFilterPolicy mirrors upstream subscriptions.json rate_filter semantics.
 type RateFilterPolicy struct {
@@ -368,6 +368,18 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 
 		switch {
 		case xRule == "" || xRule == "keep":
+			// Ensure selectors without outbounds (e.g. Netflix/Hamivideo) still have a valid fallback member
+			if cur, ok := ob["outbounds"].([]any); !ok || len(cur) == 0 {
+				next := appendUnique(nil, mainSelectorTag)
+				for _, gt := range regionGroupTags {
+					next = appendUnique(next, gt)
+				}
+				if manualSelector != nil {
+					next = appendUnique(next, ManualSelectorTag)
+				}
+				ob["outbounds"] = next
+				injectedSelectors++
+			}
 			continue
 		case xRule == "all_regions":
 			next := appendUnique(nil, mainSelectorTag)
@@ -391,6 +403,14 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 			for _, r := range strings.Split(strings.TrimPrefix(xRule, "region:"), ",") {
 				for _, gt := range regionToGroupTags[strings.TrimSpace(r)] {
 					next = appendUnique(next, gt)
+				}
+			}
+			// Preserve explicit template reference to manual selector if declared
+			if cur, ok := ob["outbounds"].([]any); ok {
+				for _, item := range cur {
+					if s, ok := item.(string); ok && s == ManualSelectorTag && manualSelector != nil {
+						next = appendUnique(next, ManualSelectorTag)
+					}
 				}
 			}
 			if len(next) > 0 {
@@ -456,13 +476,12 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 					continue
 				}
 				if rsMode == "remote" || strings.TrimSpace(in.RuleSetCacheDir) == "" {
-					rsRemote++
-					nextSets = append(nextSets, entry)
-					continue
-				}
-				tag, isSingle := entry["tag"].(string)
-				if !isSingle || tag == "" {
-					rsRemote++
+					switch tv := entry["tag"].(type) {
+					case string:
+						rsRemote++
+					case []any:
+						rsRemote += len(tv)
+					}
 					nextSets = append(nextSets, entry)
 					continue
 				}
@@ -474,22 +493,78 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 				if format == "source" {
 					ext = ".json"
 				}
-				localPath := filepath.Join(in.RuleSetCacheDir, tag+ext)
-				if fi, err := os.Stat(localPath); err == nil && fi.Size() > 0 {
-					nextSets = append(nextSets, map[string]any{
-						"type":   "local",
-						"tag":    tag,
-						"format": format,
-						"path":   localPath,
-					})
-					rsLocalized++
-				} else {
-					rsMissing++
-					if rsMode == "local" {
-						return CompileOutput{}, fmt.Errorf("本地规则集 %s 缺失（%s），请先在「配置管理 → 规则集」执行同步", tag, localPath)
+				var tags []string
+				switch tv := entry["tag"].(type) {
+				case string:
+					if tv != "" {
+						tags = []string{tv}
 					}
-					rsRemote++
+				case []any:
+					for _, sub := range tv {
+						if s, ok := sub.(string); ok && s != "" {
+							tags = append(tags, s)
+						}
+					}
+				}
+				if len(tags) == 0 {
 					nextSets = append(nextSets, entry)
+					continue
+				}
+				var localTags, missingTags []string
+				for _, t := range tags {
+					lp := filepath.Join(in.RuleSetCacheDir, t+ext)
+					if fi, err := os.Stat(lp); err == nil && fi.Size() > 0 {
+						localTags = append(localTags, t)
+					} else {
+						missingTags = append(missingTags, t)
+					}
+				}
+				rsLocalized += len(localTags)
+				rsMissing += len(missingTags)
+				if len(missingTags) > 0 && rsMode == "local" {
+					return CompileOutput{}, fmt.Errorf("本地规则集 %s 缺失，请先在「配置管理 → 规则集」执行同步", strings.Join(missingTags, ", "))
+				}
+				if len(localTags) == len(tags) {
+					if len(tags) == 1 {
+						nextSets = append(nextSets, map[string]any{
+							"type":   "local",
+							"tag":    tags[0],
+							"format": format,
+							"path":   filepath.Join(in.RuleSetCacheDir, tags[0]+ext),
+						})
+					} else {
+						nextSets = append(nextSets, map[string]any{
+							"type":   "local",
+							"tag":    tags,
+							"format": format,
+							"path":   filepath.Join(in.RuleSetCacheDir, "{tag}"+ext),
+						})
+					}
+				} else {
+					for _, lt := range localTags {
+						nextSets = append(nextSets, map[string]any{
+							"type":   "local",
+							"tag":    lt,
+							"format": format,
+							"path":   filepath.Join(in.RuleSetCacheDir, lt+ext),
+						})
+					}
+					if len(missingTags) > 0 {
+						rem := map[string]any{}
+						for k, v := range entry {
+							rem[k] = v
+						}
+						if len(missingTags) == 1 {
+							rem["tag"] = missingTags[0]
+							if u, ok := rem["url"].(string); ok {
+								rem["url"] = strings.ReplaceAll(u, "{tag}", missingTags[0])
+							}
+						} else {
+							rem["tag"] = missingTags
+						}
+						rsRemote += len(missingTags)
+						nextSets = append(nextSets, rem)
+					}
 				}
 			}
 			route["rule_set"] = nextSets

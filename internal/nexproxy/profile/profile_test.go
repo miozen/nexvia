@@ -20,8 +20,8 @@ func TestProfileSeedValidateSaveRollbackAndRuleSetExtraction(t *testing.T) {
 	}
 
 	declared, err := mgr.ExtractDeclaredRuleSets()
-	if err != nil || len(declared) != 3 {
-		t.Fatalf("expected 3 declared rulesets from default template, got %d err=%v", len(declared), err)
+	if err != nil || len(declared) < 20 {
+		t.Fatalf("expected >=20 declared rulesets from default template, got %d err=%v", len(declared), err)
 	}
 
 	// Reject invalid profile without tun

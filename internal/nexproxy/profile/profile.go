@@ -51,8 +51,9 @@ type ProfileSnapshot struct {
 	UpdatedAt       string `json:"updated_at,omitempty"`
 }
 
-// DefaultMainProfileJSON is a clean sing-box 1.15-compatible template seed (TUN, DNS, x_rule selectors, rule_set).
+// DefaultMainProfileJSON is the authoritative user-confirmed sing-box 1.15 template seed.
 const DefaultMainProfileJSON = `{
+  "$schema": "https://sing-box.sagernet.org/schema.json",
   "log": {
     "level": "info",
     "timestamp": true
@@ -60,30 +61,92 @@ const DefaultMainProfileJSON = `{
   "dns": {
     "servers": [
       {
-        "tag": "dns-local",
-        "type": "udp",
+        "type": "https",
+        "tag": "Ali-DNS",
         "server": "223.5.5.5"
       },
       {
-        "tag": "dns-remote",
+        "type": "udp",
+        "tag": "PaoPao-DNS",
+        "server": "10.10.10.254"
+      },
+      {
         "type": "https",
-        "server": "1.1.1.1",
-        "detour": "Proxy"
+        "tag": "Google-DNS",
+        "detour": "🗽 节点选择",
+        "server": "8.8.8.8"
+      },
+      {
+        "type": "https",
+        "tag": "Cloudflare-DNS",
+        "detour": "🗽 节点选择",
+        "server": "1.1.1.1"
       }
     ],
     "rules": [
       {
         "clash_mode": "direct",
-        "server": "dns-local"
+        "server": "PaoPao-DNS"
       },
       {
-        "rule_set": "geosite-cn",
-        "server": "dns-local"
+        "clash_mode": "global",
+        "server": "Cloudflare-DNS"
+      },
+      {
+        "rule_set": "geosite-category-ads-all",
+        "action": "reject"
+      },
+      {
+        "rule_set": [
+          "geosite-cn",
+          "geosite-nexdirect"
+        ],
+        "server": "PaoPao-DNS"
+      },
+      {
+        "action": "evaluate",
+        "server": "Cloudflare-DNS",
+        "tag": "resp_cf"
+      },
+      {
+        "action": "evaluate",
+        "server": "Google-DNS",
+        "tag": "resp_google"
+      },
+      {
+        "rule_set": "geoip-cn",
+        "match_response": "resp_cf",
+        "race": true,
+        "server": "PaoPao-DNS"
+      },
+      {
+        "rule_set": "geoip-cn",
+        "match_response": "resp_google",
+        "race": true,
+        "server": "PaoPao-DNS"
+      },
+      {
+        "match_response": "resp_cf",
+        "action": "respond",
+        "race": true
+      },
+      {
+        "match_response": "resp_google",
+        "action": "respond",
+        "race": true
       }
     ],
-    "final": "dns-remote",
+    "final": "Google-DNS",
     "strategy": "prefer_ipv4"
   },
+  "http_clients": [
+    {
+      "tag": "global-downloader",
+      "version": 2,
+      "stream_receive_window": 0,
+      "connection_receive_window": 0
+    }
+  ],
   "inbounds": [
     {
       "type": "tun",
@@ -96,42 +159,180 @@ const DefaultMainProfileJSON = `{
       ],
       "auto_route": true,
       "strict_route": true,
-      "auto_redirect": true
+      "auto_redirect": true,
+      "route_exclude_address_set": [
+        "geoip-cn"
+      ],
+      "dns_mode": "hijack"
     }
   ],
   "outbounds": [
     {
+      "type": "direct",
+      "tag": "🎯 全球直连"
+    },
+    {
       "type": "selector",
-      "tag": "Proxy",
+      "tag": "🗽 节点选择",
       "x_rule": "main",
+      "interrupt_exist_connections": true,
       "outbounds": [
-        "direct"
+        "🎯 全球直连"
       ]
     },
     {
-      "type": "direct",
-      "tag": "direct"
+      "type": "selector",
+      "tag": "📺️ Netflix",
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "selector",
+      "tag": "🌀 Hamivideo",
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "selector",
+      "tag": "📹️ HBO max",
+      "x_rule": "region:SG,HK,TW",
+      "interrupt_exist_connections": true,
+      "outbounds": [
+        "🗽 节点选择"
+      ]
+    },
+    {
+      "type": "selector",
+      "tag": "🕍 Disney Plus",
+      "x_rule": "region:SG,HK,TW",
+      "interrupt_exist_connections": true,
+      "outbounds": [
+        "🗽 节点选择"
+      ]
+    },
+    {
+      "type": "selector",
+      "tag": "🎬️ Prime Video",
+      "x_rule": "region:SG,HK,TW",
+      "interrupt_exist_connections": true,
+      "outbounds": [
+        "🗽 节点选择"
+      ]
+    },
+    {
+      "type": "selector",
+      "tag": "🎥 YouTube",
+      "x_rule": "region:US,SG",
+      "interrupt_exist_connections": true,
+      "outbounds": [
+        "🗽 节点选择",
+        "🍭 手动选择"
+      ]
+    },
+    {
+      "type": "selector",
+      "tag": "🌎 Google",
+      "x_rule": "region:US,SG",
+      "interrupt_exist_connections": true,
+      "outbounds": [
+        "🗽 节点选择",
+        "🍭 手动选择"
+      ]
+    },
+    {
+      "type": "selector",
+      "tag": "🎞 Emby",
+      "x_rule": "region+direct:HK,SG,JP,US",
+      "interrupt_exist_connections": true,
+      "outbounds": [
+        "🗽 节点选择"
+      ]
+    },
+    {
+      "type": "selector",
+      "tag": "💿 Spotify",
+      "x_rule": "region:SG,US",
+      "interrupt_exist_connections": true,
+      "outbounds": [
+        "🗽 节点选择"
+      ]
+    },
+    {
+      "type": "selector",
+      "tag": "📽️ TikTok",
+      "x_rule": "region:JP,US",
+      "interrupt_exist_connections": true,
+      "outbounds": [
+        "🗽 节点选择"
+      ]
+    },
+    {
+      "type": "selector",
+      "tag": "🛩️ Telegram",
+      "x_rule": "region:US,SG",
+      "interrupt_exist_connections": true,
+      "outbounds": [
+        "🗽 节点选择"
+      ]
+    },
+    {
+      "type": "selector",
+      "tag": "✨ AI",
+      "x_rule": "region:US,SG",
+      "interrupt_exist_connections": true,
+      "outbounds": [
+        "🗽 节点选择"
+      ]
+    },
+    {
+      "type": "selector",
+      "tag": "💰 Crypto",
+      "x_rule": "region:SG,TW",
+      "interrupt_exist_connections": true,
+      "outbounds": [
+        "🗽 节点选择"
+      ]
+    },
+    {
+      "type": "selector",
+      "tag": "🍎 Apple",
+      "x_rule": "keep",
+      "interrupt_exist_connections": true,
+      "outbounds": [
+        "🗽 节点选择",
+        "🎯 全球直连"
+      ]
+    },
+    {
+      "type": "selector",
+      "tag": "🐧 Tencent",
+      "x_rule": "keep",
+      "interrupt_exist_connections": true,
+      "outbounds": [
+        "🗽 节点选择",
+        "🎯 全球直连"
+      ]
     }
   ],
   "route": {
-    "auto_detect_interface": true,
-    "final": "Proxy",
     "rules": [
+      {
+        "action": "sniff",
+        "inbound": "tun-in"
+      },
       {
         "protocol": "dns",
         "action": "hijack-dns"
       },
       {
         "ip_is_private": true,
-        "outbound": "direct"
+        "action": "bypass"
       },
       {
         "clash_mode": "direct",
-        "outbound": "direct"
+        "outbound": "🎯 全球直连"
       },
       {
         "clash_mode": "global",
-        "outbound": "Proxy"
+        "outbound": "🗽 节点选择"
       },
       {
         "rule_set": "geosite-category-ads-all",
@@ -139,35 +340,174 @@ const DefaultMainProfileJSON = `{
       },
       {
         "rule_set": [
-          "geosite-cn",
-          "geoip-cn"
+          "geosite-apple"
         ],
-        "outbound": "direct"
+        "outbound": "🍎 Apple"
+      },
+      {
+        "rule_set": [
+          "geosite-tencent"
+        ],
+        "outbound": "🐧 Tencent"
+      },
+      {
+        "rule_set": [
+          "geosite-openai",
+          "geosite-anthropic"
+        ],
+        "outbound": "✨ AI"
+      },
+      {
+        "rule_set": [
+          "geosite-youtube"
+        ],
+        "outbound": "🎥 YouTube"
+      },
+      {
+        "rule_set": [
+          "geosite-google"
+        ],
+        "outbound": "🌎 Google"
+      },
+      {
+        "rule_set": [
+          "geosite-netflix"
+        ],
+        "outbound": "📺️ Netflix"
+      },
+      {
+        "rule_set": [
+          "geosite-hbo"
+        ],
+        "outbound": "📹️ HBO max"
+      },
+      {
+        "rule_set": [
+          "geosite-disney"
+        ],
+        "outbound": "🕍 Disney Plus"
+      },
+      {
+        "rule_set": [
+          "geosite-primevideo"
+        ],
+        "outbound": "🎬️ Prime Video"
+      },
+      {
+        "rule_set": [
+          "geosite-hamivideo",
+          "geosite-hinet",
+          "geosite-hinet-eca"
+        ],
+        "outbound": "🌀 Hamivideo"
+      },
+      {
+        "rule_set": [
+          "geosite-spotify"
+        ],
+        "outbound": "💿 Spotify"
+      },
+      {
+        "rule_set": [
+          "geosite-tiktok"
+        ],
+        "outbound": "📽️ TikTok"
+      },
+      {
+        "rule_set": [
+          "geosite-nexemby"
+        ],
+        "outbound": "🎞 Emby"
+      },
+      {
+        "rule_set": [
+          "geosite-telegram"
+        ],
+        "outbound": "🛩️ Telegram"
+      },
+      {
+        "rule_set": [
+          "geosite-binance",
+          "geosite-okx",
+          "geosite-bybit"
+        ],
+        "outbound": "💰 Crypto"
+      },
+      {
+        "rule_set": [
+          "geosite-cn",
+          "geoip-cn",
+          "geosite-nexdirect"
+        ],
+        "outbound": "🎯 全球直连"
+      },
+      {
+        "rule_set": [
+          "geosite-geolocation-!cn"
+        ],
+        "outbound": "🗽 节点选择"
       }
     ],
     "rule_set": [
       {
-        "tag": "geosite-cn",
+        "tag": [
+          "geosite-geolocation-!cn",
+          "geosite-category-ads-all",
+          "geosite-disney",
+          "geosite-primevideo",
+          "geosite-hbo",
+          "geosite-hamivideo",
+          "geosite-hinet",
+          "geosite-hinet-eca",
+          "geosite-tencent",
+          "geosite-binance",
+          "geosite-okx",
+          "geosite-bybit",
+          "geosite-cn",
+          "geosite-youtube",
+          "geosite-google",
+          "geosite-telegram",
+          "geosite-netflix",
+          "geosite-apple",
+          "geosite-openai",
+          "geosite-anthropic",
+          "geosite-spotify",
+          "geosite-tiktok"
+        ],
         "type": "remote",
-        "format": "binary",
-        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
-        "download_detour": "Proxy"
+        "url": "https://testingcf.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/{tag}.srs",
+        "format": "binary"
       },
       {
-        "tag": "geoip-cn",
+        "tag": [
+          "geoip-cn"
+        ],
         "type": "remote",
-        "format": "binary",
-        "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
-        "download_detour": "Proxy"
+        "url": "https://testingcf.jsdelivr.net/gh/SagerNet/sing-geoip@rule-set/{tag}.srs",
+        "format": "binary"
       },
       {
-        "tag": "geosite-category-ads-all",
+        "tag": [
+          "geosite-nexdirect",
+          "geosite-nexemby"
+        ],
         "type": "remote",
-        "format": "binary",
-        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs",
-        "download_detour": "Proxy"
+        "url": "https://testingcf.jsdelivr.net/gh/miozen/nexrules@main/rules/{tag}.srs",
+        "format": "binary"
       }
-    ]
+    ],
+    "default_http_client": "global-downloader",
+    "auto_detect_interface": true,
+    "final": "🗽 节点选择",
+    "default_domain_resolver": {
+      "server": "Ali-DNS"
+    }
+  },
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "store_dns": true
+    }
   }
 }
 `

@@ -1,5 +1,13 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 NexProxy R2（四入口菜单收敛、运行概览与代理面板重构）完成（独立分支 WIP，固定 test9 双轨继续）
+
+- 按用户确认的默认 `sing-box 1.15` 权威模板与四字对称 4 入口菜单，完成 **R2（`运行概览与代理面板重构`）**：
+  - **权威默认模板与数组规则集本地化**（`internal/nexproxy/profile/profile.go`、`internal/nexproxy/generator/compiler.go`）：写入用户指定的 `main-profile.json` 默认模板（含 `PaoPao-DNS`、`tun-in` `1.15` 堆栈、`🍭 手动选择`、完整 `x_rule` 分流组与 25 项数组 `rule_set` 声明），编译器完整支持数组形式 `rule_set` 自动本地化与空 `selector` 安全兜底。
+  - **四字对称 4 入口菜单收敛**（`web/src/core/nav.ts`、`NexProxyMount.vue`、`NexProxyShell.vue`、`standalone_main.ts`）：收敛为 **`运行概览`** / **`代理面板`** / **`配置管理`** / **`系统维护`**，支持从概览资源卡直接跳转对应子页签。
+  - **运行概览与代理面板**（`ProxyOverviewView.vue`、`ProxyPanelView.vue`）：恢复原版「运行控制」（统一纯文本风格无突兀符号：`单步工具` + `一键生成并应用`，展开 6 键：`生成配置` / `语法检查` / `应用配置` / `重启服务` / `停止服务` / `回滚配置`）、3 格配置资源速览、按客户端/出站/策略组聚合连接统计与多目标延迟测试；代理面板实现双列卡片切节点与单节点/整组/全部实时测速。
+- 验证：Go `-race`（`profile`、`generator`、`omnia`、`cmd/nexvia-api`）全 PASS；Web `typecheck`/`vite build`（1733 modules）PASS。
+
 ## 2026-12-31 NexProxy R1（模板驱动后端引擎重构与内核升级回滚）完成（独立分支 WIP，固定 test9 双轨继续）
 
 - 按用户确认回归原版「**以 `main-profile.json` 模板为驱动**」业务架构，完成 **R1（`模板驱动后端引擎重构`）**，零技术债清理表单拼装逻辑：

@@ -6,15 +6,10 @@ import { apiRequest, setCSRFToken, type SessionInfo } from '../../core/api'
 import NexProxyShell from './NexProxyShell.vue'
 
 const tabs = [
-  { id: 'PRO-01', label: '概览' },
-  { id: 'PRO-02', label: '核心与 TUN' },
-  { id: 'PRO-03', label: '订阅管理' },
-  { id: 'PRO-04', label: '节点管理' },
-  { id: 'PRO-05', label: '策略组' },
-  { id: 'PRO-06', label: 'Profile' },
-  { id: 'PRO-07', label: '规则集' },
-  { id: 'PRO-09', label: '诊断与连接' },
-  { id: 'PRO-10', label: '通知与调度' },
+  { id: 'PRO-01', label: '运行概览' },
+  { id: 'PRO-02', label: '代理面板' },
+  { id: 'PRO-03', label: '配置管理' },
+  { id: 'PRO-04', label: '系统维护' },
 ]
 
 const validTabIds = new Set(tabs.map((t) => t.id))

@@ -46,8 +46,8 @@ func TestTemplateDrivenCompileAndAutoRollback(t *testing.T) {
 	if out1.NodeCount != 1 || out1.SkippedHighRate != 1 || out1.SkippedBanned != 1 {
 		t.Fatalf("unexpected filter counts: %+v", out1)
 	}
-	if out1.RuleSetLocalized != 1 || out1.RuleSetMissing != 2 {
-		t.Fatalf("expected 1 localized + 2 missing rulesets, got %+v", out1)
+	if out1.RuleSetLocalized != 1 || out1.RuleSetMissing < 20 {
+		t.Fatalf("expected 1 localized + >=20 missing rulesets, got %+v", out1)
 	}
 	if strings.Contains(out1.ConfigJSON, `"x_rule"`) {
 		t.Fatalf("x_rule should be stripped from compiled JSON")

@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-31 NexProxy R2（四入口菜单收敛、运行概览与代理面板重构）检查点（WIP，独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：同步用户指定的 `main-profile.json` 默认权威模板及数组 `rule_set` 本地化；菜单收敛为四字对称 4 入口（`运行概览` / `代理面板` / `配置管理` / `系统维护`）；完成重构 `ProxyOverviewView.vue`（含原版 6 键单步工具 + 一键生成并应用、连接聚合与延迟测试）与 `ProxyPanelView.vue`（双列卡片切节点与测速）。
+- **验证**：Go `-race`（`profile`、`generator`、`omnia`、`cmd/nexvia-api`）PASS；Web `typecheck`/`vite build`（1733 modules）PASS。
+- **跨电脑接力就绪**：是。下一步推进 **R3（`配置管理 4 页签重构`）**。
+
 ## 2026-12-31 NexProxy R1（模板驱动后端引擎重构）检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

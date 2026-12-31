@@ -55,15 +55,10 @@ defineEmits<{
 }>()
 
 const pageTitles: Record<string, string> = {
-  'PRO-01': '代理概览',
-  'PRO-02': '核心与 TUN',
-  'PRO-03': '订阅管理',
-  'PRO-04': '节点管理',
-  'PRO-05': '策略组及分流',
-  'PRO-06': 'Profile 管理',
-  'PRO-07': '规则集',
-  'PRO-09': '面板与诊断',
-  'PRO-10': '通知与调度',
+  'PRO-01': '运行概览',
+  'PRO-02': '代理面板',
+  'PRO-03': '配置管理',
+  'PRO-04': '系统维护',
 }
 
 const componentLabel = computed(() => (props.displayName || 'NexProxy').trim() || 'NexProxy')
