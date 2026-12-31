@@ -42,13 +42,10 @@ func DefaultOfficialAppSources() map[string]AppUpdateSource {
 			IsDefault:     true,
 		},
 		"ddns": {
-			AppID:         "ddns",
-			SourceType:    "github_release",
-			ReleaseAPIURL: "https://api.github.com/repos/jeessy2/ddns-go/releases/latest",
-			AssetPattern:  "ddns-go_*_linux_x86_64.tar.gz",
-			APTPackage:    "ddns-go",
-			Notes:         "默认指向 ddns-go 官方 GitHub Releases；支持切换自定义直链、加速前缀或离线包升级。",
-			IsDefault:     true,
+			AppID:      "ddns",
+			SourceType: "compose_yaml",
+			Notes:      "镜像与标签由 Compose YAML 唯一管理，默认使用官方 jeessy/ddns-go:latest。",
+			IsDefault:  true,
 		},
 		"paopaodns": {
 			AppID:      "paopaodns",

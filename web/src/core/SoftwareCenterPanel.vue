@@ -486,25 +486,8 @@
           </div>
         </el-card>
 
-        <!-- 原生应用：非硬编码更新来源 + DDNS 部署级端口参数 -->
+        <!-- 原生应用：非硬编码更新来源 -->
         <template v-else>
-          <el-card v-if="deployTarget.manifest.app_id === 'ddns'" shadow="never">
-            <template #header><strong>本地监听与同步参数</strong></template>
-            <el-form label-width="120px" size="small">
-              <el-form-item label="局域网监听端口">
-                <el-input-number v-model="deployDdnsPort" :min="1024" :max="65535" :disabled="!isSuperAdmin" />
-                <div class="nx-field-hint">仅绑定路由器局域网管理地址，禁止暴露至 WAN。</div>
-              </el-form-item>
-              <el-form-item label="检查同步间隔">
-                <el-input-number v-model="deployDdnsInterval" :min="30" :max="86400" :step="30" :disabled="!isSuperAdmin" />
-                <span class="muted" style="margin-left: 8px">秒（对应 ddns-go -f 参数）</span>
-              </el-form-item>
-              <el-form-item>
-                <el-button size="small" type="primary" :disabled="!isSuperAdmin || busy" :loading="busy" @click="saveDeployDdnsConfig">保存服务参数</el-button>
-              </el-form-item>
-            </el-form>
-          </el-card>
-
           <AppUpdateSourcePanel
             :app-id="deployTarget.manifest.app_id"
             :role="role"
@@ -1103,15 +1086,12 @@ async function openDeployDrawer(app: any) {
       } else if (id === 'substore') {
         const st = await apiRequest<any>('/api/v1/apps/substore/status')
         deployComposeYAML.value = st?.compose_yaml || ''
+      } else if (id === 'ddns') {
+        const st = await apiRequest<any>('/api/v1/apps/ddns/status')
+        deployComposeYAML.value = st?.compose_yaml || ''
       } else {
         const tpl = composeTemplates.value.find((t) => t.app_id === id)
         deployComposeYAML.value = tpl?.compose_yaml || tpl?.template_yaml || ''
-      }
-    } else if (id === 'ddns') {
-      const st = await apiRequest<any>('/api/v1/apps/ddns/status').catch(() => null)
-      if (st) {
-        deployDdnsPort.value = Number(st.listen_port || 9876)
-        deployDdnsInterval.value = Number(st.sync_interval_sec || 300)
       }
     }
   } catch (e: any) {
@@ -1166,7 +1146,7 @@ async function applyDeployCompose() {
         generic_compose: {
           app_id: deployTarget.value.manifest.app_id,
           display_name: deployTarget.value.manifest.display_name,
-          web_port: deployTarget.value.manifest.app_id === 'substore' ? 3001 : 0,
+          web_port: deployTarget.value.manifest.app_id === 'substore' ? 3001 : deployTarget.value.manifest.app_id === 'ddns' ? 9876 : 0,
           runtime_outbound: deployRuntimeOutbound.value,
           updater_outbound: deployUpdaterOutbound.value,
         },

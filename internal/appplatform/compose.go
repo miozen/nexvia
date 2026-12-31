@@ -504,6 +504,23 @@ func BuiltinComposeTemplates() map[string]ComposeTemplate {
 				"TZ":             "Asia/Shanghai",
 			},
 		},
+		"ddns": {
+			AppID:           "ddns",
+			DisplayName:     "DDNS",
+			Summary:         "官方动态域名解析服务（jeessy/ddns-go:latest），保留原生 Web 管理界面，仅绑定本机与内网管理地址。",
+			ImageSource:     "docker.io/jeessy/ddns-go:latest（拉取后自动记录实际镜像摘要，平时重启强制 --pull=never 不漂移）",
+			VersionNote:     "官方 latest 镜像；容器隔离模式下建议使用「通过接口获取」公网 IP，仅绑定内网管理端口 9876。",
+			WebPort:         9876,
+			RuntimeOutbound: "direct_wan",
+			UpdaterOutbound: "strict_proxy",
+			ComposeYAML:     RenderDDNSTemplate("10.10.10.1"),
+			TemplateYAML:    RenderDDNSTemplate("10.10.10.1"),
+			DefaultEnv: map[string]string{
+				"DDNS_IMAGE": "jeessy/ddns-go:latest",
+				"DDNS_PORT":  "9876",
+				"TZ":         "Asia/Shanghai",
+			},
+		},
 	}
 }
 

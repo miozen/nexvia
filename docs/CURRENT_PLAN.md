@@ -1,5 +1,12 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 EXT-03：DDNS（ddns-go）统一切换官方 Docker Compose 部署方式（WIP，固定 test9 双轨继续）
+
+- 按用户确认将 `EXT-03：DDNS 动态域名` 从原生 DEB 统一切换为官方 Docker Compose（`jeessy/ddns-go:latest`），与 `PaoPaoDNS`、`Sub-Store` 共享同一套 Compose 安全校验、`PullImageWithOutbound` 严格出站拉取与回退模型（仅 `cloudflared` 保持原生 DEB）：
+  - **后端与模板**（`internal/appplatform/ddns.go`、`compose.go`、`lifecycle.go`、`update_source.go`、`cmd/nexvia-ctl/main.go`）：新增 `RenderDDNSTemplate`（仅绑定 `127.0.0.1:9876` 与动态路由器管理 LAN IP `:9876`，严禁 `0.0.0.0`），接入 `BuiltinComposeTemplates`、`app_compose_templates` 动态渲染及 `docker inspect`/`docker logs` 脱敏采集。
+  - **前端界面**（`web/src/core/DdnsPanel.vue`、`SoftwareCenterPanel.vue`）：`DDNS` 扩展页精简为 3 页签（`运行管理` / `运行日志` / `服务诊断`），底部「部署配置」直达组件管理中心并打开 `DDNS` 的统一 Compose 部署抽屉（含「立即检查并更新」与安全检查）。
+- 验证：Go `-race`（`internal/appplatform`、`cmd/nexvia-api`）、Web `typecheck`/`vite build`（1703 modules）及内置浏览器实测联动全部 PASS。固定 test9 双轨与 test8 容器零干扰，未构建正式 ISO、未操作 N3710/J4125、未合入 `dev`。
+
 ## 2026-12-31 `app_upgrade` 真实后端执行器补齐与隔离 Debian 安装/升级/回退/卸载闭环验证（WIP，固定 test9 双轨继续）
 
 - 补齐可选应用统一升级的真实后端执行器（不再是骨架）并优化组件管理中心部署抽屉体验：

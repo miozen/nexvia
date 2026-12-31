@@ -18,8 +18,12 @@ func TestUpdateSourceStoreDefaultsOverrideAndReset(t *testing.T) {
 		t.Fatalf("unexpected default cloudflared source: %+v", cf)
 	}
 	ddns := store.Get("ddns")
-	if ddns.SourceType != "github_release" || !strings.Contains(ddns.ReleaseAPIURL, "jeessy2/ddns-go") || !ddns.IsDefault {
+	if ddns.SourceType != "compose_yaml" || !ddns.IsDefault {
 		t.Fatalf("unexpected default ddns source: %+v", ddns)
+	}
+	ddnsYAML := RenderDDNSTemplate("10.10.10.1")
+	if !strings.Contains(ddnsYAML, "jeessy/ddns-go:latest") || !strings.Contains(ddnsYAML, "10.10.10.1:9876:9876/tcp") {
+		t.Fatalf("unexpected ddns compose template: %s", ddnsYAML)
 	}
 
 	// User overrides cloudflared to a custom mirror URL without code changes.

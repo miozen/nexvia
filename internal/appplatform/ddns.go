@@ -17,20 +17,44 @@ import (
 )
 
 const (
-	DefaultDDNSConfigDir = "/etc/nexvia/apps/ddns"
-	DefaultDDNSDataDir   = "/var/lib/nexvia/apps/ddns"
-	DefaultDDNSPort      = 9876
-	DefaultDDNSSyncSec   = 300
+	DefaultDDNSConfigDir  = "/etc/nexvia/apps/ddns"
+	DefaultDDNSComposeDir = "/etc/nexvia/apps/ddns/compose"
+	DefaultDDNSDataDir    = "/var/lib/nexvia/apps/ddns"
+	DefaultDDNSPort       = 9876
+	DefaultDDNSSyncSec    = 300
 )
 
-// DDNSConfig stores managed runtime options for native ddns-go (LAN-only web UI).
+// RenderDDNSTemplate renders the official jeessy/ddns-go:latest Docker Compose YAML using the
+// router's management LAN IP (strictly LAN-only + loopback, never 0.0.0.0 WAN exposure).
+func RenderDDNSTemplate(lanIP string) string {
+	ip := strings.TrimSpace(lanIP)
+	if ip == "" || net.ParseIP(ip) == nil {
+		ip = "10.10.10.1"
+	}
+	return fmt.Sprintf(`services:
+  ddns-go:
+    image: jeessy/ddns-go:latest
+    container_name: ddns-go
+    restart: unless-stopped
+    command: ["-l", "0.0.0.0:9876", "-f", "300"]
+    ports:
+      # 仅绑定本机回环与路由器内网管理 IP（严禁 0.0.0.0 暴露到 WAN）
+      - "127.0.0.1:9876:9876/tcp"
+      - "%s:9876:9876/tcp"
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      - /var/lib/nexvia/apps/ddns:/root
+`, ip)
+}
+
+// DDNSConfig stores managed runtime options for ddns-go (retained for API compatibility).
 type DDNSConfig struct {
 	ListenPort      int `json:"listen_port"`
 	SyncIntervalSec int `json:"sync_interval_sec"`
 }
 
-// WANInterfaceAddr summarizes a host network interface's IPv4/IPv6 addresses and CGNAT/private-IP warnings
-// so users configuring ddns-go can pick the exact WAN interface without guessing.
+// WANInterfaceAddr summarizes a host network interface's IPv4/IPv6 addresses and CGNAT/private-IP warnings.
 type WANInterfaceAddr struct {
 	Name        string   `json:"name"`
 	IPv4        []string `json:"ipv4"`
@@ -40,28 +64,31 @@ type WANInterfaceAddr struct {
 	Note        string   `json:"note,omitempty"`
 }
 
-// DDNSStatusSnapshot reports live ddns-go service status, LAN web UI link, WAN IP reference, and update source.
+// DDNSStatusSnapshot reports live ddns-go Docker container status, digest, metrics, LAN URL, and Compose YAML.
 type DDNSStatusSnapshot struct {
-	ServiceInstalled bool               `json:"service_installed"`
-	ServiceState     string             `json:"service_state"` // running | stopped | failed | not-installed
-	Enabled          bool               `json:"enabled"`
-	Version          string             `json:"version,omitempty"`
+	DockerInstalled  bool               `json:"docker_installed"`
+	ContainerFound   bool               `json:"container_found"`
+	ContainerName    string             `json:"container_name,omitempty"`
+	ContainerState   string             `json:"container_state"` // running | exited | not-installed
+	ImageRef         string             `json:"image_ref,omitempty"`
+	ImageDigest      string             `json:"image_digest,omitempty"`
 	HTTPProbeOK      bool               `json:"http_probe_ok"`
 	HTTPProbeDetail  string             `json:"http_probe_detail,omitempty"`
 	Uptime           string             `json:"uptime,omitempty"`
 	CPUPercent       string             `json:"cpu_percent,omitempty"`
 	MemoryUsage      string             `json:"memory_usage,omitempty"`
+	Endpoints        []string           `json:"endpoints"`
 	ListenPort       int                `json:"listen_port"`
 	SyncIntervalSec  int                `json:"sync_interval_sec"`
 	LANBaseURL       string             `json:"lan_base_url"`
 	OpenURL          string             `json:"open_url"`
 	WANInterfaces    []WANInterfaceAddr `json:"wan_interfaces"`
-	ConfigDir        string             `json:"config_dir"`
 	DataDir          string             `json:"data_dir"`
-	UpdateSource     AppUpdateSource    `json:"update_source"`
+	ComposeYAML      string             `json:"compose_yaml"`
+	ComposeFromDisk  bool               `json:"compose_from_disk"`
 }
 
-// DDNSDiagRequest runs HTTP probe or fetches redacted journal logs for ddns-go.
+// DDNSDiagRequest runs HTTP probe or fetches redacted container logs for ddns-go.
 type DDNSDiagRequest struct {
 	Action string `json:"action"` // probe | logs
 	Lines  int    `json:"lines,omitempty"`
@@ -136,15 +163,6 @@ func SaveDDNSConfig(configDir, lanIP string, cfg DDNSConfig) (DDNSConfig, error)
 	if err := os.WriteFile(filepath.Join(configDir, "config.json"), append(b, '\n'), 0o640); err != nil {
 		return DDNSConfig{}, err
 	}
-	bindIP := strings.TrimSpace(lanIP)
-	if bindIP == "" || net.ParseIP(bindIP) == nil {
-		bindIP = "127.0.0.1"
-	}
-	envLines := []string{
-		fmt.Sprintf("DDNS_GO_LISTEN=%s:%d", bindIP, cfg.ListenPort),
-		fmt.Sprintf("DDNS_GO_INTERVAL=%d", cfg.SyncIntervalSec),
-	}
-	_ = os.WriteFile(filepath.Join(configDir, "env"), []byte(strings.Join(envLines, "\n")+"\n"), 0o640)
 	return cfg, nil
 }
 
@@ -190,11 +208,11 @@ func CollectHostInterfaceAddrs() []WANInterfaceAddr {
 		}
 		switch {
 		case entry.IsCGNAT:
-			entry.Note = "检测到运营商 CGNAT 地址 (100.64.0.0/10)，IPv4 公网直连受限，建议优先使用 IPv6 或 cloudflared"
+			entry.Note = "检测到运营商 CGNAT 地址 (100.64.0.0/10)，建议优先使用 IPv6 或 cloudflared"
 		case entry.IsPrivateV4 && len(entry.IPv6) == 0:
-			entry.Note = "当前为私网 IPv4 地址，请确认是否为内网口或光猫桥接前地址"
+			entry.Note = "私网 IPv4 地址（容器模式下请在 ddns-go 中选择「通过接口获取」公网 IP）"
 		default:
-			entry.Note = "可用于 ddns-go 网卡取 IP"
+			entry.Note = "具备公网地址"
 		}
 		out = append(out, entry)
 	}
@@ -217,63 +235,122 @@ func probeLocalHTTP(ctx context.Context, targetURL string) (bool, string) {
 	return resp.StatusCode < 500, fmt.Sprintf("HTTP %d", resp.StatusCode)
 }
 
-func CollectDDNSStatus(ctx context.Context, configDir, lanIP string, sourceStore *UpdateSourceStore) DDNSStatusSnapshot {
-	if strings.TrimSpace(configDir) == "" {
-		configDir = DefaultDDNSConfigDir
+func findDDNSContainer(ctx context.Context) (string, bool) {
+	dockerBin, err := exec.LookPath("docker")
+	if err != nil {
+		return "", false
 	}
-	if sourceStore == nil {
-		sourceStore = NewUpdateSourceStore("")
+	cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(cctx, dockerBin, "ps", "-a", "--format", "{{.Names}}").Output()
+	if err != nil {
+		return "", false
 	}
-	cfg := LoadDDNSConfig(configDir)
+	for _, line := range strings.Split(string(out), "\n") {
+		name := strings.TrimSpace(line)
+		low := strings.ToLower(name)
+		if name != "" && (low == "ddns-go" || strings.Contains(low, "ddns")) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+func CollectDDNSStatus(ctx context.Context, dataDir, composeDir, lanIP string) DDNSStatusSnapshot {
+	if strings.TrimSpace(dataDir) == "" {
+		dataDir = DefaultDDNSDataDir
+	}
+	if strings.TrimSpace(composeDir) == "" {
+		composeDir = DefaultDDNSComposeDir
+	}
 	ip := strings.TrimSpace(lanIP)
 	if ip == "" || net.ParseIP(ip) == nil {
 		ip = "10.10.10.1"
 	}
-	installed, state, enabled := probeSystemdUnit(ctx, "ddns-go.service")
-	baseURL := fmt.Sprintf("http://%s:%d", ip, cfg.ListenPort)
-
+	baseURL := fmt.Sprintf("http://%s:%d", ip, DefaultDDNSPort)
 	snap := DDNSStatusSnapshot{
-		ServiceInstalled: installed,
-		ServiceState:     state,
-		Enabled:          enabled,
-		ListenPort:       cfg.ListenPort,
-		SyncIntervalSec:  cfg.SyncIntervalSec,
-		LANBaseURL:       baseURL,
-		OpenURL:          baseURL + "/",
-		WANInterfaces:    CollectHostInterfaceAddrs(),
-		ConfigDir:        configDir,
-		DataDir:          DefaultDDNSDataDir,
-		UpdateSource:     sourceStore.Get("ddns"),
+		ContainerState:  "not-installed",
+		Endpoints:       []string{fmt.Sprintf("127.0.0.1:%d", DefaultDDNSPort), fmt.Sprintf("%s:%d", ip, DefaultDDNSPort)},
+		ListenPort:      DefaultDDNSPort,
+		SyncIntervalSec: DefaultDDNSSyncSec,
+		LANBaseURL:      baseURL,
+		OpenURL:         baseURL + "/",
+		WANInterfaces:   CollectHostInterfaceAddrs(),
+		DataDir:         dataDir,
+		ComposeYAML:     RenderDDNSTemplate(ip),
 	}
-
-	if bin, err := exec.LookPath("ddns-go"); err == nil {
-		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		if out, err := exec.CommandContext(cctx, bin, "-v").CombinedOutput(); err == nil {
-			snap.Version = strings.TrimSpace(strings.Split(string(out), "\n")[0])
+	for _, cand := range []string{
+		filepath.Join(composeDir, "docker-compose.yml"),
+		filepath.Join(composeDir, ".resolved.yml"),
+	} {
+		if raw, err := os.ReadFile(cand); err == nil && strings.TrimSpace(string(raw)) != "" {
+			snap.ComposeYAML = string(raw)
+			snap.ComposeFromDisk = true
+			break
 		}
-		cancel()
 	}
 
-	if state == "running" {
-		snap.HTTPProbeOK, snap.HTTPProbeDetail = probeLocalHTTP(ctx, snap.OpenURL)
-		m := CollectSystemdMetrics(ctx, "ddns-go.service")
-		snap.Uptime = m.Uptime
-		snap.CPUPercent = m.CPUPercent
-		snap.MemoryUsage = m.MemoryUsage
+	dockerBin, err := exec.LookPath("docker")
+	if err != nil {
+		return snap
+	}
+	snap.DockerInstalled = true
+	cname, found := findDDNSContainer(ctx)
+	if !found {
+		return snap
+	}
+	snap.ContainerFound = true
+	snap.ContainerName = cname
+
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(cctx, dockerBin, "inspect", cname).Output()
+	if err == nil {
+		var arr []struct {
+			Image string `json:"Image"`
+			State struct {
+				Status  string `json:"Status"`
+				Running bool   `json:"Running"`
+			} `json:"State"`
+			Config struct {
+				Image string `json:"Image"`
+			} `json:"Config"`
+			NetworkSettings struct {
+				Ports map[string][]struct {
+					HostIP   string `json:"HostIp"`
+					HostPort string `json:"HostPort"`
+				} `json:"Ports"`
+			} `json:"NetworkSettings"`
+		}
+		if json.Unmarshal(out, &arr) == nil && len(arr) > 0 {
+			c := arr[0]
+			snap.ContainerState = c.State.Status
+			if c.State.Running {
+				snap.ContainerState = "running"
+			}
+			snap.ImageRef = c.Config.Image
+			snap.ImageDigest = c.Image
+			if c.State.Running {
+				m := CollectContainerMetrics(ctx, cname)
+				snap.Uptime = m.Uptime
+				snap.CPUPercent = m.CPUPercent
+				snap.MemoryUsage = m.MemoryUsage
+				snap.HTTPProbeOK, snap.HTTPProbeDetail = probeLocalHTTP(ctx, "http://127.0.0.1:9876/")
+			}
+		}
 	}
 	return snap
 }
 
-func RunDDNSDiag(ctx context.Context, configDir, lanIP string, req DDNSDiagRequest) DDNSDiagResult {
+func RunDDNSDiag(ctx context.Context, lanIP string, req DDNSDiagRequest) DDNSDiagResult {
 	start := time.Now()
-	cfg := LoadDDNSConfig(configDir)
 	ip := strings.TrimSpace(lanIP)
 	if ip == "" || net.ParseIP(ip) == nil {
 		ip = "10.10.10.1"
 	}
 	switch req.Action {
 	case "probe":
-		target := fmt.Sprintf("http://%s:%d/", ip, cfg.ListenPort)
+		target := fmt.Sprintf("http://%s:%d/", ip, DefaultDDNSPort)
 		ok, detail := probeLocalHTTP(ctx, target)
 		return DDNSDiagResult{
 			Action:    "probe",
@@ -286,13 +363,17 @@ func RunDDNSDiag(ctx context.Context, configDir, lanIP string, req DDNSDiagReque
 		if lines <= 0 || lines > 500 {
 			lines = 100
 		}
-		jctl, err := exec.LookPath("journalctl")
+		dockerBin, err := exec.LookPath("docker")
 		if err != nil {
-			return DDNSDiagResult{Action: "logs", OK: false, LatencyMS: time.Since(start).Milliseconds(), Error: "journalctl 不可用"}
+			return DDNSDiagResult{Action: "logs", OK: false, LatencyMS: time.Since(start).Milliseconds(), Error: "未检测到 Docker 运行环境"}
+		}
+		cname, found := findDDNSContainer(ctx)
+		if !found {
+			return DDNSDiagResult{Action: "logs", OK: false, LatencyMS: time.Since(start).Milliseconds(), Error: "未检测到 ddns-go 容器"}
 		}
 		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(cctx, jctl, "-u", "ddns-go.service", "-n", strconv.Itoa(lines), "--no-pager").CombinedOutput()
+		out, err := exec.CommandContext(cctx, dockerBin, "logs", "--tail", strconv.Itoa(lines), cname).CombinedOutput()
 		text := RedactDDNSSecrets(string(out))
 		if filter := strings.TrimSpace(req.Filter); filter != "" {
 			var kept []string

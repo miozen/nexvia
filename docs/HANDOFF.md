@@ -1,5 +1,13 @@
 # NexVia — HANDOFF
 
+## 2026-12-31 EXT-03：DDNS 统一切换官方 Docker Compose 检查点（WIP）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，任务分支 `feature/base-09-system-integration`，已同步推送至 `origin/feature/base-09-system-integration`（最新提交以 `git log -1` 为准，**未合入 `dev`**；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：将 `EXT-03：DDNS 动态域名`（`ddns-go`）统一切换为官方 Docker Compose（`jeessy/ddns-go:latest`，仅绑本机与路由器 LAN IP `:9876`，容器隔离模式推荐接口取 IP），纳入 `BuiltinComposeTemplates` 与组件管理中心统一 Compose 部署抽屉（含「立即检查并更新」），`DdnsPanel.vue` 精简为 3 页签（运行管理 / 运行日志 / 服务诊断）。
+- **验证**：Go `-race`（`internal/appplatform`、`cmd/nexvia-api`）、Web `typecheck`/`vite build`（1703 modules）与预览环境内置浏览器联动全部 PASS。
+- **固定双轨保护**：`BASE-D08` 服务端默认写门禁保持关闭，`nexvia-base09-test9-uefi-runtime` 与 `nexvia-base09-test8-uefi-runtime` 零干扰运行；未操作 N3710/J4125，未构建正式新 ISO，未合入 `dev`。
+- **跨电脑接力就绪**：是（推送后经 `git ls-remote` 实证核验远端 HEAD）。
+
 ## 2026-12-31 `app_upgrade` 真实执行器与隔离 Debian 安装/升级/回退闭环验证检查点（WIP）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，任务分支 `feature/base-09-system-integration`，已同步推送至 `origin/feature/base-09-system-integration`（最新提交以 `git log -1` 为准，**未合入 `dev`**；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

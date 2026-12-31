@@ -1468,6 +1468,10 @@ func main() {
 						yml := appplatform.RenderSubStoreTemplate(lanIP, "/api")
 						list[i].ComposeYAML = yml
 						list[i].TemplateYAML = yml
+					} else if list[i].AppID == "ddns" {
+						yml := appplatform.RenderDDNSTemplate(lanIP)
+						list[i].ComposeYAML = yml
+						list[i].TemplateYAML = yml
 					}
 				}
 				return map[string]any{"templates": list}, nil
@@ -1682,7 +1686,7 @@ func main() {
 						}
 					}
 				}
-				return appplatform.CollectDDNSStatus(ctx, appplatform.DefaultDDNSConfigDir, lanIP, appplatform.NewUpdateSourceStore("")), nil
+				return appplatform.CollectDDNSStatus(ctx, appplatform.DefaultDDNSDataDir, appplatform.DefaultDDNSComposeDir, lanIP), nil
 			},
 			"app_ddns_config": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p appplatform.DDNSConfig
@@ -1722,7 +1726,7 @@ func main() {
 						}
 					}
 				}
-				return appplatform.RunDDNSDiag(ctx, appplatform.DefaultDDNSConfigDir, lanIP, p), nil
+				return appplatform.RunDDNSDiag(ctx, lanIP, p), nil
 			},
 			"app_publishers_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return map[string]any{"publishers": appPlatform.Trust.ListKeys()}, nil
