@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-31 NexProxy F6（PRO-07：规则集管理与同步）检查点（WIP，独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，当前迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：完成 `internal/nexproxy/ruleset/`（可编辑 `.srs` 规则集、镜像前缀、严格出站同步与失败保旧缓存、`CompileRefs()` 联动 F5 编译器）、`/api/v1/nexproxy/rulesets{,/delete,/sync}`（OpenAPI 182/182 零差集）及 `web/src/modules/nexproxy/views/RuleSetsView.vue`。
+- **验证**：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（13/13 包 PASS）、Web `typecheck`/`vite build`（1703 modules）PASS。
+- **跨电脑接力就绪**：是。下一步按 F7 推进 `PRO-08：代理内部 DNS`。
+
 ## 2026-12-31 NexProxy F5（PRO-06：Profile 与 sing-box 配置生成器）检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，当前迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

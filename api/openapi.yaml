@@ -542,6 +542,29 @@ paths:
       responses:
         "200":
           description: Rollback status
+  /api/v1/nexproxy/rulesets:
+    get:
+      summary: List NexProxy managed rule-sets and sync telemetry (PRO-07)
+      responses:
+        "200":
+          description: Rule-set list
+    post:
+      summary: Create or update a NexProxy rule-set with editable source URL and outbound policy (PRO-07)
+      responses:
+        "200":
+          description: Saved rule-set
+  /api/v1/nexproxy/rulesets/delete:
+    post:
+      summary: Delete a NexProxy rule-set configuration (PRO-07)
+      responses:
+        "200":
+          description: Deletion result
+  /api/v1/nexproxy/rulesets/sync:
+    post:
+      summary: Sync a NexProxy .srs rule-set via strict outbound with atomic local cache preservation (PRO-07)
+      responses:
+        "200":
+          description: Synced rule-set metadata
   /api/v1/omnia/health:
     get:
       summary: Omnia UDS contract health report (PRO-01; 503 if not installed)

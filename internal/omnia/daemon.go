@@ -16,6 +16,7 @@ import (
 	npcore "github.com/miozen/nexvia/internal/nexproxy/coremgr"
 	npconv "github.com/miozen/nexvia/internal/nexproxy/convert"
 	npgen "github.com/miozen/nexvia/internal/nexproxy/generator"
+	nprs "github.com/miozen/nexvia/internal/nexproxy/ruleset"
 	npsel "github.com/miozen/nexvia/internal/nexproxy/selector"
 	npstore "github.com/miozen/nexvia/internal/nexproxy/storage"
 	npsub "github.com/miozen/nexvia/internal/nexproxy/subscription"
@@ -40,6 +41,7 @@ type Daemon struct {
 	SubMgr      *npsub.Manager
 	SelMgr      *npsel.Manager
 	GenMgr      *npgen.Manager
+	RuleSetMgr  *nprs.Manager
 
 	mu         sync.Mutex
 	faultState contract.FaultState
@@ -62,6 +64,7 @@ func NewDaemon(sockPath, dataDir, singBoxBin string) *Daemon {
 		SubMgr:      npsub.NewManager(ds),
 		SelMgr:      npsel.NewManager(ds),
 		GenMgr:      npgen.NewManager(filepath.Join(dataDir, "generated"), ds),
+		RuleSetMgr:  nprs.NewManager(filepath.Join(dataDir, "rulesets"), ds),
 		faultState:  contract.FaultNone,
 	}
 }
@@ -145,6 +148,11 @@ func (d *Daemon) Server() *ipc.Server {
 			"np_profile_compile":  d.handleNPProfileCompile,
 			"np_profile_apply":    d.handleNPProfileApply,
 			"np_profile_rollback": d.handleNPProfileRollback,
+			// NexProxy modular F6 (PRO-07): editable rule-sets & strict outbound sync
+			"np_rulesets_list":   d.handleNPRuleSetsList,
+			"np_rulesets_save":   d.handleNPRuleSetsSave,
+			"np_rulesets_delete": d.handleNPRuleSetsDelete,
+			"np_rulesets_sync":   d.handleNPRuleSetsSync,
 		},
 	}
 }
@@ -158,9 +166,50 @@ func (d *Daemon) buildCompileInput() npgen.CompileInput {
 		Nodes:        nodes,
 		RegionGroups: rgs,
 		PolicyGroups: pgs,
+		RuleSets:     d.RuleSetMgr.CompileRefs(),
 		DNS:          d.GenMgr.GetDNSConfig(),
 		DefaultFinal: mainSel,
 	}
+}
+
+func (d *Daemon) handleNPRuleSetsList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	return map[string]any{"items": d.RuleSetMgr.List()}, nil
+}
+
+func (d *Daemon) handleNPRuleSetsSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var item nprs.RuleSetItem
+	if err := json.Unmarshal(req.Payload, &item); err != nil {
+		return nil, err
+	}
+	return d.RuleSetMgr.Save(item)
+}
+
+func (d *Daemon) handleNPRuleSetsDelete(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	if err := d.RuleSetMgr.Delete(p.ID); err != nil {
+		return nil, err
+	}
+	return map[string]any{"deleted": p.ID}, nil
+}
+
+func (d *Daemon) handleNPRuleSetsSync(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		ID       string `json:"id"`
+		ProxyURL string `json:"proxy_url,omitempty"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	item, err := d.RuleSetMgr.Sync(ctx, p.ID, p.ProxyURL)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"synced": true, "item": item}, nil
 }
 
 func (d *Daemon) handleNPProfileStatus(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

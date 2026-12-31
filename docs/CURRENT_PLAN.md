@@ -1,5 +1,12 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 NexProxy F6（PRO-07：规则集管理与同步）完成（独立分支 WIP，固定 test9 双轨继续）
+
+- 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F6（`PRO-07：规则集管理与同步`）** 前后端闭环：
+  - **规则集管理器与严格出站同步**（`internal/nexproxy/ruleset/manager.go`、`manager_test.go`）：预置可编辑 SagerNet 官方 `.srs` 规则集（`geosite-cn`、`geoip-cn`、`geosite-category-ads-all`），支持自定义 URL、镜像加速前缀、路由动作（`direct` / `proxy` / `reject`）与严格出站策略（`direct_wan` / `strict_proxy` 零泄漏直连）；同步采用临时文件原子落盘，失败时自动保留旧本地缓存；`CompileRefs()` 自动向 F5 配置编译器注入启用规则集（优先使用本地已同步 `.srs`）。
+  - **API 与独立视图**（`internal/omnia/daemon.go`、`cmd/nexvia-api/main.go`、`api/openapi.yaml`、`web/src/modules/nexproxy/views/RuleSetsView.vue`、`NexProxyShell.vue`）：新增 `/api/v1/nexproxy/rulesets{,/delete,/sync}`（OpenAPI 双向零差集 **182/182**），前端提供规则集清单、单条同步状态与 SHA256/大小展示以及新增/编辑抽屉。
+- 验证：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（13/13 包 PASS）、Web `typecheck`/`vite build`（1703 modules）PASS。
+
 ## 2026-12-31 NexProxy F5（PRO-06：Profile 与 sing-box 配置生成器）完成（独立分支 WIP，固定 test9 双轨继续）
 
 - 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F5（`PRO-06：Profile 与 sing-box 配置生成器`）** 前后端闭环：
