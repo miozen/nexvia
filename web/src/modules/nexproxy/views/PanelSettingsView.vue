@@ -5,7 +5,7 @@
         <div class="np-card-head">
           <div>
             <strong>代理面板与接口设置</strong>
-            <div class="muted">配置 Clash API、sing-box API 及外部控制台；生成配置时自动注入模板</div>
+            <div class="muted">默认使用 sing-box 官方 API，同时支持 Clash API 兼容接口与外部控制台；生成配置时自动注入模板</div>
           </div>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="saveSettings">
             保存设置
@@ -13,8 +13,19 @@
         </div>
       </template>
 
-      <el-form :model="form" label-width="150px" style="max-width: 680px" :disabled="readonly">
-        <el-divider content-position="left">Clash API（默认代理面板接口）</el-divider>
+      <el-form :model="form" label-width="150px" style="max-width: 680px" :disabled="readonly" size="small">
+        <el-divider content-position="left">sing-box API（默认接口）</el-divider>
+
+        <el-form-item label="启用 sing-box API">
+          <el-switch v-model="form.singbox_api_enabled" />
+        </el-form-item>
+
+        <el-form-item label="监听地址">
+          <el-input v-model="form.singbox_api_listen" placeholder="127.0.0.1:20123" />
+          <div class="muted">仅允许绑定本机 127.0.0.1 或内网管理 IP，禁止 0.0.0.0</div>
+        </el-form-item>
+
+        <el-divider content-position="left">Clash API（兼容接口）</el-divider>
 
         <el-form-item label="启用 Clash API">
           <el-switch v-model="form.clash_api_enabled" />
@@ -22,7 +33,6 @@
 
         <el-form-item label="监听地址">
           <el-input v-model="form.clash_api_listen" placeholder="127.0.0.1:9090" />
-          <div class="muted">安全边界：仅允许绑定本机 127.0.0.1 或内网管理 IP，禁止 0.0.0.0</div>
         </el-form-item>
 
         <el-form-item label="访问密钥">
@@ -37,24 +47,14 @@
           </el-radio-group>
         </el-form-item>
 
-        <el-divider content-position="left">外部控制台（可选）</el-divider>
+        <el-divider content-position="left">外部控制台（Zashboard）</el-divider>
 
-        <el-form-item label="启用外部 Dashboard">
+        <el-form-item label="启用外部控制台">
           <el-switch v-model="form.dashboard_enabled" />
         </el-form-item>
 
         <el-form-item label="资源包下载地址">
           <el-input v-model="form.dashboard_url" placeholder="https://github.com/Zephyruso/zashboard/..." />
-        </el-form-item>
-
-        <el-divider content-position="left">sing-box 原生 API（可选）</el-divider>
-
-        <el-form-item label="启用 sing-box API">
-          <el-switch v-model="form.singbox_api_enabled" />
-        </el-form-item>
-
-        <el-form-item label="监听地址">
-          <el-input v-model="form.singbox_api_listen" placeholder="127.0.0.1:20123" />
         </el-form-item>
       </el-form>
     </el-card>
@@ -73,14 +73,14 @@ const loading = ref(false)
 const saving = ref(false)
 
 const form = reactive({
+  singbox_api_enabled: true,
+  singbox_api_listen: '127.0.0.1:20123',
   clash_api_enabled: true,
   clash_api_listen: '127.0.0.1:9090',
   clash_api_secret: '',
   default_mode: 'rule',
   dashboard_enabled: false,
   dashboard_url: '',
-  singbox_api_enabled: false,
-  singbox_api_listen: '127.0.0.1:20123',
 })
 
 async function loadSettings() {

@@ -13,9 +13,17 @@ import (
 	"github.com/miozen/nexvia/internal/nexproxy/coremgr"
 	npprof "github.com/miozen/nexvia/internal/nexproxy/profile"
 	"github.com/miozen/nexvia/internal/nexproxy/storage"
+	"github.com/miozen/nexvia/internal/nexproxy/subscription"
 )
 
-func TestTemplateDrivenCompileAndAutoRollback(t *testing.T) {
+func TestWordBoundaryAndRateFilterAndDNSOutAndDedicatedDNS(t *testing.T) {
+	if tagContainsKeyword("FOCUS-01", "US") {
+		t.Fatalf("word boundary failed: FOCUS-01 must not match US")
+	}
+	if !tagContainsKeyword("US-LosAngeles", "US") || !tagContainsKeyword("香港 01", "香港") {
+		t.Fatalf("expected valid matches for US and 香港")
+	}
+
 	dir := t.TempDir()
 	cacheDir := filepath.Join(dir, "rulesets")
 	_ = os.MkdirAll(cacheDir, 0o750)
@@ -27,13 +35,25 @@ func TestTemplateDrivenCompileAndAutoRollback(t *testing.T) {
 		{ID: "1", Source: "s1", Name: "香港 01", Type: "vless", Server: "hk1.example.com", Port: 443, Params: map[string]string{"uuid": "11111111-1111-1111-1111-111111111111", "security": "tls"}},
 		{ID: "2", Source: "s1", Name: "香港 2x 高倍率", Type: "vless", Server: "hk2.example.com", Port: 443, Params: map[string]string{"uuid": "11111111-1111-1111-1111-111111111111", "security": "tls"}},
 		{ID: "3", Source: "s1", Name: "剩余流量: 99GB", Type: "vless", Server: "info.example.com", Port: 443, Params: map[string]string{"uuid": "11111111-1111-1111-1111-111111111111", "security": "tls"}},
+		{ID: "4", Source: "s1", Name: "Brazil 01", Type: "vless", Server: "br.example.com", Port: 443, Params: map[string]string{"uuid": "11111111-1111-1111-1111-111111111111", "security": "tls"}},
 	}
 
+	matrix := DefaultRegionMatrixPolicy()
+	matrix.RateFilter.MatchedHighRateAction = "raw" // keep high-rate node, exclude from urltest & dns-out
+	matrix.DNSURLTest.Enabled = true
+	matrix.ManualSelector.Keywords = []string{"Brazil"}
+
 	in := TemplateCompileInput{
-		ProfileJSON:     npprof.DefaultMainProfileJSON,
-		Nodes:           nodes,
-		SourceNames:     map[string]string{"s1": "SubA"},
-		Matrix:          DefaultRegionMatrixPolicy(),
+		ProfileJSON:      npprof.DefaultMainProfileJSON,
+		Nodes:            nodes,
+		EnabledSourceIDs: map[string]bool{"s1": true},
+		SourceOrder:      []string{"s1"},
+		SourceNames:      map[string]string{"s1": "SubA"},
+		SourceRegions:    map[string][]string{"s1": {"HK", "US"}},
+		SourceDNS: map[string]*subscription.SourceDNSConfig{
+			"s1": {Mode: "dedicated", Tag: "suba-dns", Type: "https", Server: "doh.suba.example", DomainResolver: "Ali-DNS"},
+		},
+		Matrix:          matrix,
 		Panel:           coremgr.DefaultPanelSettings(),
 		RuleSetMode:     "auto",
 		RuleSetCacheDir: cacheDir,
@@ -43,28 +63,34 @@ func TestTemplateDrivenCompileAndAutoRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OneClickApply v1 failed: %v", err)
 	}
-	if out1.NodeCount != 1 || out1.SkippedHighRate != 1 || out1.SkippedBanned != 1 {
-		t.Fatalf("unexpected filter counts: %+v", out1)
+	if out1.NodeCount != 3 || out1.SkippedBanned != 1 || out1.SkippedHighRate != 0 {
+		t.Fatalf("unexpected counts for raw high-rate mode: %+v", out1)
+	}
+	if out1.DNSGroupNodes != 1 || out1.DedicatedDNSCnt != 1 || out1.AssignedDNSNodes != 3 {
+		t.Fatalf("expected dns-out=1, dedicatedDNS=1, assignedNodes=3, got %+v", out1)
 	}
 	if out1.RuleSetLocalized != 1 || out1.RuleSetMissing < 20 {
 		t.Fatalf("expected 1 localized + >=20 missing rulesets, got %+v", out1)
 	}
-	if strings.Contains(out1.ConfigJSON, `"x_rule"`) {
-		t.Fatalf("x_rule should be stripped from compiled JSON")
+	if !strings.Contains(out1.ConfigJSON, `"tag": "📡 dns-out"`) || !strings.Contains(out1.ConfigJSON, `"detour": "📡 dns-out"`) {
+		t.Fatalf("expected dns-out group and dns server detour takeover")
 	}
-	if !strings.Contains(out1.ConfigJSON, "🇭🇰 HK-SubA") || !strings.Contains(out1.ConfigJSON, `"auto_redirect": true`) {
-		t.Fatalf("expected generated region group and preserved template TUN fields: %s", out1.ConfigJSON)
+	if !strings.Contains(out1.ConfigJSON, `"domain_resolver": "suba-dns"`) || !strings.Contains(out1.ConfigJSON, `"tag": "suba-dns"`) {
+		t.Fatalf("expected dedicated source DNS server and node domain_resolver binding")
 	}
+	if !strings.Contains(out1.ConfigJSON, `"tag": "🍭 手动选择"`) {
+		t.Fatalf("expected manual selector group")
+	}
+
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(out1.ConfigJSON), &parsed); err != nil {
 		t.Fatalf("invalid compiled JSON: %v", err)
 	}
 
-	// Simulate restart failure on v2 -> must auto-rollback to v1 active.json!
+	// Simulate restart failure -> must auto-rollback to v1 active.json
 	in2 := in
 	in2.ProfileJSON = strings.Replace(npprof.DefaultMainProfileJSON, `"level": "info"`, `"level": "debug"`, 1)
-	_, err = mgr.GenerateCandidate(in2)
-	if err != nil {
+	if _, err := mgr.GenerateCandidate(in2); err != nil {
 		t.Fatal(err)
 	}
 	failFirst := true
@@ -76,7 +102,7 @@ func TestTemplateDrivenCompileAndAutoRollback(t *testing.T) {
 		return nil
 	})
 	if applyErr == nil {
-		t.Fatalf("expected simulated restart failure to return error")
+		t.Fatalf("expected simulated restart failure")
 	}
 	if stAfter := mgr.Status(); stAfter.ActiveSHA256 != st1.ActiveSHA256 || stAfter.LastApplyResult != "rolled_back" {
 		t.Fatalf("expected auto-rollback to v1 SHA %s, got %+v", st1.ActiveSHA256, stAfter)

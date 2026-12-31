@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,53 +19,105 @@ import (
 	"github.com/miozen/nexvia/internal/nexproxy/coremgr"
 	npprof "github.com/miozen/nexvia/internal/nexproxy/profile"
 	"github.com/miozen/nexvia/internal/nexproxy/storage"
+	"github.com/miozen/nexvia/internal/nexproxy/subscription"
 )
 
-const ManualSelectorTag = "🍭 手动选择"
+const (
+	ManualSelectorTag = "🍭 手动选择"
+	DNSOutboundTag    = "📡 dns-out"
+)
 
-// RateFilterPolicy mirrors upstream subscriptions.json rate_filter semantics.
+// RateFilterPolicy implements all 8 upstream rate_filter parameters.
 type RateFilterPolicy struct {
-	Enabled   bool    `json:"enabled"`
-	Threshold float64 `json:"threshold"` // e.g. 1.5
+	Enabled               bool     `json:"enabled"`
+	Threshold             float64  `json:"threshold"`
+	Operator              string   `json:"operator"`                 // >= | >
+	Scope                 string   `json:"scope"`                    // matched_regions | all | none
+	MatchedRegions        []string `json:"matched_regions"`          // region codes
+	MatchedHighRateAction string   `json:"matched_high_rate_action"` // drop | raw
+	UnmatchedAction       string   `json:"unmatched_action"`         // keep | drop
+	Patterns              []string `json:"patterns"`                 // number_x | number_times_cn
+	IncludeIntegerOne     bool     `json:"include_integer_one"`
 }
 
-// RegionMatrixPolicy holds region keywords, banned keywords, and urltest parameters.
+// DNSURLTestPolicy configures the optional dedicated DNS urltest outbound group ("📡 dns-out").
+type DNSURLTestPolicy struct {
+	Enabled   bool     `json:"enabled"`
+	Keywords  []string `json:"keywords"`
+	URL       string   `json:"url"`
+	Interval  string   `json:"interval"`
+	Tolerance int      `json:"tolerance"`
+}
+
+// ManualSelectorPolicy configures keyword selection for "🍭 手动选择".
+type ManualSelectorPolicy struct {
+	Keywords []string `json:"keywords"`
+}
+
+// RegionMatrixPolicy holds all global subscription & compilation policies.
 type RegionMatrixPolicy struct {
-	RegionKeywords  map[string][]string `json:"region_keywords"`
-	BannedKeywords  string              `json:"banned_keywords"`
-	URLTestURL      string              `json:"urltest_url"`
-	URLTestInterval string              `json:"urltest_interval"`
-	URLTestTol      int                 `json:"urltest_tolerance"`
-	RateFilter      RateFilterPolicy    `json:"rate_filter"`
+	RegionOrder     []string             `json:"region_order,omitempty"`
+	RegionKeywords  map[string][]string  `json:"region_keywords"`
+	BannedKeywords  string               `json:"banned_keywords"`
+	URLTestURL      string               `json:"urltest_url"`
+	URLTestInterval string               `json:"urltest_interval"`
+	URLTestTol      int                  `json:"urltest_tolerance"`
+	RateFilter      RateFilterPolicy     `json:"rate_filter"`
+	DNSURLTest      DNSURLTestPolicy     `json:"dns_urltest"`
+	ManualSelector  ManualSelectorPolicy `json:"manual_selector"`
 }
 
 func DefaultRegionMatrixPolicy() RegionMatrixPolicy {
 	return RegionMatrixPolicy{
+		RegionOrder: []string{"HK", "TW", "SG", "JP", "US"},
 		RegionKeywords: map[string][]string{
 			"HK": {"HK", "Hong Kong", "HongKong", "香港"},
 			"TW": {"TW", "Taiwan", "台湾", "台灣"},
-			"SG": {"SG", "Singapore", "新加坡", "狮城"},
-			"JP": {"JP", "Japan", "日本", "东京", "大阪"},
+			"SG": {"SG", "Singapore", "新加坡", "狮城", "獅城"},
+			"JP": {"JP", "Japan", "日本"},
 			"US": {"US", "USA", "United States", "美国", "美國"},
 		},
-		BannedKeywords:  "expire|expired|traffic|invalid|remaining|到期|剩余流量|官网",
+		BannedKeywords:  "expire|expired|traffic|invalid|remaining|过期|到期|失效|无效|剩余|流量|重置|订阅|套餐|官网|用量",
 		URLTestURL:      "https://www.gstatic.com/generate_204",
 		URLTestInterval: "3m",
 		URLTestTol:      150,
-		RateFilter:      RateFilterPolicy{Enabled: true, Threshold: 1.5},
+		RateFilter: RateFilterPolicy{
+			Enabled:               true,
+			Threshold:             1.5,
+			Operator:              ">=",
+			Scope:                 "matched_regions",
+			MatchedRegions:        []string{"HK", "TW", "SG", "JP", "US"},
+			MatchedHighRateAction: "drop",
+			UnmatchedAction:       "keep",
+			Patterns:              []string{"number_x"},
+			IncludeIntegerOne:     false,
+		},
+		DNSURLTest: DNSURLTestPolicy{
+			Enabled:   false,
+			Keywords:  []string{"HK", "Hong Kong", "HongKong", "香港"},
+			URL:       "https://www.gstatic.com/generate_204",
+			Interval:  "3m",
+			Tolerance: 150,
+		},
+		ManualSelector: ManualSelectorPolicy{
+			Keywords: []string{},
+		},
 	}
 }
 
 // TemplateCompileInput aggregates the authoritative main-profile.json template + dynamic resources.
 type TemplateCompileInput struct {
-	ProfileJSON     string
-	Nodes           []convert.NodeIR
-	SourceNames     map[string]string   // source_id -> display name
-	SourceRegions   map[string][]string // optional per-source allowed region codes
-	Matrix          RegionMatrixPolicy
-	Panel           coremgr.PanelSettings
-	RuleSetMode     string // auto | local | remote
-	RuleSetCacheDir string
+	ProfileJSON      string
+	Nodes            []convert.NodeIR
+	EnabledSourceIDs map[string]bool
+	SourceOrder      []string
+	SourceNames      map[string]string
+	SourceRegions    map[string][]string
+	SourceDNS        map[string]*subscription.SourceDNSConfig
+	Matrix           RegionMatrixPolicy
+	Panel            coremgr.PanelSettings
+	RuleSetMode      string // auto | local | remote
+	RuleSetCacheDir  string
 }
 
 // CompileOutput holds deterministic sing-box JSON and generation telemetry.
@@ -74,9 +125,13 @@ type CompileOutput struct {
 	ConfigJSON        string   `json:"config_json"`
 	SHA256            string   `json:"sha256"`
 	NodeCount         int      `json:"node_count"`
+	SkippedInactive   int      `json:"skipped_inactive_source"`
 	SkippedBanned     int      `json:"skipped_banned"`
 	SkippedHighRate   int      `json:"skipped_high_rate"`
 	RegionGroupCount  int      `json:"region_group_count"`
+	DNSGroupNodes     int      `json:"dns_group_nodes"`
+	DedicatedDNSCnt   int      `json:"dedicated_dns_servers"`
+	AssignedDNSNodes  int      `json:"dedicated_dns_assigned_nodes"`
 	InjectedSelectors int      `json:"injected_selectors"`
 	RuleSetLocalized  int      `json:"ruleset_localized"`
 	RuleSetRemote     int      `json:"ruleset_remote"`
@@ -86,47 +141,175 @@ type CompileOutput struct {
 	Warnings          []string `json:"warnings,omitempty"`
 }
 
-var (
-	rateRegexp   = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(?:x|倍)`)
-	regionOrder  = []string{"HK", "TW", "SG", "JP", "US", "KR", "UK", "DE", "FR"}
-	regionFlags  = map[string]string{"HK": "🇭🇰", "TW": "🇹🇼", "SG": "🇸🇬", "JP": "🇯🇵", "US": "🇺🇸", "KR": "🇰🇷", "UK": "🇬🇧", "DE": "🇩🇪", "FR": "🇫🇷"}
-)
-
-func matchBanned(name, expr string) bool {
-	expr = strings.TrimSpace(expr)
-	if expr == "" {
-		return false
-	}
-	re, err := regexp.Compile("(?i)" + expr)
-	if err != nil {
-		return false
-	}
-	return re.MatchString(name)
+var regionFlags = map[string]string{
+	"HK": "🇭🇰", "TW": "🇹🇼", "SG": "🇸🇬", "JP": "🇯🇵", "US": "🇺🇸",
+	"KR": "🇰🇷", "UK": "🇬🇧", "GB": "🇬🇧", "DE": "🇩🇪", "FR": "🇫🇷",
+	"CA": "🇨🇦", "AU": "🇦🇺", "NL": "🇳🇱", "TR": "🇹🇷", "AR": "🇦🇷",
+	"BR": "🇧🇷", "IN": "🇮🇳", "RU": "🇷🇺", "UA": "🇺🇦", "NG": "🇳🇬",
 }
 
-func isHighRate(name string, rf RateFilterPolicy) bool {
-	if !rf.Enabled || rf.Threshold <= 0 {
-		return false
-	}
-	m := rateRegexp.FindStringSubmatch(name)
-	if len(m) < 2 {
-		return false
-	}
-	val, err := strconv.ParseFloat(m[1], 64)
-	if err != nil {
-		return false
-	}
-	return val >= rf.Threshold
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
 }
 
-func matchesRegion(tag string, keywords []string) bool {
-	up := strings.ToUpper(tag)
-	for _, kw := range keywords {
-		if kw != "" && strings.Contains(up, strings.ToUpper(kw)) {
+func isAllASCIIAlpha(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isASCIIAlpha(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// tagContainsKeyword mirrors generator_util.uc: pure ASCII alpha keywords require word boundaries
+// (prevents "FOCUS" from matching "US"), while non-ASCII/mixed keywords match as substrings.
+func tagContainsKeyword(tag, keyword string) bool {
+	kw := strings.TrimSpace(keyword)
+	if kw == "" {
+		return false
+	}
+	tagUp := strings.ToUpper(tag)
+	kwUp := strings.ToUpper(kw)
+	if !isAllASCIIAlpha(kwUp) {
+		return strings.Contains(tagUp, kwUp)
+	}
+	for pos := 0; pos <= len(tagUp)-len(kwUp); {
+		idx := strings.Index(tagUp[pos:], kwUp)
+		if idx < 0 {
+			return false
+		}
+		found := pos + idx
+		prevOK := found == 0 || !isASCIIAlpha(tagUp[found-1])
+		nextOK := found+len(kwUp) >= len(tagUp) || !isASCIIAlpha(tagUp[found+len(kwUp)])
+		if prevOK && nextOK {
+			return true
+		}
+		pos = found + 1
+	}
+	return false
+}
+
+func matchBanned(tag, expr string) bool {
+	for _, kw := range strings.Split(expr, "|") {
+		if tagContainsKeyword(tag, kw) {
 			return true
 		}
 	}
 	return false
+}
+
+func matchesAnyKeyword(tag string, keywords []string) bool {
+	for _, kw := range keywords {
+		if tagContainsKeyword(tag, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPattern(patterns []string, target string) bool {
+	if len(patterns) == 0 {
+		return target == "number_x"
+	}
+	for _, p := range patterns {
+		if p == target {
+			return true
+		}
+	}
+	return false
+}
+
+func parseNumberRateAt(s string, start int, suffix string, includeOne bool) (float64, bool) {
+	if start > 0 && (s[start-1] >= '0' && s[start-1] <= '9' || s[start-1] == '.') {
+		return 0, false
+	}
+	if start >= len(s) || s[start] < '0' || s[start] > '9' {
+		return 0, false
+	}
+	j := start
+	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+		j++
+	}
+	hasDec := false
+	if j < len(s) && s[j] == '.' {
+		j++
+		if j >= len(s) || s[j] < '0' || s[j] > '9' {
+			return 0, false
+		}
+		hasDec = true
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+	}
+	if !strings.HasPrefix(s[j:], suffix) {
+		return 0, false
+	}
+	val, err := strconv.ParseFloat(s[start:j], 64)
+	if err != nil {
+		return 0, false
+	}
+	if val == 1 && !hasDec && !includeOne {
+		return 0, false
+	}
+	return val, true
+}
+
+func parseMaxRate(tag string, rf RateFilterPolicy) (float64, bool) {
+	up := strings.ToUpper(tag)
+	best := 0.0
+	matched := false
+	checkX := hasPattern(rf.Patterns, "number_x")
+	checkCN := hasPattern(rf.Patterns, "number_times_cn")
+	for i := 0; i < len(up); i++ {
+		if checkX {
+			if v, ok := parseNumberRateAt(up, i, "X", rf.IncludeIntegerOne); ok && (!matched || v > best) {
+				best, matched = v, true
+			}
+		}
+		if checkCN {
+			if v, ok := parseNumberRateAt(up, i, "倍", rf.IncludeIntegerOne); ok && (!matched || v > best) {
+				best, matched = v, true
+			}
+		}
+	}
+	return best, matched
+}
+
+func rateFilterAction(tag string, matrix RegionMatrixPolicy) string {
+	rf := matrix.RateFilter
+	if !rf.Enabled || rf.Scope == "none" {
+		return "keep"
+	}
+	val, matched := parseMaxRate(tag, rf)
+	if !matched {
+		return "keep"
+	}
+	hit := val >= rf.Threshold
+	if rf.Operator == ">" {
+		hit = val > rf.Threshold
+	}
+	if !hit {
+		return "keep"
+	}
+	highAction := rf.MatchedHighRateAction
+	if highAction != "raw" {
+		highAction = "drop"
+	}
+	if rf.Scope == "all" {
+		return highAction
+	}
+	for _, reg := range rf.MatchedRegions {
+		if matchesAnyKeyword(tag, matrix.RegionKeywords[reg]) {
+			return highAction
+		}
+	}
+	if rf.UnmatchedAction == "drop" {
+		return "drop"
+	}
+	return "keep"
 }
 
 func appendUnique(dst []string, val string) []string {
@@ -141,8 +324,25 @@ func appendUnique(dst []string, val string) []string {
 	return append(dst, val)
 }
 
-// CompileTemplate implements NexProxy's template-driven compilation pipeline:
-// main-profile.json (TUN/DNS/route untouched) + node injection + x_rule selector expansion + ruleset localization + x_* strip.
+func orderedRegions(matrix RegionMatrixPolicy) []string {
+	var out []string
+	for _, r := range matrix.RegionOrder {
+		if _, ok := matrix.RegionKeywords[r]; ok {
+			out = appendUnique(out, r)
+		}
+	}
+	var extra []string
+	for r := range matrix.RegionKeywords {
+		extra = append(extra, r)
+	}
+	sort.Strings(extra)
+	for _, r := range extra {
+		out = appendUnique(out, r)
+	}
+	return out
+}
+
+// CompileTemplate implements NexProxy's complete template-driven compilation pipeline.
 func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 	profileRaw := strings.TrimSpace(in.ProfileJSON)
 	if profileRaw == "" {
@@ -170,39 +370,56 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 	var warnings []string
 	var activeNodes []convert.NodeIR
 	var compiledNodeOutbounds []map[string]any
+	skippedInactive := 0
 	skippedBanned := 0
 	skippedHighRate := 0
 	usedTags := map[string]bool{}
 
-	// Reserve template outbound tags
+	// Reserve template outbound tags & discover direct / main selector / manual consumers
 	templateOutbounds, _ := doc["outbounds"].([]any)
 	directTag := ""
 	mainSelectorTag := ""
+	manualConsumers := map[string]bool{}
 	for _, it := range templateOutbounds {
-		if m, ok := it.(map[string]any); ok {
-			if tag, _ := m["tag"].(string); tag != "" {
-				usedTags[tag] = true
-				if t, _ := m["type"].(string); t == "direct" && directTag == "" {
-					directTag = tag
+		m, ok := it.(map[string]any)
+		if !ok {
+			continue
+		}
+		tag, _ := m["tag"].(string)
+		typ, _ := m["type"].(string)
+		if tag != "" {
+			usedTags[tag] = true
+			if typ == "direct" && directTag == "" {
+				directTag = tag
+			}
+			if typ == "selector" {
+				if xr, _ := m["x_rule"].(string); xr == "main" {
+					mainSelectorTag = tag
+				} else if mainSelectorTag == "" {
+					mainSelectorTag = tag
 				}
-				if t, _ := m["type"].(string); t == "selector" {
-					if xr, _ := m["x_rule"].(string); xr == "main" {
-						mainSelectorTag = tag
-					} else if mainSelectorTag == "" {
-						mainSelectorTag = tag
+				if obs, ok := m["outbounds"].([]any); ok {
+					for _, sub := range obs {
+						if s, ok := sub.(string); ok && s == ManualSelectorTag {
+							manualConsumers[tag] = true
+						}
 					}
 				}
 			}
 		}
 	}
 
-	// 1. Filter & compile nodes
+	// 1. Filter & compile nodes (inactive source -> banned -> rate_filter drop)
 	for _, n := range in.Nodes {
+		if len(in.EnabledSourceIDs) > 0 && n.Source != "" && !in.EnabledSourceIDs[n.Source] {
+			skippedInactive++
+			continue
+		}
 		if matchBanned(n.Name, matrix.BannedKeywords) {
 			skippedBanned++
 			continue
 		}
-		if isHighRate(n.Name, matrix.RateFilter) {
+		if rateFilterAction(n.Name, matrix) == "drop" {
 			skippedHighRate++
 			continue
 		}
@@ -220,45 +437,43 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 		compiledNodeOutbounds = append(compiledNodeOutbounds, ob)
 	}
 
-	// 2. Build region urltest groups (grouped by source x region when multiple sources exist, or by region)
+	// 2. Build region urltest groups (per enabled source x allowed region, excluding rate_filter raw/drop)
 	regionGroups := make([]map[string]any, 0)
 	regionGroupTags := make([]string, 0)
 	regionToGroupTags := map[string][]string{}
 	matchedNodeTags := map[string]bool{}
+	regions := orderedRegions(matrix)
 
-	// Deterministic region iteration
-	regions := append([]string(nil), regionOrder...)
-	for r := range matrix.RegionKeywords {
-		regions = appendUnique(regions, r)
-	}
-
-	// Group nodes by source_id
-	sourceIDs := []string{}
 	bySource := map[string][]convert.NodeIR{}
+	var sourceIDs []string
+	for _, sid := range in.SourceOrder {
+		sourceIDs = appendUnique(sourceIDs, sid)
+	}
 	for _, n := range activeNodes {
 		sid := n.Source
 		if sid == "" {
 			sid = "manual"
 		}
-		if _, ok := bySource[sid]; !ok {
-			sourceIDs = append(sourceIDs, sid)
-		}
+		sourceIDs = appendUnique(sourceIDs, sid)
 		bySource[sid] = append(bySource[sid], n)
 	}
-	sort.Strings(sourceIDs)
 
 	for _, sid := range sourceIDs {
+		srcNodes := bySource[sid]
+		if len(srcNodes) == 0 {
+			continue
+		}
 		srcName := in.SourceNames[sid]
 		if strings.TrimSpace(srcName) == "" {
 			srcName = sid
 		}
-		allowed := in.SourceRegions[sid]
+		allowed, hasAllowed := in.SourceRegions[sid]
 		for _, reg := range regions {
 			kws := matrix.RegionKeywords[reg]
 			if len(kws) == 0 {
 				continue
 			}
-			if len(allowed) > 0 {
+			if hasAllowed {
 				okReg := false
 				for _, ar := range allowed {
 					if ar == reg {
@@ -271,8 +486,12 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 				}
 			}
 			var members []string
-			for _, n := range bySource[sid] {
-				if matchesRegion(n.Name, kws) {
+			for _, n := range srcNodes {
+				// Exclude high-rate "raw" nodes from urltest auto-selection
+				if act := rateFilterAction(n.Name, matrix); act == "drop" || act == "raw" {
+					continue
+				}
+				if matchesAnyKeyword(n.Name, kws) {
 					members = appendUnique(members, n.Name)
 				}
 			}
@@ -306,32 +525,171 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 	}
 
 	var unmatchedNodes []string
-	var allNodeTags []string
 	for _, n := range activeNodes {
-		allNodeTags = appendUnique(allNodeTags, n.Name)
 		if !matchedNodeTags[n.Name] {
 			unmatchedNodes = appendUnique(unmatchedNodes, n.Name)
 		}
 	}
 
-	// Optional manual selector containing all nodes (or direct fallback)
+	// 3. Dedicated DNS urltest group ("📡 dns-out") & detour routing
+	var dnsGroup map[string]any
+	dnsGroupNodes := 0
+	if matrix.DNSURLTest.Enabled && !usedTags[DNSOutboundTag] {
+		var dnsMembers []string
+		for _, n := range activeNodes {
+			if act := rateFilterAction(n.Name, matrix); act == "drop" || act == "raw" {
+				continue
+			}
+			if matchesAnyKeyword(n.Name, matrix.DNSURLTest.Keywords) {
+				dnsMembers = appendUnique(dnsMembers, n.Name)
+			}
+		}
+		if len(dnsMembers) > 0 {
+			u := matrix.DNSURLTest.URL
+			if u == "" {
+				u = matrix.URLTestURL
+			}
+			iv := matrix.DNSURLTest.Interval
+			if iv == "" {
+				iv = matrix.URLTestInterval
+			}
+			tol := matrix.DNSURLTest.Tolerance
+			if tol <= 0 {
+				tol = matrix.URLTestTol
+			}
+			dnsGroup = map[string]any{
+				"type":                        "urltest",
+				"tag":                         DNSOutboundTag,
+				"outbounds":                   dnsMembers,
+				"url":                         u,
+				"interval":                    iv,
+				"tolerance":                   tol,
+				"interrupt_exist_connections": true,
+			}
+			dnsGroupNodes = len(dnsMembers)
+			usedTags[DNSOutboundTag] = true
+		}
+	}
+	// Route all non-empty dns.servers[*].detour to 📡 dns-out (or fallback to mainSelectorTag)
+	if dnsObj, ok := doc["dns"].(map[string]any); ok {
+		if servers, ok := dnsObj["servers"].([]any); ok {
+			detourTarget := mainSelectorTag
+			if dnsGroup != nil {
+				detourTarget = DNSOutboundTag
+			}
+			for _, s := range servers {
+				if sm, ok := s.(map[string]any); ok {
+					if cur, _ := sm["detour"].(string); strings.TrimSpace(cur) != "" && detourTarget != "" {
+						sm["detour"] = detourTarget
+					}
+				}
+			}
+		}
+	}
+
+	// 4. Manual selector ("🍭 手动选择") filtered by manual_selector.keywords (fallback directTag)
 	var manualSelector map[string]any
 	if !usedTags[ManualSelectorTag] {
-		manualMembers := append([]string(nil), allNodeTags...)
+		var manualMembers []string
+		if len(matrix.ManualSelector.Keywords) > 0 {
+			for _, n := range activeNodes {
+				if matchesAnyKeyword(n.Name, matrix.ManualSelector.Keywords) {
+					manualMembers = appendUnique(manualMembers, n.Name)
+				}
+			}
+		}
 		if len(manualMembers) == 0 && directTag != "" {
 			manualMembers = []string{directTag}
 		}
 		if len(manualMembers) > 0 {
 			manualSelector = map[string]any{
-				"type":      "selector",
-				"tag":       ManualSelectorTag,
-				"outbounds": manualMembers,
+				"type":                        "selector",
+				"tag":                         ManualSelectorTag,
+				"outbounds":                   manualMembers,
+				"interrupt_exist_connections": true,
 			}
 			usedTags[ManualSelectorTag] = true
 		}
 	}
 
-	// 3. Inject template selectors by x_rule (aligned with upstream generator_selectors.uc)
+	// 5. Source dedicated / profile DNS injection & node domain_resolver binding
+	dedicatedDNSCnt := 0
+	assignedDNSNodes := 0
+	if len(in.SourceDNS) > 0 {
+		dnsObj, _ := doc["dns"].(map[string]any)
+		if dnsObj != nil {
+			servers, _ := dnsObj["servers"].([]any)
+			existingDNSTags := map[string]bool{}
+			for _, s := range servers {
+				if sm, ok := s.(map[string]any); ok {
+					if t, _ := sm["tag"].(string); t != "" {
+						existingDNSTags[t] = true
+					}
+				}
+			}
+			srcDNSTagMap := map[string]string{}
+			for sid, cfg := range in.SourceDNS {
+				if cfg == nil || cfg.Mode == "" || cfg.Mode == "none" {
+					continue
+				}
+				if len(in.EnabledSourceIDs) > 0 && !in.EnabledSourceIDs[sid] {
+					continue
+				}
+				if cfg.Mode == "profile" {
+					if cfg.Tag != "" && existingDNSTags[cfg.Tag] {
+						srcDNSTagMap[sid] = cfg.Tag
+					}
+					continue
+				}
+				if cfg.Mode == "dedicated" && strings.TrimSpace(cfg.Server) != "" {
+					tag := strings.TrimSpace(cfg.Tag)
+					if tag == "" {
+						tag = "dns-src-" + sid
+					}
+					if existingDNSTags[tag] {
+						return CompileOutput{}, fmt.Errorf("订阅源专用 DNS 标签 %q 与模板已有 DNS 冲突", tag)
+					}
+					typ := cfg.Type
+					if typ == "" {
+						typ = "https"
+					}
+					entry := map[string]any{
+						"tag":    tag,
+						"type":   typ,
+						"server": strings.TrimSpace(cfg.Server),
+					}
+					if cfg.ServerPort > 0 {
+						entry["server_port"] = cfg.ServerPort
+					}
+					if strings.TrimSpace(cfg.Path) != "" {
+						entry["path"] = strings.TrimSpace(cfg.Path)
+					}
+					if strings.TrimSpace(cfg.Detour) != "" {
+						entry["detour"] = strings.TrimSpace(cfg.Detour)
+					}
+					if strings.TrimSpace(cfg.DomainResolver) != "" {
+						entry["domain_resolver"] = strings.TrimSpace(cfg.DomainResolver)
+					}
+					if strings.TrimSpace(cfg.Strategy) != "" {
+						entry["strategy"] = strings.TrimSpace(cfg.Strategy)
+					}
+					servers = append(servers, entry)
+					existingDNSTags[tag] = true
+					srcDNSTagMap[sid] = tag
+					dedicatedDNSCnt++
+				}
+			}
+			dnsObj["servers"] = servers
+			for i, n := range activeNodes {
+				if tag, ok := srcDNSTagMap[n.Source]; ok && tag != "" {
+					compiledNodeOutbounds[i]["domain_resolver"] = tag
+					assignedDNSNodes++
+				}
+			}
+		}
+	}
+
+	// 6. Inject template selectors by x_rule
 	injectedSelectors := 0
 	for _, it := range templateOutbounds {
 		ob, ok := it.(map[string]any)
@@ -352,9 +710,6 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 			for _, ut := range unmatchedNodes {
 				next = appendUnique(next, ut)
 			}
-			if manualSelector != nil {
-				next = appendUnique(next, ManualSelectorTag)
-			}
 			if len(next) == 0 && directTag != "" {
 				next = []string{directTag}
 				warnings = append(warnings, fmt.Sprintf("主选择器 %s 当前无可用节点，已自动兜底 %s", tag, directTag))
@@ -368,13 +723,9 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 
 		switch {
 		case xRule == "" || xRule == "keep":
-			// Ensure selectors without outbounds (e.g. Netflix/Hamivideo) still have a valid fallback member
 			if cur, ok := ob["outbounds"].([]any); !ok || len(cur) == 0 {
 				next := appendUnique(nil, mainSelectorTag)
-				for _, gt := range regionGroupTags {
-					next = appendUnique(next, gt)
-				}
-				if manualSelector != nil {
+				if manualConsumers[tag] && manualSelector != nil {
 					next = appendUnique(next, ManualSelectorTag)
 				}
 				ob["outbounds"] = next
@@ -386,7 +737,7 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 			for _, gt := range regionGroupTags {
 				next = appendUnique(next, gt)
 			}
-			if manualSelector != nil {
+			if manualConsumers[tag] && manualSelector != nil {
 				next = appendUnique(next, ManualSelectorTag)
 			}
 			if len(next) > 0 {
@@ -405,13 +756,8 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 					next = appendUnique(next, gt)
 				}
 			}
-			// Preserve explicit template reference to manual selector if declared
-			if cur, ok := ob["outbounds"].([]any); ok {
-				for _, item := range cur {
-					if s, ok := item.(string); ok && s == ManualSelectorTag && manualSelector != nil {
-						next = appendUnique(next, ManualSelectorTag)
-					}
-				}
+			if manualConsumers[tag] && manualSelector != nil {
+				next = appendUnique(next, ManualSelectorTag)
 			}
 			if len(next) > 0 {
 				ob["outbounds"] = next
@@ -425,6 +771,9 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 					next = appendUnique(next, gt)
 				}
 			}
+			if manualConsumers[tag] && manualSelector != nil {
+				next = appendUnique(next, ManualSelectorTag)
+			}
 			if len(next) > 0 {
 				ob["outbounds"] = next
 				injectedSelectors++
@@ -432,8 +781,8 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 		}
 	}
 
-	// 4. Merge outbounds: template outbounds + region urltest groups + manual selector + compiled nodes
-	mergedOutbounds := make([]any, 0, len(templateOutbounds)+len(regionGroups)+len(compiledNodeOutbounds)+1)
+	// 7. Merge outbounds in exact upstream order: template -> region groups -> dns-out -> manual -> nodes
+	mergedOutbounds := make([]any, 0, len(templateOutbounds)+len(regionGroups)+len(compiledNodeOutbounds)+2)
 	for _, it := range templateOutbounds {
 		if ob, ok := it.(map[string]any); ok {
 			delete(ob, "x_rule")
@@ -448,6 +797,9 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 	for _, rg := range regionGroups {
 		mergedOutbounds = append(mergedOutbounds, rg)
 	}
+	if dnsGroup != nil {
+		mergedOutbounds = append(mergedOutbounds, dnsGroup)
+	}
 	if manualSelector != nil {
 		mergedOutbounds = append(mergedOutbounds, manualSelector)
 	}
@@ -456,7 +808,7 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 	}
 	doc["outbounds"] = mergedOutbounds
 
-	// 5. Localize route.rule_set per ruleset mode (auto | local | remote)
+	// 8. Localize route.rule_set per ruleset mode (auto | local | remote)
 	rsMode := in.RuleSetMode
 	if rsMode != "remote" && rsMode != "local" {
 		rsMode = "auto"
@@ -571,7 +923,7 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 		}
 	}
 
-	// 6. Ensure control-plane local mixed inbound (127.0.0.1:7890) if not already declared in template
+	// 9. Ensure control-plane local mixed inbound (127.0.0.1:7890) if absent
 	if inbounds, ok := doc["inbounds"].([]any); ok {
 		hasMixed := false
 		for _, it := range inbounds {
@@ -593,7 +945,7 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 		}
 	}
 
-	// 7. Inject official sing-box API service (default) & experimental.clash_api from PanelSettings
+	// 10. Inject official sing-box API service & experimental.clash_api
 	if in.Panel.SingBoxAPIEnabled && strings.TrimSpace(in.Panel.SingBoxAPIListen) != "" {
 		host, portStr, splitErr := strings.Cut(strings.TrimSpace(in.Panel.SingBoxAPIListen), ":")
 		if splitErr && host != "" {
@@ -647,9 +999,13 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 		ConfigJSON:        string(raw),
 		SHA256:            hex.EncodeToString(sum[:]),
 		NodeCount:         len(compiledNodeOutbounds),
+		SkippedInactive:   skippedInactive,
 		SkippedBanned:     skippedBanned,
 		SkippedHighRate:   skippedHighRate,
 		RegionGroupCount:  len(regionGroups),
+		DNSGroupNodes:     dnsGroupNodes,
+		DedicatedDNSCnt:   dedicatedDNSCnt,
+		AssignedDNSNodes:  assignedDNSNodes,
 		InjectedSelectors: injectedSelectors,
 		RuleSetLocalized:  rsLocalized,
 		RuleSetRemote:     rsRemote,
@@ -770,7 +1126,6 @@ func (m *Manager) SaveMatrixPolicy(p RegionMatrixPolicy) (RegionMatrixPolicy, er
 	return p, nil
 }
 
-// GenerateCandidate compiles main-profile.json + nodes + rulesets and atomically writes candidate.json.
 func (m *Manager) GenerateCandidate(in TemplateCompileInput) (CompileOutput, error) {
 	out, err := CompileTemplate(in)
 	if err != nil {
@@ -791,7 +1146,6 @@ func (m *Manager) GenerateCandidate(in TemplateCompileInput) (CompileOutput, err
 	return out, nil
 }
 
-// CheckCandidate validates candidate.json with JSON parse + `sing-box check -c candidate.json` when installed.
 func (m *Manager) CheckCandidate(ctx context.Context, singBoxBin string) (checkedByCore bool, checkOut string, err error) {
 	raw, rErr := os.ReadFile(m.candidatePath())
 	if rErr != nil {
@@ -821,8 +1175,6 @@ func (m *Manager) CheckCandidate(ctx context.Context, singBoxBin string) (checke
 	return false, "JSON 语法校验通过（本机暂未检测到 sing-box 内核）", nil
 }
 
-// ApplyCandidate verifies candidate.json, backs up active.json -> last_good.json, atomically swaps active.json,
-// runs optional onRestart hook, and automatically rolls back to last_good.json if restart fails.
 func (m *Manager) ApplyCandidate(ctx context.Context, singBoxBin string, onRestart func(ctx context.Context, activePath string) error) (ProfileStatus, error) {
 	if _, _, err := m.CheckCandidate(ctx, singBoxBin); err != nil {
 		m.saveApplyMeta("check_failed", err.Error())
@@ -869,7 +1221,6 @@ func (m *Manager) ApplyCandidate(ctx context.Context, singBoxBin string, onResta
 	return m.Status(), nil
 }
 
-// OneClickApply runs the full 3-stage pipeline: Generate -> Check -> Apply (with auto-rollback).
 func (m *Manager) OneClickApply(ctx context.Context, in TemplateCompileInput, singBoxBin string, onRestart func(ctx context.Context, activePath string) error) (CompileOutput, ProfileStatus, error) {
 	out, err := m.GenerateCandidate(in)
 	if err != nil {
@@ -888,7 +1239,6 @@ func (m *Manager) OneClickApply(ctx context.Context, in TemplateCompileInput, si
 	return out, st, nil
 }
 
-// Rollback atomically restores last_good.json to active.json and optionally restarts runtime.
 func (m *Manager) Rollback(ctx context.Context, onRestart func(ctx context.Context, activePath string) error) (ProfileStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -1,7 +1,13 @@
 package coremgr
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -76,5 +82,112 @@ func TestBinaryUpgradeAutoRollbackAndManualRollback(t *testing.T) {
 	rb, err := mgr.RollbackBinary(context.Background())
 	if err != nil || !rb.OK || !rb.RolledBack {
 		t.Fatalf("manual rollback failed: %+v err=%v", rb, err)
+	}
+}
+
+func makeTestTarGz(t *testing.T, name string, content []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gw)
+	if err := tw.WriteHeader(&tar.Header{
+		Name: name,
+		Mode: 0o755,
+		Size: int64(len(content)),
+	}); err != nil {
+		t.Fatalf("tar header: %v", err)
+	}
+	if _, err := tw.Write(content); err != nil {
+		t.Fatalf("tar write: %v", err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("tar close: %v", err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatalf("gzip close: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestOnlineCheckAndUpgradeWithAutoRollback(t *testing.T) {
+	goodArchive := makeTestTarGz(t, "sing-box-1.15.2-linux-amd64/sing-box", []byte("#!/bin/sh\necho 'sing-box version 1.15.2'\n"))
+	badArchive := makeTestTarGz(t, "sing-box-1.15.3-beta-linux-amd64/sing-box", []byte("#!/bin/sh\necho 'broken' >&2\nexit 1\n"))
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases":
+			rels := []ghRelease{
+				{
+					TagName:     "v1.15.3-beta.1",
+					Prerelease:  true,
+					PublishedAt: "2026-12-31T00:00:00Z",
+					Assets: []ghReleaseAsset{
+						{Name: "sing-box-1.15.3-beta.1-linux-amd64.tar.gz", BrowserDownloadURL: srv.URL + "/bad.tar.gz", Size: int64(len(badArchive))},
+					},
+				},
+				{
+					TagName:     "v1.15.2",
+					Prerelease:  false,
+					PublishedAt: "2026-12-30T00:00:00Z",
+					Assets: []ghReleaseAsset{
+						{Name: "sing-box-1.15.2-linux-amd64.tar.gz", BrowserDownloadURL: srv.URL + "/good.tar.gz", Size: int64(len(goodArchive))},
+					},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(rels)
+		case "/good.tar.gz":
+			_, _ = w.Write(goodArchive)
+		case "/bad.tar.gz":
+			_, _ = w.Write(badArchive)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	mgr := NewManager(storage.NewDomainStore(dir))
+	mgr.BinaryPath = filepath.Join(dir, "sing-box")
+
+	// Seed v1.15.0
+	if _, err := mgr.UpgradeBinaryFromBytes(context.Background(), []byte("#!/bin/sh\necho 'sing-box version 1.15.0'\n"), ""); err != nil {
+		t.Fatalf("seed v1.15.0: %v", err)
+	}
+
+	// Stable channel must skip prerelease and pick v1.15.2
+	if _, err := mgr.SaveSource(SingBoxSourceConfig{
+		Channel:      "stable",
+		URL:          srv.URL + "/releases",
+		OutboundMode: "direct_wan",
+	}); err != nil {
+		t.Fatalf("SaveSource stable: %v", err)
+	}
+
+	rel, err := mgr.CheckLatestRelease(context.Background(), "")
+	if err != nil || rel.TagName != "v1.15.2" || rel.Prerelease {
+		t.Fatalf("expected stable v1.15.2, got %+v err=%v", rel, err)
+	}
+
+	res, _, err := mgr.UpgradeOnline(context.Background(), "", "")
+	if err != nil || !res.OK || !strings.Contains(res.CurrentVersion, "1.15.2") {
+		t.Fatalf("UpgradeOnline stable failed: %+v err=%v", res, err)
+	}
+
+	// Beta channel picks broken v1.15.3-beta.1 -> must fail and auto-rollback to 1.15.2!
+	if _, err := mgr.SaveSource(SingBoxSourceConfig{
+		Channel:      "beta",
+		URL:          srv.URL + "/releases",
+		OutboundMode: "direct_wan",
+	}); err != nil {
+		t.Fatalf("SaveSource beta: %v", err)
+	}
+	resBad, _, err := mgr.UpgradeOnline(context.Background(), "", "")
+	if err == nil || resBad.OK || !resBad.RolledBack {
+		t.Fatalf("expected broken beta online upgrade to auto-rollback, got %+v err=%v", resBad, err)
+	}
+	_, _, curVer, _ := mgr.ProbeBinary(context.Background(), "")
+	if !strings.Contains(curVer, "1.15.2") {
+		t.Fatalf("expected binary restored to 1.15.2 after failed beta upgrade, got %q", curVer)
 	}
 }

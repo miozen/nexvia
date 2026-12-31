@@ -265,6 +265,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/nexproxy/rulesets/policy", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("np_rulesets_policy_save")))
 	mux.HandleFunc("/api/v1/nexproxy/rulesets/sync-missing", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("np_rulesets_sync_missing")))
 	mux.HandleFunc("/api/v1/nexproxy/core/upgrade", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyOmniaPost("np_core_upgrade")))
+	mux.HandleFunc("/api/v1/nexproxy/core/upgrade-online", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyOmniaPost("np_core_upgrade_online")))
 	mux.HandleFunc("/api/v1/nexproxy/core/rollback", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyOmniaPost("np_core_rollback")))
 	mux.HandleFunc("/api/v1/nexproxy/overview/metrics", s.requireAuth(false, nil, s.proxyOmniaGet("np_overview_metrics")))
 	mux.HandleFunc("/api/v1/nexproxy/panel/state", s.handleOmniaDual("np_panel_state", "np_panel_state"))

@@ -1,10 +1,16 @@
 package coremgr
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -13,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/miozen/nexvia/internal/appplatform"
 	"github.com/miozen/nexvia/internal/nexproxy/storage"
 )
 
@@ -322,4 +329,221 @@ func (m *Manager) RollbackBinary(ctx context.Context) (BinaryUpgradeResult, erro
 		SHA256:         hex.EncodeToString(sum[:]),
 		Message:        fmt.Sprintf("已回滚至上一版本内核：%s", curVer),
 	}, nil
+}
+
+// ReleaseInfo describes a resolved upstream sing-box release artifact.
+type ReleaseInfo struct {
+	TagName     string `json:"tag_name"`
+	Name        string `json:"name,omitempty"`
+	Prerelease  bool   `json:"prerelease"`
+	PublishedAt string `json:"published_at,omitempty"`
+	AssetName   string `json:"asset_name"`
+	DownloadURL string `json:"download_url"`
+	AssetSize   int64  `json:"asset_size,omitempty"`
+	Channel     string `json:"channel"`
+}
+
+type ghReleaseAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+	Size               int64  `json:"size"`
+}
+
+type ghRelease struct {
+	TagName     string           `json:"tag_name"`
+	Name        string           `json:"name"`
+	Draft       bool             `json:"draft"`
+	Prerelease  bool             `json:"prerelease"`
+	PublishedAt string           `json:"published_at"`
+	Assets      []ghReleaseAsset `json:"assets"`
+}
+
+func (m *Manager) buildSourceClient(src SingBoxSourceConfig, explicitProxyURL string, timeout time.Duration) (*http.Client, error) {
+	proxyURL := strings.TrimSpace(explicitProxyURL)
+	if src.OutboundMode == "strict_proxy" && proxyURL == "" {
+		proxyURL = "http://127.0.0.1:7890"
+	}
+	client, _, err := appplatform.BuildIsolatedHTTPClient(appplatform.OutboundPullPolicy{
+		Mode:     src.OutboundMode,
+		ProxyURL: proxyURL,
+	}, timeout)
+	if err != nil {
+		return nil, fmt.Errorf("出站策略 %s 不可用（拒绝降级）: %w", src.OutboundMode, err)
+	}
+	return client, nil
+}
+
+func applyMirrorPrefix(rawURL, mirrorPrefix string) string {
+	mp := strings.TrimSpace(mirrorPrefix)
+	if mp == "" || strings.HasPrefix(rawURL, mp) {
+		return rawURL
+	}
+	if !strings.HasSuffix(mp, "/") {
+		mp += "/"
+	}
+	return mp + rawURL
+}
+
+func pickLinuxAMD64Asset(assets []ghReleaseAsset) *ghReleaseAsset {
+	var fallback *ghReleaseAsset
+	for i := range assets {
+		name := strings.ToLower(assets[i].Name)
+		if !strings.Contains(name, "linux-amd64") || !strings.HasSuffix(name, ".tar.gz") {
+			continue
+		}
+		if strings.Contains(name, "musl") || strings.Contains(name, "legacy") || strings.Contains(name, "v3") {
+			if fallback == nil {
+				fallback = &assets[i]
+			}
+			continue
+		}
+		return &assets[i]
+	}
+	return fallback
+}
+
+// CheckLatestRelease queries the configured sing-box release source using strict outbound isolation.
+func (m *Manager) CheckLatestRelease(ctx context.Context, explicitProxyURL string) (ReleaseInfo, error) {
+	src := m.GetSource()
+	if src.Channel == "offline" {
+		return ReleaseInfo{}, fmt.Errorf("当前更新通道为仅离线安装，请切换为稳定版或测试版后再在线检查")
+	}
+	client, err := m.buildSourceClient(src, explicitProxyURL, 20*time.Second)
+	if err != nil {
+		return ReleaseInfo{}, err
+	}
+
+	reqURL := strings.TrimSpace(src.URL)
+	if reqURL == "" {
+		reqURL = DefaultSingBoxReleaseAPI
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return ReleaseInfo{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "NexProxy/1.0")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return ReleaseInfo{}, fmt.Errorf("检查最新内核版本失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ReleaseInfo{}, fmt.Errorf("更新源返回 HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return ReleaseInfo{}, err
+	}
+
+	var releases []ghRelease
+	if err := json.Unmarshal(body, &releases); err != nil {
+		var single ghRelease
+		if err2 := json.Unmarshal(body, &single); err2 != nil || single.TagName == "" {
+			return ReleaseInfo{}, fmt.Errorf("无法解析更新源 JSON: %w", err)
+		}
+		releases = []ghRelease{single}
+	}
+
+	for _, rel := range releases {
+		if rel.Draft {
+			continue
+		}
+		if src.Channel == "stable" && rel.Prerelease {
+			continue
+		}
+		asset := pickLinuxAMD64Asset(rel.Assets)
+		if asset == nil {
+			continue
+		}
+		return ReleaseInfo{
+			TagName:     rel.TagName,
+			Name:        rel.Name,
+			Prerelease:  rel.Prerelease,
+			PublishedAt: rel.PublishedAt,
+			AssetName:   asset.Name,
+			DownloadURL: applyMirrorPrefix(asset.BrowserDownloadURL, src.MirrorPrefix),
+			AssetSize:   asset.Size,
+			Channel:     src.Channel,
+		}, nil
+	}
+	return ReleaseInfo{}, fmt.Errorf("未在更新源中找到适用于 linux-amd64 的 %s 通道发行包", src.Channel)
+}
+
+func extractSingBoxFromTarGz(raw []byte) ([]byte, error) {
+	gr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("解压 gzip 失败: %w", err)
+	}
+	defer gr.Close()
+
+	tr := tar.NewReader(gr)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("解析 tar 归档失败: %w", err)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		if filepath.Base(hdr.Name) == "sing-box" {
+			data, err := io.ReadAll(io.LimitReader(tr, 128<<20))
+			if err != nil {
+				return nil, err
+			}
+			if len(data) == 0 {
+				return nil, fmt.Errorf("归档中的 sing-box 二进制为空")
+			}
+			return data, nil
+		}
+	}
+	return nil, fmt.Errorf("归档中未找到 sing-box 可执行文件")
+}
+
+// UpgradeOnline checks the latest release, downloads the linux-amd64 tarball via strict outbound
+// isolation, extracts sing-box, and atomically upgrades with verification & auto-rollback.
+func (m *Manager) UpgradeOnline(ctx context.Context, activeConfigPath, explicitProxyURL string) (BinaryUpgradeResult, ReleaseInfo, error) {
+	rel, err := m.CheckLatestRelease(ctx, explicitProxyURL)
+	if err != nil {
+		return BinaryUpgradeResult{}, ReleaseInfo{}, err
+	}
+	src := m.GetSource()
+	client, err := m.buildSourceClient(src, explicitProxyURL, 120*time.Second)
+	if err != nil {
+		return BinaryUpgradeResult{}, rel, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rel.DownloadURL, nil)
+	if err != nil {
+		return BinaryUpgradeResult{}, rel, err
+	}
+	req.Header.Set("User-Agent", "NexProxy/1.0")
+	resp, err := client.Do(req)
+	if err != nil {
+		return BinaryUpgradeResult{}, rel, fmt.Errorf("下载内核发行包失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return BinaryUpgradeResult{}, rel, fmt.Errorf("下载内核返回 HTTP %d", resp.StatusCode)
+	}
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, 128<<20))
+	if err != nil || len(payload) == 0 {
+		return BinaryUpgradeResult{}, rel, fmt.Errorf("内核发行包读取失败或为空")
+	}
+
+	var binBytes []byte
+	if strings.HasSuffix(strings.ToLower(rel.AssetName), ".tar.gz") || strings.HasSuffix(strings.ToLower(rel.DownloadURL), ".tgz") {
+		binBytes, err = extractSingBoxFromTarGz(payload)
+		if err != nil {
+			return BinaryUpgradeResult{}, rel, err
+		}
+	} else {
+		binBytes = payload
+	}
+
+	res, err := m.UpgradeBinaryFromBytes(ctx, binBytes, activeConfigPath)
+	return res, rel, err
 }

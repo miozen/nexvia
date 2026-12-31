@@ -776,6 +776,12 @@ paths:
       responses:
         "200":
           description: Upgrade result
+  /api/v1/nexproxy/core/upgrade-online:
+    post:
+      summary: Check latest sing-box release or download and upgrade online with automatic rollback on failure (superadmin)
+      responses:
+        "200":
+          description: Latest release info or online upgrade result
   /api/v1/nexproxy/core/rollback:
     post:
       summary: Roll back sing-box binary to previous backed-up version (superadmin)

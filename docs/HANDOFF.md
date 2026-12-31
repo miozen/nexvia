@@ -1,5 +1,18 @@
 # NexVia — HANDOFF
 
+## 2026-12-31 NexProxy 逐页源码核对与前后端业务能力全量对齐检查点（WIP，独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付（逐页 100% 核对原版前后端业务逻辑并统一 NexVia UI 与产品化术语）**：
+  - `PRO-01 运行概览`（`ProxyOverviewView.vue`）：已获用户确认。
+  - `PRO-02 代理面板`（`ProxyPanelView.vue` + `internal/nexproxy/controlplane/singbox_api.go`）：已获用户确认，默认使用 `sing-box` 官方 gRPC-Web API 并支持与 Clash API 切换，已增加「打开 Zashboard」跳转按钮。
+  - `PRO-03 配置管理 → 订阅管理`（`internal/nexproxy/generator/compiler.go` + `SubscriptionsView.vue`）：完整迁移上游三阶段节点过滤（停用源 / 禁用词 / 8 项倍率过滤 `drop` 与 `raw`）、ASCII 词边界区域匹配、按订阅源×允许地区动态生成 `urltest` 组、`📡 dns-out` 自动接管 `dns.servers[*].detour` 并兜底主选择器、`🍭 手动选择`、每订阅源独立自建 DNS 注入（含表单 ↔ 高级 JSON 切换与 4 套预设）、有序操作符（卡片 ↔ 高级 JSON 切换）、统一抽屉录入远程/本地订阅，以及 `全局策略`（每区域关键词矩阵）、`自动刷新`、`节点快照与摘要`（含表格/JSON 预览）。
+  - `PRO-03 配置管理 → 配置模板`（`TemplateView.vue`）：编辑器默认隐藏 `$schema`（保存与校验自动透明保留）、移除冗余顶部提示条、统一 `直连 / 代理` 术语、视口自适应高度编辑器（支持 `Tab` 2 空格与 `Ctrl+S` 保存、提供「保存并应用」）。
+  - `PRO-03 配置管理 → 规则集`（`RuleSetsView.vue`）：补齐规则集每日定时自动更新与变更自动应用（联动 `/api/v1/nexproxy/schedule`）、搜索过滤、更新时间与统一 `直连 / 代理` 术语。
+  - `PRO-03 配置管理 → 面板设置`（`PanelSettingsView.vue`）：`sing-box API` 置为默认首选接口，其次 Clash API 兼容接口与外部控制台（Zashboard）。
+  - `PRO-04 系统维护`（`CoreUpdateView.vue` + `internal/nexproxy/coremgr/coremgr.go` + `NotifyScheduleView.vue`）：新增 `POST /api/v1/nexproxy/core/upgrade-online`（OpenAPI **221/221** 零差集），实现「检查更新」与「在线更新内核」（严格出站隔离下载 `.tar.gz`、解压校验、`version`/`check` 失败自动回滚）；离线上传改为统一 Element Plus 拖拽上传组件；统一全页 `代理 / 直连` 术语；全模块零 `Omnia` 残留。
+- **固定双轨保护**：`nexvia-base09-test9-uefi-runtime` 与 `nexvia-base09-test8-uefi-runtime` 零干扰持续运行；未操作 N3710/J4125，未构建正式 ISO，未合入 `dev`。
+
 ## 2026-12-31 NexProxy R1～R4 模板驱动架构全量重构与预览复验检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

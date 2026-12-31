@@ -201,6 +201,7 @@ func (d *Daemon) Server() *ipc.Server {
 			"np_rulesets_policy_save":     d.handleNPRuleSetsPolicySave,
 			"np_rulesets_sync_missing":    d.handleNPRuleSetsSyncMissing,
 			"np_core_upgrade":             d.handleNPCoreUpgrade,
+			"np_core_upgrade_online":      d.handleNPCoreUpgradeOnline,
 			"np_core_rollback":            d.handleNPCoreRollback,
 			"np_overview_metrics":         d.handleNPOverviewMetrics,
 			"np_panel_state":              d.handleNPPanelState,
@@ -237,25 +238,36 @@ func (d *Daemon) templateTUNInterface() string {
 func (d *Daemon) buildTemplateCompileInput() npgen.TemplateCompileInput {
 	snap, _ := d.ProfMgr.Get()
 	subs, _ := d.SubMgr.List()
+	enabledIDs := map[string]bool{}
+	srcOrder := make([]string, 0, len(subs))
 	srcNames := map[string]string{}
 	srcRegions := map[string][]string{}
+	srcDNS := map[string]*npsub.SourceDNSConfig{}
 	for _, s := range subs {
+		srcOrder = append(srcOrder, s.ID)
 		if !s.Enabled {
 			continue
 		}
+		enabledIDs[s.ID] = true
 		srcNames[s.ID] = s.Name
 		srcRegions[s.ID] = s.AllowedRegions
+		if s.DNS != nil && s.DNS.Mode != "" && s.DNS.Mode != "none" {
+			srcDNS[s.ID] = s.DNS
+		}
 	}
 	pol := d.RuleSetMgr.GetPolicy()
 	return npgen.TemplateCompileInput{
-		ProfileJSON:     snap.Content,
-		Nodes:           d.SubMgr.ListAllMergedNodes(),
-		SourceNames:     srcNames,
-		SourceRegions:   srcRegions,
-		Matrix:          d.GenMgr.GetMatrixPolicy(),
-		Panel:           d.CoreMgr.GetRuntimeSettings(),
-		RuleSetMode:     pol.Mode,
-		RuleSetCacheDir: d.RuleSetMgr.CacheDir,
+		ProfileJSON:      snap.Content,
+		Nodes:            d.SubMgr.ListAllMergedNodes(),
+		EnabledSourceIDs: enabledIDs,
+		SourceOrder:      srcOrder,
+		SourceNames:      srcNames,
+		SourceRegions:    srcRegions,
+		SourceDNS:        srcDNS,
+		Matrix:           d.GenMgr.GetMatrixPolicy(),
+		Panel:            d.CoreMgr.GetRuntimeSettings(),
+		RuleSetMode:      pol.Mode,
+		RuleSetCacheDir:  d.RuleSetMgr.CacheDir,
 	}
 }
 
@@ -575,7 +587,38 @@ func (d *Daemon) handleNPCoreUpgrade(ctx context.Context, peer ipc.PeerCred, req
 	if err != nil {
 		return nil, fmt.Errorf("内核二进制 Base64 解码失败: %w", err)
 	}
-	return d.CoreMgr.UpgradeBinaryFromBytes(ctx, raw, d.GenMgr.Status().ActivePath)
+	res, err := d.CoreMgr.UpgradeBinaryFromBytes(ctx, raw, d.GenMgr.Status().ActivePath)
+	if err != nil {
+		return nil, err
+	}
+	if d.Supervisor.Status().Running && d.GenMgr.Status().ActivePath != "" {
+		_ = d.restartRuntimeHook(ctx, d.GenMgr.Status().ActivePath)
+	}
+	return res, nil
+}
+
+func (d *Daemon) handleNPCoreUpgradeOnline(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		CheckOnly bool `json:"check_only"`
+	}
+	if len(req.Payload) > 0 {
+		_ = json.Unmarshal(req.Payload, &p)
+	}
+	if p.CheckOnly {
+		rel, err := d.CoreMgr.CheckLatestRelease(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"release": rel}, nil
+	}
+	res, rel, err := d.CoreMgr.UpgradeOnline(ctx, d.GenMgr.Status().ActivePath, "")
+	if err != nil {
+		return nil, err
+	}
+	if d.Supervisor.Status().Running && d.GenMgr.Status().ActivePath != "" {
+		_ = d.restartRuntimeHook(ctx, d.GenMgr.Status().ActivePath)
+	}
+	return map[string]any{"result": res, "release": rel, "message": res.Message}, nil
 }
 
 func (d *Daemon) handleNPCoreRollback(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

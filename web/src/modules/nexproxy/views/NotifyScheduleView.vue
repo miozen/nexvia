@@ -84,10 +84,10 @@
           <el-input v-model="notify.location_name" placeholder="NexProxy" />
         </el-form-item>
 
-        <el-form-item label="通知出站策略">
-          <el-radio-group v-model="notify.outbound_mode">
-            <el-radio-button value="strict_proxy">经代理出站（推荐）</el-radio-button>
-            <el-radio-button value="direct_wan">基础 WAN 直连</el-radio-button>
+        <el-form-item label="通知出站">
+          <el-radio-group v-model="notify.outbound_mode" size="small">
+            <el-radio-button value="strict_proxy">代理</el-radio-button>
+            <el-radio-button value="direct_wan">直连</el-radio-button>
           </el-radio-group>
         </el-form-item>
 

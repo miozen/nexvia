@@ -1,38 +1,57 @@
 <template>
   <div class="np-rulesets" v-loading="loading">
-    <!-- 策略卡片 -->
+    <!-- 策略与自动更新 -->
     <el-card shadow="never" style="margin-bottom: 14px">
       <template #header>
         <div class="np-card-head">
           <div>
-            <strong>规则集本地化策略</strong>
-            <div class="muted">自动从 main-profile.json 解析全部远程 rule_set，支持本地化缓存以加快启动与离线兜底</div>
+            <strong>规则集策略与自动更新</strong>
+            <div class="muted">管理模板声明的 .srs 规则集本地缓存、同步方式与每日定时更新</div>
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap">
-            <el-button size="small" :disabled="readonly || busy" :loading="savingPolicy" @click="savePolicy">保存策略</el-button>
-            <el-button size="small" type="primary" :disabled="readonly || busy || missingCount === 0" :loading="syncing" @click="syncMissing('')">
-              同步全部缺失（{{ missingCount }}）
+            <el-button size="small" :disabled="readonly || busy" :loading="savingPolicy" @click="saveAllSettings">保存设置</el-button>
+            <el-button size="small" type="primary" :disabled="readonly || busy || requiredCount === 0" :loading="syncing" @click="syncMissing('')">
+              {{ missingCount > 0 ? `同步缺失（${missingCount}）` : '重新同步全部' }}
             </el-button>
           </div>
         </div>
       </template>
 
-      <el-form :model="policy" label-width="110px" :disabled="readonly">
+      <el-form :model="policy" label-width="110px" :disabled="readonly" size="small">
         <el-form-item label="加载模式">
-          <el-radio-group v-model="policy.mode" size="small">
+          <el-radio-group v-model="policy.mode">
             <el-radio-button value="auto">优先本地（缺失回退远程）</el-radio-button>
-            <el-radio-button value="local">强制本地</el-radio-button>
-            <el-radio-button value="remote">保持远程</el-radio-button>
+            <el-radio-button value="local">仅用本地缓存</el-radio-button>
+            <el-radio-button value="remote">仅用远程地址</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="同步出站">
-          <el-radio-group v-model="policy.outbound_mode" size="small">
-            <el-radio-button value="strict_proxy">经代理同步</el-radio-button>
-            <el-radio-button value="direct_wan">基础 WAN 直连</el-radio-button>
+
+        <el-form-item label="拉取方式">
+          <el-radio-group v-model="policy.outbound_mode">
+            <el-radio-button value="direct_wan">直连</el-radio-button>
+            <el-radio-button value="strict_proxy">代理</el-radio-button>
           </el-radio-group>
         </el-form-item>
+
         <el-form-item label="加速前缀">
           <el-input v-model="policy.mirror_prefix" placeholder="可选，例如 https://ghfast.top/" style="max-width: 460px" />
+        </el-form-item>
+
+        <el-divider content-position="left">自动更新</el-divider>
+
+        <el-form-item label="定时自动更新">
+          <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+            <el-switch v-model="sched.ruleset_enabled" />
+            <span>每日</span>
+            <el-input-number v-model="sched.ruleset_hour" :min="0" :max="23" size="small" style="width: 96px" />
+            <span>点执行</span>
+            <el-checkbox v-model="sched.auto_apply_on_change">更新后自动重新生成并应用配置</el-checkbox>
+          </div>
+        </el-form-item>
+
+        <el-form-item v-if="schedState?.last_ruleset_run_at" label="最近同步">
+          <span class="nx-mono">{{ schedState.last_ruleset_run_at }}</span>
+          <span v-if="schedState.last_ruleset_result" class="muted" style="margin-left: 8px">{{ schedState.last_ruleset_result }}</span>
         </el-form-item>
       </el-form>
     </el-card>
@@ -42,7 +61,7 @@
       <template #header>
         <div class="np-card-head">
           <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-            <strong>模板所需规则集清单</strong>
+            <strong>模板规则集清单</strong>
             <StatusBadge
               :tone="missingCount === 0 ? 'ok' : 'warn'"
               :label="`已就绪 ${readyCount} / ${requiredCount}`"
@@ -53,7 +72,16 @@
               <el-radio-button value="ready">已就绪 ({{ readyCount }})</el-radio-button>
             </el-radio-group>
           </div>
-          <el-button size="small" :loading="loading" @click="loadInventory">刷新</el-button>
+          <div style="display: flex; align-items: center; gap: 8px">
+            <el-input
+              v-model="searchText"
+              size="small"
+              clearable
+              placeholder="搜索规则集标识..."
+              style="width: 190px"
+            />
+            <el-button size="small" :loading="loading" @click="loadAll">刷新</el-button>
+          </div>
         </div>
       </template>
 
@@ -63,22 +91,27 @@
             <span class="nx-mono">{{ row.tag }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
+        <el-table-column label="状态" width="96">
           <template #default="{ row }">
-            <StatusBadge :tone="row.ready ? 'ok' : 'warn'" :label="row.ready ? '已本地化' : '未缓存'" />
+            <StatusBadge :tone="row.ready ? 'ok' : 'warn'" :label="row.ready ? '已就绪' : '缺失'" />
           </template>
         </el-table-column>
-        <el-table-column label="本地大小" width="100" align="right">
+        <el-table-column label="本地大小" width="96" align="right">
           <template #default="{ row }">
             <span class="nx-mono">{{ row.ready ? formatSize(row.size_bytes) : '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="url" label="来源地址" min-width="260" show-overflow-tooltip>
+        <el-table-column label="更新时间" width="160">
+          <template #default="{ row }">
+            <span class="nx-mono muted">{{ row.updated_at ? row.updated_at.replace('T', ' ').replace('Z', '') : '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="url" label="来源地址" min-width="240" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="nx-mono muted">{{ row.url }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="90" align="center">
+        <el-table-column label="操作" width="84" align="center">
           <template #default="{ row }">
             <el-button size="small" link type="primary" :disabled="readonly || busy" @click="syncMissing(row.tag)">同步</el-button>
           </template>
@@ -107,17 +140,34 @@ const readyCount = ref(0)
 const missingCount = ref(0)
 const items = ref<any[]>([])
 const filterMode = ref<'all' | 'missing' | 'ready'>('all')
+const searchText = ref('')
 
 const policy = reactive({
   mode: 'auto',
-  outbound_mode: 'strict_proxy',
+  outbound_mode: 'direct_wan',
   mirror_prefix: '',
 })
 
+const sched = reactive({
+  sub_enabled: false,
+  sub_hour: 4,
+  sub_run_on_boot: false,
+  ruleset_enabled: false,
+  ruleset_hour: 4,
+  auto_apply_on_change: false,
+})
+const schedState = ref<any>(null)
+
 const filteredItems = computed(() => {
-  if (filterMode.value === 'missing') return items.value.filter((i) => !i.ready)
-  if (filterMode.value === 'ready') return items.value.filter((i) => i.ready)
-  return items.value
+  const kw = searchText.value.trim().toLowerCase()
+  return items.value.filter((i) => {
+    if (filterMode.value === 'missing' && i.ready) return false
+    if (filterMode.value === 'ready' && !i.ready) return false
+    if (kw && !String(i.tag || '').toLowerCase().includes(kw) && !String(i.url || '').toLowerCase().includes(kw)) {
+      return false
+    }
+    return true
+  })
 })
 
 function formatSize(n?: number): string {
@@ -127,15 +177,20 @@ function formatSize(n?: number): string {
   return `${b} B`
 }
 
-async function loadInventory() {
+async function loadAll() {
   loading.value = true
   try {
-    const res = await apiRequest<any>('/api/v1/nexproxy/rulesets/inventory')
-    requiredCount.value = res?.required_count || 0
-    readyCount.value = res?.ready_count || 0
-    missingCount.value = res?.missing_count || 0
-    items.value = res?.items || []
-    if (res?.policy) Object.assign(policy, res.policy)
+    const [invRes, schedRes] = await Promise.all([
+      apiRequest<any>('/api/v1/nexproxy/rulesets/inventory'),
+      apiRequest<any>('/api/v1/nexproxy/schedule').catch(() => null),
+    ])
+    requiredCount.value = invRes?.required_count || 0
+    readyCount.value = invRes?.ready_count || 0
+    missingCount.value = invRes?.missing_count || 0
+    items.value = invRes?.items || []
+    if (invRes?.policy) Object.assign(policy, invRes.policy)
+    if (schedRes?.config) Object.assign(sched, schedRes.config)
+    schedState.value = schedRes?.state || null
   } catch (e: any) {
     notifyError('读取规则集清单失败', formatErrorMessage(e))
   } finally {
@@ -143,17 +198,23 @@ async function loadInventory() {
   }
 }
 
-async function savePolicy() {
+async function saveAllSettings() {
   savingPolicy.value = true
   try {
-    const res = await apiRequest<any>('/api/v1/nexproxy/rulesets/policy', {
-      method: 'POST',
-      body: JSON.stringify({ ...policy }),
-    })
-    if (res) Object.assign(policy, res)
-    notifySuccess('已保存规则集策略')
+    const [polRes] = await Promise.all([
+      apiRequest<any>('/api/v1/nexproxy/rulesets/policy', {
+        method: 'POST',
+        body: JSON.stringify({ ...policy }),
+      }),
+      apiRequest('/api/v1/nexproxy/schedule', {
+        method: 'POST',
+        body: JSON.stringify({ ...sched }),
+      }),
+    ])
+    if (polRes) Object.assign(policy, polRes)
+    notifySuccess('已保存规则集策略与自动更新设置')
   } catch (e: any) {
-    notifyError('保存规则集策略失败', formatErrorMessage(e))
+    notifyError('保存规则集设置失败', formatErrorMessage(e))
   } finally {
     savingPolicy.value = false
   }
@@ -184,7 +245,7 @@ async function syncMissing(tag: string) {
   }
 }
 
-onMounted(loadInventory)
+onMounted(loadAll)
 </script>
 
 <style scoped>
