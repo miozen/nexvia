@@ -102,8 +102,15 @@
         <slot />
       </div>
 
-      <!-- 底部统一部署配置入口（跳往组件管理中心对应应用抽屉） -->
-      <div class="ext-deploy-footer" role="button" tabindex="0" @click="goToDeployConfig" @keyup.enter="goToDeployConfig">
+      <!-- 底部统一部署配置入口（仅在运行管理页展示，跳往组件管理中心对应应用抽屉） -->
+      <div
+        v-if="showDeployFooter !== false"
+        class="ext-deploy-footer"
+        role="button"
+        tabindex="0"
+        @click="goToDeployConfig"
+        @keyup.enter="goToDeployConfig"
+      >
         <div class="ext-deploy-left">
           <NxIcon name="edit" :size="16" />
           <div>
@@ -141,6 +148,7 @@ const props = defineProps<{
   notReadyHint?: string
   primaryActionLabel?: string
   primaryActionHref?: string
+  showDeployFooter?: boolean
 }>()
 
 const emit = defineEmits<{

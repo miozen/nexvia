@@ -69,6 +69,7 @@
         :enabled="autostartEnabled"
         :primary-action-label="entry.mode === 'independent_webui' && managementHref ? `打开 ${entry.display_name}` : ''"
         :primary-action-href="entry.mode === 'independent_webui' ? managementHref : ''"
+        :show-deploy-footer="genericTab === 'runtime'"
         @refresh="reloadGenericMeta"
         @navigate="(id) => emit('navigate', id)"
       >

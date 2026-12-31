@@ -13,6 +13,7 @@
     :uptime="status?.uptime"
     :cpu-percent="status?.cpu_percent"
     :memory-usage="status?.memory_usage"
+    :show-deploy-footer="activeTab === 'runtime'"
     not-ready-hint="请先在组件管理中心完成 Docker 安装与 Compose 部署"
     primary-action-label="打开 Sub-Store"
     :primary-action-href="status?.open_url || ''"
@@ -92,7 +93,7 @@
             <el-button size="small" :loading="diagBusy" @click="loadLogs">刷新日志</el-button>
           </div>
         </div>
-        <pre class="nx-terminal-box" style="min-height: 240px">{{ logOutput || '暂无容器日志，启动服务后点击刷新查看。' }}</pre>
+        <pre class="nx-terminal-box nx-terminal-fill">{{ logOutput || '暂无容器日志，启动服务后点击刷新查看。' }}</pre>
       </el-tab-pane>
 
       <!-- 页签 3：服务诊断 -->
