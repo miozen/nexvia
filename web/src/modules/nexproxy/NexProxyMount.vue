@@ -10,13 +10,6 @@
           :tone="installed ? 'ok' : 'neutral'"
           :label="installed ? '已安装（独立运行）' : '未安装（可选组件）'"
         />
-        <a
-          v-if="installed"
-          :href="standaloneUrl"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="el-button el-button--small"
-        >新窗口打开独立界面</a>
       </div>
     </div>
 
@@ -33,14 +26,13 @@
       <JumpLink label="前往组件管理中心安装" @click="$emit('navigate', 'SYS-03')" />
     </el-card>
 
-    <!-- D102 方案 A：官方可信签名 NexProxy 通过受控同源磁盘路由 /app-ui/nexproxy/ 独立承载业务前端 -->
-    <el-card v-else shadow="never" :body-style="{ padding: '0' }">
-      <iframe
-        :src="standaloneUrl"
-        title="NexProxy 独立业务界面"
-        style="width: 100%; min-height: 760px; border: none; display: block"
-      />
-    </el-card>
+    <NexProxyShell
+      v-else
+      :active-id="activeId"
+      :contract-version="contractVersion"
+      :role="role"
+      @switch-tab="(id) => $emit('navigate', id)"
+    />
   </div>
 </template>
 
@@ -48,6 +40,7 @@
 import { computed } from 'vue'
 import JumpLink from '../../core/JumpLink.vue'
 import StatusBadge from '../../core/StatusBadge.vue'
+import NexProxyShell from './NexProxyShell.vue'
 
 const props = defineProps<{
   activeId: string
@@ -75,5 +68,4 @@ const pageTitles: Record<string, string> = {
 
 const componentLabel = computed(() => (props.displayName || 'NexProxy').trim() || 'NexProxy')
 const titleText = computed(() => `${componentLabel.value} · ${pageTitles[props.activeId] || '代理服务'}`)
-const standaloneUrl = computed(() => `/app-ui/nexproxy/?tab=${encodeURIComponent(props.activeId || 'PRO-01')}`)
 </script>
