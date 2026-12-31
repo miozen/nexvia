@@ -606,6 +606,40 @@ paths:
       responses:
         "200":
           description: Redacted log lines
+  /api/v1/nexproxy/schedule:
+    get:
+      summary: Get NexProxy resource scheduler configuration and execution state (PRO-10)
+      responses:
+        "200":
+          description: Scheduler config and state
+    post:
+      summary: Save NexProxy hourly subscription refresh and ruleset sync schedule (PRO-10)
+      responses:
+        "200":
+          description: Saved scheduler config
+  /api/v1/nexproxy/schedule/run:
+    post:
+      summary: Trigger one NexProxy resource sync task immediately under per-task lock (PRO-10)
+      responses:
+        "200":
+          description: Task run summary and updated state
+  /api/v1/nexproxy/notify:
+    get:
+      summary: Get NexProxy notification channel settings with masked secrets (PRO-10)
+      responses:
+        "200":
+          description: Masked notification settings
+    post:
+      summary: Save NexProxy Telegram/Webhook notification settings (PRO-10)
+      responses:
+        "200":
+          description: Saved masked notification settings
+  /api/v1/nexproxy/notify/test:
+    post:
+      summary: Send a real NexProxy test notification over strict configured outbound (PRO-10)
+      responses:
+        "200":
+          description: Delivery result
   /api/v1/omnia/health:
     get:
       summary: Omnia UDS contract health report (PRO-01; 503 if not installed)

@@ -1,5 +1,12 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 NexProxy F9（PRO-10：通知与定时调度）完成并移除旧壳回退（独立分支 WIP，固定 test9 双轨继续）
+
+- 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F9（`PRO-10：通知与定时调度`）** 前后端闭环，全量 9 个 NexProxy 业务页面全部切换为独立模块化视图并彻底移除 `NexProxyShell.vue` 中的历史回退壳：
+  - **资源定时调度与严格出站通知子包**（`internal/nexproxy/scheduler/scheduler.go`、`scheduler_test.go`）：对齐上游 `scheduler.uc` / `notify.uc`，实现订阅刷新与规则集同步按小时调度、开机补执行、变更自动原子应用及单任务互斥防重入；实现 Telegram Bot（`***CONFIGURED***` 掩码、`__CLEAR__` 清除、错误日志自动脱敏 Token）与 Webhook 通知、60s 告警去重及严格出站隔离（`strict_proxy` 不可用零泄漏直连）。
+  - **API 与独立视图**（`internal/omnia/daemon.go`、`cmd/nexvia-api/main.go`、`api/openapi.yaml`、`web/src/modules/nexproxy/views/NotifyScheduleView.vue`、`NexProxyShell.vue`）：新增 `/api/v1/nexproxy/schedule{,/run}` 与 `/api/v1/nexproxy/notify{,/test}`（OpenAPI 双向零差集 **192/192**）。
+- 验证：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（15/15 包 PASS）、Web `typecheck`/`vite build`（1703 modules）PASS。
+
 ## 2026-12-31 NexProxy F8（PRO-09：面板、实时连接与诊断）完成（独立分支 WIP，固定 test9 双轨继续）
 
 - 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F8（`PRO-09：面板、实时连接与诊断`）** 前后端闭环：

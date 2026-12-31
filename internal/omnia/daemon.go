@@ -18,6 +18,7 @@ import (
 	npdiag "github.com/miozen/nexvia/internal/nexproxy/diagnostics"
 	npgen "github.com/miozen/nexvia/internal/nexproxy/generator"
 	nprs "github.com/miozen/nexvia/internal/nexproxy/ruleset"
+	npsched "github.com/miozen/nexvia/internal/nexproxy/scheduler"
 	npsel "github.com/miozen/nexvia/internal/nexproxy/selector"
 	npstore "github.com/miozen/nexvia/internal/nexproxy/storage"
 	npsub "github.com/miozen/nexvia/internal/nexproxy/subscription"
@@ -43,6 +44,7 @@ type Daemon struct {
 	SelMgr      *npsel.Manager
 	GenMgr      *npgen.Manager
 	RuleSetMgr  *nprs.Manager
+	SchedMgr    *npsched.Manager
 
 	mu         sync.Mutex
 	faultState contract.FaultState
@@ -66,6 +68,7 @@ func NewDaemon(sockPath, dataDir, singBoxBin string) *Daemon {
 		SelMgr:      npsel.NewManager(ds),
 		GenMgr:      npgen.NewManager(filepath.Join(dataDir, "generated"), ds),
 		RuleSetMgr:  nprs.NewManager(filepath.Join(dataDir, "rulesets"), ds),
+		SchedMgr:    npsched.NewManager(ds),
 		faultState:  contract.FaultNone,
 	}
 }
@@ -163,6 +166,13 @@ func (d *Daemon) Server() *ipc.Server {
 			"np_diag_connection_close": d.handleNPDiagConnectionClose,
 			"np_diag_probe":            d.handleNPDiagProbe,
 			"np_diag_logs":             d.handleNPDiagLogs,
+			// NexProxy modular F9 (PRO-10): resource scheduler & strict-outbound notifications
+			"np_schedule_get":  d.handleNPScheduleGet,
+			"np_schedule_save": d.handleNPScheduleSave,
+			"np_schedule_run":  d.handleNPScheduleRun,
+			"np_notify_get":    d.handleNPNotifyGet,
+			"np_notify_save":   d.handleNPNotifySave,
+			"np_notify_test":   d.handleNPNotifyTest,
 		},
 	}
 }
@@ -305,6 +315,101 @@ func (d *Daemon) handleNPDiagLogs(ctx context.Context, peer ipc.PeerCred, req ip
 	logPath := filepath.Join(d.Store.DataDir, "sing-box.log")
 	lines, src := npdiag.ReadRecentLogs(ctx, logPath, 150)
 	return map[string]any{"lines": lines, "source": src}, nil
+}
+
+func (d *Daemon) handleNPScheduleGet(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	cfg, st := d.SchedMgr.GetSchedule()
+	return map[string]any{"config": cfg, "state": st}, nil
+}
+
+func (d *Daemon) handleNPScheduleSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var cfg npsched.ScheduleConfig
+	if err := json.Unmarshal(req.Payload, &cfg); err != nil {
+		return nil, err
+	}
+	saved, err := d.SchedMgr.SaveSchedule(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"config": saved}, nil
+}
+
+func (d *Daemon) handleNPScheduleRun(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		TaskType string `json:"task_type"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	cfg, _ := d.SchedMgr.GetSchedule()
+	var summary string
+	st, err := d.SchedMgr.RunTaskLocked(p.TaskType, func() (string, error) {
+		switch p.TaskType {
+		case "subscription.refresh":
+			subs, _ := d.SubMgr.List()
+			okCnt, failCnt := 0, 0
+			for _, sub := range subs {
+				if !sub.Enabled {
+					continue
+				}
+				if _, fErr := d.SubMgr.Fetch(ctx, sub.ID, ""); fErr != nil {
+					failCnt++
+				} else {
+					okCnt++
+				}
+			}
+			summary = fmt.Sprintf("订阅刷新完成：成功 %d / 失败 %d", okCnt, failCnt)
+			if cfg.AutoApplyOnChange && okCnt > 0 {
+				if _, aErr := d.GenMgr.ApplyAtomic(ctx, d.buildCompileInput(), d.SingBoxBin); aErr == nil {
+					summary += "（已自动生效）"
+				}
+			}
+			return summary, nil
+		case "ruleset.sync":
+			items := d.RuleSetMgr.List()
+			okCnt, failCnt := 0, 0
+			for _, it := range items {
+				if !it.Enabled {
+					continue
+				}
+				if _, sErr := d.RuleSetMgr.Sync(ctx, it.ID, ""); sErr != nil {
+					failCnt++
+				} else {
+					okCnt++
+				}
+			}
+			summary = fmt.Sprintf("规则集同步完成：成功 %d / 失败 %d", okCnt, failCnt)
+			if cfg.AutoApplyOnChange && okCnt > 0 {
+				if _, aErr := d.GenMgr.ApplyAtomic(ctx, d.buildCompileInput(), d.SingBoxBin); aErr == nil {
+					summary += "（已自动生效）"
+				}
+			}
+			return summary, nil
+		default:
+			return "", fmt.Errorf("unsupported task_type %q", p.TaskType)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"summary": summary, "state": st}, nil
+}
+
+func (d *Daemon) handleNPNotifyGet(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	return d.SchedMgr.GetNotifyMasked(), nil
+}
+
+func (d *Daemon) handleNPNotifySave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var cfg npsched.NotifyConfig
+	if err := json.Unmarshal(req.Payload, &cfg); err != nil {
+		return nil, err
+	}
+	return d.SchedMgr.SaveNotify(cfg)
+}
+
+func (d *Daemon) handleNPNotifyTest(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	sent, reason := d.SchedMgr.SendNotification(ctx, "manual-test", "NexProxy 测试通知", "这是一条来自 NexVia 代理服务的连通性测试消息。", "", true)
+	return map[string]any{"sent": sent, "reason": reason}, nil
 }
 
 func (d *Daemon) handleNPProfileStatus(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

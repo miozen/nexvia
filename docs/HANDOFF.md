@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-31 NexProxy F9（PRO-10：通知与定时调度）检查点（WIP，独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，当前迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：完成 `internal/nexproxy/scheduler/`（按小时调度、单任务锁防重入、变更自动生效、Telegram/Webhook 严格出站投递与凭据掩码脱敏）、`/api/v1/nexproxy/{schedule,schedule/run,notify,notify/test}`（OpenAPI 192/192 零差集）、`web/src/modules/nexproxy/views/NotifyScheduleView.vue` 及移除 `NexProxyShell.vue` 旧壳回退。
+- **验证**：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（15/15 包 PASS）、Web `typecheck`/`vite build`（1703 modules）PASS。
+- **跨电脑接力就绪**：是。下一步进入 **F10（`独立 DEB 交付与隔离 Debian 实测收口`）**。
+
 ## 2026-12-31 NexProxy F8（PRO-09：面板、实时连接与诊断）检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，当前迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
