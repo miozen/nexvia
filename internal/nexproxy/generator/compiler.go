@@ -9,292 +9,569 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/miozen/nexvia/internal/nexproxy/convert"
 	"github.com/miozen/nexvia/internal/nexproxy/coremgr"
-	"github.com/miozen/nexvia/internal/nexproxy/selector"
+	npprof "github.com/miozen/nexvia/internal/nexproxy/profile"
 	"github.com/miozen/nexvia/internal/nexproxy/storage"
 )
 
-// DNSConfig holds proxy internal DNS settings. When RawDNSJSON is set, it overrides the compiled sing-box `dns` block verbatim.
-type DNSConfig struct {
-	Mode              string `json:"mode"`                // dedicated | profile_reuse
-	UsePaoPaoDomestic bool   `json:"use_paopao_domestic"` // point domestic DNS directly to local PaoPaoDNS
-	PaoPaoEndpoint    string `json:"paopao_endpoint"`     // e.g. 127.0.0.1:5353
-	DomesticDNS       string `json:"domestic_dns"`        // e.g. 223.5.5.5
-	RemoteDNS         string `json:"remote_dns"`          // e.g. https://1.1.1.1/dns-query
-	FakeIPEnabled     bool   `json:"fakeip_enabled"`
-	Strategy          string `json:"strategy"`               // prefer_ipv4 | prefer_ipv6 | ipv4_only
-	RawDNSJSON        string `json:"raw_dns_json,omitempty"` // optional raw sing-box `dns` JSON object managed inside Profile
+const ManualSelectorTag = "🖐 手动选择"
+
+// RateFilterPolicy mirrors upstream subscriptions.json rate_filter semantics.
+type RateFilterPolicy struct {
+	Enabled   bool    `json:"enabled"`
+	Threshold float64 `json:"threshold"` // e.g. 1.5
 }
 
-func DefaultDNSConfig() DNSConfig {
-	return DNSConfig{
-		Mode:              "dedicated",
-		UsePaoPaoDomestic: false,
-		PaoPaoEndpoint:    "127.0.0.1:5353",
-		DomesticDNS:       "223.5.5.5",
-		RemoteDNS:         "https://1.1.1.1/dns-query",
-		FakeIPEnabled:     false,
-		Strategy:          "prefer_ipv4",
-	}
+// RegionMatrixPolicy holds region keywords, banned keywords, and urltest parameters.
+type RegionMatrixPolicy struct {
+	RegionKeywords  map[string][]string `json:"region_keywords"`
+	BannedKeywords  string              `json:"banned_keywords"`
+	URLTestURL      string              `json:"urltest_url"`
+	URLTestInterval string              `json:"urltest_interval"`
+	URLTestTol      int                 `json:"urltest_tolerance"`
+	RateFilter      RateFilterPolicy    `json:"rate_filter"`
 }
 
-// RuleSetRef describes a compiled rule_set entry referenced in sing-box route.rule_set.
-type RuleSetRef struct {
-	Tag            string `json:"tag"`
-	Type           string `json:"type"`   // local | remote
-	Format         string `json:"format"` // binary | source
-	Path           string `json:"path,omitempty"`
-	URL            string `json:"url,omitempty"`
-	DownloadDetour string `json:"download_detour,omitempty"`
-	Action         string `json:"action,omitempty"` // proxy | direct | reject
-}
-
-// CompileInput aggregates all decoupled NexProxy domains into a pure sing-box config compilation pass.
-type CompileInput struct {
-	Core         coremgr.CoreRuntimeSettings
-	Nodes        []convert.NodeIR
-	RegionGroups []selector.ResolvedGroup
-	PolicyGroups []selector.ResolvedGroup
-	DNS          DNSConfig
-	RuleSets     []RuleSetRef
-	DefaultFinal string
-}
-
-// CompileOutput holds the deterministic sing-box JSON config and summary metadata.
-type CompileOutput struct {
-	ConfigJSON       string   `json:"config_json"`
-	SHA256           string   `json:"sha256"`
-	NodeCount        int      `json:"node_count"`
-	RegionGroupCount int      `json:"region_group_count"`
-	PolicyGroupCount int      `json:"policy_group_count"`
-	RuleSetCount     int      `json:"ruleset_count"`
-	CheckedByCore    bool     `json:"checked_by_singbox"`
-	CheckOutput      string   `json:"check_output,omitempty"`
-	Warnings         []string `json:"warnings,omitempty"`
-}
-
-// Compile deterministically builds a complete sing-box JSON configuration (pure function, zero IO).
-func Compile(in CompileInput) (CompileOutput, error) {
-	var warnings []string
-	finalTag := strings.TrimSpace(in.DefaultFinal)
-	if finalTag == "" {
-		finalTag = "Proxy"
-	}
-
-	// 1. Outbounds: policy groups -> region groups -> compiled node outbounds -> direct/block
-	outbounds := make([]map[string]any, 0, len(in.PolicyGroups)+len(in.RegionGroups)+len(in.Nodes)+2)
-	for _, g := range in.PolicyGroups {
-		members := g.Members
-		if len(members) == 0 {
-			members = []string{"direct"}
-			warnings = append(warnings, fmt.Sprintf("策略组 %s 当前无匹配节点，已临时兜底 direct", g.Tag))
-		}
-		ob := map[string]any{
-			"type":      g.Type,
-			"tag":       g.Tag,
-			"outbounds": members,
-		}
-		if g.Type == "urltest" {
-			ob["url"] = g.URL
-			ob["interval"] = g.Interval
-			ob["tolerance"] = g.Tolerance
-		} else if g.Default != "" {
-			ob["default"] = g.Default
-		}
-		outbounds = append(outbounds, ob)
-	}
-	for _, rg := range in.RegionGroups {
-		if len(rg.Members) == 0 {
-			continue
-		}
-		outbounds = append(outbounds, map[string]any{
-			"type":      rg.Type,
-			"tag":       rg.Tag,
-			"outbounds": rg.Members,
-			"url":       rg.URL,
-			"interval":  rg.Interval,
-			"tolerance": rg.Tolerance,
-		})
-	}
-	for _, n := range in.Nodes {
-		outbounds = append(outbounds, convert.ToSingBoxOutbound(n))
-	}
-	outbounds = append(outbounds, map[string]any{"type": "direct", "tag": "direct"})
-
-	// 2. Inbounds: local mixed proxy (127.0.0.1:7890 for strict_proxy apps) + optional TUN
-	inbounds := []map[string]any{
-		{
-			"type":        "mixed",
-			"tag":         "mixed-in",
-			"listen":      "127.0.0.1",
-			"listen_port": 7890,
+func DefaultRegionMatrixPolicy() RegionMatrixPolicy {
+	return RegionMatrixPolicy{
+		RegionKeywords: map[string][]string{
+			"HK": {"HK", "Hong Kong", "HongKong", "香港"},
+			"TW": {"TW", "Taiwan", "台湾", "台灣"},
+			"SG": {"SG", "Singapore", "新加坡", "狮城"},
+			"JP": {"JP", "Japan", "日本", "东京", "大阪"},
+			"US": {"US", "USA", "United States", "美国", "美國"},
 		},
+		BannedKeywords:  "expire|expired|traffic|invalid|remaining|到期|剩余流量|官网",
+		URLTestURL:      "https://www.gstatic.com/generate_204",
+		URLTestInterval: "3m",
+		URLTestTol:      150,
+		RateFilter:      RateFilterPolicy{Enabled: true, Threshold: 1.5},
 	}
-	if in.Core.TUNEnabled {
-		addrs := []string{}
-		if in.Core.TUNIPv4 {
-			addrs = append(addrs, "172.19.0.1/30")
+}
+
+// TemplateCompileInput aggregates the authoritative main-profile.json template + dynamic resources.
+type TemplateCompileInput struct {
+	ProfileJSON     string
+	Nodes           []convert.NodeIR
+	SourceNames     map[string]string   // source_id -> display name
+	SourceRegions   map[string][]string // optional per-source allowed region codes
+	Matrix          RegionMatrixPolicy
+	Panel           coremgr.PanelSettings
+	RuleSetMode     string // auto | local | remote
+	RuleSetCacheDir string
+}
+
+// CompileOutput holds deterministic sing-box JSON and generation telemetry.
+type CompileOutput struct {
+	ConfigJSON        string   `json:"config_json"`
+	SHA256            string   `json:"sha256"`
+	NodeCount         int      `json:"node_count"`
+	SkippedBanned     int      `json:"skipped_banned"`
+	SkippedHighRate   int      `json:"skipped_high_rate"`
+	RegionGroupCount  int      `json:"region_group_count"`
+	InjectedSelectors int      `json:"injected_selectors"`
+	RuleSetLocalized  int      `json:"ruleset_localized"`
+	RuleSetRemote     int      `json:"ruleset_remote"`
+	RuleSetMissing    int      `json:"ruleset_missing"`
+	CheckedByCore     bool     `json:"checked_by_singbox"`
+	CheckOutput       string   `json:"check_output,omitempty"`
+	Warnings          []string `json:"warnings,omitempty"`
+}
+
+var (
+	rateRegexp   = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(?:x|倍)`)
+	regionOrder  = []string{"HK", "TW", "SG", "JP", "US", "KR", "UK", "DE", "FR"}
+	regionFlags  = map[string]string{"HK": "🇭🇰", "TW": "🇹🇼", "SG": "🇸🇬", "JP": "🇯🇵", "US": "🇺🇸", "KR": "🇰🇷", "UK": "🇬🇧", "DE": "🇩🇪", "FR": "🇫🇷"}
+)
+
+func matchBanned(name, expr string) bool {
+	expr = strings.TrimSpace(expr)
+	if expr == "" {
+		return false
+	}
+	re, err := regexp.Compile("(?i)" + expr)
+	if err != nil {
+		return false
+	}
+	return re.MatchString(name)
+}
+
+func isHighRate(name string, rf RateFilterPolicy) bool {
+	if !rf.Enabled || rf.Threshold <= 0 {
+		return false
+	}
+	m := rateRegexp.FindStringSubmatch(name)
+	if len(m) < 2 {
+		return false
+	}
+	val, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		return false
+	}
+	return val >= rf.Threshold
+}
+
+func matchesRegion(tag string, keywords []string) bool {
+	up := strings.ToUpper(tag)
+	for _, kw := range keywords {
+		if kw != "" && strings.Contains(up, strings.ToUpper(kw)) {
+			return true
 		}
-		if in.Core.TUNIPv6 {
-			addrs = append(addrs, "fdfe:dcba:9876::1/126")
+	}
+	return false
+}
+
+func appendUnique(dst []string, val string) []string {
+	if val == "" {
+		return dst
+	}
+	for _, x := range dst {
+		if x == val {
+			return dst
 		}
-		if len(addrs) == 0 {
-			addrs = append(addrs, "172.19.0.1/30")
-		}
-		iface := strings.TrimSpace(in.Core.TUNInterface)
-		if iface == "" {
-			iface = "tun0"
-		}
-		stack := strings.TrimSpace(in.Core.TUNStack)
-		if stack == "" {
-			stack = "mixed"
-		}
-		inbounds = append(inbounds, map[string]any{
-			"type":           "tun",
-			"tag":            "tun-in",
-			"interface_name": iface,
-			"address":        addrs,
-			"auto_route":     true,
-			"strict_route":   in.Core.StrictRoute,
-			"stack":          stack,
-		})
+	}
+	return append(dst, val)
+}
+
+// CompileTemplate implements NexProxy's template-driven compilation pipeline:
+// main-profile.json (TUN/DNS/route untouched) + node injection + x_rule selector expansion + ruleset localization + x_* strip.
+func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
+	profileRaw := strings.TrimSpace(in.ProfileJSON)
+	if profileRaw == "" {
+		profileRaw = npprof.DefaultMainProfileJSON
+	}
+	doc, err := npprof.ValidateContent(profileRaw)
+	if err != nil {
+		return CompileOutput{}, fmt.Errorf("模板校验失败: %w", err)
 	}
 
-	// 3. DNS block (uses raw sing-box `dns` JSON verbatim when provided; otherwise builds default block)
-	dnsCfg := in.DNS
-	var dnsBlock map[string]any
-	if rawDNS := strings.TrimSpace(dnsCfg.RawDNSJSON); rawDNS != "" {
-		if err := json.Unmarshal([]byte(rawDNS), &dnsBlock); err != nil || len(dnsBlock) == 0 {
-			return CompileOutput{}, fmt.Errorf("invalid custom sing-box dns JSON: %w", err)
-		}
-	} else {
-		if dnsCfg.DomesticDNS == "" {
-			dnsCfg.DomesticDNS = "223.5.5.5"
-		}
-		if dnsCfg.RemoteDNS == "" {
-			dnsCfg.RemoteDNS = "https://1.1.1.1/dns-query"
-		}
-		localServerAddr := dnsCfg.DomesticDNS
-		if dnsCfg.UsePaoPaoDomestic && strings.TrimSpace(dnsCfg.PaoPaoEndpoint) != "" {
-			localServerAddr = "udp://" + strings.TrimPrefix(strings.TrimSpace(dnsCfg.PaoPaoEndpoint), "udp://")
-		}
-		dnsServers := []map[string]any{
-			{"tag": "dns-local", "address": localServerAddr, "detour": "direct"},
-			{"tag": "dns-remote", "address": dnsCfg.RemoteDNS, "detour": finalTag},
-		}
-		dnsRules := []map[string]any{
-			{"outbound": "any", "server": "dns-local"},
-		}
-		if dnsCfg.FakeIPEnabled {
-			dnsServers = append(dnsServers, map[string]any{"tag": "dns-fakeip", "address": "fakeip"})
-			dnsRules = append(dnsRules, map[string]any{"query_type": []string{"A", "AAAA"}, "server": "dns-fakeip"})
-		}
-		dnsBlock = map[string]any{
-			"servers":  dnsServers,
-			"rules":    dnsRules,
-			"final":    "dns-remote",
-			"strategy": dnsCfg.Strategy,
-		}
-		if dnsCfg.FakeIPEnabled {
-			dnsBlock["fakeip"] = map[string]any{
-				"enabled":     true,
-				"inet4_range": "198.18.0.0/15",
-				"inet6_range": "fc00::/18",
+	matrix := in.Matrix
+	if len(matrix.RegionKeywords) == 0 {
+		matrix = DefaultRegionMatrixPolicy()
+	}
+	if matrix.URLTestURL == "" {
+		matrix.URLTestURL = "https://www.gstatic.com/generate_204"
+	}
+	if matrix.URLTestInterval == "" {
+		matrix.URLTestInterval = "3m"
+	}
+	if matrix.URLTestTol <= 0 {
+		matrix.URLTestTol = 150
+	}
+
+	var warnings []string
+	var activeNodes []convert.NodeIR
+	var compiledNodeOutbounds []map[string]any
+	skippedBanned := 0
+	skippedHighRate := 0
+	usedTags := map[string]bool{}
+
+	// Reserve template outbound tags
+	templateOutbounds, _ := doc["outbounds"].([]any)
+	directTag := ""
+	mainSelectorTag := ""
+	for _, it := range templateOutbounds {
+		if m, ok := it.(map[string]any); ok {
+			if tag, _ := m["tag"].(string); tag != "" {
+				usedTags[tag] = true
+				if t, _ := m["type"].(string); t == "direct" && directTag == "" {
+					directTag = tag
+				}
+				if t, _ := m["type"].(string); t == "selector" {
+					if xr, _ := m["x_rule"].(string); xr == "main" {
+						mainSelectorTag = tag
+					} else if mainSelectorTag == "" {
+						mainSelectorTag = tag
+					}
+				}
 			}
 		}
 	}
 
-	// 4. Route & RuleSets
-	routeRules := []map[string]any{
-		{"protocol": "dns", "action": "hijack-dns"},
-		{"ip_is_private": true, "outbound": "direct"},
-	}
-	var ruleSetEntries []map[string]any
-	for _, rs := range in.RuleSets {
-		entry := map[string]any{
-			"tag":    rs.Tag,
-			"type":   rs.Type,
-			"format": rs.Format,
-		}
-		if rs.Type == "local" {
-			entry["path"] = rs.Path
-		} else {
-			entry["url"] = rs.URL
-			if rs.DownloadDetour != "" {
-				entry["download_detour"] = rs.DownloadDetour
-			}
-		}
-		ruleSetEntries = append(ruleSetEntries, entry)
-		targetOutbound := finalTag
-		if rs.Action == "direct" {
-			targetOutbound = "direct"
-		} else if rs.Action == "reject" {
-			routeRules = append(routeRules, map[string]any{"rule_set": rs.Tag, "action": "reject"})
+	// 1. Filter & compile nodes
+	for _, n := range in.Nodes {
+		if matchBanned(n.Name, matrix.BannedKeywords) {
+			skippedBanned++
 			continue
 		}
-		routeRules = append(routeRules, map[string]any{"rule_set": rs.Tag, "outbound": targetOutbound})
-	}
-	routeBlock := map[string]any{
-		"auto_detect_interface": true,
-		"final":                 finalTag,
-		"rules":                 routeRules,
-	}
-	if len(ruleSetEntries) > 0 {
-		routeBlock["rule_set"] = ruleSetEntries
+		if isHighRate(n.Name, matrix.RateFilter) {
+			skippedHighRate++
+			continue
+		}
+		if err := n.Validate(); err != nil {
+			warnings = append(warnings, fmt.Sprintf("跳过无效节点 %s: %v", n.Name, err))
+			continue
+		}
+		ob := convert.ToSingBoxOutbound(n)
+		tag, _ := ob["tag"].(string)
+		if tag == "" || usedTags[tag] {
+			continue
+		}
+		usedTags[tag] = true
+		activeNodes = append(activeNodes, n)
+		compiledNodeOutbounds = append(compiledNodeOutbounds, ob)
 	}
 
-	// 5. Assemble complete sing-box document
-	doc := map[string]any{
-		"log":       map[string]any{"level": "info", "timestamp": true},
-		"dns":       dnsBlock,
-		"inbounds":  inbounds,
-		"outbounds": outbounds,
-		"route":     routeBlock,
+	// 2. Build region urltest groups (grouped by source x region when multiple sources exist, or by region)
+	regionGroups := make([]map[string]any, 0)
+	regionGroupTags := make([]string, 0)
+	regionToGroupTags := map[string][]string{}
+	matchedNodeTags := map[string]bool{}
+
+	// Deterministic region iteration
+	regions := append([]string(nil), regionOrder...)
+	for r := range matrix.RegionKeywords {
+		regions = appendUnique(regions, r)
 	}
-	if in.Core.ClashAPIEnabled && strings.TrimSpace(in.Core.ClashAPIListen) != "" {
+
+	// Group nodes by source_id
+	sourceIDs := []string{}
+	bySource := map[string][]convert.NodeIR{}
+	for _, n := range activeNodes {
+		sid := n.Source
+		if sid == "" {
+			sid = "manual"
+		}
+		if _, ok := bySource[sid]; !ok {
+			sourceIDs = append(sourceIDs, sid)
+		}
+		bySource[sid] = append(bySource[sid], n)
+	}
+	sort.Strings(sourceIDs)
+
+	for _, sid := range sourceIDs {
+		srcName := in.SourceNames[sid]
+		if strings.TrimSpace(srcName) == "" {
+			srcName = sid
+		}
+		allowed := in.SourceRegions[sid]
+		for _, reg := range regions {
+			kws := matrix.RegionKeywords[reg]
+			if len(kws) == 0 {
+				continue
+			}
+			if len(allowed) > 0 {
+				okReg := false
+				for _, ar := range allowed {
+					if ar == reg {
+						okReg = true
+						break
+					}
+				}
+				if !okReg {
+					continue
+				}
+			}
+			var members []string
+			for _, n := range bySource[sid] {
+				if matchesRegion(n.Name, kws) {
+					members = appendUnique(members, n.Name)
+				}
+			}
+			if len(members) == 0 {
+				continue
+			}
+			for _, m := range members {
+				matchedNodeTags[m] = true
+			}
+			flag := regionFlags[reg]
+			tag := fmt.Sprintf("%s-%s", reg, srcName)
+			if flag != "" {
+				tag = flag + " " + tag
+			}
+			if usedTags[tag] {
+				continue
+			}
+			usedTags[tag] = true
+			regionGroupTags = append(regionGroupTags, tag)
+			regionToGroupTags[reg] = append(regionToGroupTags[reg], tag)
+			regionGroups = append(regionGroups, map[string]any{
+				"type":                        "urltest",
+				"tag":                         tag,
+				"outbounds":                   members,
+				"url":                         matrix.URLTestURL,
+				"interval":                    matrix.URLTestInterval,
+				"tolerance":                   matrix.URLTestTol,
+				"interrupt_exist_connections": true,
+			})
+		}
+	}
+
+	var unmatchedNodes []string
+	var allNodeTags []string
+	for _, n := range activeNodes {
+		allNodeTags = appendUnique(allNodeTags, n.Name)
+		if !matchedNodeTags[n.Name] {
+			unmatchedNodes = appendUnique(unmatchedNodes, n.Name)
+		}
+	}
+
+	// Optional manual selector containing all nodes (or direct fallback)
+	var manualSelector map[string]any
+	if !usedTags[ManualSelectorTag] {
+		manualMembers := append([]string(nil), allNodeTags...)
+		if len(manualMembers) == 0 && directTag != "" {
+			manualMembers = []string{directTag}
+		}
+		if len(manualMembers) > 0 {
+			manualSelector = map[string]any{
+				"type":      "selector",
+				"tag":       ManualSelectorTag,
+				"outbounds": manualMembers,
+			}
+			usedTags[ManualSelectorTag] = true
+		}
+	}
+
+	// 3. Inject template selectors by x_rule (aligned with upstream generator_selectors.uc)
+	injectedSelectors := 0
+	for _, it := range templateOutbounds {
+		ob, ok := it.(map[string]any)
+		if !ok {
+			continue
+		}
+		if typ, _ := ob["type"].(string); typ != "selector" {
+			continue
+		}
+		tag, _ := ob["tag"].(string)
+		xRule, _ := ob["x_rule"].(string)
+
+		if tag == mainSelectorTag || xRule == "main" {
+			var next []string
+			for _, gt := range regionGroupTags {
+				next = appendUnique(next, gt)
+			}
+			for _, ut := range unmatchedNodes {
+				next = appendUnique(next, ut)
+			}
+			if manualSelector != nil {
+				next = appendUnique(next, ManualSelectorTag)
+			}
+			if len(next) == 0 && directTag != "" {
+				next = []string{directTag}
+				warnings = append(warnings, fmt.Sprintf("主选择器 %s 当前无可用节点，已自动兜底 %s", tag, directTag))
+			}
+			if len(next) > 0 {
+				ob["outbounds"] = next
+				injectedSelectors++
+			}
+			continue
+		}
+
+		switch {
+		case xRule == "" || xRule == "keep":
+			continue
+		case xRule == "all_regions":
+			next := appendUnique(nil, mainSelectorTag)
+			for _, gt := range regionGroupTags {
+				next = appendUnique(next, gt)
+			}
+			if manualSelector != nil {
+				next = appendUnique(next, ManualSelectorTag)
+			}
+			if len(next) > 0 {
+				ob["outbounds"] = next
+				injectedSelectors++
+			}
+		case xRule == "direct_only":
+			if directTag != "" {
+				ob["outbounds"] = []string{directTag}
+				injectedSelectors++
+			}
+		case strings.HasPrefix(xRule, "region:"):
+			next := appendUnique(nil, mainSelectorTag)
+			for _, r := range strings.Split(strings.TrimPrefix(xRule, "region:"), ",") {
+				for _, gt := range regionToGroupTags[strings.TrimSpace(r)] {
+					next = appendUnique(next, gt)
+				}
+			}
+			if len(next) > 0 {
+				ob["outbounds"] = next
+				injectedSelectors++
+			}
+		case strings.HasPrefix(xRule, "region+direct:"):
+			next := appendUnique(nil, mainSelectorTag)
+			next = appendUnique(next, directTag)
+			for _, r := range strings.Split(strings.TrimPrefix(xRule, "region+direct:"), ",") {
+				for _, gt := range regionToGroupTags[strings.TrimSpace(r)] {
+					next = appendUnique(next, gt)
+				}
+			}
+			if len(next) > 0 {
+				ob["outbounds"] = next
+				injectedSelectors++
+			}
+		}
+	}
+
+	// 4. Merge outbounds: template outbounds + region urltest groups + manual selector + compiled nodes
+	mergedOutbounds := make([]any, 0, len(templateOutbounds)+len(regionGroups)+len(compiledNodeOutbounds)+1)
+	for _, it := range templateOutbounds {
+		if ob, ok := it.(map[string]any); ok {
+			delete(ob, "x_rule")
+			for k := range ob {
+				if strings.HasPrefix(k, "x_") {
+					delete(ob, k)
+				}
+			}
+			mergedOutbounds = append(mergedOutbounds, ob)
+		}
+	}
+	for _, rg := range regionGroups {
+		mergedOutbounds = append(mergedOutbounds, rg)
+	}
+	if manualSelector != nil {
+		mergedOutbounds = append(mergedOutbounds, manualSelector)
+	}
+	for _, nodeOb := range compiledNodeOutbounds {
+		mergedOutbounds = append(mergedOutbounds, nodeOb)
+	}
+	doc["outbounds"] = mergedOutbounds
+
+	// 5. Localize route.rule_set per ruleset mode (auto | local | remote)
+	rsMode := in.RuleSetMode
+	if rsMode != "remote" && rsMode != "local" {
+		rsMode = "auto"
+	}
+	rsLocalized, rsRemote, rsMissing := 0, 0, 0
+	if route, ok := doc["route"].(map[string]any); ok {
+		if rawSets, ok := route["rule_set"].([]any); ok {
+			nextSets := make([]any, 0, len(rawSets))
+			for _, it := range rawSets {
+				entry, ok := it.(map[string]any)
+				if !ok {
+					nextSets = append(nextSets, it)
+					continue
+				}
+				if typ, _ := entry["type"].(string); typ != "remote" {
+					nextSets = append(nextSets, entry)
+					continue
+				}
+				if rsMode == "remote" || strings.TrimSpace(in.RuleSetCacheDir) == "" {
+					rsRemote++
+					nextSets = append(nextSets, entry)
+					continue
+				}
+				tag, isSingle := entry["tag"].(string)
+				if !isSingle || tag == "" {
+					rsRemote++
+					nextSets = append(nextSets, entry)
+					continue
+				}
+				format, _ := entry["format"].(string)
+				if format == "" {
+					format = "binary"
+				}
+				ext := ".srs"
+				if format == "source" {
+					ext = ".json"
+				}
+				localPath := filepath.Join(in.RuleSetCacheDir, tag+ext)
+				if fi, err := os.Stat(localPath); err == nil && fi.Size() > 0 {
+					nextSets = append(nextSets, map[string]any{
+						"type":   "local",
+						"tag":    tag,
+						"format": format,
+						"path":   localPath,
+					})
+					rsLocalized++
+				} else {
+					rsMissing++
+					if rsMode == "local" {
+						return CompileOutput{}, fmt.Errorf("本地规则集 %s 缺失（%s），请先在「配置管理 → 规则集」执行同步", tag, localPath)
+					}
+					rsRemote++
+					nextSets = append(nextSets, entry)
+				}
+			}
+			route["rule_set"] = nextSets
+		}
+	}
+
+	// 6. Ensure control-plane local mixed inbound (127.0.0.1:7890) if not already declared in template
+	if inbounds, ok := doc["inbounds"].([]any); ok {
+		hasMixed := false
+		for _, it := range inbounds {
+			if m, ok := it.(map[string]any); ok {
+				if t, _ := m["type"].(string); t == "mixed" {
+					hasMixed = true
+					break
+				}
+			}
+		}
+		if !hasMixed {
+			inbounds = append(inbounds, map[string]any{
+				"type":        "mixed",
+				"tag":         "mixed-in",
+				"listen":      "127.0.0.1",
+				"listen_port": 7890,
+			})
+			doc["inbounds"] = inbounds
+		}
+	}
+
+	// 7. Inject experimental.clash_api from PanelSettings (preserving template's own experimental fields)
+	if in.Panel.ClashAPIEnabled && strings.TrimSpace(in.Panel.ClashAPIListen) != "" {
+		exp, _ := doc["experimental"].(map[string]any)
+		if exp == nil {
+			exp = map[string]any{}
+		}
 		capi := map[string]any{
-			"external_controller": in.Core.ClashAPIListen,
+			"external_controller": in.Panel.ClashAPIListen,
+			"default_mode":        in.Panel.DefaultMode,
 		}
-		if strings.TrimSpace(in.Core.ClashAPISecret) != "" {
-			capi["secret"] = in.Core.ClashAPISecret
+		if strings.TrimSpace(in.Panel.ClashAPISecret) != "" {
+			capi["secret"] = in.Panel.ClashAPISecret
 		}
-		doc["experimental"] = map[string]any{"clash_api": capi}
+		exp["clash_api"] = capi
+		doc["experimental"] = exp
 	}
 
 	raw, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return CompileOutput{}, fmt.Errorf("marshal sing-box config: %w", err)
+		return CompileOutput{}, fmt.Errorf("序列化 sing-box 配置失败: %w", err)
 	}
 	raw = append(raw, '\n')
 	sum := sha256.Sum256(raw)
 
 	return CompileOutput{
-		ConfigJSON:       string(raw),
-		SHA256:           hex.EncodeToString(sum[:]),
-		NodeCount:        len(in.Nodes),
-		RegionGroupCount: len(in.RegionGroups),
-		PolicyGroupCount: len(in.PolicyGroups),
-		RuleSetCount:     len(in.RuleSets),
-		Warnings:         warnings,
+		ConfigJSON:        string(raw),
+		SHA256:            hex.EncodeToString(sum[:]),
+		NodeCount:         len(compiledNodeOutbounds),
+		SkippedBanned:     skippedBanned,
+		SkippedHighRate:   skippedHighRate,
+		RegionGroupCount:  len(regionGroups),
+		InjectedSelectors: injectedSelectors,
+		RuleSetLocalized:  rsLocalized,
+		RuleSetRemote:     rsRemote,
+		RuleSetMissing:    rsMissing,
+		Warnings:          warnings,
 	}, nil
 }
 
-// ProfileStatus summarizes persisted active/last_good config files and timestamps.
+// ProfileStatus summarizes persisted candidate, active, and last_good config artifacts.
 type ProfileStatus struct {
-	ActiveExists   bool   `json:"active_exists"`
-	ActiveSHA256   string `json:"active_sha256,omitempty"`
-	ActiveUpdated  string `json:"active_updated_at,omitempty"`
-	RollbackExists bool   `json:"rollback_exists"`
-	RollbackSHA256 string `json:"rollback_sha256,omitempty"`
-	ActivePath     string `json:"active_path"`
+	CandidateExists bool   `json:"candidate_exists"`
+	CandidateSHA256 string `json:"candidate_sha256,omitempty"`
+	ActiveExists    bool   `json:"active_exists"`
+	ActiveSHA256    string `json:"active_sha256,omitempty"`
+	ActiveUpdated   string `json:"active_updated_at,omitempty"`
+	RollbackExists  bool   `json:"rollback_exists"`
+	RollbackSHA256  string `json:"rollback_sha256,omitempty"`
+	ActivePath      string `json:"active_path"`
+	LastApplyResult string `json:"last_apply_result,omitempty"`
+	LastError       string `json:"last_error,omitempty"`
 }
 
-// Manager owns atomic candidate -> sing-box check -> active swap & last_good rollback.
+// Manager owns candidate generation, sing-box check, atomic apply with auto-rollback, and manual rollback.
 type Manager struct {
 	ConfigDir string
 	Store     *storage.DomainStore
@@ -323,112 +600,214 @@ func fileSHA256(p string) (string, string, bool) {
 }
 
 func (m *Manager) Status() ProfileStatus {
+	candSHA, _, candOK := fileSHA256(m.candidatePath())
 	actSHA, actTime, actOK := fileSHA256(m.activePath())
 	rbSHA, _, rbOK := fileSHA256(m.lastGoodPath())
-	return ProfileStatus{
-		ActiveExists:   actOK,
-		ActiveSHA256:   actSHA,
-		ActiveUpdated:  actTime,
-		RollbackExists: rbOK,
-		RollbackSHA256: rbSHA,
-		ActivePath:     m.activePath(),
+	var meta struct {
+		LastApplyResult string `json:"last_apply_result"`
+		LastError       string `json:"last_error"`
 	}
-}
-
-func (m *Manager) GetDNSConfig() DNSConfig {
-	cfg := DefaultDNSConfig()
 	if m.Store != nil {
-		_, _ = m.Store.Load("proxy_dns", &cfg)
+		_, _ = m.Store.Load("apply_meta", &meta)
 	}
-	return cfg
+	return ProfileStatus{
+		CandidateExists: candOK,
+		CandidateSHA256: candSHA,
+		ActiveExists:    actOK,
+		ActiveSHA256:    actSHA,
+		ActiveUpdated:   actTime,
+		RollbackExists:  rbOK,
+		RollbackSHA256:  rbSHA,
+		ActivePath:      m.activePath(),
+		LastApplyResult: meta.LastApplyResult,
+		LastError:       meta.LastError,
+	}
 }
 
-func (m *Manager) SaveDNSConfig(cfg DNSConfig) (DNSConfig, error) {
-	if cfg.Mode != "profile_reuse" {
-		cfg.Mode = "dedicated"
+func (m *Manager) saveApplyMeta(result, lastErr string) {
+	if m.Store == nil {
+		return
 	}
-	if cfg.Strategy != "prefer_ipv6" && cfg.Strategy != "ipv4_only" {
-		cfg.Strategy = "prefer_ipv4"
-	}
-	cfg.RawDNSJSON = strings.TrimSpace(cfg.RawDNSJSON)
-	if cfg.RawDNSJSON != "" {
-		var check map[string]any
-		if err := json.Unmarshal([]byte(cfg.RawDNSJSON), &check); err != nil {
-			return DNSConfig{}, fmt.Errorf("sing-box dns JSON 格式无效: %w", err)
-		}
-	}
-	if err := m.Store.Save("proxy_dns", cfg); err != nil {
-		return DNSConfig{}, err
-	}
-	return cfg, nil
+	_ = m.Store.Save("apply_meta", map[string]string{
+		"last_apply_result": result,
+		"last_error":        lastErr,
+	})
 }
 
-// CompileAndCheck compiles the candidate sing-box JSON and runs `sing-box check` when binary is installed.
-func (m *Manager) CompileAndCheck(ctx context.Context, in CompileInput, singBoxBin string) (CompileOutput, error) {
-	out, err := Compile(in)
+func (m *Manager) GetActiveConfig() (string, bool) {
+	b, err := os.ReadFile(m.activePath())
+	if err != nil {
+		return "", false
+	}
+	return string(b), true
+}
+
+func (m *Manager) GetMatrixPolicy() RegionMatrixPolicy {
+	p := DefaultRegionMatrixPolicy()
+	if m.Store != nil {
+		_, _ = m.Store.Load("region_matrix", &p)
+	}
+	return p
+}
+
+func (m *Manager) SaveMatrixPolicy(p RegionMatrixPolicy) (RegionMatrixPolicy, error) {
+	if len(p.RegionKeywords) == 0 {
+		p.RegionKeywords = DefaultRegionMatrixPolicy().RegionKeywords
+	}
+	if p.URLTestURL == "" {
+		p.URLTestURL = "https://www.gstatic.com/generate_204"
+	}
+	if p.URLTestInterval == "" {
+		p.URLTestInterval = "3m"
+	}
+	if p.URLTestTol <= 0 {
+		p.URLTestTol = 150
+	}
+	if err := m.Store.Save("region_matrix", p); err != nil {
+		return RegionMatrixPolicy{}, err
+	}
+	return p, nil
+}
+
+// GenerateCandidate compiles main-profile.json + nodes + rulesets and atomically writes candidate.json.
+func (m *Manager) GenerateCandidate(in TemplateCompileInput) (CompileOutput, error) {
+	out, err := CompileTemplate(in)
 	if err != nil {
 		return CompileOutput{}, err
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if err := os.MkdirAll(m.ConfigDir, 0o750); err != nil {
-		return out, err
+		return CompileOutput{}, err
 	}
-	if err := os.WriteFile(m.candidatePath(), []byte(out.ConfigJSON), 0o640); err != nil {
-		return out, err
+	tmp := m.candidatePath() + ".tmp"
+	if err := os.WriteFile(tmp, []byte(out.ConfigJSON), 0o600); err != nil {
+		return CompileOutput{}, err
 	}
-	candBin := strings.TrimSpace(singBoxBin)
-	if candBin == "" {
-		candBin = "sing-box"
+	if err := os.Rename(tmp, m.candidatePath()); err != nil {
+		return CompileOutput{}, err
 	}
-	if p, err := exec.LookPath(candBin); err == nil {
-		cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		defer cancel()
-		rawOut, cerr := exec.CommandContext(cctx, p, "check", "-c", m.candidatePath()).CombinedOutput()
-		out.CheckedByCore = true
-		out.CheckOutput = strings.TrimSpace(string(rawOut))
-		if cerr != nil {
-			return out, fmt.Errorf("sing-box check failed: %v (%s)", cerr, out.CheckOutput)
+	return out, nil
+}
+
+// CheckCandidate validates candidate.json with JSON parse + `sing-box check -c candidate.json` when installed.
+func (m *Manager) CheckCandidate(ctx context.Context, singBoxBin string) (checkedByCore bool, checkOut string, err error) {
+	raw, rErr := os.ReadFile(m.candidatePath())
+	if rErr != nil {
+		return false, "", fmt.Errorf("候选配置尚未生成，请先执行「生成配置」")
+	}
+	var parsed map[string]any
+	if jErr := json.Unmarshal(raw, &parsed); jErr != nil {
+		return false, "", fmt.Errorf("候选配置 JSON 语法无效: %w", jErr)
+	}
+	bin := strings.TrimSpace(singBoxBin)
+	if bin == "" {
+		if lp, lerr := exec.LookPath("sing-box"); lerr == nil {
+			bin = lp
 		}
 	}
-	return out, nil
+	if bin != "" {
+		if _, statErr := os.Stat(bin); statErr == nil {
+			cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			cmdOut, cErr := exec.CommandContext(cctx, bin, "check", "-c", m.candidatePath()).CombinedOutput()
+			if cErr != nil {
+				return true, strings.TrimSpace(string(cmdOut)), fmt.Errorf("sing-box 语法检查失败: %s", strings.TrimSpace(string(cmdOut)))
+			}
+			return true, strings.TrimSpace(string(cmdOut)), nil
+		}
+	}
+	return false, "JSON 语法校验通过（本机暂未检测到 sing-box 内核）", nil
 }
 
-// ApplyAtomic compiles, checks, backs up active.json to last_good.json, and atomically swaps active.json.
-func (m *Manager) ApplyAtomic(ctx context.Context, in CompileInput, singBoxBin string) (CompileOutput, error) {
+// ApplyCandidate verifies candidate.json, backs up active.json -> last_good.json, atomically swaps active.json,
+// runs optional onRestart hook, and automatically rolls back to last_good.json if restart fails.
+func (m *Manager) ApplyCandidate(ctx context.Context, singBoxBin string, onRestart func(ctx context.Context, activePath string) error) (ProfileStatus, error) {
+	if _, _, err := m.CheckCandidate(ctx, singBoxBin); err != nil {
+		m.saveApplyMeta("check_failed", err.Error())
+		return m.Status(), err
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	out, err := m.CompileAndCheck(ctx, in, singBoxBin)
+	candBytes, err := os.ReadFile(m.candidatePath())
 	if err != nil {
-		return out, err
+		return m.Status(), err
 	}
-	if prev, err := os.ReadFile(m.activePath()); err == nil && len(prev) > 0 {
-		_ = os.WriteFile(m.lastGoodPath(), prev, 0o640)
+	hadPrev := false
+	var prevBytes []byte
+	if b, rErr := os.ReadFile(m.activePath()); rErr == nil && len(b) > 0 {
+		hadPrev = true
+		prevBytes = b
+		_ = os.WriteFile(m.lastGoodPath()+".tmp", prevBytes, 0o600)
+		_ = os.Rename(m.lastGoodPath()+".tmp", m.lastGoodPath())
 	}
+
 	tmp := m.activePath() + ".tmp"
-	if err := os.WriteFile(tmp, []byte(out.ConfigJSON), 0o640); err != nil {
-		return out, err
+	if err := os.WriteFile(tmp, candBytes, 0o600); err != nil {
+		return m.Status(), err
 	}
 	if err := os.Rename(tmp, m.activePath()); err != nil {
-		return out, err
+		return m.Status(), err
 	}
-	return out, nil
+
+	if onRestart != nil {
+		if rErr := onRestart(ctx, m.activePath()); rErr != nil {
+			if hadPrev {
+				_ = os.WriteFile(tmp, prevBytes, 0o600)
+				_ = os.Rename(tmp, m.activePath())
+				_ = onRestart(ctx, m.activePath())
+			}
+			m.saveApplyMeta("rolled_back", rErr.Error())
+			return m.Status(), fmt.Errorf("应用配置后服务拉起失败（已自动回滚至上一版本）: %w", rErr)
+		}
+	}
+
+	m.saveApplyMeta("apply_ok", "")
+	return m.Status(), nil
 }
 
-// Rollback atomically restores last_good.json into active.json.
-func (m *Manager) Rollback() (ProfileStatus, error) {
+// OneClickApply runs the full 3-stage pipeline: Generate -> Check -> Apply (with auto-rollback).
+func (m *Manager) OneClickApply(ctx context.Context, in TemplateCompileInput, singBoxBin string, onRestart func(ctx context.Context, activePath string) error) (CompileOutput, ProfileStatus, error) {
+	out, err := m.GenerateCandidate(in)
+	if err != nil {
+		return CompileOutput{}, m.Status(), fmt.Errorf("第 1 阶段（生成配置）失败: %w", err)
+	}
+	checked, checkOut, err := m.CheckCandidate(ctx, singBoxBin)
+	out.CheckedByCore = checked
+	out.CheckOutput = checkOut
+	if err != nil {
+		return out, m.Status(), fmt.Errorf("第 2 阶段（语法检查）失败: %w", err)
+	}
+	st, err := m.ApplyCandidate(ctx, singBoxBin, onRestart)
+	if err != nil {
+		return out, st, fmt.Errorf("第 3 阶段（应用配置）失败: %w", err)
+	}
+	return out, st, nil
+}
+
+// Rollback atomically restores last_good.json to active.json and optionally restarts runtime.
+func (m *Manager) Rollback(ctx context.Context, onRestart func(ctx context.Context, activePath string) error) (ProfileStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-
 	prev, err := os.ReadFile(m.lastGoodPath())
 	if err != nil {
-		return ProfileStatus{}, fmt.Errorf("没有可回退的上一份已生效配置 (%w)", err)
+		return m.Status(), fmt.Errorf("暂无可回滚的上一生效版本（last_good.json）")
 	}
-	tmp := m.activePath() + ".tmp"
-	if err := os.WriteFile(tmp, prev, 0o640); err != nil {
-		return ProfileStatus{}, err
+	tmp := m.activePath() + ".rb"
+	if err := os.WriteFile(tmp, prev, 0o600); err != nil {
+		return m.Status(), err
 	}
 	if err := os.Rename(tmp, m.activePath()); err != nil {
-		return ProfileStatus{}, err
+		return m.Status(), err
 	}
+	if onRestart != nil {
+		if rErr := onRestart(ctx, m.activePath()); rErr != nil {
+			m.saveApplyMeta("rollback_restart_failed", rErr.Error())
+			return m.Status(), rErr
+		}
+	}
+	m.saveApplyMeta("rollback_ok", "")
 	return m.Status(), nil
 }

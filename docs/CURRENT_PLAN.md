@@ -1,5 +1,14 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 NexProxy R1（模板驱动后端引擎重构与内核升级回滚）完成（独立分支 WIP，固定 test9 双轨继续）
+
+- 按用户确认回归原版「**以 `main-profile.json` 模板为驱动**」业务架构，完成 **R1（`模板驱动后端引擎重构`）**，零技术债清理表单拼装逻辑：
+  - **权威模板管理**（`internal/nexproxy/profile/profile.go`、`profile_test.go`）：接管 `main-profile.json`（含 `sing-box 1.15` 官方 TUN、代理 DNS、分流槽位与 `rule_set` 声明），支持结构校验、远程模板同步（严格出站隔离）、模板备份回滚、恢复默认及自动提取模板声明的 `.srs` 规则集清单。
+  - **模板注入编译器与四阶段原子生效**（`internal/nexproxy/generator/compiler.go`、`compiler_test.go`）：从 `main-profile.json` 出发，原样保留模板 TUN/DNS/路由框架，按区域关键词矩阵 + 倍率过滤（`rate_filter`）+ 禁用词生成地区 `urltest` 组与手选组、按 `x_rule` 注入选择器并剥离 `x_*` 字段、按策略本地化 `.srs` 规则集、注入控制面板配置；实现完整「生成配置 → 语法检查 → 应用配置（失败自动回滚 `last_good.json`）→ 回滚配置 / 一键生成并应用」四阶段控制。
+  - **`sing-box` 内核升级与失败自动回滚**（`internal/nexproxy/coremgr/coremgr.go`、`coremgr_test.go`）：移除全部 TUN 表单字段，聚焦 `sing-box` 更新源、面板设置及二进制升级（升级前自动备份 `.prev`、执行 `version`/`check` 自检、校验失败自动回滚、支持手动一键回滚）。
+  - **模板规则集清单与双路运行日志**（`internal/nexproxy/ruleset/manager.go`、`internal/nexproxy/diagnostics/diag.go`、`internal/omnia/daemon.go`、`cmd/nexvia-api/main.go`、`api/openapi.yaml`）：支持自动识别模板所需规则集就绪/缺失状态与一键补齐同步；日志拆分为「`sing-box` 内核日志」与「`NexProxy` 服务日志」双路脱敏采集（OpenAPI 双向零差集 **212/212**）。
+- 验证：`go build -buildvcs=false ./cmd/...` 全部 5 二进制编译通过；`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（16/16 包 PASS）。
+
 ## 2026-12-31 NexProxy F10（独立 DEB 交付准备、全仓回归与去历史命名收口）完成（独立分支 WIP，固定 test9 双轨继续）
 
 - 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F10（`独立 DEB 交付与隔离 Debian 实测收口`）** 软件交付验证与残留清理：

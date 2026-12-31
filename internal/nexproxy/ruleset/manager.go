@@ -15,9 +15,44 @@ import (
 	"time"
 
 	"github.com/miozen/nexvia/internal/appplatform"
-	"github.com/miozen/nexvia/internal/nexproxy/generator"
+	"github.com/miozen/nexvia/internal/nexproxy/profile"
 	"github.com/miozen/nexvia/internal/nexproxy/storage"
 )
+
+// RuleSetPolicy controls how template-declared rule_set entries are localized and synced.
+type RuleSetPolicy struct {
+	Mode         string `json:"mode"` // auto | local | remote
+	OutboundMode string `json:"outbound_mode"`
+	MirrorPrefix string `json:"mirror_prefix,omitempty"`
+}
+
+func DefaultRuleSetPolicy() RuleSetPolicy {
+	return RuleSetPolicy{
+		Mode:         "auto",
+		OutboundMode: "strict_proxy",
+	}
+}
+
+// TemplateRuleSetStatus reports local cache readiness for one rule_set declared in main-profile.json.
+type TemplateRuleSetStatus struct {
+	Tag            string `json:"tag"`
+	Format         string `json:"format"`
+	URL            string `json:"url"`
+	Ready          bool   `json:"ready"`
+	LocalPath      string `json:"local_path,omitempty"`
+	SizeBytes      int64  `json:"size_bytes,omitempty"`
+	UpdatedAt      string `json:"updated_at,omitempty"`
+	DownloadDetour string `json:"download_detour,omitempty"`
+}
+
+// TemplateInventory summarizes all rule_sets required by main-profile.json.
+type TemplateInventory struct {
+	RequiredCount int                     `json:"required_count"`
+	ReadyCount    int                     `json:"ready_count"`
+	MissingCount  int                     `json:"missing_count"`
+	Policy        RuleSetPolicy           `json:"policy"`
+	Items         []TemplateRuleSetStatus `json:"items"`
+}
 
 // RuleSetItem defines one managed sing-box .srs rule-set with editable URL and strict outbound policy.
 type RuleSetItem struct {
@@ -265,34 +300,123 @@ func (m *Manager) updateTelemetry(item RuleSetItem) error {
 	return nil
 }
 
-// CompileRefs converts all enabled rule-sets into generator.RuleSetRef entries (preferring local cached .srs).
-func (m *Manager) CompileRefs() []generator.RuleSetRef {
-	var out []generator.RuleSetRef
-	for _, it := range m.List() {
-		if !it.Enabled {
-			continue
-		}
-		ref := generator.RuleSetRef{
-			Tag:    it.Tag,
-			Format: it.Format,
-			Action: it.Action,
-		}
-		if it.LocalPath != "" {
-			if _, err := os.Stat(it.LocalPath); err == nil {
-				ref.Type = "local"
-				ref.Path = it.LocalPath
-				out = append(out, ref)
-				continue
-			}
-		}
-		ref.Type = "remote"
-		ref.URL = it.URL
-		if it.OutboundMode == "direct_wan" {
-			ref.DownloadDetour = "direct"
-		} else {
-			ref.DownloadDetour = "Proxy"
-		}
-		out = append(out, ref)
+// GetPolicy loads persisted ruleset localization policy.
+func (m *Manager) GetPolicy() RuleSetPolicy {
+	p := DefaultRuleSetPolicy()
+	if m.Store != nil {
+		_, _ = m.Store.Load("ruleset_policy", &p)
 	}
-	return out
+	return p
+}
+
+// SavePolicy validates and persists ruleset localization policy.
+func (m *Manager) SavePolicy(p RuleSetPolicy) (RuleSetPolicy, error) {
+	if p.Mode != "local" && p.Mode != "remote" {
+		p.Mode = "auto"
+	}
+	if p.OutboundMode != "direct_wan" {
+		p.OutboundMode = "strict_proxy"
+	}
+	p.MirrorPrefix = strings.TrimSpace(p.MirrorPrefix)
+	if err := m.Store.Save("ruleset_policy", p); err != nil {
+		return RuleSetPolicy{}, err
+	}
+	return p, nil
+}
+
+// InventoryForTemplate inspects main-profile.json's declared remote rule_sets against local CacheDir.
+func (m *Manager) InventoryForTemplate(declared []profile.DeclaredRuleSet) TemplateInventory {
+	pol := m.GetPolicy()
+	inv := TemplateInventory{
+		RequiredCount: len(declared),
+		Policy:        pol,
+		Items:         make([]TemplateRuleSetStatus, 0, len(declared)),
+	}
+	for _, d := range declared {
+		ext := ".srs"
+		if d.Format == "source" {
+			ext = ".json"
+		}
+		lp := filepath.Join(m.CacheDir, d.Tag+ext)
+		st := TemplateRuleSetStatus{
+			Tag:            d.Tag,
+			Format:         d.Format,
+			URL:            d.URL,
+			DownloadDetour: d.DownloadDetour,
+		}
+		if fi, err := os.Stat(lp); err == nil && fi.Size() > 0 {
+			st.Ready = true
+			st.LocalPath = lp
+			st.SizeBytes = fi.Size()
+			st.UpdatedAt = fi.ModTime().UTC().Format(time.RFC3339)
+			inv.ReadyCount++
+		} else {
+			inv.MissingCount++
+		}
+		inv.Items = append(inv.Items, st)
+	}
+	return inv
+}
+
+// SyncTemplateRuleSet downloads one template-declared .srs file into CacheDir using policy outbound & mirror.
+func (m *Manager) SyncTemplateRuleSet(ctx context.Context, d profile.DeclaredRuleSet, explicitProxyURL string) (TemplateRuleSetStatus, error) {
+	pol := m.GetPolicy()
+	proxyURL := strings.TrimSpace(explicitProxyURL)
+	if pol.OutboundMode == "strict_proxy" && proxyURL == "" {
+		proxyURL = "http://127.0.0.1:7890"
+	}
+	client, _, err := appplatform.BuildIsolatedHTTPClient(appplatform.OutboundPullPolicy{
+		Mode:     pol.OutboundMode,
+		ProxyURL: proxyURL,
+	}, 30*time.Second)
+	if err != nil {
+		return TemplateRuleSetStatus{Tag: d.Tag, URL: d.URL}, fmt.Errorf("出站 %s 不可用（拒绝降级）: %w", pol.OutboundMode, err)
+	}
+	dlURL := d.URL
+	if mp := strings.TrimSpace(pol.MirrorPrefix); mp != "" {
+		if !strings.HasSuffix(mp, "/") {
+			mp += "/"
+		}
+		dlURL = mp + dlURL
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dlURL, nil)
+	if err != nil {
+		return TemplateRuleSetStatus{Tag: d.Tag, URL: d.URL}, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return TemplateRuleSetStatus{Tag: d.Tag, URL: d.URL}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return TemplateRuleSetStatus{Tag: d.Tag, URL: d.URL}, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil || len(raw) == 0 {
+		return TemplateRuleSetStatus{Tag: d.Tag, URL: d.URL}, fmt.Errorf("规则集内容为空")
+	}
+	if err := os.MkdirAll(m.CacheDir, 0o750); err != nil {
+		return TemplateRuleSetStatus{Tag: d.Tag, URL: d.URL}, err
+	}
+	ext := ".srs"
+	if d.Format == "source" {
+		ext = ".json"
+	}
+	dest := filepath.Join(m.CacheDir, d.Tag+ext)
+	tmp := dest + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+		return TemplateRuleSetStatus{Tag: d.Tag, URL: d.URL}, err
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		return TemplateRuleSetStatus{Tag: d.Tag, URL: d.URL}, err
+	}
+	return TemplateRuleSetStatus{
+		Tag:       d.Tag,
+		Format:    d.Format,
+		URL:       d.URL,
+		Ready:     true,
+		LocalPath: dest,
+		SizeBytes: int64(len(raw)),
+		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+	}, nil
 }

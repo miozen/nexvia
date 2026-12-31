@@ -646,6 +646,124 @@ paths:
       responses:
         "200":
           description: Delivery result
+  /api/v1/nexproxy/template:
+    get:
+      summary: Read authoritative main-profile.json template, remote source, and declared rule_sets
+      responses:
+        "200":
+          description: Template snapshot and source
+    post:
+      summary: Validate, backup, and atomically save main-profile.json template
+      responses:
+        "200":
+          description: Saved template snapshot
+  /api/v1/nexproxy/template/validate:
+    post:
+      summary: Validate main-profile.json structural invariants
+      responses:
+        "200":
+          description: Validation result
+  /api/v1/nexproxy/template/rollback:
+    post:
+      summary: Roll back main-profile.json to previous backup
+      responses:
+        "200":
+          description: Restored template snapshot
+  /api/v1/nexproxy/template/restore-default:
+    post:
+      summary: Restore built-in default main-profile.json template
+      responses:
+        "200":
+          description: Restored default template snapshot
+  /api/v1/nexproxy/template/source:
+    post:
+      summary: Save remote template URL and strict outbound pull strategy
+      responses:
+        "200":
+          description: Saved template source
+  /api/v1/nexproxy/template/sync:
+    post:
+      summary: Sync main-profile.json from remote template URL via strict outbound
+      responses:
+        "200":
+          description: Synced template snapshot
+  /api/v1/nexproxy/ops/generate:
+    post:
+      summary: Generate candidate sing-box config from main-profile.json template and resources
+      responses:
+        "200":
+          description: Generated candidate report
+  /api/v1/nexproxy/ops/check:
+    post:
+      summary: Run sing-box syntax check on candidate config
+      responses:
+        "200":
+          description: Syntax check result
+  /api/v1/nexproxy/ops/apply:
+    post:
+      summary: Atomically apply verified candidate config with automatic rollback on failure
+      responses:
+        "200":
+          description: Apply status
+  /api/v1/nexproxy/ops/one-click:
+    post:
+      summary: Run 3-stage generate, check, and atomic apply pipeline
+      responses:
+        "200":
+          description: One-click apply report
+  /api/v1/nexproxy/ops/rollback:
+    post:
+      summary: Roll back active sing-box config to previous last_good snapshot
+      responses:
+        "200":
+          description: Rollback status
+  /api/v1/nexproxy/ops/active-config:
+    get:
+      summary: Read current active sing-box runtime configuration JSON
+      responses:
+        "200":
+          description: Active runtime config JSON
+  /api/v1/nexproxy/matrix:
+    get:
+      summary: Get region keyword matrix, rate filter, and banned keyword policy
+      responses:
+        "200":
+          description: Region matrix policy
+    post:
+      summary: Save region keyword matrix, rate filter, and banned keyword policy
+      responses:
+        "200":
+          description: Saved matrix policy
+  /api/v1/nexproxy/rulesets/inventory:
+    get:
+      summary: Inspect local .srs cache readiness for all rule_sets declared in main-profile.json
+      responses:
+        "200":
+          description: Template rule_set inventory
+  /api/v1/nexproxy/rulesets/policy:
+    post:
+      summary: Save rule_set localization mode (auto/local/remote), outbound, and mirror prefix
+      responses:
+        "200":
+          description: Saved ruleset policy
+  /api/v1/nexproxy/rulesets/sync-missing:
+    post:
+      summary: Sync missing or selected template-declared .srs rule_sets via strict outbound
+      responses:
+        "200":
+          description: Sync summary and updated inventory
+  /api/v1/nexproxy/core/upgrade:
+    post:
+      summary: Upgrade sing-box binary with version check and automatic rollback on failure (superadmin)
+      responses:
+        "200":
+          description: Upgrade result
+  /api/v1/nexproxy/core/rollback:
+    post:
+      summary: Roll back sing-box binary to previous backed-up version (superadmin)
+      responses:
+        "200":
+          description: Rollback result
   /api/v1/omnia/health:
     get:
       summary: Omnia UDS contract health report (PRO-01; 503 if not installed)

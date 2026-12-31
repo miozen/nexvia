@@ -31,6 +31,20 @@ func RedactLogLine(line string) string {
 
 // ReadRecentLogs reads up to limit redacted lines from logFile or systemd journal (Debian native).
 func ReadRecentLogs(ctx context.Context, logFile string, limit int) ([]string, string) {
+	return readUnitOrFileLogs(ctx, logFile, []string{"nexproxy-sing-box", "nexproxy"}, limit)
+}
+
+// ReadSingBoxLogs reads redacted sing-box core logs (kernel/data-plane runtime logs).
+func ReadSingBoxLogs(ctx context.Context, logFile string, limit int) ([]string, string) {
+	return readUnitOrFileLogs(ctx, logFile, []string{"nexproxy-sing-box"}, limit)
+}
+
+// ReadServiceLogs reads redacted NexProxy daemon/scheduler control logs.
+func ReadServiceLogs(ctx context.Context, logFile string, limit int) ([]string, string) {
+	return readUnitOrFileLogs(ctx, logFile, []string{"nexproxy"}, limit)
+}
+
+func readUnitOrFileLogs(ctx context.Context, logFile string, units []string, limit int) ([]string, string) {
 	if limit <= 0 || limit > 500 {
 		limit = 120
 	}
@@ -42,7 +56,12 @@ func ReadRecentLogs(ctx context.Context, logFile string, limit int) ([]string, s
 	if _, err := exec.LookPath("journalctl"); err == nil {
 		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(cctx, "journalctl", "-u", "nexproxy-sing-box", "-u", "nexproxy", "-n", fmt.Sprintf("%d", limit), "--no-pager").CombinedOutput()
+		args := []string{}
+		for _, u := range units {
+			args = append(args, "-u", u)
+		}
+		args = append(args, "-n", fmt.Sprintf("%d", limit), "--no-pager")
+		out, err := exec.CommandContext(cctx, "journalctl", args...).CombinedOutput()
 		if err == nil && len(strings.TrimSpace(string(out))) > 0 {
 			return sliceRedactedLines(string(out), limit), "journalctl"
 		}

@@ -2,6 +2,7 @@ package omnia
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -17,6 +18,7 @@ import (
 	npconv "github.com/miozen/nexvia/internal/nexproxy/convert"
 	npdiag "github.com/miozen/nexvia/internal/nexproxy/diagnostics"
 	npgen "github.com/miozen/nexvia/internal/nexproxy/generator"
+	npprof "github.com/miozen/nexvia/internal/nexproxy/profile"
 	nprs "github.com/miozen/nexvia/internal/nexproxy/ruleset"
 	npsched "github.com/miozen/nexvia/internal/nexproxy/scheduler"
 	npsel "github.com/miozen/nexvia/internal/nexproxy/selector"
@@ -42,6 +44,7 @@ type Daemon struct {
 	CoreMgr     *npcore.Manager
 	SubMgr      *npsub.Manager
 	SelMgr      *npsel.Manager
+	ProfMgr     *npprof.Manager
 	GenMgr      *npgen.Manager
 	RuleSetMgr  *nprs.Manager
 	SchedMgr    *npsched.Manager
@@ -66,6 +69,7 @@ func NewDaemon(sockPath, dataDir, singBoxBin string) *Daemon {
 		CoreMgr:     npcore.NewManager(ds),
 		SubMgr:      npsub.NewManager(ds),
 		SelMgr:      npsel.NewManager(ds),
+		ProfMgr:     npprof.NewManager(filepath.Join(dataDir, "profiles"), ds),
 		GenMgr:      npgen.NewManager(filepath.Join(dataDir, "generated"), ds),
 		RuleSetMgr:  nprs.NewManager(filepath.Join(dataDir, "rulesets"), ds),
 		SchedMgr:    npsched.NewManager(ds),
@@ -173,23 +177,291 @@ func (d *Daemon) Server() *ipc.Server {
 			"np_notify_get":    d.handleNPNotifyGet,
 			"np_notify_save":   d.handleNPNotifySave,
 			"np_notify_test":   d.handleNPNotifyTest,
+			// NexProxy R1 template-driven engine: main-profile.json, 4-stage ops, matrix, template rulesets, core upgrade/rollback
+			"np_template_get":             d.handleNPTemplateGet,
+			"np_template_save":            d.handleNPTemplateSave,
+			"np_template_validate":        d.handleNPTemplateValidate,
+			"np_template_rollback":        d.handleNPTemplateRollback,
+			"np_template_restore_default": d.handleNPTemplateRestoreDefault,
+			"np_template_source_save":     d.handleNPTemplateSourceSave,
+			"np_template_sync":            d.handleNPTemplateSync,
+			"np_ops_generate":             d.handleNPOpsGenerate,
+			"np_ops_check":                d.handleNPOpsCheck,
+			"np_ops_apply":                d.handleNPOpsApply,
+			"np_ops_one_click":            d.handleNPOpsOneClick,
+			"np_ops_rollback":             d.handleNPOpsRollback,
+			"np_ops_active_config":        d.handleNPOpsActiveConfig,
+			"np_matrix_get":               d.handleNPMatrixGet,
+			"np_matrix_save":              d.handleNPMatrixSave,
+			"np_rulesets_inventory":       d.handleNPRuleSetsInventory,
+			"np_rulesets_policy_save":     d.handleNPRuleSetsPolicySave,
+			"np_rulesets_sync_missing":    d.handleNPRuleSetsSyncMissing,
+			"np_core_upgrade":             d.handleNPCoreUpgrade,
+			"np_core_rollback":            d.handleNPCoreRollback,
 		},
 	}
 }
 
-func (d *Daemon) buildCompileInput() npgen.CompileInput {
-	nodes := d.SubMgr.ListAllMergedNodes()
-	rgs, pgs, _ := d.SelMgr.ResolveAll(nodes)
-	mainSel, _ := d.SelMgr.List()
-	return npgen.CompileInput{
-		Core:         d.CoreMgr.GetRuntimeSettings(),
-		Nodes:        nodes,
-		RegionGroups: rgs,
-		PolicyGroups: pgs,
-		RuleSets:     d.RuleSetMgr.CompileRefs(),
-		DNS:          d.GenMgr.GetDNSConfig(),
-		DefaultFinal: mainSel,
+func (d *Daemon) templateTUNInterface() string {
+	snap, err := d.ProfMgr.Get()
+	if err != nil {
+		return "tun0"
 	}
+	doc, err := npprof.ValidateContent(snap.Content)
+	if err != nil {
+		return "tun0"
+	}
+	if inbounds, ok := doc["inbounds"].([]any); ok {
+		for _, it := range inbounds {
+			if m, ok := it.(map[string]any); ok {
+				if t, _ := m["type"].(string); t == "tun" {
+					if iface, _ := m["interface_name"].(string); strings.TrimSpace(iface) != "" {
+						return strings.TrimSpace(iface)
+					}
+				}
+			}
+		}
+	}
+	return "tun0"
+}
+
+func (d *Daemon) buildTemplateCompileInput() npgen.TemplateCompileInput {
+	snap, _ := d.ProfMgr.Get()
+	subs, _ := d.SubMgr.List()
+	srcNames := map[string]string{}
+	for _, s := range subs {
+		srcNames[s.ID] = s.Name
+	}
+	pol := d.RuleSetMgr.GetPolicy()
+	return npgen.TemplateCompileInput{
+		ProfileJSON:     snap.Content,
+		Nodes:           d.SubMgr.ListAllMergedNodes(),
+		SourceNames:     srcNames,
+		Matrix:          d.GenMgr.GetMatrixPolicy(),
+		Panel:           d.CoreMgr.GetRuntimeSettings(),
+		RuleSetMode:     pol.Mode,
+		RuleSetCacheDir: d.RuleSetMgr.CacheDir,
+	}
+}
+
+func (d *Daemon) handleNPTemplateGet(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	snap, err := d.ProfMgr.Get()
+	if err != nil {
+		return nil, err
+	}
+	declared, _ := d.ProfMgr.ExtractDeclaredRuleSets()
+	return map[string]any{
+		"snapshot":          snap,
+		"source":            d.ProfMgr.GetSource(),
+		"declared_rulesets": declared,
+	}, nil
+}
+
+func (d *Daemon) handleNPTemplateSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	snap, err := d.ProfMgr.Save(p.Content)
+	if err != nil {
+		return nil, err
+	}
+	declared, _ := d.ProfMgr.ExtractDeclaredRuleSets()
+	return map[string]any{"snapshot": snap, "declared_rulesets": declared}, nil
+}
+
+func (d *Daemon) handleNPTemplateValidate(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	if _, err := npprof.ValidateContent(p.Content); err != nil {
+		return map[string]any{"valid": false, "error": err.Error()}, nil
+	}
+	return map[string]any{"valid": true}, nil
+}
+
+func (d *Daemon) handleNPTemplateRollback(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	snap, err := d.ProfMgr.Rollback()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"snapshot": snap}, nil
+}
+
+func (d *Daemon) handleNPTemplateRestoreDefault(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	snap, err := d.ProfMgr.RestoreDefault()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"snapshot": snap}, nil
+}
+
+func (d *Daemon) handleNPTemplateSourceSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var src npprof.SourceConfig
+	if err := json.Unmarshal(req.Payload, &src); err != nil {
+		return nil, err
+	}
+	saved, err := d.ProfMgr.SaveSource(src)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"source": saved}, nil
+}
+
+func (d *Daemon) handleNPTemplateSync(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		ProxyURL string `json:"proxy_url,omitempty"`
+	}
+	if len(req.Payload) > 0 {
+		_ = json.Unmarshal(req.Payload, &p)
+	}
+	snap, src, err := d.ProfMgr.SyncRemote(ctx, p.ProxyURL)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"snapshot": snap, "source": src}, nil
+}
+
+func (d *Daemon) handleNPOpsGenerate(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	out, err := d.GenMgr.GenerateCandidate(d.buildTemplateCompileInput())
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"generated": true, "result": out, "status": d.GenMgr.Status()}, nil
+}
+
+func (d *Daemon) handleNPOpsCheck(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	checked, checkOut, err := d.GenMgr.CheckCandidate(ctx, d.SingBoxBin)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"valid": true, "checked_by_singbox": checked, "output": checkOut}, nil
+}
+
+func (d *Daemon) handleNPOpsApply(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	st, err := d.GenMgr.ApplyCandidate(ctx, d.SingBoxBin, nil)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"applied": true, "status": st}, nil
+}
+
+func (d *Daemon) handleNPOpsOneClick(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	out, st, err := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, nil)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"applied": true, "result": out, "status": st}, nil
+}
+
+func (d *Daemon) handleNPOpsRollback(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	st, err := d.GenMgr.Rollback(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"rolled_back": true, "status": st}, nil
+}
+
+func (d *Daemon) handleNPOpsActiveConfig(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	content, exists := d.GenMgr.GetActiveConfig()
+	return map[string]any{"exists": exists, "content": content, "status": d.GenMgr.Status()}, nil
+}
+
+func (d *Daemon) handleNPMatrixGet(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	return d.GenMgr.GetMatrixPolicy(), nil
+}
+
+func (d *Daemon) handleNPMatrixSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p npgen.RegionMatrixPolicy
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	return d.GenMgr.SaveMatrixPolicy(p)
+}
+
+func (d *Daemon) handleNPRuleSetsInventory(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	declared, err := d.ProfMgr.ExtractDeclaredRuleSets()
+	if err != nil {
+		return nil, err
+	}
+	return d.RuleSetMgr.InventoryForTemplate(declared), nil
+}
+
+func (d *Daemon) handleNPRuleSetsPolicySave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p nprs.RuleSetPolicy
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	return d.RuleSetMgr.SavePolicy(p)
+}
+
+func (d *Daemon) handleNPRuleSetsSyncMissing(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Tag      string `json:"tag,omitempty"`
+		ProxyURL string `json:"proxy_url,omitempty"`
+	}
+	if len(req.Payload) > 0 {
+		_ = json.Unmarshal(req.Payload, &p)
+	}
+	declared, err := d.ProfMgr.ExtractDeclaredRuleSets()
+	if err != nil {
+		return nil, err
+	}
+	inv := d.RuleSetMgr.InventoryForTemplate(declared)
+	synced, failed := 0, 0
+	var errs []string
+	for _, dItem := range declared {
+		if p.Tag != "" && dItem.Tag != p.Tag {
+			continue
+		}
+		if p.Tag == "" {
+			already := false
+			for _, cur := range inv.Items {
+				if cur.Tag == dItem.Tag && cur.Ready {
+					already = true
+					break
+				}
+			}
+			if already {
+				continue
+			}
+		}
+		if _, sErr := d.RuleSetMgr.SyncTemplateRuleSet(ctx, dItem, p.ProxyURL); sErr != nil {
+			failed++
+			errs = append(errs, fmt.Sprintf("%s: %v", dItem.Tag, sErr))
+		} else {
+			synced++
+		}
+	}
+	return map[string]any{
+		"synced":    synced,
+		"failed":    failed,
+		"errors":    errs,
+		"inventory": d.RuleSetMgr.InventoryForTemplate(declared),
+	}, nil
+}
+
+func (d *Daemon) handleNPCoreUpgrade(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		BinaryBase64 string `json:"binary_base64"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(p.BinaryBase64))
+	if err != nil {
+		return nil, fmt.Errorf("内核二进制 Base64 解码失败: %w", err)
+	}
+	return d.CoreMgr.UpgradeBinaryFromBytes(ctx, raw, d.GenMgr.Status().ActivePath)
+}
+
+func (d *Daemon) handleNPCoreRollback(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	return d.CoreMgr.RollbackBinary(ctx)
 }
 
 func (d *Daemon) handleNPRuleSetsList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -233,15 +505,11 @@ func (d *Daemon) handleNPRuleSetsSync(ctx context.Context, peer ipc.PeerCred, re
 }
 
 func (d *Daemon) handleNPDNSGet(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	return d.GenMgr.GetDNSConfig(), nil
+	return map[string]any{"managed_in_template": true}, nil
 }
 
 func (d *Daemon) handleNPDNSSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	var cfg npgen.DNSConfig
-	if err := json.Unmarshal(req.Payload, &cfg); err != nil {
-		return nil, err
-	}
-	return d.GenMgr.SaveDNSConfig(cfg)
+	return map[string]any{"managed_in_template": true}, nil
 }
 
 func (d *Daemon) handleNPDiagOverview(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -254,7 +522,7 @@ func (d *Daemon) handleNPDiagOverview(ctx context.Context, peer ipc.PeerCred, re
 			clashOK = true
 		}
 	}
-	readiness := npdiag.ProbeTUNReadiness(ctx, core.TUNInterface, sb.Running, clashOK)
+	readiness := npdiag.ProbeTUNReadiness(ctx, d.templateTUNInterface(), sb.Running, clashOK)
 	return map[string]any{
 		"readiness":         readiness,
 		"singbox":           sb,
@@ -312,9 +580,18 @@ func (d *Daemon) handleNPDiagProbe(ctx context.Context, peer ipc.PeerCred, req i
 }
 
 func (d *Daemon) handleNPDiagLogs(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	logPath := filepath.Join(d.Store.DataDir, "sing-box.log")
-	lines, src := npdiag.ReadRecentLogs(ctx, logPath, 150)
-	return map[string]any{"lines": lines, "source": src}, nil
+	sbLogPath := filepath.Join(d.Store.DataDir, "sing-box.log")
+	svcLogPath := filepath.Join(d.Store.DataDir, "nexproxy.log")
+	sbLines, sbSrc := npdiag.ReadSingBoxLogs(ctx, sbLogPath, 150)
+	svcLines, svcSrc := npdiag.ReadServiceLogs(ctx, svcLogPath, 150)
+	return map[string]any{
+		"lines":          sbLines,
+		"source":         sbSrc,
+		"singbox_lines":  sbLines,
+		"singbox_source": sbSrc,
+		"service_lines":  svcLines,
+		"service_source": svcSrc,
+	}, nil
 }
 
 func (d *Daemon) handleNPScheduleGet(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -360,19 +637,16 @@ func (d *Daemon) handleNPScheduleRun(ctx context.Context, peer ipc.PeerCred, req
 			}
 			summary = fmt.Sprintf("订阅刷新完成：成功 %d / 失败 %d", okCnt, failCnt)
 			if cfg.AutoApplyOnChange && okCnt > 0 {
-				if _, aErr := d.GenMgr.ApplyAtomic(ctx, d.buildCompileInput(), d.SingBoxBin); aErr == nil {
+				if _, _, aErr := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, nil); aErr == nil {
 					summary += "（已自动生效）"
 				}
 			}
 			return summary, nil
 		case "ruleset.sync":
-			items := d.RuleSetMgr.List()
+			declared, _ := d.ProfMgr.ExtractDeclaredRuleSets()
 			okCnt, failCnt := 0, 0
-			for _, it := range items {
-				if !it.Enabled {
-					continue
-				}
-				if _, sErr := d.RuleSetMgr.Sync(ctx, it.ID, ""); sErr != nil {
+			for _, it := range declared {
+				if _, sErr := d.RuleSetMgr.SyncTemplateRuleSet(ctx, it, ""); sErr != nil {
 					failCnt++
 				} else {
 					okCnt++
@@ -380,7 +654,7 @@ func (d *Daemon) handleNPScheduleRun(ctx context.Context, peer ipc.PeerCred, req
 			}
 			summary = fmt.Sprintf("规则集同步完成：成功 %d / 失败 %d", okCnt, failCnt)
 			if cfg.AutoApplyOnChange && okCnt > 0 {
-				if _, aErr := d.GenMgr.ApplyAtomic(ctx, d.buildCompileInput(), d.SingBoxBin); aErr == nil {
+				if _, _, aErr := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, nil); aErr == nil {
 					summary += "（已自动生效）"
 				}
 			}
@@ -417,23 +691,23 @@ func (d *Daemon) handleNPProfileStatus(ctx context.Context, peer ipc.PeerCred, r
 }
 
 func (d *Daemon) handleNPProfileCompile(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	return d.GenMgr.CompileAndCheck(ctx, d.buildCompileInput(), d.SingBoxBin)
+	return d.GenMgr.GenerateCandidate(d.buildTemplateCompileInput())
 }
 
 func (d *Daemon) handleNPProfileApply(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	out, err := d.GenMgr.ApplyAtomic(ctx, d.buildCompileInput(), d.SingBoxBin)
+	out, st, err := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, nil)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{
 		"applied": true,
 		"result":  out,
-		"status":  d.GenMgr.Status(),
+		"status":  st,
 	}, nil
 }
 
 func (d *Daemon) handleNPProfileRollback(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	st, err := d.GenMgr.Rollback()
+	st, err := d.GenMgr.Rollback(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -700,13 +974,13 @@ func (d *Daemon) handleCoreStatus(ctx context.Context, peer ipc.PeerCred, req ip
 	supSt := d.Supervisor.Status()
 	settings := d.CoreMgr.GetRuntimeSettings()
 	source := d.CoreMgr.GetSource()
-	binPath, binVer, binFound := npcore.ProbeSingBoxBinary(ctx, d.SingBoxBin)
+	binFound, binPath, binVer, binHasBackup := d.CoreMgr.ProbeBinary(ctx, d.SingBoxBin)
 
 	var startedAt time.Time
 	if supSt.StartedAtUTC != "" {
 		startedAt, _ = time.Parse(time.RFC3339, supSt.StartedAtUTC)
 	}
-	metrics := npsup.CollectProcessMetrics(supSt.PID, startedAt, settings.TUNInterface)
+	metrics := npsup.CollectProcessMetrics(supSt.PID, startedAt, d.templateTUNInterface())
 
 	d.mu.Lock()
 	fault := d.faultState
@@ -714,47 +988,52 @@ func (d *Daemon) handleCoreStatus(ctx context.Context, peer ipc.PeerCred, req ip
 	tunV6 := d.tunV6Ready || metrics.TUNIPv6Up
 	d.mu.Unlock()
 
-	nodesSnap, _ := d.Store.LoadNodes()
-	ex := d.Store.LoadExtra()
+	subs, _ := d.SubMgr.List()
+	allNodes := d.SubMgr.ListAllMergedNodes()
+	profSnap, _ := d.ProfMgr.Get()
+	declaredRS, _ := d.ProfMgr.ExtractDeclaredRuleSets()
+	rsInv := d.RuleSetMgr.InventoryForTemplate(declaredRS)
 	return map[string]any{
-		"nexproxy_version": OmniaVersion,
-		"contract_version": contract.ContractVersion,
-		"running":          supSt.Running,
-		"manual_stopped":   st.ManualStopped,
-		"pid":              supSt.PID,
-		"uptime":           metrics.Uptime,
-		"cpu_percent":      metrics.CPUPercent,
-		"memory_usage":     metrics.MemoryUsage,
-		"tun_ipv4_ready":   tunV4,
-		"tun_ipv6_ready":   tunV6,
-		"fault_state":      fault,
-		"singbox_found":    binFound,
-		"singbox_path":     binPath,
-		"singbox_version":  binVer,
-		"singbox_channel":  source.Channel,
-		"singbox_source":   source,
-		"core_settings":    settings,
-		"subscriptions":    len(ex.Subscriptions),
-		"nodes":            len(nodesSnap.Nodes),
-		"policy_groups":    len(ex.PolicyGroups),
+		"nexproxy_version":   OmniaVersion,
+		"contract_version":   contract.ContractVersion,
+		"running":            supSt.Running,
+		"manual_stopped":     st.ManualStopped,
+		"pid":                supSt.PID,
+		"uptime":             metrics.Uptime,
+		"cpu_percent":        metrics.CPUPercent,
+		"memory_usage":       metrics.MemoryUsage,
+		"tun_ipv4_ready":     tunV4,
+		"tun_ipv6_ready":     tunV6,
+		"fault_state":        fault,
+		"singbox_found":      binFound,
+		"singbox_path":       binPath,
+		"singbox_version":    binVer,
+		"singbox_has_backup": binHasBackup,
+		"singbox_channel":    source.Channel,
+		"singbox_source":     source,
+		"core_settings":      settings,
+		"panel_settings":     settings,
+		"profile_valid":      profSnap.Valid,
+		"profile_updated_at": profSnap.UpdatedAt,
+		"apply_status":       d.GenMgr.Status(),
+		"subscriptions":      len(subs),
+		"nodes":              len(allNodes),
+		"rulesets_required":  rsInv.RequiredCount,
+		"rulesets_ready":     rsInv.ReadyCount,
+		"rulesets_missing":   rsInv.MissingCount,
 	}, nil
 }
 
 func (d *Daemon) handleCoreSourceSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 	var p struct {
-		Reset   bool                       `json:"reset"`
-		Channel string                     `json:"channel"`
-		Source  npcore.SingBoxSourceConfig `json:"source"`
+		Reset  bool                       `json:"reset"`
+		Source npcore.SingBoxSourceConfig `json:"source"`
 	}
 	if err := json.Unmarshal(req.Payload, &p); err != nil {
 		return nil, err
 	}
 	if p.Reset {
-		ch := p.Channel
-		if ch == "" {
-			ch = p.Source.Channel
-		}
-		saved, err := d.CoreMgr.ResetSource(ch)
+		saved, err := d.CoreMgr.ResetSource()
 		if err != nil {
 			return nil, err
 		}

@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-31 NexProxy R1（模板驱动后端引擎重构）检查点（WIP，独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：完成 `internal/nexproxy/profile/`（`main-profile.json` 权威模板、远程同步、备份回滚与规则集提取）、`internal/nexproxy/generator/`（模板驱动 `x_rule` 注入、倍率/禁用词过滤、规则集本地化、四阶段运行控制与自动回滚）、`internal/nexproxy/coremgr/`（去除 TUN 表单，落地 `sing-box` 二进制升级校验失败自动回滚与手动回滚）、`internal/nexproxy/ruleset/`（模板所需规则集清单与一键补齐）、`internal/nexproxy/diagnostics/`（`sing-box` 内核日志 / `NexProxy` 服务日志双路脱敏）及 19 条新路由（OpenAPI **212/212** 零差集）。
+- **验证**：5 个 Go 二进制编译通过，16/16 Go 测试包 `-race` 回归 PASS。
+- **跨电脑接力就绪**：是。下一步按用户确认进入 **R2（`运行概览与代理面板重构`）**。
+
 ## 2026-12-31 NexProxy F1～F10 全功能模块化迁移软件闭环检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 彻底隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
