@@ -1,5 +1,13 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 NexProxy F3（PRO-04：节点管理与真实测速）完成（独立分支 WIP，固定 test9 双轨继续）
+
+- 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F3（`PRO-04：节点管理与真实测速`）** 前后端闭环：
+  - **Clash API 控制面客户端**（`internal/nexproxy/controlplane/client.go`、`client_test.go`）：对齐原 `clash.uc` 行为，提供 `Version`、`ListProxies`、`SelectProxy`、`TestNodeDelay`（`GET /proxies/{name}/delay`）、`ListConnections`、`CloseConnection` 及离线态 `ProbeNodeTCP` 握手探测（明确区分 `clash_api` / `tcp_connect`，不伪造代理测速）。
+  - **手工节点隔离存储与统一清单**（`internal/nexproxy/subscription/nodes.go`、`nodes_test.go`）：独立持久化 `manual_nodes.json`（与 `nodes_snapshot.json` 隔离，订阅刷新绝不覆盖手工节点），支持全协议手工 CRUD、快捷粘贴多条代理 URI 导入及合并排序；接入 `/api/v1/nexproxy/nodes{,/manual,/manual/import,/manual/delete,/probe}`（OpenAPI 双向零差集 **172/172**）。
+  - **独立前端视图**（`web/src/modules/nexproxy/views/NodesView.vue`、`NexProxyShell.vue`）：提供名称/地址检索、协议与来源筛选、全协议手工节点编辑抽屉、链接导入弹窗及单节点/批量测速展示。
+- 验证：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（10/10 包 PASS）、Web `typecheck`/`vite build`（1703 modules）PASS。下一步按单功能节奏进入 **F4（`PRO-05：策略组与动态选择器`）**。
+
 ## 2026-12-31 NexProxy F2（PRO-03：原生订阅转换引擎与订阅管理）完成（独立分支 WIP，固定 test9 双轨继续）
 
 - 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F2（`PRO-03：原生订阅转换引擎与订阅管理`）** 独立子包与前端视图闭环：

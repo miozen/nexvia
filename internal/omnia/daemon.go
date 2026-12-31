@@ -12,6 +12,7 @@ import (
 
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/ipc"
+	npcp "github.com/miozen/nexvia/internal/nexproxy/controlplane"
 	npcore "github.com/miozen/nexvia/internal/nexproxy/coremgr"
 	npconv "github.com/miozen/nexvia/internal/nexproxy/convert"
 	npstore "github.com/miozen/nexvia/internal/nexproxy/storage"
@@ -122,8 +123,130 @@ func (d *Daemon) Server() *ipc.Server {
 			"np_subs_delete":  d.handleNPSubsDelete,
 			"np_subs_fetch":   d.handleNPSubsFetch,
 			"np_subs_preview": d.handleNPSubsPreview,
+			// NexProxy modular F3 (PRO-04): node inventory, manual CRUD/import, and Clash API / TCP delay probe
+			"np_nodes_list":         d.handleNPNodesList,
+			"np_node_manual_save":   d.handleNPNodeManualSave,
+			"np_node_manual_import": d.handleNPNodeManualImport,
+			"np_node_manual_delete": d.handleNPNodeManualDelete,
+			"np_node_probe":         d.handleNPNodeProbe,
 		},
 	}
+}
+
+func (d *Daemon) handleNPNodesList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	nodes := d.SubMgr.ListAllMergedNodes()
+	subs, _ := d.SubMgr.List()
+	subNames := map[string]string{"manual": "手工节点"}
+	for _, s := range subs {
+		subNames[s.ID] = s.Name
+	}
+	return map[string]any{
+		"nodes":        nodes,
+		"total":        len(nodes),
+		"source_names": subNames,
+	}, nil
+}
+
+func (d *Daemon) handleNPNodeManualSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p npconv.NodeIR
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	saved, err := d.SubMgr.SaveManualNode(p)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"node": saved}, nil
+}
+
+func (d *Daemon) handleNPNodeManualImport(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Raw string `json:"raw"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	imported, err := d.SubMgr.ImportManualURIs(p.Raw)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"nodes": imported, "count": len(imported)}, nil
+}
+
+func (d *Daemon) handleNPNodeManualDelete(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	if err := d.SubMgr.DeleteManualNode(p.ID); err != nil {
+		return nil, err
+	}
+	return map[string]any{"deleted": true, "id": p.ID}, nil
+}
+
+func (d *Daemon) handleNPNodeProbe(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		NodeIDs   []string `json:"node_ids"`
+		TestURL   string   `json:"test_url,omitempty"`
+		TimeoutMS int      `json:"timeout_ms,omitempty"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	all := d.SubMgr.ListAllMergedNodes()
+	byID := map[string]npconv.NodeIR{}
+	for _, n := range all {
+		byID[n.ID] = n
+	}
+	targets := make([]npconv.NodeIR, 0, len(p.NodeIDs))
+	if len(p.NodeIDs) == 0 {
+		for i := 0; i < len(all) && i < 20; i++ {
+			targets = append(targets, all[i])
+		}
+	} else {
+		for _, id := range p.NodeIDs {
+			if n, ok := byID[id]; ok {
+				targets = append(targets, n)
+			}
+		}
+	}
+
+	settings := d.CoreMgr.GetRuntimeSettings()
+	var cpClient *npcp.Client
+	if settings.ClashAPIEnabled && settings.ClashAPIListen != "" {
+		cand := npcp.NewClient(settings.ClashAPIListen, settings.ClashAPISecret)
+		if _, err := cand.Version(ctx); err == nil {
+			cpClient = cand
+		}
+	}
+
+	results := make([]npcp.ProbeResult, 0, len(targets))
+	for _, n := range targets {
+		pr := npcp.ProbeResult{NodeID: n.ID, NodeName: n.Name}
+		if cpClient != nil {
+			ms, err := cpClient.TestNodeDelay(ctx, n.Name, p.TestURL, p.TimeoutMS)
+			pr.Method = "clash_api"
+			if err == nil {
+				pr.OK = true
+				pr.LatencyMS = ms
+			} else {
+				pr.Error = err.Error()
+			}
+		} else {
+			ms, err := npcp.ProbeNodeTCP(ctx, n.Server, n.Port, 3*time.Second)
+			pr.Method = "tcp_connect"
+			if err == nil {
+				pr.OK = true
+				pr.LatencyMS = ms
+			} else {
+				pr.Error = err.Error()
+			}
+		}
+		results = append(results, pr)
+	}
+	return map[string]any{"results": results}, nil
 }
 
 func (d *Daemon) handleNPSubsList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

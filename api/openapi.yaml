@@ -465,6 +465,36 @@ paths:
       responses:
         "200":
           description: Conversion pipeline report
+  /api/v1/nexproxy/nodes:
+    get:
+      summary: List merged NexProxy manual and subscription nodes (PRO-04)
+      responses:
+        "200":
+          description: Node inventory
+  /api/v1/nexproxy/nodes/manual:
+    post:
+      summary: Create or update a manual NexProxy node (PRO-04)
+      responses:
+        "200":
+          description: Saved manual node
+  /api/v1/nexproxy/nodes/manual/import:
+    post:
+      summary: Import proxy URIs or snippet as manual NexProxy nodes (PRO-04)
+      responses:
+        "200":
+          description: Imported manual nodes
+  /api/v1/nexproxy/nodes/manual/delete:
+    post:
+      summary: Delete a manual NexProxy node (PRO-04)
+      responses:
+        "200":
+          description: Deletion result
+  /api/v1/nexproxy/nodes/probe:
+    post:
+      summary: Probe single or batch node delay via Clash API or TCP handshake fallback (PRO-04)
+      responses:
+        "200":
+          description: Delay probe results
   /api/v1/omnia/health:
     get:
       summary: Omnia UDS contract health report (PRO-01; 503 if not installed)

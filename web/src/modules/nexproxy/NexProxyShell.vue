@@ -3,6 +3,7 @@
     <ProxyOverviewView v-if="activeId === 'PRO-01'" :role="role" @switch-tab="(id) => emit('switch-tab', id)" />
     <CoreTunView v-else-if="activeId === 'PRO-02'" :role="role" />
     <SubscriptionsView v-else-if="activeId === 'PRO-03'" :role="role" />
+    <NodesView v-else-if="activeId === 'PRO-04'" :role="role" />
     <LegacyWorkspace v-else :active-id="activeId" :contract-version="contractVersion" :role="role" />
   </div>
 </template>
@@ -10,6 +11,7 @@
 <script setup lang="ts">
 import LegacyWorkspace from '../omnia/OmniaWorkspace.vue'
 import CoreTunView from './views/CoreTunView.vue'
+import NodesView from './views/NodesView.vue'
 import ProxyOverviewView from './views/ProxyOverviewView.vue'
 import SubscriptionsView from './views/SubscriptionsView.vue'
 
