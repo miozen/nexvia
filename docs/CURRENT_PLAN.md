@@ -1,5 +1,14 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 NexProxy R3（配置管理 4 页签重构）完成（独立分支 WIP，固定 test9 双轨继续）
+
+- 在独立分支 `feature/omnia-nexproxy-migration` 完成 **R3（`配置管理 4 页签重构`）**：
+  - **配置模板**（`TemplateView.vue`）：`main-profile.json` 远程模板源（URL/严格出站/同步）与模板编辑器（格式化、结构校验、备份回滚、恢复内置 1.15 默认模板、自动显示已识别规则集数量），统一承载 TUN、代理 DNS 与分流规则。
+  - **订阅管理**（`SubscriptionsView.vue` + `MatrixAndSnapshotPanel.vue`）：整合订阅源 CRUD、区域分组与倍率过滤策略（`/api/v1/nexproxy/matrix`）及节点快照检索表。
+  - **规则集**（`RuleSetsView.vue`）：彻底切换为模板驱动清单（`/api/v1/nexproxy/rulesets/inventory`），自动解析 `main-profile.json` 全部 25 项 `.srs` 规则集就绪/缺失状态，支持一键补齐全部缺失与本地化策略（`auto`/`local`/`remote`）。
+  - **面板设置**（`PanelSettingsView.vue`）：纯净 Clash API / sing-box API / Dashboard 设置（彻底去除 TUN 表单）。
+- 验证：Web `npm run typecheck && npm run build`（1739 modules）PASS。
+
 ## 2026-12-31 NexProxy R2（四入口菜单收敛、运行概览与代理面板重构）完成（独立分支 WIP，固定 test9 双轨继续）
 
 - 按用户确认的默认 `sing-box 1.15` 权威模板与四字对称 4 入口菜单，完成 **R2（`运行概览与代理面板重构`）**：

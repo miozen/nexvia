@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-31 NexProxy R3（配置管理 4 页签重构）检查点（WIP，独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`）。
+- **本轮交付**：完成 `ConfigCenterView.vue` 下 4 个模板驱动页签：`TemplateView.vue`（配置模板）、`SubscriptionsView.vue` + `MatrixAndSnapshotPanel.vue`（订阅与区域/倍率/节点快照）、`RuleSetsView.vue`（模板规则集清单与一键补齐）、`PanelSettingsView.vue`（面板接口设置）。
+- **验证**：Web `npm run typecheck && npm run build`（1739 modules）PASS。
+- **跨电脑接力就绪**：是。下一步推进 **R4（`系统维护与全量预览复验`）**。
+
 ## 2026-12-31 NexProxy R2（四入口菜单收敛、运行概览与代理面板重构）检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

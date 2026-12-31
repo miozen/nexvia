@@ -1,124 +1,123 @@
 <template>
   <div class="np-rulesets" v-loading="loading">
-    <el-card shadow="never">
+    <!-- 策略卡片 -->
+    <el-card shadow="never" style="margin-bottom: 14px">
       <template #header>
         <div class="np-card-head">
-          <div style="display: flex; align-items: center; gap: 8px">
-            <strong>规则集管理（.srs）</strong>
-            <StatusBadge tone="info" :label="`共 ${items.length} 项`" />
+          <div>
+            <strong>规则集本地化策略</strong>
+            <div class="muted">自动从 main-profile.json 解析全部远程 rule_set，支持本地化缓存以加快启动与离线兜底</div>
           </div>
-          <div style="display: flex; gap: 8px">
-            <el-button size="small" type="primary" :disabled="readonly" @click="openEditor(null)">新增规则集</el-button>
-            <el-button size="small" @click="loadAll">
-              <NxIcon name="refresh" :size="14" style="margin-right: 4px" />刷新
+          <div style="display: flex; gap: 8px; flex-wrap: wrap">
+            <el-button size="small" :disabled="readonly || busy" :loading="savingPolicy" @click="savePolicy">保存策略</el-button>
+            <el-button size="small" type="primary" :disabled="readonly || busy || missingCount === 0" :loading="syncing" @click="syncMissing('')">
+              同步全部缺失（{{ missingCount }}）
             </el-button>
           </div>
         </div>
       </template>
 
-      <div class="nx-notice-bar" style="margin-bottom: 12px">
-        <span>ⓘ</span>
-        <div>
-          所有规则集下载地址均已外置可编辑（支持自定义源与加速前缀）；同步按所选出站严格执行，失败时保留本地已有缓存文件不破坏配置生成。
-        </div>
-      </div>
+      <el-form :model="policy" label-width="110px" :disabled="readonly">
+        <el-form-item label="加载模式">
+          <el-radio-group v-model="policy.mode" size="small">
+            <el-radio-button value="auto">优先本地（缺失回退远程）</el-radio-button>
+            <el-radio-button value="local">强制本地</el-radio-button>
+            <el-radio-button value="remote">保持远程</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="同步出站">
+          <el-radio-group v-model="policy.outbound_mode" size="small">
+            <el-radio-button value="strict_proxy">经代理同步</el-radio-button>
+            <el-radio-button value="direct_wan">基础 WAN 直连</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="加速前缀">
+          <el-input v-model="policy.mirror_prefix" placeholder="可选，例如 https://ghfast.top/" style="max-width: 460px" />
+        </el-form-item>
+      </el-form>
+    </el-card>
 
-      <el-table :data="items" size="small" border empty-text="暂无规则集">
-        <el-table-column prop="tag" label="标识 (tag)" min-width="170">
-          <template #default="{ row }"><span class="nx-mono">{{ row.tag }}</span></template>
-        </el-table-column>
-        <el-table-column label="命中动作" width="90">
-          <template #default="{ row }">
+    <!-- 模板所需规则集清单 -->
+    <el-card shadow="never">
+      <template #header>
+        <div class="np-card-head">
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+            <strong>模板所需规则集清单</strong>
             <StatusBadge
-              :tone="row.action === 'direct' ? 'ok' : row.action === 'reject' ? 'err' : 'info'"
-              :label="row.action === 'direct' ? '直连' : row.action === 'reject' ? '拒绝' : '代理'"
+              :tone="missingCount === 0 ? 'ok' : 'warn'"
+              :label="`已就绪 ${readyCount} / ${requiredCount}`"
             />
+            <el-radio-group v-model="filterMode" size="small">
+              <el-radio-button value="all">全部 ({{ requiredCount }})</el-radio-button>
+              <el-radio-button value="missing">缺失 ({{ missingCount }})</el-radio-button>
+              <el-radio-button value="ready">已就绪 ({{ readyCount }})</el-radio-button>
+            </el-radio-group>
+          </div>
+          <el-button size="small" :loading="loading" @click="loadInventory">刷新</el-button>
+        </div>
+      </template>
+
+      <el-table :data="filteredItems" size="small" border empty-text="当前模板未声明远程规则集">
+        <el-table-column prop="tag" label="规则集标识" min-width="200">
+          <template #default="{ row }">
+            <span class="nx-mono">{{ row.tag }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="同步出站" width="90">
+        <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <StatusBadge :tone="row.outbound_mode === 'strict_proxy' ? 'info' : 'neutral'" :label="row.outbound_mode === 'strict_proxy' ? '代理' : '直连'" />
+            <StatusBadge :tone="row.ready ? 'ok' : 'warn'" :label="row.ready ? '已本地化' : '未缓存'" />
           </template>
         </el-table-column>
-        <el-table-column label="启用" width="75">
+        <el-table-column label="本地大小" width="100" align="right">
           <template #default="{ row }">
-            <StatusBadge :tone="row.enabled ? 'ok' : 'neutral'" :label="row.enabled ? '启用' : '停用'" />
+            <span class="nx-mono">{{ row.ready ? formatSize(row.size_bytes) : '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="本地缓存" min-width="140">
+        <el-table-column prop="url" label="来源地址" min-width="260" show-overflow-tooltip>
           <template #default="{ row }">
-            <span v-if="row.sha256" class="nx-mono muted">{{ row.sha256.slice(0, 12) }}... ({{ formatSize(row.size_bytes) }})</span>
-            <span v-else class="muted">未同步</span>
+            <span class="nx-mono muted">{{ row.url }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="185" fixed="right">
+        <el-table-column label="操作" width="90" align="center">
           <template #default="{ row }">
-            <el-button size="small" type="primary" link :disabled="readonly || busy" @click="syncItem(row)">立即同步</el-button>
-            <el-button size="small" link :disabled="readonly" @click="openEditor(row)">编辑</el-button>
-            <el-button size="small" type="danger" link :disabled="readonly || busy" @click="deleteItem(row)">删除</el-button>
+            <el-button size="small" link type="primary" :disabled="readonly || busy" @click="syncMissing(row.tag)">同步</el-button>
           </template>
         </el-table-column>
       </el-table>
     </el-card>
-
-    <el-drawer v-model="editorOpen" :title="editForm.id ? `编辑规则集：${editForm.tag}` : '新增规则集'" size="min(560px, 100vw)">
-      <el-form label-width="105px" size="small">
-        <el-form-item label="标识 (tag)"><el-input v-model="editForm.tag" placeholder="例如 geosite-cn" /></el-form-item>
-        <el-form-item label="下载地址"><el-input v-model="editForm.url" placeholder="https://.../geosite-cn.srs" /></el-form-item>
-        <el-form-item label="下载加速前缀"><el-input v-model="editForm.mirror_prefix" clearable placeholder="可选，例如 https://mirror.example.com/" /></el-form-item>
-        <el-form-item label="规则格式">
-          <el-radio-group v-model="editForm.format">
-            <el-radio-button value="binary">二进制 (.srs)</el-radio-button>
-            <el-radio-button value="source">源码 (.json)</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item label="命中动作">
-          <el-radio-group v-model="editForm.action">
-            <el-radio-button value="direct">直连</el-radio-button>
-            <el-radio-button value="proxy">代理</el-radio-button>
-            <el-radio-button value="reject">拒绝</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item label="同步出站">
-          <el-select v-model="editForm.outbound_mode" style="width: 120px">
-            <el-option label="直连" value="direct_wan" />
-            <el-option label="代理" value="strict_proxy" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="是否启用"><el-switch v-model="editForm.enabled" /></el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="busy" @click="saveItem">保存规则集</el-button>
-          <el-button @click="editorOpen = false">取消</el-button>
-        </el-form-item>
-      </el-form>
-    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { apiRequest, formatErrorMessage } from '../../../core/api'
-import { confirmDanger } from '../../../core/confirm'
-import { notifyError, notifySuccess, notifyWarning } from '../../../core/notify'
-import NxIcon from '../../../core/NxIcon.vue'
+import { notifyError, notifySuccess } from '../../../core/notify'
 import StatusBadge from '../../../core/StatusBadge.vue'
 
 const props = defineProps<{ role?: string }>()
 const readonly = computed(() => props.role === 'readonly')
 
 const loading = ref(false)
-const busy = ref(false)
+const savingPolicy = ref(false)
+const syncing = ref(false)
+const busy = computed(() => savingPolicy.value || syncing.value)
+
+const requiredCount = ref(0)
+const readyCount = ref(0)
+const missingCount = ref(0)
 const items = ref<any[]>([])
-const editorOpen = ref(false)
-const editForm = reactive({
-  id: '',
-  tag: '',
-  format: 'binary',
-  action: 'direct',
-  url: '',
-  mirror_prefix: '',
+const filterMode = ref<'all' | 'missing' | 'ready'>('all')
+
+const policy = reactive({
+  mode: 'auto',
   outbound_mode: 'strict_proxy',
-  enabled: true,
+  mirror_prefix: '',
+})
+
+const filteredItems = computed(() => {
+  if (filterMode.value === 'missing') return items.value.filter((i) => !i.ready)
+  if (filterMode.value === 'ready') return items.value.filter((i) => i.ready)
+  return items.value
 })
 
 function formatSize(n?: number): string {
@@ -128,88 +127,64 @@ function formatSize(n?: number): string {
   return `${b} B`
 }
 
-async function loadAll() {
+async function loadInventory() {
   loading.value = true
   try {
-    const res = await apiRequest<any>('/api/v1/nexproxy/rulesets')
+    const res = await apiRequest<any>('/api/v1/nexproxy/rulesets/inventory')
+    requiredCount.value = res?.required_count || 0
+    readyCount.value = res?.ready_count || 0
+    missingCount.value = res?.missing_count || 0
     items.value = res?.items || []
+    if (res?.policy) Object.assign(policy, res.policy)
   } catch (e: any) {
-    notifyError('加载规则集失败', formatErrorMessage(e))
+    notifyError('读取规则集清单失败', formatErrorMessage(e))
   } finally {
     loading.value = false
   }
 }
 
-function openEditor(row: any) {
-  if (!row) {
-    Object.assign(editForm, { id: '', tag: '', format: 'binary', action: 'direct', url: '', mirror_prefix: '', outbound_mode: 'strict_proxy', enabled: true })
-  } else {
-    Object.assign(editForm, {
-      id: row.id,
-      tag: row.tag,
-      format: row.format || 'binary',
-      action: row.action || 'direct',
-      url: row.url || '',
-      mirror_prefix: row.mirror_prefix || '',
-      outbound_mode: row.outbound_mode || 'strict_proxy',
-      enabled: row.enabled !== false,
+async function savePolicy() {
+  savingPolicy.value = true
+  try {
+    const res = await apiRequest<any>('/api/v1/nexproxy/rulesets/policy', {
+      method: 'POST',
+      body: JSON.stringify({ ...policy }),
     })
-  }
-  editorOpen.value = true
-}
-
-async function saveItem() {
-  if (!editForm.tag.trim() || !editForm.url.trim()) {
-    notifyWarning('请填写标识和下载地址')
-    return
-  }
-  busy.value = true
-  try {
-    await apiRequest('/api/v1/nexproxy/rulesets', { method: 'POST', body: JSON.stringify({ ...editForm }) })
-    editorOpen.value = false
-    notifySuccess('已保存规则集')
-    await loadAll()
+    if (res) Object.assign(policy, res)
+    notifySuccess('已保存规则集策略')
   } catch (e: any) {
-    notifyError('保存规则集失败', formatErrorMessage(e))
+    notifyError('保存规则集策略失败', formatErrorMessage(e))
   } finally {
-    busy.value = false
+    savingPolicy.value = false
   }
 }
 
-async function syncItem(row: any) {
-  busy.value = true
+async function syncMissing(tag: string) {
+  syncing.value = true
   try {
-    await apiRequest('/api/v1/nexproxy/rulesets/sync', { method: 'POST', body: JSON.stringify({ id: row.id }) })
-    notifySuccess(`规则集 ${row.tag} 同步成功`)
-    await loadAll()
+    const res = await apiRequest<any>('/api/v1/nexproxy/rulesets/sync-missing', {
+      method: 'POST',
+      body: JSON.stringify(tag ? { tag } : {}),
+    })
+    if (res?.inventory) {
+      requiredCount.value = res.inventory.required_count || 0
+      readyCount.value = res.inventory.ready_count || 0
+      missingCount.value = res.inventory.missing_count || 0
+      items.value = res.inventory.items || []
+    }
+    if ((res?.failed || 0) > 0) {
+      notifyError('部分规则集同步失败', (res.errors || []).slice(0, 3).join('；'))
+    } else {
+      notifySuccess(`已同步 ${res?.synced || 0} 项规则集`)
+    }
   } catch (e: any) {
-    notifyError(`同步 ${row.tag} 失败（已保留旧缓存）`, formatErrorMessage(e))
-    await loadAll()
+    notifyError('同步规则集失败', formatErrorMessage(e))
   } finally {
-    busy.value = false
+    syncing.value = false
   }
 }
 
-async function deleteItem(row: any) {
-  const ok = await confirmDanger({
-    title: `删除规则集：${row.tag}`,
-    message: '确认删除该规则集条目？',
-    confirmText: '确认删除',
-  })
-  if (!ok) return
-  busy.value = true
-  try {
-    await apiRequest('/api/v1/nexproxy/rulesets/delete', { method: 'POST', body: JSON.stringify({ id: row.id }) })
-    notifySuccess('已删除规则集')
-    await loadAll()
-  } catch (e: any) {
-    notifyError('删除规则集失败', formatErrorMessage(e))
-  } finally {
-    busy.value = false
-  }
-}
-
-onMounted(loadAll)
+onMounted(loadInventory)
 </script>
 
 <style scoped>
