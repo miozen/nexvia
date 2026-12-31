@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-31 NexProxy F1～F10 全功能模块化迁移软件闭环检查点（WIP，独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 彻底隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付（F10 收口）**：补齐 `/api/v1/nexproxy/core/control`（OpenAPI **193/193** 零差集），实证 `internal/nexproxy/`（11 个解耦子包）与 `web/src/modules/nexproxy/`（9 个独立业务视图）零 `Omnia` 命名残留；全仓 5 个 Go 二进制编译通过、**31/31** Go 测试包 `-race` 回归 PASS、Web `typecheck`/`build`（1703 modules）PASS。
+- **固定双轨保护**：`nexvia-base09-test9-uefi-runtime` 与 `nexvia-base09-test8-uefi-runtime` 零干扰持续运行；未操作 N3710/J4125，未构建正式 ISO，未合入 `dev`。
+- **跨电脑接力就绪**：是（经 `git ls-remote` 核实远端 HEAD 一致）。下一步待用户确认是否启动隔离 Debian 13 环境下 `nexproxy.deb` 实装与真实 `sing-box` TUN / `D56` 故障注入实测，或先用内置浏览器预览 NexProxy 全套界面。
+
 ## 2026-12-31 NexProxy F9（PRO-10：通知与定时调度）检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，当前迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

@@ -143,7 +143,7 @@ async function control(action: 'start' | 'stop' | 'reload' | 'manual_pause' | 'r
     resume: '恢复',
   }
   try {
-    await apiRequest('/api/v1/omnia/singbox/control', {
+    await apiRequest('/api/v1/nexproxy/core/control', {
       method: 'POST',
       body: JSON.stringify({ action }),
     })

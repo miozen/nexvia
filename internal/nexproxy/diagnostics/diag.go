@@ -42,7 +42,7 @@ func ReadRecentLogs(ctx context.Context, logFile string, limit int) ([]string, s
 	if _, err := exec.LookPath("journalctl"); err == nil {
 		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(cctx, "journalctl", "-u", "nexproxy-sing-box", "-u", "nexvia-omnia", "-n", fmt.Sprintf("%d", limit), "--no-pager").CombinedOutput()
+		out, err := exec.CommandContext(cctx, "journalctl", "-u", "nexproxy-sing-box", "-u", "nexproxy", "-n", fmt.Sprintf("%d", limit), "--no-pager").CombinedOutput()
 		if err == nil && len(strings.TrimSpace(string(out))) > 0 {
 			return sliceRedactedLines(string(out), limit), "journalctl"
 		}

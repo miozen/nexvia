@@ -208,6 +208,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/apps/ddns/diag", s.requireAuth(true, nil, s.proxyCtl("app_ddns_diag")))
 	// NexProxy modular core endpoints (F1: PRO-01/02)
 	mux.HandleFunc("/api/v1/nexproxy/core/status", s.requireAuth(false, nil, s.proxyOmniaGet("core_status")))
+	mux.HandleFunc("/api/v1/nexproxy/core/control", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("singbox_control")))
 	mux.HandleFunc("/api/v1/nexproxy/core/source", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyOmniaPost("core_source_save")))
 	mux.HandleFunc("/api/v1/nexproxy/core/settings", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyOmniaPost("core_settings_save")))
 	// NexProxy modular subscription & conversion endpoints (F2: PRO-03)

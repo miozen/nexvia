@@ -424,6 +424,12 @@ paths:
       responses:
         "200":
           description: NexProxy live core status snapshot
+  /api/v1/nexproxy/core/control:
+    post:
+      summary: Start, stop, restart, manual_pause, or resume managed sing-box core (PRO-01/02)
+      responses:
+        "200":
+          description: Process control state
   /api/v1/nexproxy/core/source:
     post:
       summary: Save or reset externalized sing-box core update source configuration (PRO-02)

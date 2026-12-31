@@ -1,5 +1,12 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 NexProxy F10（独立 DEB 交付准备、全仓回归与去历史命名收口）完成（独立分支 WIP，固定 test9 双轨继续）
+
+- 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F10（`独立 DEB 交付与隔离 Debian 实测收口`）** 软件交付验证与残留清理：
+  - **去历史命名零残留审计**：将 `ProxyOverviewView.vue` 的核心控制接口切换为纯 `/api/v1/nexproxy/core/control`（OpenAPI 双向零差集 **193/193**），并将 `diagnostics/diag.go` 的日志单元名清理为 `nexproxy-sing-box` / `nexproxy`；经 `grep -rni omnia web/src/modules/nexproxy/ internal/nexproxy/` 实证零残留。
+  - **全仓二进制构建与竞态回归**：离线 `golang:1.26-bookworm` 下 `go build -buildvcs=false ./cmd/...` 全部 5 个二进制（`nexproxy`、`nexvia-api`、`nexvia-ctl`、`nexvia-omnia`、`nexvia-rescue`）编译通过；全仓 **31/31** Go 包 `go test -race -count=1 ./cmd/... ./internal/...` 全部 PASS；前端 `npm run typecheck && npm run build`（1703 modules）PASS。
+  - **诚实边界声明**：F1～F10 软件功能闭环（L3）已全部就绪并推送至独立分支；独立 `nexproxy.deb` 隔离 Debian 13 KVM 实装 + 真实 `sing-box` TUN / `D56` 故障注入实测（L4）及 N3710/J4125 实机验收（L5/L6）尚未执行，待用户明确授权后启动。
+
 ## 2026-12-31 NexProxy F9（PRO-10：通知与定时调度）完成并移除旧壳回退（独立分支 WIP，固定 test9 双轨继续）
 
 - 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F9（`PRO-10：通知与定时调度`）** 前后端闭环，全量 9 个 NexProxy 业务页面全部切换为独立模块化视图并彻底移除 `NexProxyShell.vue` 中的历史回退壳：
