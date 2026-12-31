@@ -1,75 +1,128 @@
 <template>
   <div class="np-panel" v-loading="loading">
-    <!-- 顶部工具栏 -->
+    <!-- 顶部工具栏（模式切换 + sing-box/Clash API 切换 + 分组筛选 + 搜索 + 刷新/展开/测速） -->
     <el-card shadow="never" style="margin-bottom: 14px">
       <div class="np-panel-bar">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-          <StatusBadge :tone="clashLive ? 'ok' : 'neutral'" :label="clashLive ? '代理接口在线' : '代理接口离线'" />
-          <el-radio-group v-model="category" size="small">
+          <StatusBadge
+            :tone="availableApis.length > 0 ? 'ok' : 'neutral'"
+            :label="availableApis.length > 0 ? (activeApi === 'singbox' ? 'sing-box API 在线' : 'Clash API 在线') : '代理接口未连接'"
+          />
+
+          <el-select
+            v-if="availableApis.length > 0"
+            v-model="mode"
+            size="small"
+            style="width: 100px"
+            :disabled="readonly || busy || modes.length === 0"
+            @change="changeMode"
+          >
+            <el-option
+              v-for="m in modeOptions"
+              :key="m.value"
+              :label="m.label"
+              :value="m.value"
+              :disabled="!m.available"
+            />
+          </el-select>
+
+          <el-select
+            v-if="availableApis.length > 1"
+            v-model="activeApi"
+            size="small"
+            style="width: 132px"
+            :disabled="busy"
+            @change="switchBackend"
+          >
+            <el-option label="sing-box API" value="singbox" />
+            <el-option label="Clash API" value="clash" />
+          </el-select>
+
+          <el-radio-group v-if="availableApis.length > 0" v-model="category" size="small">
             <el-radio-button value="all">全部</el-radio-button>
             <el-radio-button value="policy">策略组</el-radio-button>
-            <el-radio-button value="region">地区组</el-radio-button>
+            <el-radio-button value="node">节点组</el-radio-button>
           </el-radio-group>
+
           <el-input
+            v-if="availableApis.length > 0"
             v-model="keyword"
             size="small"
             clearable
-            placeholder="搜索代理组或节点..."
-            style="width: 200px"
+            placeholder="搜索节点或策略组..."
+            style="width: 190px"
           />
         </div>
+
         <div style="display: flex; gap: 8px; flex-wrap: wrap">
-          <el-button size="small" @click="toggleAllExpand">{{ allExpanded ? '全部收起' : '全部展开' }}</el-button>
-          <el-button size="small" :loading="loading" @click="loadPanel">刷新</el-button>
-          <el-button size="small" type="primary" plain :loading="testingAll" @click="probeAllNodes">全部测速</el-button>
+          <el-button v-if="availableApis.length > 0" size="small" @click="toggleAllExpand">
+            {{ allExpanded ? '全部收起' : '全部展开' }}
+          </el-button>
+          <el-button size="small" :loading="loading" @click="loadPanel()">刷新</el-button>
+          <el-button
+            v-if="availableApis.length > 0"
+            size="small"
+            type="primary"
+            plain
+            :loading="testingAll"
+            @click="testAllGroups"
+          >
+            全部测速
+          </el-button>
         </div>
       </div>
     </el-card>
 
-    <div v-if="!clashLive" class="nx-notice-bar warn" style="margin-bottom: 14px">
-      <span>ⓘ</span>
-      <div>
-        当前代理控制接口离线，展示基于已保存配置与节点快照解析的分组结构；启动 sing-box 核心后可直接点击卡片实时切换节点与测速。
-      </div>
-    </div>
+    <!-- 未启动 / 控制接口离线态：如实提示，绝不伪造 Proxy/Auto 假组 -->
+    <el-card v-if="availableApis.length === 0" shadow="never">
+      <el-empty :description="unavailableReason || '无法连接代理面板，请确认 sing-box 已运行并启用 sing-box API 或 Clash API。'">
+        <div style="display: flex; gap: 8px; justify-content: center">
+          <el-button size="small" @click="loadPanel()">重新检测</el-button>
+        </div>
+      </el-empty>
+    </el-card>
 
-    <el-empty v-if="filteredGroups.length === 0" description="暂无匹配的代理组，请先在「配置管理」配置订阅并生成配置" />
+    <el-empty v-else-if="filteredGroups.length === 0" description="暂无匹配的代理组" />
 
-    <!-- 双列卡片式代理组 -->
+    <!-- 双列卡片式代理组（与原版 panel.js 逻辑一致） -->
     <div v-else class="np-group-grid">
-      <el-card v-for="g in filteredGroups" :key="g.tag" shadow="never" class="np-group-card">
+      <el-card v-for="g in filteredGroups" :key="g.name" shadow="never" class="np-group-card">
         <template #header>
-          <div class="np-group-head" @click="toggleGroup(g.tag)">
+          <div class="np-group-head" @click="toggleGroup(g.name)">
             <div>
-              <div class="np-group-title">{{ g.tag }}</div>
+              <div class="np-group-title">{{ g.name }}</div>
               <div class="np-group-sub">
-                {{ g.type === 'urltest' ? '自动测速' : '手动选择' }} · {{ (g.members || []).length }} 项
+                {{ g.type || '-' }} · {{ (g.all || []).length }} 项
                 <span v-if="g.now"> · 当前：<strong>{{ g.now }}</strong></span>
               </div>
             </div>
             <div style="display: flex; gap: 6px; align-items: center" @click.stop>
-              <el-button size="small" link type="primary" :loading="testingGroup === g.tag" @click="probeGroup(g)">组测速</el-button>
-              <el-button size="small" link @click="toggleGroup(g.tag)">{{ expanded[g.tag] ? '收起' : '展开' }}</el-button>
+              <el-button size="small" link type="primary" :disabled="busy" @click="testGroup(g)">组测速</el-button>
+              <el-button size="small" link @click="toggleGroup(g.name)">{{ expanded[g.name] ? '收起' : '展开' }}</el-button>
             </div>
           </div>
         </template>
 
-        <div v-if="expanded[g.tag]" class="np-node-grid">
+        <div v-if="expanded[g.name]" class="np-node-grid">
           <div
-            v-for="m in visibleMembers(g)"
-            :key="m"
+            v-for="opt in visibleOptions(g)"
+            :key="opt.name"
             class="np-node-tile"
-            :class="{ active: g.now === m, clickable: clashLive && !readonly && g.type === 'selector' }"
-            @click="switchNode(g, m)"
+            :class="{ active: g.now === opt.name, clickable: g.controllable && !readonly }"
+            @click="switchNode(g, opt.name)"
           >
-            <div class="np-node-name" :title="m">{{ m }}</div>
+            <div class="np-node-info">
+              <div class="np-node-name" :title="opt.name">{{ opt.name }}</div>
+              <div v-if="opt.type" class="np-node-type">{{ opt.type }}</div>
+            </div>
             <button
               type="button"
               class="np-node-delay nx-mono"
-              :style="{ color: delayColor(delays[m]) }"
-              @click.stop="probeSingle(m)"
+              :style="{ color: delayColor(resolvedDelay(opt)) }"
+              :disabled="busy"
+              @click.stop="testSingle(opt.name)"
             >
-              {{ testingNodes[m] ? '测速中' : (delays[m] == null ? '测速' : (delays[m] < 0 ? '超时' : `${delays[m]} ms`)) }}
+              {{ testingNodes[opt.name] ? '测速中' : delayLabel(resolvedDelay(opt)) }}
             </button>
           </div>
         </div>
@@ -84,58 +137,94 @@ import { apiRequest, formatErrorMessage } from '../../../core/api'
 import { notifyError, notifySuccess } from '../../../core/notify'
 import StatusBadge from '../../../core/StatusBadge.vue'
 
-interface GroupItem {
-  tag: string
+interface GroupOption {
+  name: string
+  type?: string
+  delay?: number | null
+}
+
+interface LiveGroup {
+  name: string
   type: string
-  kind: 'policy' | 'region'
-  members: string[]
-  now?: string
+  controllable: boolean
+  now: string
+  all: string[]
+  options: GroupOption[]
 }
 
 const props = defineProps<{ role?: string }>()
 const readonly = computed(() => props.role === 'readonly')
 
 const loading = ref(false)
-const clashLive = ref(false)
-const groups = ref<GroupItem[]>([])
-const category = ref<'all' | 'policy' | 'region'>('all')
+const busy = ref(false)
+const testingAll = ref(false)
+const availableApis = ref<string[]>([])
+const activeApi = ref('')
+const unavailableReason = ref('')
+const mode = ref('')
+const modes = ref<string[]>([])
+const groups = ref<LiveGroup[]>([])
+
+const category = ref<'all' | 'policy' | 'node'>('all')
 const keyword = ref('')
 const expanded = reactive<Record<string, boolean>>({})
 const delays = reactive<Record<string, number | null>>({})
 const testingNodes = reactive<Record<string, boolean>>({})
-const testingGroup = ref('')
-const testingAll = ref(false)
+
+const modeOptions = computed(() => {
+  const lower = new Set(modes.value.map((m) => m.toLowerCase()))
+  return [
+    { value: 'rule', label: '规则', available: lower.has('rule') },
+    { value: 'direct', label: '直连', available: lower.has('direct') },
+    { value: 'global', label: '全局', available: lower.has('global') },
+  ]
+})
+
+function groupKind(g: LiveGroup): 'policy' | 'node' {
+  const names = new Set(groups.value.map((x) => x.name))
+  return (g.all || []).some((n) => names.has(n)) ? 'policy' : 'node'
+}
 
 const filteredGroups = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
   return groups.value.filter((g) => {
-    if (category.value !== 'all' && g.kind !== category.value) return false
+    if (category.value !== 'all' && groupKind(g) !== category.value) return false
     if (!kw) return true
-    if (g.tag.toLowerCase().includes(kw)) return true
-    return (g.members || []).some((m) => m.toLowerCase().includes(kw))
+    if (g.name.toLowerCase().includes(kw)) return true
+    return (g.options || []).some((o) => o.name.toLowerCase().includes(kw))
   })
 })
 
-const allExpanded = computed(() => filteredGroups.value.some((g) => expanded[g.tag]))
+const allExpanded = computed(() => filteredGroups.value.some((g) => expanded[g.name]))
 
-function visibleMembers(g: GroupItem): string[] {
+function visibleOptions(g: LiveGroup): GroupOption[] {
   const kw = keyword.value.trim().toLowerCase()
-  if (!kw || g.tag.toLowerCase().includes(kw)) return g.members || []
-  return (g.members || []).filter((m) => m.toLowerCase().includes(kw))
+  const opts = g.options || []
+  if (!kw || g.name.toLowerCase().includes(kw)) return opts.slice(0, 60)
+  return opts.filter((o) => o.name.toLowerCase().includes(kw)).slice(0, 60)
 }
 
-function toggleGroup(tag: string) {
-  expanded[tag] = !expanded[tag]
+function toggleGroup(name: string) {
+  expanded[name] = !expanded[name]
 }
 
 function toggleAllExpand() {
   const next = !allExpanded.value
-  for (const g of filteredGroups.value) {
-    expanded[g.tag] = next
-  }
+  for (const g of filteredGroups.value) expanded[g.name] = next
 }
 
-function delayColor(ms: number | null | undefined): string {
+function resolvedDelay(opt: GroupOption): number | null {
+  if (Object.prototype.hasOwnProperty.call(delays, opt.name)) return delays[opt.name]
+  return opt.delay ?? null
+}
+
+function delayLabel(ms: number | null): string {
+  if (ms == null) return '-'
+  if (ms < 0) return '失败'
+  return `${ms} ms`
+}
+
+function delayColor(ms: number | null): string {
   if (ms == null) return '#64748b'
   if (ms < 0) return '#dc2626'
   if (ms < 300) return '#059669'
@@ -143,99 +232,113 @@ function delayColor(ms: number | null | undefined): string {
   return '#dc2626'
 }
 
-async function loadPanel() {
+async function loadPanel(preferredBackend?: string) {
   loading.value = true
   try {
-    const res = await apiRequest<any>('/api/v1/nexproxy/selectors')
-    clashLive.value = !!res?.clash_api_live
-    const list: GroupItem[] = []
-    for (const pg of res?.resolved_groups || []) {
-      list.push({ tag: pg.tag, type: pg.type || 'selector', kind: 'policy', members: pg.members || [], now: pg.now })
-    }
-    for (const rg of res?.region_groups || []) {
-      list.push({ tag: rg.tag, type: rg.type || 'urltest', kind: 'region', members: rg.members || [], now: rg.now })
-    }
-    groups.value = list
-    if (list.length > 0 && Object.keys(expanded).length === 0) {
-      expanded[list[0].tag] = true
+    const res = preferredBackend
+      ? await apiRequest<any>('/api/v1/nexproxy/panel/state', {
+          method: 'POST',
+          body: JSON.stringify({ backend: preferredBackend }),
+        })
+      : await apiRequest<any>('/api/v1/nexproxy/panel/state')
+    availableApis.value = res?.available_apis || []
+    activeApi.value = res?.active_api || ''
+    unavailableReason.value = res?.unavailable_reason || ''
+    mode.value = res?.mode || ''
+    modes.value = res?.modes || []
+    groups.value = res?.groups || []
+    if (groups.value.length > 0 && Object.keys(expanded).length === 0) {
+      expanded[groups.value[0].name] = true
     }
   } catch (e: any) {
-    notifyError('读取代理面板失败', formatErrorMessage(e))
+    availableApis.value = []
+    unavailableReason.value = formatErrorMessage(e)
   } finally {
     loading.value = false
   }
 }
 
-async function switchNode(g: GroupItem, node: string) {
-  if (!clashLive.value || readonly.value || g.type !== 'selector' || g.now === node) return
+async function switchBackend(val: string) {
+  await loadPanel(val)
+}
+
+async function changeMode(val: string) {
+  if (readonly.value || !val) return
+  busy.value = true
   try {
-    await apiRequest('/api/v1/nexproxy/selectors/switch', {
+    await apiRequest('/api/v1/nexproxy/panel/mode', {
       method: 'POST',
-      body: JSON.stringify({ group: g.tag, node }),
+      body: JSON.stringify({ backend: activeApi.value, mode: val }),
     })
-    g.now = node
-    notifySuccess(`已将 ${g.tag} 切换至 ${node}`)
+    notifySuccess('运行模式已切换')
+  } catch (e: any) {
+    notifyError('切换模式失败', formatErrorMessage(e))
+    await loadPanel(activeApi.value)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function switchNode(g: LiveGroup, target: string) {
+  if (readonly.value || busy.value || !g.controllable || g.now === target) return
+  busy.value = true
+  try {
+    await apiRequest('/api/v1/nexproxy/panel/select', {
+      method: 'POST',
+      body: JSON.stringify({ backend: activeApi.value, group: g.name, node: target }),
+    })
+    g.now = target
+    notifySuccess(`已将 ${g.name} 切换至 ${target}`)
   } catch (e: any) {
     notifyError('切换节点失败', formatErrorMessage(e))
-  }
-}
-
-async function probeSingle(name: string) {
-  testingNodes[name] = true
-  try {
-    const res = await apiRequest<any>('/api/v1/nexproxy/nodes/probe', {
-      method: 'POST',
-      body: JSON.stringify({ names: [name] }),
-    })
-    const item = (res?.results || [])[0]
-    delays[name] = item && item.reachable ? Number(item.delay_ms || 0) : -1
-  } catch {
-    delays[name] = -1
   } finally {
-    testingNodes[name] = false
+    busy.value = false
   }
 }
 
-async function probeGroup(g: GroupItem) {
-  const names = (g.members || []).slice(0, 40)
-  if (names.length === 0) return
-  testingGroup.value = g.tag
+async function testSingle(node: string) {
+  testingNodes[node] = true
   try {
-    const res = await apiRequest<any>('/api/v1/nexproxy/nodes/probe', {
+    const res = await apiRequest<any>('/api/v1/nexproxy/panel/test', {
       method: 'POST',
-      body: JSON.stringify({ names }),
+      body: JSON.stringify({ backend: activeApi.value, node }),
     })
-    for (const item of res?.results || []) {
-      delays[item.name] = item.reachable ? Number(item.delay_ms || 0) : -1
+    if (res?.pending) {
+      delete delays[node]
+    } else if (res?.delay != null) {
+      delays[node] = Number(res.delay)
     }
-  } catch (e: any) {
-    notifyError('组测速失败', formatErrorMessage(e))
+  } catch {
+    delays[node] = -1
   } finally {
-    testingGroup.value = ''
+    testingNodes[node] = false
   }
 }
 
-async function probeAllNodes() {
-  const allNames = Array.from(new Set(groups.value.flatMap((g) => g.members || []))).slice(0, 60)
-  if (allNames.length === 0) return
+async function testGroup(g: LiveGroup) {
+  if (activeApi.value === 'singbox') {
+    await testSingle(g.name)
+    notifySuccess(`已向 sing-box API 发起 ${g.name} 测速，请稍后刷新查看延迟`)
+    return
+  }
+  const names = (g.all || []).slice(0, 30)
+  for (const n of names) {
+    await testSingle(n)
+  }
+}
+
+async function testAllGroups() {
   testingAll.value = true
   try {
-    const res = await apiRequest<any>('/api/v1/nexproxy/nodes/probe', {
-      method: 'POST',
-      body: JSON.stringify({ names: allNames }),
-    })
-    for (const item of res?.results || []) {
-      delays[item.name] = item.reachable ? Number(item.delay_ms || 0) : -1
+    for (const g of groups.value.slice(0, 20)) {
+      await testGroup(g)
     }
-    notifySuccess(`已完成 ${allNames.length} 个节点测速`)
-  } catch (e: any) {
-    notifyError('全部测速失败', formatErrorMessage(e))
   } finally {
     testingAll.value = false
   }
 }
 
-onMounted(loadPanel)
+onMounted(() => loadPanel())
 </script>
 
 <style scoped>
@@ -293,12 +396,19 @@ onMounted(loadPanel)
   border-color: var(--el-color-primary);
   background: rgba(37, 99, 235, 0.08);
 }
+.np-node-info {
+  flex: 1;
+  min-width: 0;
+}
 .np-node-name {
   font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1;
+}
+.np-node-type {
+  font-size: 11px;
+  color: var(--nx-muted);
 }
 .np-node-delay {
   border: none;

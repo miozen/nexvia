@@ -200,6 +200,10 @@ func (d *Daemon) Server() *ipc.Server {
 			"np_core_upgrade":             d.handleNPCoreUpgrade,
 			"np_core_rollback":            d.handleNPCoreRollback,
 			"np_overview_metrics":         d.handleNPOverviewMetrics,
+			"np_panel_state":              d.handleNPPanelState,
+			"np_panel_mode":               d.handleNPPanelMode,
+			"np_panel_select":             d.handleNPPanelSelect,
+			"np_panel_test":               d.handleNPPanelTest,
 		},
 	}
 }
@@ -345,8 +349,17 @@ func (d *Daemon) handleNPOpsCheck(ctx context.Context, peer ipc.PeerCred, req ip
 	return map[string]any{"valid": true, "checked_by_singbox": checked, "output": checkOut}, nil
 }
 
+func (d *Daemon) restartRuntimeHook(ctx context.Context, activePath string) error {
+	sb := d.Supervisor.Status()
+	if !sb.Running || !sb.BinaryPresent {
+		return nil
+	}
+	d.Supervisor.Stop()
+	return d.Supervisor.Start(ctx, activePath)
+}
+
 func (d *Daemon) handleNPOpsApply(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	st, err := d.GenMgr.ApplyCandidate(ctx, d.SingBoxBin, nil)
+	st, err := d.GenMgr.ApplyCandidate(ctx, d.SingBoxBin, d.restartRuntimeHook)
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +367,7 @@ func (d *Daemon) handleNPOpsApply(ctx context.Context, peer ipc.PeerCred, req ip
 }
 
 func (d *Daemon) handleNPOpsOneClick(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	out, st, err := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, nil)
+	out, st, err := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, d.restartRuntimeHook)
 	if err != nil {
 		return nil, err
 	}
@@ -362,7 +375,7 @@ func (d *Daemon) handleNPOpsOneClick(ctx context.Context, peer ipc.PeerCred, req
 }
 
 func (d *Daemon) handleNPOpsRollback(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	st, err := d.GenMgr.Rollback(ctx, nil)
+	st, err := d.GenMgr.Rollback(ctx, d.restartRuntimeHook)
 	if err != nil {
 		return nil, err
 	}
@@ -507,6 +520,172 @@ func (d *Daemon) handleNPOverviewMetrics(ctx context.Context, peer ipc.PeerCred,
 			"download_total": downTotal,
 		},
 	}, nil
+}
+
+func (d *Daemon) handleNPPanelState(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Backend string `json:"backend,omitempty"`
+	}
+	if len(req.Payload) > 0 {
+		_ = json.Unmarshal(req.Payload, &p)
+	}
+	sb := d.Supervisor.Status()
+	panel := d.CoreMgr.GetRuntimeSettings()
+	if !sb.Running {
+		return map[string]any{
+			"available_apis":     []string{},
+			"active_api":         "",
+			"mode":               "",
+			"modes":              []string{},
+			"groups":             []any{},
+			"unavailable_reason": "无法连接代理面板：sing-box 核心未运行，请先在「运行概览」启动服务。",
+		}, nil
+	}
+
+	var avail []string
+	var sbGroups []npcp.PanelGroup
+	var sbMode npcp.ModeStatus
+	if panel.SingBoxAPIEnabled && strings.TrimSpace(panel.SingBoxAPIListen) != "" {
+		sc := npcp.NewSingBoxAPIClient(panel.SingBoxAPIListen, panel.ClashAPISecret)
+		if g, err := sc.ListGroups(ctx); err == nil {
+			avail = append(avail, "singbox")
+			sbGroups = g
+			if m, mErr := sc.GetMode(ctx); mErr == nil {
+				sbMode = m
+			}
+		}
+	}
+
+	var clashGroups []npcp.PanelGroup
+	if panel.ClashAPIEnabled && strings.TrimSpace(panel.ClashAPIListen) != "" {
+		cc := npcp.NewClient(panel.ClashAPIListen, panel.ClashAPISecret)
+		if proxies, err := cc.ListProxies(ctx); err == nil {
+			avail = append(avail, "clash")
+			for name, pr := range proxies {
+				if len(pr.All) == 0 {
+					continue
+				}
+				opts := make([]npcp.PanelGroupItem, 0, len(pr.All))
+				for _, m := range pr.All {
+					opts = append(opts, npcp.PanelGroupItem{Name: m, Type: proxies[m].Type})
+				}
+				clashGroups = append(clashGroups, npcp.PanelGroup{
+					Name:         name,
+					Type:         strings.ToLower(pr.Type),
+					Controllable: strings.EqualFold(pr.Type, "Selector"),
+					Now:          pr.Now,
+					All:          pr.All,
+					Options:      opts,
+				})
+			}
+		}
+	}
+
+	if len(avail) == 0 {
+		return map[string]any{
+			"available_apis":     []string{},
+			"active_api":         "",
+			"mode":               "",
+			"modes":              []string{},
+			"groups":             []any{},
+			"unavailable_reason": "sing-box 运行中，但 sing-box API 与 Clash API 均不可达，请检查「配置管理 → 面板设置」。",
+		}, nil
+	}
+
+	// Prefer sing-box official API by default unless user explicitly requested clash and clash is available
+	activeAPI := avail[0]
+	if p.Backend == "clash" {
+		for _, a := range avail {
+			if a == "clash" {
+				activeAPI = "clash"
+				break
+			}
+		}
+	}
+
+	if activeAPI == "singbox" {
+		return map[string]any{
+			"available_apis": avail,
+			"active_api":     "singbox",
+			"mode":           sbMode.Mode,
+			"modes":          sbMode.Modes,
+			"groups":         sbGroups,
+		}, nil
+	}
+	return map[string]any{
+		"available_apis": avail,
+		"active_api":     "clash",
+		"mode":           panel.DefaultMode,
+		"modes":          []string{"rule", "direct", "global"},
+		"groups":         clashGroups,
+	}, nil
+}
+
+func (d *Daemon) handleNPPanelMode(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Backend string `json:"backend"`
+		Mode    string `json:"mode"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	panel := d.CoreMgr.GetRuntimeSettings()
+	if p.Backend == "singbox" || p.Backend == "" {
+		sc := npcp.NewSingBoxAPIClient(panel.SingBoxAPIListen, panel.ClashAPISecret)
+		if err := sc.SetMode(ctx, p.Mode); err != nil {
+			return nil, err
+		}
+		return map[string]any{"mode": p.Mode, "backend": "singbox"}, nil
+	}
+	return map[string]any{"mode": p.Mode, "backend": "clash"}, nil
+}
+
+func (d *Daemon) handleNPPanelSelect(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Backend string `json:"backend"`
+		Group   string `json:"group"`
+		Node    string `json:"node"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	panel := d.CoreMgr.GetRuntimeSettings()
+	if p.Backend == "singbox" || p.Backend == "" {
+		sc := npcp.NewSingBoxAPIClient(panel.SingBoxAPIListen, panel.ClashAPISecret)
+		if err := sc.SelectOutbound(ctx, p.Group, p.Node); err != nil {
+			return nil, err
+		}
+		return map[string]any{"switched": true, "backend": "singbox", "group": p.Group, "node": p.Node}, nil
+	}
+	cc := npcp.NewClient(panel.ClashAPIListen, panel.ClashAPISecret)
+	if err := cc.SelectProxy(ctx, p.Group, p.Node); err != nil {
+		return nil, err
+	}
+	return map[string]any{"switched": true, "backend": "clash", "group": p.Group, "node": p.Node}, nil
+}
+
+func (d *Daemon) handleNPPanelTest(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Backend string `json:"backend"`
+		Node    string `json:"node"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	panel := d.CoreMgr.GetRuntimeSettings()
+	if p.Backend == "singbox" || p.Backend == "" {
+		sc := npcp.NewSingBoxAPIClient(panel.SingBoxAPIListen, panel.ClashAPISecret)
+		if err := sc.URLTest(ctx, p.Node); err != nil {
+			return nil, err
+		}
+		return map[string]any{"node": p.Node, "pending": true, "backend": "singbox"}, nil
+	}
+	cc := npcp.NewClient(panel.ClashAPIListen, panel.ClashAPISecret)
+	ms, err := cc.TestNodeDelay(ctx, p.Node, "https://www.gstatic.com/generate_204", 5000)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"node": p.Node, "delay": ms, "backend": "clash"}, nil
 }
 
 func (d *Daemon) handleNPRuleSetsList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

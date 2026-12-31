@@ -770,6 +770,35 @@ paths:
       responses:
         "200":
           description: Live traffic and API availability snapshot
+  /api/v1/nexproxy/panel/state:
+    get:
+      summary: Read live proxy panel groups and mode preferring official sing-box API
+      responses:
+        "200":
+          description: Panel groups and API availability
+    post:
+      summary: Query live proxy panel groups on a selected control API backend (singbox or clash)
+      responses:
+        "200":
+          description: Panel groups for selected backend
+  /api/v1/nexproxy/panel/mode:
+    post:
+      summary: Switch routing mode (rule/direct/global) via sing-box API or Clash API
+      responses:
+        "200":
+          description: Updated mode
+  /api/v1/nexproxy/panel/select:
+    post:
+      summary: Select active outbound in a controllable proxy group
+      responses:
+        "200":
+          description: Selection result
+  /api/v1/nexproxy/panel/test:
+    post:
+      summary: Trigger URLTest or delay probe for a proxy group/node
+      responses:
+        "200":
+          description: Delay test result
   /api/v1/omnia/health:
     get:
       summary: Omnia UDS contract health report (PRO-01; 503 if not installed)
