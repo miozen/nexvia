@@ -90,4 +90,17 @@ func TestDNSConfigPersistenceAndNormalization(t *testing.T) {
 	if !reloaded.UsePaoPaoDomestic || reloaded.PaoPaoEndpoint != "127.0.0.1:5353" || !reloaded.FakeIPEnabled || reloaded.RemoteDNS != "https://8.8.8.8/dns-query" {
 		t.Fatalf("reloaded DNS config mismatch: %+v", reloaded)
 	}
+
+	// Raw sing-box dns JSON override should reject invalid JSON and embed valid JSON verbatim
+	if _, err := mgr.SaveDNSConfig(DNSConfig{RawDNSJSON: "{invalid"}); err == nil {
+		t.Fatalf("expected invalid RawDNSJSON to fail")
+	}
+	raw := `{"servers":[{"tag":"paopao-dns","type":"udp","server":"127.0.0.1","server_port":5353}],"final":"paopao-dns"}`
+	if _, err := mgr.SaveDNSConfig(DNSConfig{RawDNSJSON: raw}); err != nil {
+		t.Fatalf("SaveDNSConfig raw failed: %v", err)
+	}
+	out, err := Compile(CompileInput{Core: coremgr.DefaultCoreRuntimeSettings(), DNS: mgr.GetDNSConfig()})
+	if err != nil || !strings.Contains(out.ConfigJSON, `"tag": "paopao-dns"`) || !strings.Contains(out.ConfigJSON, `"server_port": 5353`) {
+		t.Fatalf("expected raw sing-box dns block verbatim in compiled JSON, err=%v out=%s", err, out.ConfigJSON)
+	}
 }

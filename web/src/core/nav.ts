@@ -126,7 +126,6 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: 'PRO-05', label: '策略组及分流', owner: 'omnia' },
       { id: 'PRO-06', label: 'Profile 管理', owner: 'omnia' },
       { id: 'PRO-07', label: '规则集', owner: 'omnia' },
-      { id: 'PRO-08', label: '代理内部 DNS', owner: 'omnia' },
       { id: 'PRO-09', label: '面板与诊断', owner: 'omnia' },
       { id: 'PRO-10', label: '通知与调度', owner: 'omnia' },
     ],

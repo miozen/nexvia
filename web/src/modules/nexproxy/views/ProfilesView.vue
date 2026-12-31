@@ -32,6 +32,33 @@
       </el-descriptions>
     </el-card>
 
+    <!-- 代理内部 DNS（sing-box 原生 dns 配置段，留空使用内置默认） -->
+    <el-card shadow="never" style="margin-bottom: 14px">
+      <template #header>
+        <div class="np-card-head">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+            <strong>sing-box DNS 配置段（可选覆盖）</strong>
+            <StatusBadge :tone="rawDnsJson.trim() ? 'info' : 'neutral'" :label="rawDnsJson.trim() ? '已自定义 JSON' : '使用默认生成'" />
+          </div>
+          <div style="display: flex; gap: 8px">
+            <el-button size="small" :disabled="readonly || busy" @click="clearRawDns">恢复默认</el-button>
+            <el-button size="small" type="primary" plain :disabled="readonly || busy" :loading="savingDns" @click="saveRawDns">保存 DNS 段</el-button>
+          </div>
+        </div>
+      </template>
+      <div class="muted" style="margin-bottom: 8px">
+        留空时自动生成默认代理 DNS；如需直接按 sing-box 原生格式配置（如引用本机 PaoPaoDNS <span class="nx-mono">127.0.0.1:5353</span>），直接粘贴标准 JSON 对象即可，编译时原样写入 <span class="nx-mono">dns</span> 字段并经 <span class="nx-mono">sing-box check</span> 校验。
+      </div>
+      <el-input
+        v-model="rawDnsJson"
+        type="textarea"
+        :rows="6"
+        :disabled="readonly"
+        class="nx-mono"
+        placeholder='留空使用默认；示例：{"servers":[{"tag":"paopao-dns","type":"udp","server":"127.0.0.1","server_port":5353}],"final":"paopao-dns"}'
+      />
+    </el-card>
+
     <!-- 编译预览终端 -->
     <el-card v-if="compiled" shadow="never">
       <template #header>
@@ -73,8 +100,11 @@ const readonly = computed(() => props.role === 'readonly')
 
 const loading = ref(false)
 const busy = ref(false)
+const savingDns = ref(false)
 const status = ref<any>(null)
 const compiled = ref<any>(null)
+const rawDnsJson = ref('')
+const dnsCfgCache = ref<any>({})
 
 function shortHash(h?: string): string {
   if (!h) return '—'
@@ -84,12 +114,40 @@ function shortHash(h?: string): string {
 async function loadStatus() {
   loading.value = true
   try {
-    status.value = await apiRequest<any>('/api/v1/nexproxy/profile/status')
+    const [st, dnsCfg] = await Promise.all([
+      apiRequest<any>('/api/v1/nexproxy/profile/status'),
+      apiRequest<any>('/api/v1/nexproxy/dns').catch(() => ({})),
+    ])
+    status.value = st
+    dnsCfgCache.value = dnsCfg || {}
+    rawDnsJson.value = dnsCfg?.raw_dns_json || ''
   } catch (e: any) {
     notifyError('加载 Profile 状态失败', formatErrorMessage(e))
   } finally {
     loading.value = false
   }
+}
+
+async function saveRawDns() {
+  savingDns.value = true
+  try {
+    const res = await apiRequest<any>('/api/v1/nexproxy/dns', {
+      method: 'POST',
+      body: JSON.stringify({ ...dnsCfgCache.value, raw_dns_json: rawDnsJson.value.trim() }),
+    })
+    dnsCfgCache.value = res || {}
+    rawDnsJson.value = res?.raw_dns_json || ''
+    notifySuccess('已保存 sing-box DNS 配置段')
+  } catch (e: any) {
+    notifyError('保存 DNS 配置段失败', formatErrorMessage(e))
+  } finally {
+    savingDns.value = false
+  }
+}
+
+async function clearRawDns() {
+  rawDnsJson.value = ''
+  await saveRawDns()
 }
 
 async function compilePreview() {

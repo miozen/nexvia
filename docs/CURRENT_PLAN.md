@@ -1,10 +1,10 @@
 # Nexvia — CURRENT_PLAN
 
-## 2026-12-31 NexProxy F7（PRO-08：代理内部 DNS）完成（独立分支 WIP，固定 test9 双轨继续）
+## 2026-12-31 NexProxy F7（PRO-06/PRO-08：代理内部 DNS 并入 Profile 原生 sing-box 配置）完成（独立分支 WIP，固定 test9 双轨继续）
 
-- 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F7（`PRO-08：代理内部 DNS`）** 前后端闭环：
-  - **代理内部 DNS 独立域存储与编译联动**（`internal/nexproxy/generator/compiler.go`、`compiler_test.go`）：对齐上游 `78ad086` 独立/复用双模式与基础系统 DNS 彻底解耦边界，支持一键对接本机 `PaoPaoDNS`（`udp://127.0.0.1:5353`，经 `direct` 出站）、国内/远端 DoH 上游、IP 解析策略（`prefer_ipv4`/`prefer_ipv6`/`ipv4_only`）与 FakeIP（`198.18.0.0/15` + `fc00::/18`）。
-  - **API 与独立视图**（`internal/omnia/daemon.go`、`cmd/nexvia-api/main.go`、`api/openapi.yaml`、`web/src/modules/nexproxy/views/ProxyDnsView.vue`、`NexProxyShell.vue`）：新增 `GET/POST /api/v1/nexproxy/dns`（OpenAPI 双向零差集 **183/183**），前端提供直观边界说明与一键对接 `PaoPaoDNS` 开关。
+- 按用户确认（方案 B，对齐原版行为），移除冗余独立 `PRO-08：代理内部 DNS` 菜单与独立表单页，将代理内部 DNS 统一归口至 **PRO-06（`Profile 管理`）** 的 `sing-box` 原生配置中：
+  - **编译器原生 `dns` 段覆盖**（`internal/nexproxy/generator/compiler.go`、`compiler_test.go`）：`DNSConfig` 支持 `raw_dns_json`，留空使用默认生成，填写标准 `sing-box` `dns` JSON（如直接引用本机 `PaoPaoDNS` `127.0.0.1:5353`）时校验语法并原样嵌入编译产物；
+  - **前端精简整合**（`web/src/core/nav.ts`、`web/src/modules/nexproxy/views/ProfilesView.vue`、`NexProxyShell.vue`、`NexProxyMount.vue`、`standalone_main.ts`）：移除独立 `PRO-08` 侧栏项与 `ProxyDnsView.vue`，在 `ProfilesView.vue` 内提供「sing-box DNS 配置段（可选覆盖）」直编卡片。
 - 验证：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（13/13 包 PASS）、Web `typecheck`/`vite build`（1703 modules）PASS。
 
 ## 2026-12-31 NexProxy F6（PRO-07：规则集管理与同步）完成（独立分支 WIP，固定 test9 双轨继续）

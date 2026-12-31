@@ -7,7 +7,6 @@
     <SelectorsView v-else-if="activeId === 'PRO-05'" :role="role" />
     <ProfilesView v-else-if="activeId === 'PRO-06'" :role="role" />
     <RuleSetsView v-else-if="activeId === 'PRO-07'" :role="role" />
-    <ProxyDnsView v-else-if="activeId === 'PRO-08'" :role="role" />
     <LegacyWorkspace v-else :active-id="activeId" :contract-version="contractVersion" :role="role" />
   </div>
 </template>
@@ -17,7 +16,6 @@ import LegacyWorkspace from '../omnia/OmniaWorkspace.vue'
 import CoreTunView from './views/CoreTunView.vue'
 import NodesView from './views/NodesView.vue'
 import ProfilesView from './views/ProfilesView.vue'
-import ProxyDnsView from './views/ProxyDnsView.vue'
 import ProxyOverviewView from './views/ProxyOverviewView.vue'
 import RuleSetsView from './views/RuleSetsView.vue'
 import SelectorsView from './views/SelectorsView.vue'

@@ -69,7 +69,6 @@ const pageTitles: Record<string, string> = {
   'PRO-05': '策略组及分流',
   'PRO-06': 'Profile 管理',
   'PRO-07': '规则集',
-  'PRO-08': '代理内部 DNS',
   'PRO-09': '面板与诊断',
   'PRO-10': '通知与调度',
 }

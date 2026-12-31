@@ -13,7 +13,6 @@ const tabs = [
   { id: 'PRO-05', label: '策略组' },
   { id: 'PRO-06', label: 'Profile' },
   { id: 'PRO-07', label: '规则集' },
-  { id: 'PRO-08', label: '代理 DNS' },
   { id: 'PRO-09', label: '诊断与连接' },
   { id: 'PRO-10', label: '通知与调度' },
 ]

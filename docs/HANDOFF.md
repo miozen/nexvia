@@ -1,9 +1,9 @@
 # NexVia — HANDOFF
 
-## 2026-12-31 NexProxy F7（PRO-08：代理内部 DNS）检查点（WIP，独立分支）
+## 2026-12-31 NexProxy F7（代理内部 DNS 并入 PRO-06 原生 sing-box 配置）检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，当前迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
-- **本轮交付**：完成 `GET/POST /api/v1/nexproxy/dns`（OpenAPI 183/183 零差集）、`TestDNSConfigPersistenceAndNormalization` 单测及 `web/src/modules/nexproxy/views/ProxyDnsView.vue`（与基础系统 DNS 隔离、支持一键对接本机 `PaoPaoDNS`、`FakeIP` 与解析策略）。
+- **本轮交付**：按用户确认（方案 B，对齐原版）移除冗余独立 `PRO-08` 侧栏与表单页，在 `ProfilesView.vue`（`PRO-06`）与 `generator.Compile()` 中支持原生 `sing-box` `dns` JSON 配置段直接覆盖（含 `PaoPaoDNS` 原生写法与语法校验）。
 - **验证**：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（13/13 包 PASS）、Web `typecheck`/`vite build`（1703 modules）PASS。
 - **跨电脑接力就绪**：是。下一步按 F8 推进 `PRO-09：面板、实时连接与诊断`。
 

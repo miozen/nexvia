@@ -19,7 +19,7 @@ import (
 	"github.com/miozen/nexvia/internal/nexproxy/storage"
 )
 
-// DNSConfig holds proxy internal DNS settings (aligned with upstream 78ad086 dedicated/profile DNS + PaoPaoDNS).
+// DNSConfig holds proxy internal DNS settings. When RawDNSJSON is set, it overrides the compiled sing-box `dns` block verbatim.
 type DNSConfig struct {
 	Mode              string `json:"mode"`                // dedicated | profile_reuse
 	UsePaoPaoDomestic bool   `json:"use_paopao_domestic"` // point domestic DNS directly to local PaoPaoDNS
@@ -27,7 +27,8 @@ type DNSConfig struct {
 	DomesticDNS       string `json:"domestic_dns"`        // e.g. 223.5.5.5
 	RemoteDNS         string `json:"remote_dns"`          // e.g. https://1.1.1.1/dns-query
 	FakeIPEnabled     bool   `json:"fakeip_enabled"`
-	Strategy          string `json:"strategy"` // prefer_ipv4 | prefer_ipv6 | ipv4_only
+	Strategy          string `json:"strategy"`               // prefer_ipv4 | prefer_ipv6 | ipv4_only
+	RawDNSJSON        string `json:"raw_dns_json,omitempty"` // optional raw sing-box `dns` JSON object managed inside Profile
 }
 
 func DefaultDNSConfig() DNSConfig {
@@ -164,40 +165,47 @@ func Compile(in CompileInput) (CompileOutput, error) {
 		})
 	}
 
-	// 3. DNS block (supports PaoPaoDNS domestic endpoint & FakeIP)
+	// 3. DNS block (uses raw sing-box `dns` JSON verbatim when provided; otherwise builds default block)
 	dnsCfg := in.DNS
-	if dnsCfg.DomesticDNS == "" {
-		dnsCfg.DomesticDNS = "223.5.5.5"
-	}
-	if dnsCfg.RemoteDNS == "" {
-		dnsCfg.RemoteDNS = "https://1.1.1.1/dns-query"
-	}
-	localServerAddr := dnsCfg.DomesticDNS
-	if dnsCfg.UsePaoPaoDomestic && strings.TrimSpace(dnsCfg.PaoPaoEndpoint) != "" {
-		localServerAddr = "udp://" + strings.TrimPrefix(strings.TrimSpace(dnsCfg.PaoPaoEndpoint), "udp://")
-	}
-	dnsServers := []map[string]any{
-		{"tag": "dns-local", "address": localServerAddr, "detour": "direct"},
-		{"tag": "dns-remote", "address": dnsCfg.RemoteDNS, "detour": finalTag},
-	}
-	dnsRules := []map[string]any{
-		{"outbound": "any", "server": "dns-local"},
-	}
-	if dnsCfg.FakeIPEnabled {
-		dnsServers = append(dnsServers, map[string]any{"tag": "dns-fakeip", "address": "fakeip"})
-		dnsRules = append(dnsRules, map[string]any{"query_type": []string{"A", "AAAA"}, "server": "dns-fakeip"})
-	}
-	dnsBlock := map[string]any{
-		"servers":  dnsServers,
-		"rules":    dnsRules,
-		"final":    "dns-remote",
-		"strategy": dnsCfg.Strategy,
-	}
-	if dnsCfg.FakeIPEnabled {
-		dnsBlock["fakeip"] = map[string]any{
-			"enabled":    true,
-			"inet4_range": "198.18.0.0/15",
-			"inet6_range": "fc00::/18",
+	var dnsBlock map[string]any
+	if rawDNS := strings.TrimSpace(dnsCfg.RawDNSJSON); rawDNS != "" {
+		if err := json.Unmarshal([]byte(rawDNS), &dnsBlock); err != nil || len(dnsBlock) == 0 {
+			return CompileOutput{}, fmt.Errorf("invalid custom sing-box dns JSON: %w", err)
+		}
+	} else {
+		if dnsCfg.DomesticDNS == "" {
+			dnsCfg.DomesticDNS = "223.5.5.5"
+		}
+		if dnsCfg.RemoteDNS == "" {
+			dnsCfg.RemoteDNS = "https://1.1.1.1/dns-query"
+		}
+		localServerAddr := dnsCfg.DomesticDNS
+		if dnsCfg.UsePaoPaoDomestic && strings.TrimSpace(dnsCfg.PaoPaoEndpoint) != "" {
+			localServerAddr = "udp://" + strings.TrimPrefix(strings.TrimSpace(dnsCfg.PaoPaoEndpoint), "udp://")
+		}
+		dnsServers := []map[string]any{
+			{"tag": "dns-local", "address": localServerAddr, "detour": "direct"},
+			{"tag": "dns-remote", "address": dnsCfg.RemoteDNS, "detour": finalTag},
+		}
+		dnsRules := []map[string]any{
+			{"outbound": "any", "server": "dns-local"},
+		}
+		if dnsCfg.FakeIPEnabled {
+			dnsServers = append(dnsServers, map[string]any{"tag": "dns-fakeip", "address": "fakeip"})
+			dnsRules = append(dnsRules, map[string]any{"query_type": []string{"A", "AAAA"}, "server": "dns-fakeip"})
+		}
+		dnsBlock = map[string]any{
+			"servers":  dnsServers,
+			"rules":    dnsRules,
+			"final":    "dns-remote",
+			"strategy": dnsCfg.Strategy,
+		}
+		if dnsCfg.FakeIPEnabled {
+			dnsBlock["fakeip"] = map[string]any{
+				"enabled":     true,
+				"inet4_range": "198.18.0.0/15",
+				"inet6_range": "fc00::/18",
+			}
 		}
 	}
 
@@ -341,6 +349,13 @@ func (m *Manager) SaveDNSConfig(cfg DNSConfig) (DNSConfig, error) {
 	}
 	if cfg.Strategy != "prefer_ipv6" && cfg.Strategy != "ipv4_only" {
 		cfg.Strategy = "prefer_ipv4"
+	}
+	cfg.RawDNSJSON = strings.TrimSpace(cfg.RawDNSJSON)
+	if cfg.RawDNSJSON != "" {
+		var check map[string]any
+		if err := json.Unmarshal([]byte(cfg.RawDNSJSON), &check); err != nil {
+			return DNSConfig{}, fmt.Errorf("sing-box dns JSON 格式无效: %w", err)
+		}
 	}
 	if err := m.Store.Save("proxy_dns", cfg); err != nil {
 		return DNSConfig{}, err
