@@ -1,5 +1,12 @@
 # NexVia — HANDOFF
 
+## 2026-12-31 NexProxy F4（PRO-05：策略组与动态选择器）检查点（WIP，独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，当前迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：完成 `internal/nexproxy/selector/`（自动地区 `urltest` 分组、动态正则/手工策略组、`selectors.json` 独立存储）、`/api/v1/nexproxy/selectors{,/delete,/switch}`（OpenAPI 175/175 零差集，支持 Clash API 无重启切节点）及 `web/src/modules/nexproxy/views/SelectorsView.vue`。
+- **验证**：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（11/11 包 PASS）、Web `typecheck`/`vite build`（1703 modules）PASS。
+- **跨电脑接力就绪**：是。下一步按 F5 推进 `PRO-06：Profile 与 sing-box 配置生成器`。
+
 ## 2026-12-31 NexProxy F3（PRO-04：节点管理与真实测速）检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，当前迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

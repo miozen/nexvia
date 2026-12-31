@@ -1,5 +1,13 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 NexProxy F4（PRO-05：策略组与动态选择器）完成（独立分支 WIP，固定 test9 双轨继续）
+
+- 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F4（`PRO-05：策略组与动态选择器`）** 前后端闭环：
+  - **动态选择器与地区分组引擎**（`internal/nexproxy/selector/manager.go`、`manager_test.go`）：对齐上游 `profile_selectors.uc` / `generator_groups.uc`，自动将节点按地区归类为 `urltest` 地区组并识别未归类节点；支持用户自定义 `selector`/`urltest` 策略组（地区组、包含/排除正则、手工成员、可选直连与测速容差），独立持久化于 `selectors.json`。
+  - **API 与实时切节点**（`internal/omnia/daemon.go`、`cmd/nexvia-api/main.go`、`api/openapi.yaml`）：新增 `/api/v1/nexproxy/selectors{,/delete,/switch}`（OpenAPI 双向零差集 **175/175**），控制面在线时实时拉取 `now` 当前节点并支持无重启实时切换。
+  - **独立前端视图**（`web/src/modules/nexproxy/views/SelectorsView.vue`、`NexProxyShell.vue`）：展示策略组表（含在线实时节点切换下拉）、自动地区分组卡片及策略组编辑抽屉。
+- 验证：`go test -race -count=1 ./internal/nexproxy/... ./internal/omnia/... ./cmd/nexvia-api`（11/11 包 PASS）、Web `typecheck`/`vite build`（1703 modules）PASS。
+
 ## 2026-12-31 NexProxy F3（PRO-04：节点管理与真实测速）完成（独立分支 WIP，固定 test9 双轨继续）
 
 - 在独立分支 `feature/omnia-nexproxy-migration` 完成 **F3（`PRO-04：节点管理与真实测速`）** 前后端闭环：

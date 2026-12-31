@@ -15,6 +15,7 @@ import (
 	npcp "github.com/miozen/nexvia/internal/nexproxy/controlplane"
 	npcore "github.com/miozen/nexvia/internal/nexproxy/coremgr"
 	npconv "github.com/miozen/nexvia/internal/nexproxy/convert"
+	npsel "github.com/miozen/nexvia/internal/nexproxy/selector"
 	npstore "github.com/miozen/nexvia/internal/nexproxy/storage"
 	npsub "github.com/miozen/nexvia/internal/nexproxy/subscription"
 	npsup "github.com/miozen/nexvia/internal/nexproxy/supervisor"
@@ -36,6 +37,7 @@ type Daemon struct {
 	DomainStore *npstore.DomainStore
 	CoreMgr     *npcore.Manager
 	SubMgr      *npsub.Manager
+	SelMgr      *npsel.Manager
 
 	mu         sync.Mutex
 	faultState contract.FaultState
@@ -56,6 +58,7 @@ func NewDaemon(sockPath, dataDir, singBoxBin string) *Daemon {
 		DomainStore: ds,
 		CoreMgr:     npcore.NewManager(ds),
 		SubMgr:      npsub.NewManager(ds),
+		SelMgr:      npsel.NewManager(ds),
 		faultState:  contract.FaultNone,
 	}
 }
@@ -129,8 +132,91 @@ func (d *Daemon) Server() *ipc.Server {
 			"np_node_manual_import": d.handleNPNodeManualImport,
 			"np_node_manual_delete": d.handleNPNodeManualDelete,
 			"np_node_probe":         d.handleNPNodeProbe,
+			// NexProxy modular F4 (PRO-05): policy groups, dynamic selectors & live Clash API switching
+			"np_selectors_list":   d.handleNPSelectorsList,
+			"np_selectors_save":   d.handleNPSelectorsSave,
+			"np_selectors_delete": d.handleNPSelectorsDelete,
+			"np_selectors_switch": d.handleNPSelectorsSwitch,
 		},
 	}
+}
+
+func (d *Daemon) handleNPSelectorsList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	mainSel, groups := d.SelMgr.List()
+	nodes := d.SubMgr.ListAllMergedNodes()
+	regionGroups, resolvedGroups, unmatched := d.SelMgr.ResolveAll(nodes)
+
+	// Enrich live active selection ("now") when Clash API is reachable
+	settings := d.CoreMgr.GetRuntimeSettings()
+	liveOnline := false
+	if settings.ClashAPIEnabled && settings.ClashAPIListen != "" {
+		cp := npcp.NewClient(settings.ClashAPIListen, settings.ClashAPISecret)
+		if proxies, err := cp.ListProxies(ctx); err == nil {
+			liveOnline = true
+			for i := range resolvedGroups {
+				if p, ok := proxies[resolvedGroups[i].Tag]; ok {
+					resolvedGroups[i].Now = p.Now
+				}
+			}
+			for i := range regionGroups {
+				if p, ok := proxies[regionGroups[i].Tag]; ok {
+					regionGroups[i].Now = p.Now
+				}
+			}
+		}
+	}
+	return map[string]any{
+		"main_selector":   mainSel,
+		"groups":          groups,
+		"region_groups":   regionGroups,
+		"resolved_groups": resolvedGroups,
+		"unmatched_nodes": unmatched,
+		"clash_api_live":  liveOnline,
+	}, nil
+}
+
+func (d *Daemon) handleNPSelectorsSave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p npsel.PolicyGroup
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	saved, err := d.SelMgr.Save(p)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"group": saved}, nil
+}
+
+func (d *Daemon) handleNPSelectorsDelete(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	if err := d.SelMgr.Delete(p.ID); err != nil {
+		return nil, err
+	}
+	return map[string]any{"deleted": true, "id": p.ID}, nil
+}
+
+func (d *Daemon) handleNPSelectorsSwitch(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		Group string `json:"group"`
+		Node  string `json:"node"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	settings := d.CoreMgr.GetRuntimeSettings()
+	if !settings.ClashAPIEnabled || settings.ClashAPIListen == "" {
+		return nil, fmt.Errorf("Clash API 控制面未启用")
+	}
+	cp := npcp.NewClient(settings.ClashAPIListen, settings.ClashAPISecret)
+	if err := cp.SelectProxy(ctx, p.Group, p.Node); err != nil {
+		return nil, err
+	}
+	return map[string]any{"switched": true, "group": p.Group, "node": p.Node}, nil
 }
 
 func (d *Daemon) handleNPNodesList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
