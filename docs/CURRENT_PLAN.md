@@ -1,5 +1,18 @@
 # Nexvia — CURRENT_PLAN
 
+## 2026-12-31 NexProxy R4（系统维护 3 页签重构、冗余视图清理与内置浏览器全链路复验）完成（独立分支 WIP，固定 test9 双轨继续）
+
+- 在独立分支 `feature/omnia-nexproxy-migration` 完成 **R4（`系统维护与全量预览复验`）**，全套模板驱动架构 **R1～R4** 收口完成：
+  - **系统维护 3 页签**（`MaintenanceView.vue`、`LogsMaintenanceView.vue`、`CoreUpdateView.vue`、`NotifyScheduleView.vue`）：
+    - `运行日志`：内置「`sing-box` 内核日志」与「`NexProxy` 服务日志」双路脱敏自适应满屏日志框，顶部集成运行健康摘要条、「健康检查」及「查看生效配置（`active.json`）」只读弹窗；
+    - `内核更新`：`sing-box` 版本与 `.prev` 回滚状态、可编辑官方/自定义更新源与离线二进制上传（升级前自动备份、自检失败自动回滚 + 手动一键回滚）；
+    - `通知设置`：资源定时调度与 Telegram/Webhook 通知。
+  - **零技术债清理**：删除 5 个已废弃过渡视图（`CoreTunView.vue`、`NodesView.vue`、`ProfilesView.vue`、`SelectorsView.vue`、`DiagnosticsView.vue`）；`grep -rni "omnia" web/src/modules/nexproxy/ internal/nexproxy/` 实证零残留。
+- **验证**：
+  - Go `-race`（16/16 包 PASS，OpenAPI 双向零差集 **212/212**）；
+  - Web `npm run typecheck && npm run build`（1739 modules）PASS；
+  - 隔离预览容器 `nexvia-nexproxy-preview`（`http://127.0.0.1:18080/`）内置浏览器全链路巡检：4 入口全部正常渲染、26/26 登录后 `/api/` 请求零报错、「一键生成并应用」实测返回 `200 applied:true` 并成功生成 `active.json`，25 项模板声明 `.srs` 规则集全部自动识别。
+
 ## 2026-12-31 NexProxy R3（配置管理 4 页签重构）完成（独立分支 WIP，固定 test9 双轨继续）
 
 - 在独立分支 `feature/omnia-nexproxy-migration` 完成 **R3（`配置管理 4 页签重构`）**：

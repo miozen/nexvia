@@ -1,5 +1,13 @@
 # NexVia — HANDOFF
 
+## 2026-12-31 NexProxy R1～R4 模板驱动架构全量重构与预览复验检查点（WIP，独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`，与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付（R4 收口）**：完成「系统维护」3 页签（`LogsMaintenanceView.vue` 双路脱敏日志 + 生效配置弹窗、`CoreUpdateView.vue` 内核升级与自动/手动回滚、`NotifyScheduleView.vue`），彻底清除 5 个废弃过渡视图；前后端 `nexproxy` 模块零 `Omnia` 命名残留。
+- **验证**：Go `-race`（16/16 包 PASS，OpenAPI 212/212）、Web `typecheck`/`vite build`（1739 modules）PASS，内置浏览器实测 `http://127.0.0.1:18080/` 全部 4 入口（26/26 API 请求零报错，「一键生成并应用」实测生效）。
+- **固定双轨保护**：`nexvia-base09-test9-uefi-runtime` 与 `nexvia-base09-test8-uefi-runtime` 零干扰持续运行；未操作 N3710/J4125，未构建正式 ISO，未合入 `dev`。
+- **跨电脑接力就绪**：是。当前临时预览容器 `nexvia-nexproxy-preview` 仍在 `127.0.0.1:18080` 运行供用户交互体验，确认后可清理预览容器并视授权决定是否进入隔离 Debian 13 `nexproxy.deb` + 真实 `sing-box` 实测（L4）。
+
 ## 2026-12-31 NexProxy R3（配置管理 4 页签重构）检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（已推送至 `origin/feature/omnia-nexproxy-migration`）。
