@@ -55,6 +55,15 @@
         </div>
 
         <div style="display: flex; gap: 8px; flex-wrap: wrap">
+          <a
+            v-if="dashboardUrl"
+            :href="dashboardUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="el-button el-button--small"
+          >
+            打开 Zashboard
+          </a>
           <el-button v-if="availableApis.length > 0" size="small" @click="toggleAllExpand">
             {{ allExpanded ? '全部收起' : '全部展开' }}
           </el-button>
@@ -160,6 +169,7 @@ const busy = ref(false)
 const testingAll = ref(false)
 const availableApis = ref<string[]>([])
 const activeApi = ref('')
+const dashboardUrl = ref('')
 const unavailableReason = ref('')
 const mode = ref('')
 const modes = ref<string[]>([])
@@ -235,12 +245,17 @@ function delayColor(ms: number | null): string {
 async function loadPanel(preferredBackend?: string) {
   loading.value = true
   try {
-    const res = preferredBackend
-      ? await apiRequest<any>('/api/v1/nexproxy/panel/state', {
-          method: 'POST',
-          body: JSON.stringify({ backend: preferredBackend }),
-        })
-      : await apiRequest<any>('/api/v1/nexproxy/panel/state')
+    const [res, coreSt] = await Promise.all([
+      preferredBackend
+        ? apiRequest<any>('/api/v1/nexproxy/panel/state', {
+            method: 'POST',
+            body: JSON.stringify({ backend: preferredBackend }),
+          })
+        : apiRequest<any>('/api/v1/nexproxy/panel/state'),
+      apiRequest<any>('/api/v1/nexproxy/core/status').catch(() => null),
+    ])
+    const ps = coreSt?.panel_settings || coreSt?.core_settings || {}
+    dashboardUrl.value = ps.dashboard_enabled && ps.dashboard_url ? String(ps.dashboard_url) : ''
     availableApis.value = res?.available_apis || []
     activeApi.value = res?.active_api || ''
     unavailableReason.value = res?.unavailable_reason || ''
