@@ -20,6 +20,7 @@ import (
 func main() {
 	sockPath := flag.String("socket", contract.NexProxySocketPath, "Unix Domain Socket path (0660)")
 	sockGroup := flag.String("socket-group", "nexvia", "Optional group name allowed to connect to nexproxy UDS (0660)")
+	ctlSock := flag.String("ctl-socket", "/run/nexvia/ctl.sock", "NexVia core controller UDS path for unified notifications")
 	dataDir := flag.String("data-dir", contract.NexProxyDataDir, "Independent NexProxy data directory (D3/D75)")
 	configDir := flag.String("config-dir", contract.NexProxyConfigDir, "Independent NexProxy config directory (D3)")
 	singBoxBin := flag.String("singbox-bin", "", "Optional sing-box binary path for check validation")
@@ -48,6 +49,7 @@ func main() {
 
 	d := omnia.NewDaemon(*sockPath, *dataDir, *singBoxBin)
 	d.SocketGroup = *sockGroup
+	d.CtlSocketPath = *ctlSock
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 

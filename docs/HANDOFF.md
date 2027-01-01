@@ -1,5 +1,13 @@
 # NexVia — HANDOFF
 
+## 2027-01-01 NexVia + NexProxy 统一通知中心（NexBot 网关为主 + Telegram 直连 / Webhook）检查点（WIP，独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：
+  - **独立统一通知领域包 `internal/notify/`**（`config.go` / `format.go` / `dispatcher.go` / `notify_test.go`）：对接 NexBot 网关 `POST /api/gw/v1/messages/dispatch`（`Authorization: Bearer`、`X-NexBot-Service`、`Idempotency-Key`、`create`/`upsert` 原地更新、401/403/409/422/503 中文错误翻译与令牌脱敏），保留 Telegram 直连与通用 Webhook 备用；采用用户确认的参考通知版式（`[设备名] 任务标题` + 状态行 + 分隔线 + `📝 更新清单` + `♻️ 自动应用` / `📍 执行阶段` / `🧾 详情` / `🛡️ 运行验证` / `🕒 时间`）。
+  - **统一入口与跨进程事件转发**：`nexvia-ctl` 新增 `ops_notify_dispatch` 并升级 `ops_notify_save`/`ops_notify_test`/`ops_state_get`（掩码脱敏）；`nexproxy` 通过 `-ctl-socket` 将订阅刷新、规则集同步与 `sing-box` 内核更新/回滚事件转发至统一通知中心，零重复凭据；前端合并至「日志与告警 → 通知设置（`LOG-06`）」，并从 NexProxy「系统维护」移除重复通知页签（仅保留 `运行日志` + `内核更新`）。
+- **固定双轨保护**：`nexvia-base09-test9-uefi-runtime` 与 `nexvia-base09-test8-uefi-runtime` 零干扰持续运行；未操作 N3710/J4125，未构建正式 ISO，未合入 `dev`。
+
 ## 2027-01-01 NexProxy ZA 面板 v3.22.0 开箱内置与 1:1 领域架构审计修复检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

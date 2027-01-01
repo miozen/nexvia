@@ -6,9 +6,6 @@
     <el-tab-pane label="内核更新" name="core">
       <CoreUpdateView :role="role" />
     </el-tab-pane>
-    <el-tab-pane label="通知设置" name="notify">
-      <NotifyScheduleView :role="role" />
-    </el-tab-pane>
   </el-tabs>
 </template>
 
@@ -16,15 +13,14 @@
 import { ref, watch } from 'vue'
 import CoreUpdateView from './CoreUpdateView.vue'
 import LogsMaintenanceView from './LogsMaintenanceView.vue'
-import NotifyScheduleView from './NotifyScheduleView.vue'
 
 const props = defineProps<{ role?: string; initialTab?: string }>()
-const activeTab = ref(props.initialTab || 'logs')
+const activeTab = ref(props.initialTab === 'core' ? 'core' : 'logs')
 
 watch(
   () => props.initialTab,
   (val) => {
-    if (val) activeTab.value = val
+    if (val === 'core' || val === 'logs') activeTab.value = val
   }
 )
 </script>

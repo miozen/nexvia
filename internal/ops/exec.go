@@ -18,6 +18,7 @@ import (
 
 	"github.com/miozen/nexvia/internal/ipc"
 	"github.com/miozen/nexvia/internal/iplist"
+	"github.com/miozen/nexvia/internal/notify"
 	"github.com/miozen/nexvia/internal/store"
 	"golang.org/x/sys/unix"
 )
@@ -393,13 +394,8 @@ type AlertRecord struct {
 	CreatedUTC   string `json:"created_utc"`
 }
 
-// NotifyChannelConfig stores notification channel settings with redacted secret display (LOG-06).
-type NotifyChannelConfig struct {
-	InAppEnabled   bool   `json:"in_app_enabled"`
-	TelegramChatID string `json:"telegram_chat_id,omitempty"`
-	SMTPServer     string `json:"smtp_server,omitempty"`
-	OutboundMode   string `json:"outbound_mode"` // direct_wan | strict_proxy
-}
+// NotifyChannelConfig stores unified notification settings (NexBot primary + direct Telegram/Webhook fallback, LOG-06).
+type NotifyChannelConfig = notify.Config
 
 type OpsStateStore struct {
 	mu  sync.Mutex
@@ -421,7 +417,7 @@ func (s *OpsStateStore) Load() PersistedOpsState {
 	if err != nil {
 		return PersistedOpsState{
 			Alerts:        []AlertRecord{},
-			NotifyChannel: NotifyChannelConfig{InAppEnabled: true, OutboundMode: "direct_wan"},
+			NotifyChannel: notify.DefaultConfig(),
 			Schedules: []ScheduledTask{
 				{Name: "cn_ip_weekly_refresh", Idempotent: true, AllowCatch: true},
 				{Name: "config_age_backup", Idempotent: true, AllowCatch: false},
@@ -430,13 +426,17 @@ func (s *OpsStateStore) Load() PersistedOpsState {
 	}
 	var st PersistedOpsState
 	if err := json.Unmarshal(b, &st); err != nil {
-		return PersistedOpsState{Alerts: []AlertRecord{}, NotifyChannel: NotifyChannelConfig{InAppEnabled: true, OutboundMode: "direct_wan"}, Schedules: []ScheduledTask{}}
+		return PersistedOpsState{Alerts: []AlertRecord{}, NotifyChannel: notify.DefaultConfig(), Schedules: []ScheduledTask{}}
 	}
 	if st.Alerts == nil {
 		st.Alerts = []AlertRecord{}
 	}
 	if st.Schedules == nil {
 		st.Schedules = []ScheduledTask{}
+	}
+	if st.NotifyChannel.DeviceName == "" {
+		def := notify.DefaultConfig()
+		st.NotifyChannel = notify.Normalize(st.NotifyChannel, def)
 	}
 	return st
 }

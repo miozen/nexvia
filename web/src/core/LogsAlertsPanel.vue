@@ -159,34 +159,145 @@
       </el-card>
     </template>
 
-    <!-- LOG-06 通知设置 -->
+    <!-- LOG-06 通知设置（NexVia + NexProxy 统一通知中心） -->
     <template v-else-if="activeId === 'LOG-06'">
       <div class="nx-pagehead">
         <div>
           <h1>通知设置</h1>
-          <div class="nx-pagehead-sub">配置系统级站内与外部告警通知渠道（独立于代理服务通知，独立选择出站）。</div>
+          <div class="nx-pagehead-sub">统一管理 NexVia 系统网络与 NexProxy 代理服务的告警及任务通知；主渠道采用 NexBot 网关，同时保留 Telegram 直连与 Webhook。</div>
         </div>
         <div class="nx-pagehead-actions">
           <el-button size="small" :disabled="role !== 'superadmin'" :loading="testing" @click="testNotify">发送测试通知</el-button>
-          <el-button size="small" type="primary" :disabled="role !== 'superadmin'" :loading="saving" @click="saveNotify">保存</el-button>
+          <el-button size="small" type="primary" :disabled="role !== 'superadmin'" :loading="saving" @click="saveNotify">保存设置</el-button>
         </div>
       </div>
 
-      <el-card shadow="never">
-        <el-form label-width="180px" size="small" style="max-width: 560px" :disabled="role !== 'superadmin'">
-          <el-form-item label="站内通知（默认开启）"><el-switch v-model="notifyForm.in_app_enabled" /></el-form-item>
-          <el-form-item label="Telegram Chat ID（可选）"><el-input v-model="notifyForm.telegram_chat_id" /></el-form-item>
-          <el-form-item label="SMTP 服务器（可选）"><el-input v-model="notifyForm.smtp_server" /></el-form-item>
-          <el-form-item label="独立出站模式">
-            <div>
-              <el-select v-model="notifyForm.outbound_mode" style="width: 220px">
-                <el-option label="直连" value="direct_wan" />
-                <el-option label="代理" value="strict_proxy" />
-              </el-select>
-              <div class="nx-field-hint">选择「代理」时，若代理服务不可用将报错中止，不会自动降级为直连。</div>
+      <el-card shadow="never" style="margin-bottom: 14px">
+        <template #header>
+          <strong>通知渠道与基础设置</strong>
+        </template>
+
+        <el-form label-width="180px" size="small" style="max-width: 680px" :disabled="role !== 'superadmin'">
+          <el-form-item label="设备名称">
+            <el-input v-model="notifyForm.device_name" placeholder="例如 Home 或 NexVia" style="max-width: 280px" />
+          </el-form-item>
+          <el-form-item label="站内通知">
+            <el-switch v-model="notifyForm.in_app_enabled" />
+          </el-form-item>
+          <el-form-item label="通知出站与超时">
+            <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+              <el-radio-group v-model="notifyForm.outbound_mode" size="small">
+                <el-radio-button value="direct_wan">直连</el-radio-button>
+                <el-radio-button value="strict_proxy">代理</el-radio-button>
+              </el-radio-group>
+              <span class="muted">超时</span>
+              <el-input-number v-model="notifyForm.timeout_sec" :min="5" :max="60" style="width: 100px" />
+              <span class="muted">秒</span>
+            </div>
+            <div class="nx-field-hint">推荐默认「直连」，即使代理服务异常也能发出告警；选择「代理」时不会自动降级。</div>
+          </el-form-item>
+
+          <el-divider content-position="left">NexBot 网关（推荐主渠道）</el-divider>
+
+          <el-form-item label="启用 NexBot 网关">
+            <el-switch v-model="notifyForm.nexbot_enabled" />
+          </el-form-item>
+          <el-form-item label="网关地址">
+            <el-input v-model="notifyForm.nexbot_base_url" placeholder="https://nexbot.example.com（无需附加 /api/gw/v1/...）" />
+          </el-form-item>
+          <el-form-item label="应用标识（Service）">
+            <el-input v-model="notifyForm.nexbot_service" placeholder="nexvia" style="max-width: 240px" />
+          </el-form-item>
+          <el-form-item label="应用令牌（API Token）">
+            <div style="display: flex; gap: 8px; width: 100%; align-items: center">
+              <el-input
+                v-model="notifyForm.nexbot_api_token"
+                type="password"
+                show-password
+                :placeholder="nexbotTokenConfigured ? '已配置（留空保持不变）' : '输入 NexBot 签发的 NEXBOT_API_TOKEN'"
+                style="flex: 1"
+              />
+              <el-button v-if="nexbotTokenConfigured" size="small" plain type="warning" @click="clearNexbotToken">清除令牌</el-button>
             </div>
           </el-form-item>
+          <el-form-item label="用途标识（routeKey）">
+            <el-input v-model="notifyForm.nexbot_route_key" placeholder="nexvia.status" style="max-width: 280px" />
+            <div class="nx-field-hint">与 NexBot 后台「应用 → 配置用途」绑定的标识一致，系统与代理事件共用。</div>
+          </el-form-item>
+
+          <el-divider content-position="left">Telegram 直连（可选备用）</el-divider>
+
+          <el-form-item label="启用 Telegram 直连">
+            <el-switch v-model="notifyForm.telegram_enabled" />
+          </el-form-item>
+          <el-form-item label="机器人令牌（Bot Token）">
+            <div style="display: flex; gap: 8px; width: 100%; align-items: center">
+              <el-input
+                v-model="notifyForm.telegram_bot_token"
+                type="password"
+                show-password
+                :placeholder="tgTokenConfigured ? '已配置（留空保持不变）' : '输入 Telegram Bot Token'"
+                style="flex: 1"
+              />
+              <el-button v-if="tgTokenConfigured" size="small" plain type="warning" @click="clearTgToken">清除令牌</el-button>
+            </div>
+          </el-form-item>
+          <el-form-item label="会话 ID（Chat ID）">
+            <el-input v-model="notifyForm.telegram_chat_id" placeholder="例如 123456789" style="max-width: 280px" />
+          </el-form-item>
+
+          <el-divider content-position="left">通用 Webhook（可选备用）</el-divider>
+
+          <el-form-item label="启用 Webhook">
+            <el-switch v-model="notifyForm.webhook_enabled" />
+          </el-form-item>
+          <el-form-item label="Webhook 地址">
+            <el-input v-model="notifyForm.webhook_url" placeholder="https://..." />
+          </el-form-item>
         </el-form>
+      </el-card>
+
+      <el-card shadow="never">
+        <template #header>
+          <strong>通知事件策略</strong>
+        </template>
+
+        <el-form label-width="180px" size="small" style="max-width: 680px" :disabled="role !== 'superadmin'">
+          <el-form-item label="WAN 线路离线与恢复">
+            <el-switch v-model="notifyForm.sys_link_events" />
+            <span class="muted" style="margin-left: 10px">通过 NexBot 原地更新（upsert）同一线路消息，避免刷屏</span>
+          </el-form-item>
+          <el-form-item label="配置回退与系统告警">
+            <el-switch v-model="notifyForm.sys_alert_events" />
+          </el-form-item>
+          <el-form-item label="代理订阅刷新">
+            <el-radio-group v-model="notifyForm.proxy_sub_mode" size="small">
+              <el-radio-button value="off">关闭</el-radio-button>
+              <el-radio-button value="fail_only">仅失败</el-radio-button>
+              <el-radio-button value="all">全部结果</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item label="代理规则集同步">
+            <el-radio-group v-model="notifyForm.proxy_ruleset_mode" size="small">
+              <el-radio-button value="off">关闭</el-radio-button>
+              <el-radio-button value="fail_only">仅失败</el-radio-button>
+              <el-radio-button value="all">全部结果</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item label="代理内核更新与回滚">
+            <el-switch v-model="notifyForm.proxy_core_events" />
+          </el-form-item>
+        </el-form>
+
+        <div v-if="notifyForm.last_attempt_at" class="nx-notice-bar" :class="{ warn: !notifyForm.last_sent }" style="margin-top: 8px">
+          <span>ⓘ</span>
+          <div>
+            最近投递：<span class="nx-mono">{{ formatLocalDateTime(notifyForm.last_attempt_at) }}</span>
+            · 状态：<strong>{{ notifyForm.last_sent ? '已送达' : '失败' }}</strong>
+            <span v-if="notifyForm.last_channel"> · 渠道：{{ notifyForm.last_channel }}</span>
+            <span v-if="notifyForm.last_reason">（{{ notifyForm.last_reason }}）</span>
+          </div>
+        </div>
       </el-card>
     </template>
   </div>
@@ -223,7 +334,75 @@ const logTitles: Record<string, string> = {
 const logData = reactive<{ lines: string[]; note: string; budget_mib: number }>({ lines: [], note: '', budget_mib: 256 })
 const auditEntries = ref<any[]>([])
 const alerts = ref<any[]>([])
-const notifyForm = reactive({ in_app_enabled: true, telegram_chat_id: '', smtp_server: '', outbound_mode: 'direct_wan' })
+const nexbotTokenConfigured = ref(false)
+const pendingClearNexbot = ref(false)
+const tgTokenConfigured = ref(false)
+const pendingClearTg = ref(false)
+
+const notifyForm = reactive({
+  device_name: 'NexVia',
+  in_app_enabled: true,
+  outbound_mode: 'direct_wan',
+  timeout_sec: 15,
+  nexbot_enabled: false,
+  nexbot_base_url: '',
+  nexbot_service: 'nexvia',
+  nexbot_api_token: '',
+  nexbot_route_key: 'nexvia.status',
+  telegram_enabled: false,
+  telegram_bot_token: '',
+  telegram_chat_id: '',
+  webhook_enabled: false,
+  webhook_url: '',
+  sys_link_events: true,
+  sys_alert_events: true,
+  proxy_sub_mode: 'fail_only',
+  proxy_ruleset_mode: 'fail_only',
+  proxy_core_events: true,
+  last_attempt_at: '',
+  last_sent: false,
+  last_channel: '',
+  last_job_id: '',
+  last_reason: '',
+})
+
+function applyNotifyResponse(nc: any) {
+  if (!nc) return
+  Object.assign(notifyForm, nc)
+  nexbotTokenConfigured.value = nc.nexbot_api_token === '***CONFIGURED***'
+  if (nexbotTokenConfigured.value) notifyForm.nexbot_api_token = ''
+  pendingClearNexbot.value = false
+  tgTokenConfigured.value = nc.telegram_bot_token === '***CONFIGURED***'
+  if (tgTokenConfigured.value) notifyForm.telegram_bot_token = ''
+  pendingClearTg.value = false
+}
+
+function clearNexbotToken() {
+  notifyForm.nexbot_api_token = ''
+  nexbotTokenConfigured.value = false
+  pendingClearNexbot.value = true
+}
+
+function clearTgToken() {
+  notifyForm.telegram_bot_token = ''
+  tgTokenConfigured.value = false
+  pendingClearTg.value = true
+}
+
+function buildNotifyPayload() {
+  const payload: any = { ...notifyForm }
+  if (pendingClearNexbot.value && !payload.nexbot_api_token) {
+    payload.nexbot_api_token = '__CLEAR__'
+  } else if (nexbotTokenConfigured.value && !payload.nexbot_api_token) {
+    payload.nexbot_api_token = '***CONFIGURED***'
+  }
+  if (pendingClearTg.value && !payload.telegram_bot_token) {
+    payload.telegram_bot_token = '__CLEAR__'
+  } else if (tgTokenConfigured.value && !payload.telegram_bot_token) {
+    payload.telegram_bot_token = '***CONFIGURED***'
+  }
+  return payload
+}
 
 const filteredLogLines = computed(() => {
   const q = logSearch.value.trim().toLowerCase()
@@ -285,7 +464,7 @@ async function loadOpsState() {
   try {
     const res = await apiRequest<any>('/api/v1/logs/alerts')
     alerts.value = res.alerts || []
-    if (res.notify_channel) Object.assign(notifyForm, res.notify_channel)
+    if (res.notify_channel) applyNotifyResponse(res.notify_channel)
   } catch (e: any) {
     loadErr.value = formatErrorMessage(e)
   } finally {
@@ -307,10 +486,14 @@ async function saveNotify() {
   await submitLock.run('log-notify-save', async () => {
     saving.value = true
     try {
-      await apiRequest('/api/v1/logs/notify', { method: 'POST', body: JSON.stringify(notifyForm) })
-      notifySuccess('通知渠道配置已保存')
+      const res = await apiRequest<any>('/api/v1/logs/notify', {
+        method: 'POST',
+        body: JSON.stringify(buildNotifyPayload()),
+      })
+      applyNotifyResponse(res)
+      notifySuccess('通知设置已保存')
     } catch (e: any) {
-      notifyError('保存通知渠道失败', `${formatErrorMessage(e)}（当前表单草稿已保留）`)
+      notifyError('保存通知设置失败', `${formatErrorMessage(e)}（当前表单草稿已保留）`)
     } finally {
       saving.value = false
     }
@@ -321,8 +504,16 @@ async function testNotify() {
   await submitLock.run('log-notify-test', async () => {
     testing.value = true
     try {
-      const res = await apiRequest<any>('/api/v1/logs/notify/test', { method: 'POST', body: JSON.stringify(notifyForm) })
-      notifySuccess('测试通知已触发', res.detail || res.status || '成功')
+      const res = await apiRequest<any>('/api/v1/logs/notify/test', {
+        method: 'POST',
+        body: JSON.stringify(buildNotifyPayload()),
+      })
+      if (res?.notify_channel) applyNotifyResponse(res.notify_channel)
+      if (res?.delivered || res?.result?.sent) {
+        notifySuccess('测试通知已送达', res?.result?.reason || '')
+      } else {
+        notifyError('测试通知未送达', res?.result?.reason || '请检查渠道配置与出站设置')
+      }
     } catch (e: any) {
       notifyError('发送测试通知失败', formatErrorMessage(e))
     } finally {

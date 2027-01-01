@@ -35,6 +35,7 @@ import (
 	"github.com/miozen/nexvia/internal/domain"
 	"github.com/miozen/nexvia/internal/ipc"
 	"github.com/miozen/nexvia/internal/iplist"
+	"github.com/miozen/nexvia/internal/notify"
 	"github.com/miozen/nexvia/internal/ops"
 	"github.com/miozen/nexvia/internal/store"
 	"github.com/miozen/nexvia/internal/tx"
@@ -724,7 +725,9 @@ func main() {
 				return map[string]any{"scope": p.Scope, "lines": lines, "note": note, "budget_mib": ops.MaxLogBudgetMiB}, nil
 			},
 			"ops_state_get": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-				return opsStore.Load(), nil
+				st := opsStore.Load()
+				st.NotifyChannel = st.NotifyChannel.MaskSecrets()
+				return st, nil
 			},
 			"ops_alert_ack": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
@@ -750,11 +753,28 @@ func main() {
 					return nil, err
 				}
 				st := opsStore.Load()
-				st.NotifyChannel = nc
+				st.NotifyChannel = notify.Normalize(nc, st.NotifyChannel)
 				if err := opsStore.Save(st); err != nil {
 					return nil, err
 				}
-				return st.NotifyChannel, nil
+				return st.NotifyChannel.MaskSecrets(), nil
+			},
+			"ops_notify_dispatch": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var ev notify.Event
+				if err := json.Unmarshal(req.Payload, &ev); err != nil {
+					return nil, err
+				}
+				st := opsStore.Load()
+				res := notify.Send(ctx, st.NotifyChannel, ev, "")
+				if !res.Skipped {
+					st.NotifyChannel.LastAttemptAt = res.AttemptAt
+					st.NotifyChannel.LastSent = res.Sent
+					st.NotifyChannel.LastChannel = res.Channel
+					st.NotifyChannel.LastJobID = res.JobID
+					st.NotifyChannel.LastReason = res.Reason
+					_ = opsStore.Save(st)
+				}
+				return res, nil
 			},
 			"ops_schedules_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
@@ -1231,20 +1251,43 @@ func main() {
 				return t, nil
 			},
 			"ops_notify_test": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-				var p struct {
-					WebhookURL string `json:"webhook_url"`
-					Message    string `json:"message"`
+				st := opsStore.Load()
+				cfg := st.NotifyChannel
+				if len(req.Payload) > 0 {
+					var incoming notify.Config
+					if err := json.Unmarshal(req.Payload, &incoming); err == nil {
+						// Allow testing unsaved form edits while keeping masked saved tokens
+						if incoming.NexBotEnabled || incoming.TelegramEnabled || incoming.WebhookEnabled || incoming.DeviceName != "" {
+							cfg = notify.Normalize(incoming, st.NotifyChannel)
+						}
+					}
 				}
-				if err := json.Unmarshal(req.Payload, &p); err != nil {
-					return nil, err
+				outLabel := "直连"
+				if cfg.OutboundMode == "strict_proxy" {
+					outLabel = "代理"
 				}
-				if p.Message == "" {
-					p.Message = "Nexvia test notification"
+				ev := notify.Event{
+					Category:  "test",
+					TaskTitle: "统一通知测试",
+					Status:    "ok",
+					Headline:  "通知链路测试成功",
+					Stage:     "测试消息投递完成",
+					Detail:    fmt.Sprintf("已通过 %s 出站完成投递（用途标识：%s）。", outLabel, cfg.NexBotRouteKey),
+					Verify:    "通过",
+					Force:     true,
 				}
-				if err := ops.SendWebhookNotification(ctx, p.WebhookURL, p.Message); err != nil {
-					return nil, err
-				}
-				return map[string]any{"delivered": true}, nil
+				res := notify.Send(ctx, cfg, ev, "")
+				st.NotifyChannel.LastAttemptAt = res.AttemptAt
+				st.NotifyChannel.LastSent = res.Sent
+				st.NotifyChannel.LastChannel = res.Channel
+				st.NotifyChannel.LastJobID = res.JobID
+				st.NotifyChannel.LastReason = res.Reason
+				_ = opsStore.Save(st)
+				return map[string]any{
+					"delivered":      res.Sent,
+					"result":         res,
+					"notify_channel": st.NotifyChannel.MaskSecrets(),
+				}, nil
 			},
 			"sys_apt_upgrade": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {

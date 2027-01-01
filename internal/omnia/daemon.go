@@ -14,6 +14,7 @@ import (
 
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/ipc"
+	"github.com/miozen/nexvia/internal/notify"
 	npcp "github.com/miozen/nexvia/internal/nexproxy/controlplane"
 	npcore "github.com/miozen/nexvia/internal/nexproxy/coremgr"
 	npconv "github.com/miozen/nexvia/internal/nexproxy/convert"
@@ -33,9 +34,10 @@ import (
 
 // Daemon implements Nexvia's frozen v1.0.0 contract over /run/nexvia/omnia.sock (0660 UDS).
 type Daemon struct {
-	SocketPath  string
-	SocketGroup string
-	SingBoxBin  string
+	SocketPath    string
+	SocketGroup   string
+	CtlSocketPath string
+	SingBoxBin    string
 	Store       *DataStore
 	Profiles    *omniart.ProfileManager
 	RuleSets    *omniart.RuleSetManager
@@ -616,11 +618,33 @@ func (d *Daemon) handleNPCoreUpgradeOnline(ctx context.Context, peer ipc.PeerCre
 	}
 	res, rel, err := d.CoreMgr.UpgradeOnline(ctx, d.GenMgr.Status().ActivePath, "")
 	if err != nil {
+		status := "fail"
+		headline := "sing-box 内核在线更新失败"
+		if res.RolledBack {
+			headline = "sing-box 内核更新失败（已自动回滚）"
+		}
+		d.dispatchUnifiedNotify(ctx, notify.Event{
+			Category:  "proxy.core",
+			TaskTitle: "内核更新任务",
+			Status:    status,
+			Headline:  headline,
+			Stage:     "校验与安全回滚",
+			Detail:    fmt.Sprintf("目标版本：%s；错误：%v", rel.TagName, err),
+		})
 		return nil, err
 	}
 	if d.Supervisor.Status().Running && d.GenMgr.Status().ActivePath != "" {
 		_ = d.restartRuntimeHook(ctx, d.GenMgr.Status().ActivePath)
 	}
+	d.dispatchUnifiedNotify(ctx, notify.Event{
+		Category:  "proxy.core",
+		TaskTitle: "内核更新任务",
+		Status:    "ok",
+		Headline:  "sing-box 内核在线更新完成",
+		Stage:     "版本校验与运行切换成功",
+		Detail:    res.Message,
+		Verify:    "通过",
+	})
 	return map[string]any{"result": res, "release": rel, "message": res.Message}, nil
 }
 
@@ -1045,9 +1069,26 @@ func (d *Daemon) handleNPScheduleSave(ctx context.Context, peer ipc.PeerCred, re
 	return map[string]any{"config": saved}, nil
 }
 
+func (d *Daemon) dispatchUnifiedNotify(ctx context.Context, ev notify.Event) {
+	ctlSock := strings.TrimSpace(d.CtlSocketPath)
+	if ctlSock == "" {
+		ctlSock = "/run/nexvia/ctl.sock"
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return
+	}
+	_, _ = ipc.Call(ctlSock, ipc.Request{Action: "ops_notify_dispatch", Payload: raw}, 15*time.Second)
+}
+
 func (d *Daemon) ExecuteScheduledTask(ctx context.Context, taskType string) (string, any, error) {
 	cfg, _ := d.SchedMgr.GetSchedule()
 	var summary string
+	var updatedItems []string
+	var failedItems []string
+	var autoApplyStatus string
+	var stageText string
+	var verifyText string
 	var taskFailed bool
 	st, err := d.SchedMgr.RunTaskLocked(taskType, func() (string, error) {
 		switch taskType {
@@ -1060,19 +1101,29 @@ func (d *Daemon) ExecuteScheduledTask(ctx context.Context, taskType string) (str
 				}
 				if _, fErr := d.SubMgr.Fetch(ctx, sub.ID, ""); fErr != nil {
 					failCnt++
+					failedItems = append(failedItems, fmt.Sprintf("%s（%v）", sub.Name, fErr))
 				} else {
 					okCnt++
+					updatedItems = append(updatedItems, sub.Name)
 				}
 			}
 			taskFailed = failCnt > 0
 			summary = fmt.Sprintf("订阅刷新完成：成功 %d / 失败 %d", okCnt, failCnt)
 			if cfg.AutoApplyOnChange && okCnt > 0 {
 				if _, _, aErr := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, d.restartRuntimeHook); aErr == nil {
+					autoApplyStatus = "成功"
+					stageText = "配置已生成、校验并应用"
+					verifyText = "通过"
 					summary += "（已自动生效）"
 				} else {
 					taskFailed = true
+					autoApplyStatus = "失败"
+					stageText = "自动应用失败（已保留原运行配置）"
 					summary += fmt.Sprintf("（自动生效失败：%v）", aErr)
 				}
+			} else {
+				autoApplyStatus = "未开启"
+				stageText = "节点快照已更新"
 			}
 			return summary, nil
 		case "ruleset.sync":
@@ -1081,19 +1132,29 @@ func (d *Daemon) ExecuteScheduledTask(ctx context.Context, taskType string) (str
 			for _, it := range declared {
 				if _, sErr := d.RuleSetMgr.SyncTemplateRuleSet(ctx, it, ""); sErr != nil {
 					failCnt++
+					failedItems = append(failedItems, fmt.Sprintf("%s（%v）", it.Tag, sErr))
 				} else {
 					okCnt++
+					updatedItems = append(updatedItems, it.Tag)
 				}
 			}
 			taskFailed = failCnt > 0
 			summary = fmt.Sprintf("规则集同步完成：成功 %d / 失败 %d", okCnt, failCnt)
 			if cfg.AutoApplyOnChange && okCnt > 0 {
 				if _, _, aErr := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, d.restartRuntimeHook); aErr == nil {
+					autoApplyStatus = "成功"
+					stageText = "稳定运行验证成功"
+					verifyText = "通过"
 					summary += "（已自动生效）"
 				} else {
 					taskFailed = true
+					autoApplyStatus = "失败"
+					stageText = "自动应用失败（已保留原运行配置）"
 					summary += fmt.Sprintf("（自动生效失败：%v）", aErr)
 				}
+			} else {
+				autoApplyStatus = "未开启"
+				stageText = "本地规则集缓存已同步"
 			}
 			return summary, nil
 		default:
@@ -1101,12 +1162,51 @@ func (d *Daemon) ExecuteScheduledTask(ctx context.Context, taskType string) (str
 		}
 	})
 	if err != nil {
-		_, _ = d.SchedMgr.SendNotification(ctx, taskType+".fail", "定时任务执行失败", fmt.Sprintf("%s: %v", taskType, err), "", false)
+		d.dispatchUnifiedNotify(ctx, notify.Event{
+			Category:  "proxy.sub",
+			TaskTitle: "代理定时任务",
+			Status:    "fail",
+			Headline:  "定时任务执行失败",
+			Detail:    fmt.Sprintf("%s: %v", taskType, err),
+		})
 		return "", st, err
 	}
-	if taskFailed || d.SchedMgr.GetNotifyMasked().TelegramMode == "all" {
-		_, _ = d.SchedMgr.SendNotification(ctx, taskType+".done", "定时任务执行结果", summary, "", false)
+	cat := "proxy.sub"
+	title := "订阅刷新任务"
+	headline := "订阅刷新完成"
+	if taskType == "ruleset.sync" {
+		cat = "proxy.ruleset"
+		title = "规则集同步任务"
+		headline = "规则集同步完成"
 	}
+	evStatus := "ok"
+	itemsTitle := "更新清单"
+	items := updatedItems
+	if taskFailed {
+		evStatus = "warn"
+		if len(updatedItems) == 0 {
+			evStatus = "fail"
+			headline = title + "失败"
+		} else {
+			headline = title + "部分失败"
+		}
+		if len(failedItems) > 0 {
+			itemsTitle = "异常清单"
+			items = failedItems
+		}
+	}
+	d.dispatchUnifiedNotify(ctx, notify.Event{
+		Category:   cat,
+		TaskTitle:  title,
+		Status:     evStatus,
+		Headline:   headline,
+		ItemsTitle: itemsTitle,
+		Items:      items,
+		AutoApply:  autoApplyStatus,
+		Stage:      stageText,
+		Detail:     summary,
+		Verify:     verifyText,
+	})
 	return summary, st, nil
 }
 
