@@ -62,16 +62,36 @@
         <div>{{ validationMsg }}</div>
       </div>
 
-      <textarea
-        v-model="editorContent"
-        :disabled="readonly"
-        class="nx-mono np-editor-fill"
-        spellcheck="false"
-        autocomplete="off"
-        placeholder="main-profile.json"
-        @input="onEditorInput"
-        @keydown="onEditorKeydown"
-      />
+      <div class="np-editor-shell">
+        <div class="np-editor-body">
+          <div ref="gutterRef" class="np-editor-gutter nx-mono" aria-hidden="true">{{ lineNumbersText }}</div>
+          <textarea
+            ref="editorRef"
+            v-model="editorContent"
+            :disabled="readonly"
+            class="nx-mono np-editor-textarea"
+            spellcheck="false"
+            autocomplete="off"
+            wrap="off"
+            placeholder="main-profile.json"
+            @input="onEditorInput"
+            @keydown="onEditorKeydown"
+            @scroll="syncGutterScroll"
+            @click="updateCursorPos"
+            @keyup="updateCursorPos"
+            @select="updateCursorPos"
+            @focus="updateCursorPos"
+          />
+        </div>
+        <div class="np-editor-statusbar nx-mono">
+          <span>Tab 缩进 2 空格 · Ctrl+S 保存</span>
+          <span>
+            行 {{ cursorLine }}，列 {{ cursorCol }}
+            <template v-if="selectedChars > 0">（已选 {{ selectedChars }} 字符）</template>
+            · 共 {{ totalLines }} 行
+          </span>
+        </div>
+      </div>
     </el-card>
   </div>
 </template>
@@ -97,6 +117,11 @@ const busy = computed(() => saving.value || applying.value || validating.value |
 const snapshot = ref<any>(null)
 const declaredCount = ref(0)
 const editorContent = ref('')
+const editorRef = ref<HTMLTextAreaElement | null>(null)
+const gutterRef = ref<HTMLDivElement | null>(null)
+const cursorLine = ref(1)
+const cursorCol = ref(1)
+const selectedChars = ref(0)
 const hiddenSchema = ref('https://sing-box.sagernet.org/schema.json')
 const dirty = ref(false)
 const liveValid = ref(true)
@@ -104,6 +129,47 @@ const validationMsg = ref('')
 const validationOk = ref(true)
 let liveValidateTimer: ReturnType<typeof setTimeout> | null = null
 let liveValidateSeq = 0
+
+const totalLines = computed(() => {
+  if (!editorContent.value) return 1
+  return editorContent.value.split('\n').length
+})
+
+const lineNumbersText = computed(() => {
+  const n = totalLines.value
+  let out = ''
+  for (let i = 1; i <= n; i++) {
+    out += i === n ? String(i) : `${i}\n`
+  }
+  return out
+})
+
+function syncGutterScroll() {
+  if (gutterRef.value && editorRef.value) {
+    gutterRef.value.scrollTop = editorRef.value.scrollTop
+  }
+}
+
+function updateCursorPos() {
+  const ta = editorRef.value
+  if (!ta) return
+  const start = ta.selectionStart ?? 0
+  const end = ta.selectionEnd ?? start
+  selectedChars.value = Math.max(0, end - start)
+  const before = editorContent.value.slice(0, start)
+  const lastNl = before.lastIndexOf('\n')
+  if (lastNl < 0) {
+    cursorLine.value = 1
+    cursorCol.value = start + 1
+  } else {
+    let line = 1
+    for (let i = 0; i <= lastNl; i++) {
+      if (before.charCodeAt(i) === 10) line++
+    }
+    cursorLine.value = line
+    cursorCol.value = start - lastNl
+  }
+}
 
 const sourceForm = reactive({
   url: '',
@@ -195,6 +261,7 @@ function scheduleLiveValidate() {
 
 function onEditorInput() {
   dirty.value = true
+  updateCursorPos()
   scheduleLiveValidate()
 }
 
@@ -302,7 +369,7 @@ async function saveAndApply() {
   if (!saved) return
   applying.value = true
   try {
-    const res = await apiRequest<any>('/api/v1/nexproxy/ops/one-click-apply', { method: 'POST', body: '{}' })
+    const res = await apiRequest<any>('/api/v1/nexproxy/ops/one-click', { method: 'POST', body: '{}' })
     notifySuccess('已生成并应用配置', res?.message || '')
   } catch (e: any) {
     notifyError('应用配置失败', formatErrorMessage(e))
@@ -424,27 +491,71 @@ onMounted(loadAll)
   font-size: 12px;
   color: var(--nx-muted);
 }
-.np-editor-fill {
-  display: block;
+.np-editor-shell {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   min-height: 440px;
   height: calc(100vh - 380px);
-  box-sizing: border-box;
-  padding: 12px 14px;
   border: 1px solid var(--nx-border);
   border-radius: 6px;
   background: #0f172a;
+  overflow: hidden;
+  resize: vertical;
+}
+.np-editor-shell:focus-within {
+  border-color: var(--el-color-primary);
+}
+.np-editor-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+.np-editor-gutter {
+  flex: 0 0 auto;
+  min-width: 48px;
+  padding: 12px 10px 12px 12px;
+  background: #090d16;
+  color: #64748b;
+  border-right: 1px solid #1e293b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  text-align: right;
+  white-space: pre;
+  overflow: hidden;
+  user-select: none;
+  box-sizing: border-box;
+}
+.np-editor-textarea {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: none;
+  background: transparent;
   color: #e2e8f0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12.5px;
   line-height: 1.55;
-  resize: vertical;
+  resize: none;
   outline: none;
   tab-size: 2;
   white-space: pre;
   overflow: auto;
 }
-.np-editor-fill:focus {
-  border-color: var(--el-color-primary);
+.np-editor-statusbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 12px;
+  background: #090d16;
+  border-top: 1px solid #1e293b;
+  color: #94a3b8;
+  font-size: 12px;
 }
 </style>
