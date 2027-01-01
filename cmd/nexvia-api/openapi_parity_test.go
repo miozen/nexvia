@@ -42,6 +42,8 @@ func TestV05OpenAPIRouteZeroDiff(t *testing.T) {
 		specRoutes[m[1]] = true
 	}
 
+	t.Logf("OpenAPI unique routes: Go=%d, specification=%d", len(goRoutes), len(specRoutes))
+
 	var missingInSpec []string
 	for r := range goRoutes {
 		if !specRoutes[r] {

@@ -235,7 +235,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { apiRequest, formatErrorMessage } from './api'
 import { confirmDanger } from './confirm'
-import { ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { notifyError, notifySuccess } from './notify'
 import StatusBadge from './StatusBadge.vue'
 import { formatLocalDateTime } from './time'

@@ -151,7 +151,7 @@
 </template>
 
 <script setup lang="ts">
-import { ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { computed, onMounted, reactive, ref } from 'vue'
 import type { UploadFile, UploadInstance, UploadRawFile } from 'element-plus'
 import { apiRequest, formatErrorMessage } from '../../../core/api'

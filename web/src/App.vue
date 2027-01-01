@@ -294,7 +294,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { NAV_GROUPS, NAV_SECTIONS, type NavGroup } from './core/nav'
 import { apiRequest, setCSRFToken, setSessionExpiredHandler, type SessionInfo } from './core/api'
 import GlobalToast from './core/GlobalToast.vue'
@@ -305,19 +305,20 @@ import { isAnyEditorDirty } from './core/composables'
 import { hydrateTrackedTasks, refreshBackendTasks, taskStore } from './core/tasks'
 import { formatLocalDateTime, setDeviceTimezone } from './core/time'
 import InitWizard, { type ConsoleBoundInfo } from './core/InitWizard.vue'
-import OverviewPanel from './core/OverviewPanel.vue'
-import ObjectsPanel from './core/ObjectsPanel.vue'
-import SystemCorePanel from './core/SystemCorePanel.vue'
-import MonitoringPanel from './core/MonitoringPanel.vue'
-import DiagnosticsPanel from './core/DiagnosticsPanel.vue'
-import LogsAlertsPanel from './core/LogsAlertsPanel.vue'
-import SystemOpsPanel from './core/SystemOpsPanel.vue'
-import BaseRoutingPanel from './core/BaseRoutingPanel.vue'
-import FullBaseNetworkPanel from './core/FullBaseNetworkPanel.vue'
-import PolicyControlPanel from './core/PolicyControlPanel.vue'
-import ComponentsExtPanel from './core/ComponentsExtPanel.vue'
-import DynamicAppPanel, { type DynamicServiceEntry } from './core/DynamicAppPanel.vue'
-import NexProxyMount from './modules/nexproxy/NexProxyMount.vue'
+const OverviewPanel = defineAsyncComponent(() => import('./core/OverviewPanel.vue'))
+const ObjectsPanel = defineAsyncComponent(() => import('./core/ObjectsPanel.vue'))
+const SystemCorePanel = defineAsyncComponent(() => import('./core/SystemCorePanel.vue'))
+const MonitoringPanel = defineAsyncComponent(() => import('./core/MonitoringPanel.vue'))
+const DiagnosticsPanel = defineAsyncComponent(() => import('./core/DiagnosticsPanel.vue'))
+const LogsAlertsPanel = defineAsyncComponent(() => import('./core/LogsAlertsPanel.vue'))
+const SystemOpsPanel = defineAsyncComponent(() => import('./core/SystemOpsPanel.vue'))
+const BaseRoutingPanel = defineAsyncComponent(() => import('./core/BaseRoutingPanel.vue'))
+const FullBaseNetworkPanel = defineAsyncComponent(() => import('./core/FullBaseNetworkPanel.vue'))
+const PolicyControlPanel = defineAsyncComponent(() => import('./core/PolicyControlPanel.vue'))
+const ComponentsExtPanel = defineAsyncComponent(() => import('./core/ComponentsExtPanel.vue'))
+import type { DynamicServiceEntry } from './core/DynamicAppPanel.vue'
+const DynamicAppPanel = defineAsyncComponent(() => import('./core/DynamicAppPanel.vue'))
+const NexProxyMount = defineAsyncComponent(() => import('./modules/nexproxy/NexProxyMount.vue'))
 
 const R1B_MENU_IDS = ['NET-01', 'NET-02', 'NET-03', 'NET-05', 'SEC-01', 'SEC-03', 'DNS-01', 'DNS-03', 'DNS-05']
 const R1C_MENU_IDS = ['NET-04', 'NET-06', 'NET-07', 'NET-08', 'POL-02', 'POL-03', 'SEC-02', 'SEC-04', 'SEC-05', 'SEC-06', 'SEC-07', 'DNS-04', 'DNS-06']

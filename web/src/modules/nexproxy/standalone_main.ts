@@ -1,5 +1,5 @@
 import { createApp, defineComponent, h, onMounted, ref } from 'vue'
-import ElementPlus from 'element-plus'
+import ElementPlus from '../../core/elementComponents'
 import 'element-plus/dist/index.css'
 import '../../styles/theme.css'
 import { apiRequest, setCSRFToken, type SessionInfo } from '../../core/api'

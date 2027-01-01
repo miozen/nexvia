@@ -6,6 +6,8 @@
 
 
 第二批 P1 代码检查点及离线复验见 [P1 检查点](reviews/NEXPROXY_P1_RETEST_2027_01_01.md)。全仓 race 34/34 通过，原版脚本兼容、真实核心、通知网关与系统调度场景保留 WIP；下一步第三批 P2 及 Antigravity 全量交付审查，已定位组件更新信任及多镜像升级问题。
+
+第三批 P2 优化代码及离线证据见 [P2 检查点](reviews/NEXPROXY_P2_RETEST_2027_01_01.md)，主界面及 NexProxy 最大 JS chunk 均小于 500 kB，构建无警告，OpenAPI 实际 226/226 零差集。浏览器与 Debian 统一实效验证保留，进入 Antigravity 全量交付审查及整改。
 ## 2027-01-01 `SYS-10：计划任务` 完整后端调度引擎与爱快风格可视化三页签实现检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
