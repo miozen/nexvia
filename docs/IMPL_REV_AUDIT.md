@@ -1,5 +1,9 @@
 # Nexvia IMPL-REV 正式产品代码与功能完整性审查报告
 
+## 2027-01-01 独立专项整改追溯
+
+当前 NexProxy 迁移及 SYS-10：计划任务、LOG-06：消息通知仍为 L2/WIP，第一批安全专项代码整改及实际子项测试证据见 [P0 检查点](reviews/NEXPROXY_P0_RETEST_2027_01_01.md)，O01～O04 和原 91/40 验收项保持追踪。后续 P1/P2 与 Antigravity 基础交付审查见 [用户确认清单](reviews/NEXPROXY_ANTIGRAVITY_REMEDIATION_PLAN_2027_01_01.md)。
+
 - 2026-12-30 `BASE-09：基础系统集成、安装制品及隔离长稳` test9 固定 `e051e8f` 实际 Legacy/UEFI 安装冒烟及真实 DHCP、双栈 PD/DNS、主备切换/回切、严格出站和监测脚本预检通过，72h 已正式 RUNNING（尚未终态），适用证据见 [候选报告](reviews/BASE09_TEST9_CANDIDATE_2026_12_29.md)。旧 test8 72h PASS 保留；`BASE-10：N3710 实机测试及长稳` 同制品168h待用户安装起算，原功能/缺陷成熟度及正式双轨门禁保留。
 
 - 2026-12-29 `SYS-03：组件管理中心`、`SYS-04：Docker 管理`、`SYS-05：Debian 软件源及更新` 定向复验（R09/L04、R10/SYS-D01）：最终隔离 Debian 13.8 实测 URL 预检非法模式、失效代理及重定向零直连，BASE-D08 API/ctl 写门禁实际拒绝；签名源校验、获取故障回退、Docker APT 索引/配置写入/包下载/systemd 启动四轮真实故障、实际实包重试和重启恢复通过，85/85 双栈/DNS 采样及 SQLite/last-good/nft 摘要一致；全量 Go/Web/OpenAPI 通过。本轮专项准入 PASS，可提请锁定下一统一候选。见 [专项准入复验报告](reviews/SYS_D01_CANDIDATE_GATE_REMEDIATION_2026_12_29.md)。保留固定 test8 72h 正式 PASS 及 91 项功能、40 项原缺陷成熟度和其他正式物理/生产验收条件。

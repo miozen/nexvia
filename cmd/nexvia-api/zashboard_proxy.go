@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -17,12 +16,12 @@ import (
 )
 
 type zashboardRuntimeInfo struct {
-	Installed        bool   `json:"installed"`
-	Dir              string `json:"dir"`
-	ClashAPIEnabled  bool   `json:"clash_api_enabled"`
-	ClashAPIListen   string `json:"clash_api_listen"`
-	ClashAPISecret   string `json:"clash_api_secret"`
-	RuntimeRunning   bool   `json:"runtime_running"`
+	Installed       bool   `json:"installed"`
+	Dir             string `json:"dir"`
+	ClashAPIEnabled bool   `json:"clash_api_enabled"`
+	ClashAPIListen  string `json:"clash_api_listen"`
+	ClashAPISecret  string `json:"clash_api_secret"`
+	RuntimeRunning  bool   `json:"runtime_running"`
 }
 
 func (s *Server) queryZashboardRuntime() zashboardRuntimeInfo {
@@ -38,18 +37,8 @@ func (s *Server) queryZashboardRuntime() zashboardRuntimeInfo {
 }
 
 func isAllowedLocalClashAddr(listen string) bool {
-	host, port, err := net.SplitHostPort(strings.TrimSpace(listen))
-	if err != nil || port == "" {
-		return false
-	}
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return false
-	}
-	return ip.IsLoopback() || ip.IsPrivate()
+	_, err := coremgr.NormalizeClashAddress(listen)
+	return err == nil
 }
 
 // handleZashboardStatic serves the bundled/installed Zashboard static files under
@@ -59,21 +48,12 @@ func (s *Server) handleZashboardStatic(w http.ResponseWriter, r *http.Request, _
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
-	info := s.queryZashboardRuntime()
-	dir := strings.TrimSpace(info.Dir)
-	if dir == "" {
-		// Fallback check on default paths
-		for _, cand := range []string{"/var/lib/nexvia/apps/nexproxy/zashboard", coremgr.DefaultSystemZashboardDir} {
-			if fi, err := os.Stat(filepath.Join(cand, "index.html")); err == nil && !fi.IsDir() {
-				dir = cand
-				break
-			}
-		}
-	}
-	if dir == "" {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "ZA 面板资源尚未安装，请在「代理面板 → ZA 面板」点击一键下载或上传资源包"})
+	root, err := os.OpenRoot(coremgr.DefaultSystemZashboardDir)
+	if err != nil {
+		http.NotFound(w, r)
 		return
 	}
+	defer root.Close()
 
 	rel := strings.TrimPrefix(r.URL.Path, "/api/v1/nexproxy/zashboard/")
 	rel = strings.TrimPrefix(rel, "/")
@@ -85,13 +65,20 @@ func (s *Server) handleZashboardStatic(w http.ResponseWriter, r *http.Request, _
 		http.Error(w, "invalid path", http.StatusBadRequest)
 		return
 	}
-	fullPath := filepath.Join(dir, cleanRel)
-	if fi, err := os.Stat(fullPath); err != nil || fi.IsDir() {
-		// SPA fallback to index.html for hash/client routes
-		fullPath = filepath.Join(dir, "index.html")
+	file, err := root.Open(cleanRel)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer file.Close()
+	stat, err := file.Stat()
+	if err != nil || !stat.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
 	}
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-	http.ServeFile(w, r, fullPath)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, stat.Name(), stat.ModTime(), file)
 }
 
 // handleClashAPIProxy provides a same-origin authenticated HTTP & WebSocket reverse proxy
@@ -113,27 +100,27 @@ func (s *Server) handleClashAPIProxy(w http.ResponseWriter, r *http.Request, ses
 	}
 
 	info := s.queryZashboardRuntime()
-	listen := strings.TrimSpace(info.ClashAPIListen)
-	if listen == "" {
-		listen = "127.0.0.1:9090"
+	if !info.ClashAPIEnabled || !info.RuntimeRunning {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Clash API 未启用或内核未运行"})
+		return
 	}
-	if !isAllowedLocalClashAddr(listen) {
+	listen, err := coremgr.NormalizeClashAddress(info.ClashAPIListen)
+	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Clash API 监听地址不符合本机/内网安全边界"})
 		return
 	}
-
-	targetURL, err := url.Parse("http://" + listen)
-	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "无效的 Clash API 地址"})
-		return
-	}
+	targetURL := &url.URL{Scheme: "http", Host: listen}
 
 	strippedPath := strings.TrimPrefix(r.URL.Path, "/api/v1/nexproxy/clash-api")
 	if strippedPath == "" {
 		strippedPath = "/"
 	}
 
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	defer transport.CloseIdleConnections()
 	proxy := &httputil.ReverseProxy{
+		Transport:     transport,
 		FlushInterval: 100 * time.Millisecond,
 		Director: func(req *http.Request) {
 			req.URL.Scheme = targetURL.Scheme
@@ -143,6 +130,7 @@ func (s *Server) handleClashAPIProxy(w http.ResponseWriter, r *http.Request, ses
 			req.Host = targetURL.Host
 			// Strip NexVia management session cookie before forwarding to sing-box
 			req.Header.Del("Cookie")
+			req.Header.Del("Authorization")
 			// Auto-inject Clash API secret so Zashboard never asks user to type it
 			if info.ClashAPISecret != "" {
 				req.Header.Set("Authorization", "Bearer "+info.ClashAPISecret)

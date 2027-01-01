@@ -18,7 +18,7 @@ func TestSaveValidationAndDisruptiveCatchupGuard(t *testing.T) {
 		Weekdays:     []int{0},
 		TimeOfDay:    "04:30",
 		AllowCatchup: true,
-	})
+	}, true)
 	if err != nil {
 		t.Fatalf("save reboot task: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestTickDueDedupeAndConflictSkip(t *testing.T) {
 		Enabled:   true,
 		Cycle:     CycleDaily,
 		TimeOfDay: "03:00",
-	})
+	}, true)
 	if err != nil {
 		t.Fatalf("save wan redial: %v", err)
 	}
@@ -88,5 +88,21 @@ func TestTickDueDedupeAndConflictSkip(t *testing.T) {
 	_, hist := mgr.List()
 	if len(hist) != 2 {
 		t.Fatalf("expected 2 history records persisted, got %d", len(hist))
+	}
+}
+
+func TestDisruptiveAuthorization(t *testing.T) {
+	m := NewManager(t.TempDir())
+	task := Task{Name: "reboot", Action: ActionSystemReboot, Cycle: CycleDaily, TimeOfDay: "03:00", Enabled: true, DisruptiveAuthorized: true}
+	if _, err := m.Save(task, false); err == nil {
+		t.Fatal("caller-supplied approval accepted")
+	}
+	saved, err := m.Save(task, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Exec = func(context.Context, Task) (string, error) { t.Fatal("unauthorized executor invoked"); return "", nil }
+	if _, err := m.RunTask(context.Background(), saved.ID, "manual", "", false); err == nil {
+		t.Fatal("unauthorized run accepted")
 	}
 }

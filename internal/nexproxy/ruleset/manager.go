@@ -17,6 +17,7 @@ import (
 	"github.com/miozen/nexvia/internal/appplatform"
 	"github.com/miozen/nexvia/internal/nexproxy/profile"
 	"github.com/miozen/nexvia/internal/nexproxy/storage"
+	"github.com/miozen/nexvia/internal/store"
 )
 
 // RuleSetPolicy controls how template-declared rule_set entries are localized and synced.
@@ -138,8 +139,8 @@ func (m *Manager) List() []RuleSetItem {
 func (m *Manager) Save(item RuleSetItem) (RuleSetItem, error) {
 	item.Tag = strings.TrimSpace(item.Tag)
 	item.URL = strings.TrimSpace(item.URL)
-	if item.Tag == "" || strings.ContainsAny(item.Tag, "/\\ ") {
-		return RuleSetItem{}, fmt.Errorf("规则集标识无效: %q", item.Tag)
+	if err := profile.ValidateRuleSetTag(item.Tag); err != nil {
+		return RuleSetItem{}, err
 	}
 	u, err := url.Parse(item.URL)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
@@ -215,6 +216,9 @@ func (m *Manager) Sync(ctx context.Context, id, explicitProxyURL string) (RuleSe
 		return RuleSetItem{}, fmt.Errorf("未找到规则集 %q", id)
 	}
 
+	if err := profile.ValidateRuleSetTag(target.Tag); err != nil {
+		return RuleSetItem{}, err
+	}
 	proxyURL := strings.TrimSpace(explicitProxyURL)
 	if target.OutboundMode == "strict_proxy" && proxyURL == "" {
 		proxyURL = "http://127.0.0.1:7890"
@@ -268,11 +272,7 @@ func (m *Manager) Sync(ctx context.Context, id, explicitProxyURL string) (RuleSe
 		ext = ".json"
 	}
 	dest := filepath.Join(m.CacheDir, target.Tag+ext)
-	tmp := dest + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		return recordErr(err)
-	}
-	if err := os.Rename(tmp, dest); err != nil {
+	if err := store.AtomicWriteFile(dest, raw, 0o644); err != nil {
 		return recordErr(err)
 	}
 
@@ -344,7 +344,7 @@ func (m *Manager) InventoryForTemplate(declared []profile.DeclaredRuleSet) Templ
 			URL:            d.URL,
 			DownloadDetour: d.DownloadDetour,
 		}
-		if fi, err := os.Stat(lp); err == nil && fi.Size() > 0 {
+		if fi, err := os.Lstat(lp); profile.ValidateRuleSetTag(d.Tag) == nil && err == nil && fi.Mode().IsRegular() && fi.Size() > 0 {
 			st.Ready = true
 			st.LocalPath = lp
 			st.SizeBytes = fi.Size()
@@ -360,6 +360,9 @@ func (m *Manager) InventoryForTemplate(declared []profile.DeclaredRuleSet) Templ
 
 // SyncTemplateRuleSet downloads one template-declared .srs file into CacheDir using policy outbound & mirror.
 func (m *Manager) SyncTemplateRuleSet(ctx context.Context, d profile.DeclaredRuleSet, explicitProxyURL string) (TemplateRuleSetStatus, error) {
+	if err := profile.ValidateRuleSetTag(d.Tag); err != nil {
+		return TemplateRuleSetStatus{}, err
+	}
 	pol := m.GetPolicy()
 	proxyURL := strings.TrimSpace(explicitProxyURL)
 	if pol.OutboundMode == "strict_proxy" && proxyURL == "" {
@@ -403,11 +406,7 @@ func (m *Manager) SyncTemplateRuleSet(ctx context.Context, d profile.DeclaredRul
 		ext = ".json"
 	}
 	dest := filepath.Join(m.CacheDir, d.Tag+ext)
-	tmp := dest + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		return TemplateRuleSetStatus{Tag: d.Tag, URL: d.URL}, err
-	}
-	if err := os.Rename(tmp, dest); err != nil {
+	if err := store.AtomicWriteFile(dest, raw, 0o644); err != nil {
 		return TemplateRuleSetStatus{Tag: d.Tag, URL: d.URL}, err
 	}
 	return TemplateRuleSetStatus{

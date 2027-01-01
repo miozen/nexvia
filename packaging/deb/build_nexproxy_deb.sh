@@ -42,12 +42,17 @@ EOF
 # Bundle pinned Zashboard v3.22.0 (dist-sarasa-only) out-of-the-box into /usr/share/nexproxy/zashboard
 ZA_ZIP="${NEXPROXY_ZASHBOARD_ZIP:-packaging/nexproxy/zashboard-v3.22.0-dist-sarasa-only.zip}"
 ZA_SHA="${NEXPROXY_ZASHBOARD_SHA:-packaging/nexproxy/zashboard-v3.22.0.sha256}"
-if [[ -f "$ZA_ZIP" ]]; then
-  if [[ -f "$ZA_SHA" ]]; then
-    (cd "$(dirname "$ZA_ZIP")" && sha256sum -c "$(basename "$ZA_SHA")" >/dev/null)
-  fi
+if [[ ! -f "$ZA_ZIP" || ! -f "$ZA_SHA" ]]; then
+  echo "Required pinned Zashboard archive or checksum missing" >&2
+  exit 1
+fi
+(cd "$(dirname "$ZA_ZIP")" && sha256sum -c "$(basename "$ZA_SHA")") >/dev/null
+if [[ "$(sha256sum "$ZA_ZIP" | awk '{print $1}')" != "aed92f2a184cbc42194f6e9911c82973dc4b48c1bc2ac9ff8f627157ab21476a" ]]; then
+  echo "Zashboard archive does not match fixed v3.22.0" >&2
+  exit 1
+fi
   python3 - "$ZA_ZIP" "$PKG_ROOT/usr/share/nexproxy/zashboard" <<'PYEOF'
-import os, shutil, sys, zipfile
+import os, shutil, sys, zipfile, pathlib, stat
 z = zipfile.ZipFile(sys.argv[1])
 out = sys.argv[2]
 names = z.namelist()
@@ -56,13 +61,16 @@ for info in z.infolist():
     rel = info.filename[len(prefix):] if prefix and info.filename.startswith(prefix) else info.filename
     if not rel or info.is_dir():
         continue
+    path = pathlib.PurePosixPath(rel)
+    if path.is_absolute() or ".." in path.parts or stat.S_ISLNK(info.external_attr >> 16):
+        raise ValueError("invalid Zashboard archive path")
     dest = os.path.join(out, rel)
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     with z.open(info) as src, open(dest, 'wb') as dst:
         shutil.copyfileobj(src, dst)
 PYEOF
-  echo "v3.22.0" > "$PKG_ROOT/usr/share/nexproxy/zashboard/.version"
-fi
+test -f "$PKG_ROOT/usr/share/nexproxy/zashboard/index.html"
+echo "v3.22.0" > "$PKG_ROOT/usr/share/nexproxy/zashboard/.version"
 
 cat > "$PKG_ROOT/lib/systemd/system/nexproxy.service" <<'EOF'
 [Unit]

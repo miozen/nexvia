@@ -14,10 +14,9 @@ import (
 
 	"github.com/miozen/nexvia/internal/contract"
 	"github.com/miozen/nexvia/internal/ipc"
-	"github.com/miozen/nexvia/internal/notify"
 	npcp "github.com/miozen/nexvia/internal/nexproxy/controlplane"
-	npcore "github.com/miozen/nexvia/internal/nexproxy/coremgr"
 	npconv "github.com/miozen/nexvia/internal/nexproxy/convert"
+	npcore "github.com/miozen/nexvia/internal/nexproxy/coremgr"
 	npdiag "github.com/miozen/nexvia/internal/nexproxy/diagnostics"
 	npgen "github.com/miozen/nexvia/internal/nexproxy/generator"
 	npprof "github.com/miozen/nexvia/internal/nexproxy/profile"
@@ -27,6 +26,7 @@ import (
 	npstore "github.com/miozen/nexvia/internal/nexproxy/storage"
 	npsub "github.com/miozen/nexvia/internal/nexproxy/subscription"
 	npsup "github.com/miozen/nexvia/internal/nexproxy/supervisor"
+	"github.com/miozen/nexvia/internal/notify"
 	"github.com/miozen/nexvia/internal/omnia/convert"
 	omniart "github.com/miozen/nexvia/internal/omnia/runtime"
 	"github.com/miozen/nexvia/internal/store"
@@ -38,19 +38,19 @@ type Daemon struct {
 	SocketGroup   string
 	CtlSocketPath string
 	SingBoxBin    string
-	Store       *DataStore
-	Profiles    *omniart.ProfileManager
-	RuleSets    *omniart.RuleSetManager
-	Notify      *omniart.NotifyDispatcher
-	Supervisor  *SingBoxSupervisor
-	DomainStore *npstore.DomainStore
-	CoreMgr     *npcore.Manager
-	SubMgr      *npsub.Manager
-	SelMgr      *npsel.Manager
-	ProfMgr     *npprof.Manager
-	GenMgr      *npgen.Manager
-	RuleSetMgr  *nprs.Manager
-	SchedMgr    *npsched.Manager
+	Store         *DataStore
+	Profiles      *omniart.ProfileManager
+	RuleSets      *omniart.RuleSetManager
+	Notify        *omniart.NotifyDispatcher
+	Supervisor    *SingBoxSupervisor
+	DomainStore   *npstore.DomainStore
+	CoreMgr       *npcore.Manager
+	SubMgr        *npsub.Manager
+	SelMgr        *npsel.Manager
+	ProfMgr       *npprof.Manager
+	GenMgr        *npgen.Manager
+	RuleSetMgr    *nprs.Manager
+	SchedMgr      *npsched.Manager
 
 	mu         sync.Mutex
 	faultState contract.FaultState
@@ -138,9 +138,9 @@ func (d *Daemon) Server() *ipc.Server {
 			"core_source_save":   d.handleCoreSourceSave,
 			"core_settings_save": d.handleCoreSettingsSave,
 			// NexProxy modular F2 (PRO-03): native conversion & subscription management
-			"np_subs_list":    d.handleNPSubsList,
-			"np_subs_save":    d.handleNPSubsSave,
-			"np_subs_delete":  d.handleNPSubsDelete,
+			"np_subs_list":        d.handleNPSubsList,
+			"np_subs_save":        d.handleNPSubsSave,
+			"np_subs_delete":      d.handleNPSubsDelete,
 			"np_subs_fetch":       d.handleNPSubsFetch,
 			"np_subs_preview":     d.handleNPSubsPreview,
 			"np_subs_matrix_save": d.handleNPSubsMatrixSave,
@@ -584,6 +584,7 @@ func (d *Daemon) handleNPRuleSetsSyncMissing(ctx context.Context, peer ipc.PeerC
 func (d *Daemon) handleNPCoreUpgrade(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 	var p struct {
 		BinaryBase64 string `json:"binary_base64"`
+		SHA256       string `json:"sha256"`
 	}
 	if err := json.Unmarshal(req.Payload, &p); err != nil {
 		return nil, err
@@ -592,7 +593,7 @@ func (d *Daemon) handleNPCoreUpgrade(ctx context.Context, peer ipc.PeerCred, req
 	if err != nil {
 		return nil, fmt.Errorf("内核二进制 Base64 解码失败: %w", err)
 	}
-	res, err := d.CoreMgr.UpgradeBinaryFromBytes(ctx, raw, d.GenMgr.Status().ActivePath)
+	res, err := d.CoreMgr.UpgradeBinaryFromBytes(ctx, raw, d.GenMgr.Status().ActivePath, p.SHA256)
 	if err != nil {
 		return nil, err
 	}
@@ -866,10 +867,10 @@ func (d *Daemon) handleNPZashboardStatus(ctx context.Context, peer ipc.PeerCred,
 	ps := d.CoreMgr.GetRuntimeSettings()
 	sb := d.Supervisor.Status()
 	return map[string]any{
-		"zashboard":          st,
-		"runtime_running":    sb.Running,
-		"clash_api_enabled":  ps.ClashAPIEnabled,
-		"clash_api_listen":   ps.ClashAPIListen,
+		"zashboard":            st,
+		"runtime_running":      sb.Running,
+		"clash_api_enabled":    ps.ClashAPIEnabled,
+		"clash_api_listen":     ps.ClashAPIListen,
 		"clash_api_secret_set": strings.TrimSpace(ps.ClashAPISecret) != "",
 	}, nil
 }
@@ -889,28 +890,7 @@ func (d *Daemon) handleNPZashboardRuntimeMeta(ctx context.Context, peer ipc.Peer
 }
 
 func (d *Daemon) handleNPZashboardInstall(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	var p struct {
-		ZipBase64 string `json:"zip_base64"`
-	}
-	if len(req.Payload) > 0 {
-		_ = json.Unmarshal(req.Payload, &p)
-	}
-	if strings.TrimSpace(p.ZipBase64) != "" {
-		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(p.ZipBase64))
-		if err != nil {
-			return nil, fmt.Errorf("ZA 面板资源包 Base64 解码失败: %w", err)
-		}
-		st, err := d.CoreMgr.InstallZashboardFromZip(raw, d.DomainStore.BaseDir)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"zashboard": st, "message": "ZA 面板资源包已安装完成"}, nil
-	}
-	st, err := d.CoreMgr.InstallZashboardOnline(ctx, d.DomainStore.BaseDir, "")
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"zashboard": st, "message": "ZA 面板资源包已下载并安装完成"}, nil
+	return nil, fmt.Errorf("ZA 面板固定随 NexProxy DEB 交付，禁止独立上传或在线替换")
 }
 
 func (d *Daemon) handleNPRuleSetsList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

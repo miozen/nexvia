@@ -36,20 +36,21 @@ const (
 
 // Task defines one persisted system scheduled task.
 type Task struct {
-	ID           string     `json:"id"`
-	Name         string     `json:"name"`
-	Action       ActionType `json:"action"`
-	Target       string     `json:"target,omitempty"` // e.g. wan1 | dns | dhcp | ""
-	BuiltIn      bool       `json:"built_in"`
-	Disruptive   bool       `json:"disruptive"` // reboot/shutdown/redial/service_restart -> NEVER catch-up
-	Enabled      bool       `json:"enabled"`
-	Cycle        CycleType  `json:"cycle"` // once | daily | weekly | monthly
-	Date         string     `json:"date,omitempty"`     // YYYY-MM-DD (for once)
-	Weekdays     []int      `json:"weekdays,omitempty"` // 0=Sun..6=Sat (for weekly)
-	DayOfMonth   int        `json:"day_of_month,omitempty"` // 1..28 (for monthly)
-	TimeOfDay    string     `json:"time_of_day"` // "HH:MM" 24-hour
-	AllowCatchup bool       `json:"allow_catchup"`
-	Remark       string     `json:"remark,omitempty"`
+	ID                   string     `json:"id"`
+	Name                 string     `json:"name"`
+	Action               ActionType `json:"action"`
+	Target               string     `json:"target,omitempty"` // e.g. wan1 | dns | dhcp | ""
+	BuiltIn              bool       `json:"built_in"`
+	Disruptive           bool       `json:"disruptive"` // reboot/shutdown/redial/service_restart -> NEVER catch-up
+	DisruptiveAuthorized bool       `json:"disruptive_authorized,omitempty"`
+	Enabled              bool       `json:"enabled"`
+	Cycle                CycleType  `json:"cycle"`                  // once | daily | weekly | monthly
+	Date                 string     `json:"date,omitempty"`         // YYYY-MM-DD (for once)
+	Weekdays             []int      `json:"weekdays,omitempty"`     // 0=Sun..6=Sat (for weekly)
+	DayOfMonth           int        `json:"day_of_month,omitempty"` // 1..28 (for monthly)
+	TimeOfDay            string     `json:"time_of_day"`            // "HH:MM" 24-hour
+	AllowCatchup         bool       `json:"allow_catchup"`
+	Remark               string     `json:"remark,omitempty"`
 
 	// Runtime telemetry
 	NextRunAt    string `json:"next_run_at,omitempty"`
@@ -88,13 +89,13 @@ type ConflictChecker func(task Task) string
 
 // Manager owns persisted tasks, execution history, per-task mutexes, and schedule matching.
 type Manager struct {
-	Dir             string
-	Exec            Executor
-	ConflictCheck   ConflictChecker
-	OnRunComplete   func(task Task, rec RunRecord)
-	mu              sync.Mutex
-	running         map[string]bool
-	timezone        string
+	Dir           string
+	Exec          Executor
+	ConflictCheck ConflictChecker
+	OnRunComplete func(task Task, rec RunRecord)
+	mu            sync.Mutex
+	running       map[string]bool
+	timezone      string
 }
 
 func NewManager(dir string) *Manager {
@@ -189,6 +190,11 @@ func (m *Manager) loadUnlocked() persistedDoc {
 	}
 	if len(doc.Tasks) == 0 {
 		doc.Tasks = DefaultTasks()
+	}
+	for i := range doc.Tasks {
+		if IsDisruptiveAction(doc.Tasks[i].Action) && !doc.Tasks[i].DisruptiveAuthorized {
+			doc.Tasks[i].Enabled = false
+		}
 	}
 	if doc.History == nil {
 		doc.History = []RunRecord{}
@@ -322,7 +328,7 @@ func (m *Manager) List() ([]Task, []RunRecord) {
 }
 
 // Save creates or updates one scheduled task with strict validation.
-func (m *Manager) Save(in Task) (Task, error) {
+func (m *Manager) Save(in Task, authorizeDisruptive bool) (Task, error) {
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
 		return Task{}, fmt.Errorf("任务名称不能为空")
@@ -369,6 +375,10 @@ func (m *Manager) Save(in Task) (Task, error) {
 
 	// Enforce safety boundary: disruptive actions NEVER catch up!
 	in.Disruptive = IsDisruptiveAction(in.Action)
+	in.DisruptiveAuthorized = in.Disruptive && authorizeDisruptive
+	if in.Disruptive && !authorizeDisruptive {
+		return Task{}, fmt.Errorf("中断性任务需要超级管理员重新认证")
+	}
 	if in.Disruptive {
 		in.AllowCatchup = false
 	}
@@ -380,9 +390,14 @@ func (m *Manager) Save(in Task) (Task, error) {
 	updated := false
 	for i := range doc.Tasks {
 		if doc.Tasks[i].ID == in.ID && in.ID != "" {
+			if IsDisruptiveAction(doc.Tasks[i].Action) && !authorizeDisruptive {
+				return Task{}, fmt.Errorf("中断性任务需要超级管理员重新认证")
+			}
 			in.BuiltIn = doc.Tasks[i].BuiltIn
 			if in.BuiltIn {
 				in.Action = doc.Tasks[i].Action // built-in task action is immutable
+				in.Disruptive = IsDisruptiveAction(in.Action)
+				in.DisruptiveAuthorized = in.Disruptive && authorizeDisruptive
 			}
 			in.LastRunAt = doc.Tasks[i].LastRunAt
 			in.LastRunSlot = doc.Tasks[i].LastRunSlot
@@ -433,7 +448,7 @@ func (m *Manager) Delete(id string) error {
 }
 
 // RunTask executes one task with per-task reentrancy lock, conflict pre-check, and history persistence.
-func (m *Manager) RunTask(ctx context.Context, id, trigger, slot string) (RunRecord, error) {
+func (m *Manager) RunTask(ctx context.Context, id, trigger, slot string, authorizeDisruptive bool) (RunRecord, error) {
 	m.mu.Lock()
 	doc := m.loadUnlocked()
 	var target *Task
@@ -448,6 +463,15 @@ func (m *Manager) RunTask(ctx context.Context, id, trigger, slot string) (RunRec
 		m.mu.Unlock()
 		return RunRecord{}, fmt.Errorf("未找到计划任务 %q", id)
 	}
+	if IsDisruptiveAction(target.Action) && (!target.DisruptiveAuthorized || (trigger == "manual" && !authorizeDisruptive)) {
+		m.mu.Unlock()
+		return RunRecord{}, fmt.Errorf("中断性任务需要超级管理员重新认证")
+	}
+	if trigger == "schedule" && (!target.Enabled || target.LastRunSlot == slot) {
+		m.mu.Unlock()
+		return RunRecord{}, fmt.Errorf("任务已停用或当前时段已执行")
+	}
+	target.Disruptive = IsDisruptiveAction(target.Action)
 	if m.running[id] {
 		m.mu.Unlock()
 		return RunRecord{}, fmt.Errorf("任务「%s」正在执行中，已防重入拦截", target.Name)
@@ -578,7 +602,7 @@ func (m *Manager) TickDue(ctx context.Context, now time.Time) []RunRecord {
 
 	var results []RunRecord
 	for _, t := range due {
-		rec, _ := m.RunTask(ctx, t.ID, "schedule", slot)
+		rec, _ := m.RunTask(ctx, t.ID, "schedule", slot, false)
 		results = append(results, rec)
 	}
 	return results

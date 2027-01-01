@@ -378,7 +378,7 @@ paths:
         "200":
           description: Scheduled tasks and execution history
     post:
-      summary: Create or update one system scheduled task (SYS-10)
+      summary: Create or update one system scheduled task (SYS-10); disruptive actions require superadmin password reauthentication
       responses:
         "200":
           description: Saved task and updated list
@@ -390,7 +390,7 @@ paths:
           description: Updated task list
   /api/v1/system/schedules/run:
     post:
-      summary: Trigger immediate manual execution of a system scheduled task (SYS-10)
+      summary: Trigger immediate manual execution of a system scheduled task (SYS-10); disruptive actions require superadmin password reauthentication
       responses:
         "200":
           description: Execution record and updated history
@@ -843,13 +843,13 @@ paths:
           description: Zashboard installation and runtime metadata
   /api/v1/nexproxy/zashboard/install:
     post:
-      summary: Download or upload and extract Zashboard dist zip into NexProxy data directory (superadmin/operator)
+      summary: Fixed bundled Zashboard v3.22.0 cannot be independently replaced
       responses:
-        "200":
-          description: Updated Zashboard installation status
+        "403":
+          description: Independent resource installation refused
   /api/v1/nexproxy/zashboard/:
     get:
-      summary: Serve bundled or installed Zashboard static assets behind NexVia authentication
+      summary: Serve fixed bundled Zashboard v3.22.0 static assets behind NexVia authentication
       responses:
         "200":
           description: Static Zashboard asset

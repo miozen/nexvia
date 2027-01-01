@@ -1,5 +1,9 @@
 # Nexvia — CURRENT_PLAN
 
+## 2027-01-01 NexVia 独立交叉审查专项整改接力（WIP）
+
+用户确认由 Codex 执行已归档的 [专项整改实施清单](reviews/NEXPROXY_ANTIGRAVITY_REMEDIATION_PLAN_2027_01_01.md)，先处理六项 P0，再完成 P1/P2 及 Antigravity 两次基础系统/扩展服务交付全面审查。策略组由模板独占，ZA 固定 v3.22.0。审查基线 93a088c，第一批 P0 六项代码整改及离线/独立 Debian DEB 子项验证通过，见 [第一批检查点](reviews/NEXPROXY_P0_RETEST_2027_01_01.md)。整体仍 WIP，真实高风险运行态和剩余 P1/P2 待验证。下一步第二批 P1。固定双轨继续独立运行，BASE-D08 保留，不操作物理机、不制作正式 ISO、不合入 dev。
+
 ## 2026-12-31 NexProxy R4（系统维护 3 页签重构、冗余视图清理与内置浏览器全链路复验）完成（独立分支 WIP，固定 test9 双轨继续）
 
 - 在独立分支 `feature/omnia-nexproxy-migration` 完成 **R4（`系统维护与全量预览复验`）**，全套模板驱动架构 **R1～R4** 收口完成：

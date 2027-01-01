@@ -232,6 +232,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { apiRequest, formatErrorMessage } from './api'
 import { confirmDanger } from './confirm'
+import { ElMessageBox } from 'element-plus'
 import { notifyError, notifySuccess } from './notify'
 import StatusBadge from './StatusBadge.vue'
 import { formatLocalDateTime } from './time'
@@ -388,12 +389,39 @@ function openDrawer(row?: any) {
   drawerOpen.value = true
 }
 
+function isDisruptiveAction(action: string): boolean {
+  return ['net.wan_redial', 'sys.service_restart', 'sys.reboot', 'sys.shutdown'].includes(action)
+}
+
+async function authorizeDisruptive(disruptive: boolean): Promise<string | undefined> {
+  if (!disruptive) return ''
+  if (props.role !== 'superadmin') {
+    notifyError('权限不足', '中断性任务需要超级管理员重新认证')
+    return undefined
+  }
+  try {
+    const result = await ElMessageBox.prompt('请输入当前管理员密码确认操作', '高风险操作重新认证', {
+      inputType: 'password',
+      inputValidator: value => !!value || '请输入密码',
+      confirmButtonText: '确认',
+      cancelButtonText: '取消',
+      closeOnClickModal: false,
+    })
+    return result.value
+  } catch {
+    return undefined
+  }
+}
+
 async function saveDraft() {
+  const previous = tasks.value.find(row => row.id === draft.id)
+  const password = await authorizeDisruptive(isDisruptiveAction(draft.action) || !!previous?.disruptive)
+  if (password === undefined) return
   saving.value = true
   try {
     const res = await apiRequest<any>('/api/v1/system/schedules', {
       method: 'POST',
-      body: JSON.stringify({ ...draft }),
+      body: JSON.stringify({ ...draft, reauth_password: password }),
     })
     tasks.value = res?.tasks || tasks.value
     history.value = res?.history || history.value
@@ -407,11 +435,13 @@ async function saveDraft() {
 }
 
 async function toggleEnabled(row: any, enabled: boolean) {
+  const password = await authorizeDisruptive(!!row.disruptive)
+  if (password === undefined) return
   busyId.value = row.id
   try {
     const res = await apiRequest<any>('/api/v1/system/schedules', {
       method: 'POST',
-      body: JSON.stringify({ ...row, enabled }),
+      body: JSON.stringify({ ...row, enabled, reauth_password: password }),
     })
     tasks.value = res?.tasks || tasks.value
     notifySuccess(enabled ? `已启用「${row.name}」` : `已停用「${row.name}」`)
@@ -431,11 +461,13 @@ async function runNow(row: any) {
     })
     if (!ok) return
   }
+  const password = await authorizeDisruptive(!!row.disruptive)
+  if (password === undefined) return
   busyId.value = row.id
   try {
     const res = await apiRequest<any>('/api/v1/system/schedules/run', {
       method: 'POST',
-      body: JSON.stringify({ id: row.id }),
+      body: JSON.stringify({ id: row.id, reauth_password: password }),
     })
     tasks.value = res?.tasks || tasks.value
     history.value = res?.history || history.value

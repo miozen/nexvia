@@ -321,6 +321,13 @@ func main() {
 		return ""
 	}
 	sysSchedMgr.Exec = func(ctx context.Context, task syssched.Task) (string, error) {
+		if syssched.IsDisruptiveAction(task.Action) {
+			writeMu.Lock()
+			defer writeMu.Unlock()
+			if trialCoord.IsTrialPending() {
+				return "", fmt.Errorf("存在未确认的 120s 配置试生效")
+			}
+		}
 		switch task.Action {
 		case syssched.ActionAutoBackup:
 			cur, err := cfgStore.CurrentConfig()
@@ -382,20 +389,18 @@ func main() {
 			if !*applySystem {
 				return "模拟环境已记录整机定时重启（未执行宿主机重启）", nil
 			}
-			go func() {
-				time.Sleep(2 * time.Second)
-				_, _ = applier.Runner.Run(context.Background(), "systemctl", "reboot")
-			}()
-			return "已下发系统安全重启指令（2 秒后执行）", nil
+			if _, err := applier.Runner.Run(ctx, "systemctl", "--no-block", "reboot"); err != nil {
+				return "", err
+			}
+			return "系统已接受重启请求，实际完成状态需重启后核对", nil
 		case syssched.ActionSystemShutdown:
 			if !*applySystem {
 				return "模拟环境已记录整机定时关机（未执行宿主机关机）", nil
 			}
-			go func() {
-				time.Sleep(2 * time.Second)
-				_, _ = applier.Runner.Run(context.Background(), "systemctl", "poweroff")
-			}()
-			return "已下发系统安全关机指令（2 秒后执行）", nil
+			if _, err := applier.Runner.Run(ctx, "systemctl", "--no-block", "poweroff"); err != nil {
+				return "", err
+			}
+			return "系统已接受关机请求，实际完成状态需重启后核对", nil
 		default:
 			return "", fmt.Errorf("不支持的任务动作 %q", task.Action)
 		}
@@ -959,6 +964,7 @@ func main() {
 				if err := opsStore.Save(st); err != nil {
 					return nil, err
 				}
+				st.NotifyChannel = st.NotifyChannel.MaskSecrets()
 				return st, nil
 			},
 			"ops_notify_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -998,11 +1004,14 @@ func main() {
 				return map[string]any{"tasks": tasks, "history": hist, "schedules": tasks}, nil
 			},
 			"sys_sched_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-				var t syssched.Task
-				if err := json.Unmarshal(req.Payload, &t); err != nil {
+				var p struct {
+					syssched.Task
+					Authorized bool `json:"authorized_disruptive"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
-				saved, err := sysSchedMgr.Save(t)
+				saved, err := sysSchedMgr.Save(p.Task, p.Authorized)
 				if err != nil {
 					return nil, err
 				}
@@ -1024,12 +1033,13 @@ func main() {
 			},
 			"sys_sched_run": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
-					ID string `json:"id"`
+					ID         string `json:"id"`
+					Authorized bool   `json:"authorized_disruptive"`
 				}
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
-				rec, err := sysSchedMgr.RunTask(ctx, p.ID, "manual", "")
+				rec, err := sysSchedMgr.RunTask(ctx, p.ID, "manual", "", p.Authorized)
 				tasks, hist := sysSchedMgr.List()
 				if err != nil {
 					return map[string]any{"record": rec, "tasks": tasks, "history": hist, "error": err.Error()}, err

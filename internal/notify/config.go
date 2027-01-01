@@ -97,7 +97,7 @@ func Normalize(in, prev Config) Config {
 	out.NexBotAPIToken = mergeSecret(out.NexBotAPIToken, prev.NexBotAPIToken)
 	out.TelegramBotToken = mergeSecret(out.TelegramBotToken, prev.TelegramBotToken)
 	out.TelegramChatID = strings.TrimSpace(out.TelegramChatID)
-	out.WebhookURL = strings.TrimSpace(out.WebhookURL)
+	out.WebhookURL = mergeSecret(out.WebhookURL, prev.WebhookURL)
 
 	out.ProxySubMode = normalizeMode(out.ProxySubMode, "fail_only")
 	out.ProxyRuleSetMode = normalizeMode(out.ProxyRuleSetMode, "fail_only")
@@ -135,11 +135,19 @@ func normalizeMode(m, fallback string) string {
 // MaskSecrets returns a copy safe for API responses.
 func (c Config) MaskSecrets() Config {
 	out := c
+	for _, secret := range []string{c.NexBotAPIToken, c.TelegramBotToken, c.WebhookURL} {
+		if secret != "" {
+			out.LastReason = strings.ReplaceAll(out.LastReason, secret, "***")
+		}
+	}
 	if out.NexBotAPIToken != "" {
 		out.NexBotAPIToken = TokenMaskedSentinel
 	}
 	if out.TelegramBotToken != "" {
 		out.TelegramBotToken = TokenMaskedSentinel
+	}
+	if out.WebhookURL != "" {
+		out.WebhookURL = TokenMaskedSentinel
 	}
 	return out
 }

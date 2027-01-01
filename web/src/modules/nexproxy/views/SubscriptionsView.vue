@@ -28,7 +28,7 @@
             <strong>订阅源列表</strong>
             <span class="muted">共 {{ subscriptions.length }} 个 · {{ totalNodes }} 个节点</span>
           </div>
-          <el-button size="small" type="primary" plain :disabled="readonly" @click="openDrawer()">
+          <el-button size="small" type="primary" plain :disabled="!canEditCredentials" @click="openDrawer()">
             添加订阅源
           </el-button>
         </div>
@@ -87,7 +87,7 @@
         <el-table-column label="操作" width="210" align="right" fixed="right">
           <template #default="{ row }">
             <div class="np-row-ops">
-              <el-button size="small" link @click="openDrawer(row)">编辑</el-button>
+              <el-button size="small" link :disabled="!canEditCredentials" @click="openDrawer(row)">编辑</el-button>
               <el-button size="small" link @click="testRow(row)">测试</el-button>
               <el-button size="small" link @click="openSnapshotPreview(row.id)">预览</el-button>
               <el-button size="small" link type="primary" :disabled="readonly || busy" @click="refreshOne(row)">刷新</el-button>
@@ -316,7 +316,7 @@
 
     <!-- NexVia 统一右侧抽屉：添加 / 编辑订阅源（完整参数 + DNS/算子表单与 JSON 双模式） -->
     <el-drawer v-model="drawerOpen" :title="editForm.id ? '编辑订阅源' : '添加订阅源'" size="600px" destroy-on-close>
-      <el-form :model="editForm" label-position="top" :disabled="readonly">
+      <el-form :model="editForm" label-position="top" :disabled="!canEditCredentials">
         <el-form-item label="订阅源名称" required>
           <el-input v-model="editForm.name" placeholder="例如：主力机场 / 自建节点" />
         </el-form-item>
@@ -486,7 +486,7 @@
           <el-button size="small" :loading="testingDrawer" @click="testDrawerSource">测试连通性</el-button>
           <div style="display: flex; gap: 8px">
             <el-button size="small" @click="drawerOpen = false">取消</el-button>
-            <el-button size="small" type="primary" :disabled="readonly" :loading="savingDrawer" @click="saveDrawer">保存订阅源</el-button>
+            <el-button size="small" type="primary" :disabled="!canEditCredentials" :loading="savingDrawer" @click="saveDrawer">保存订阅源</el-button>
           </div>
         </div>
       </template>
@@ -532,6 +532,7 @@ import { notifyError, notifySuccess } from '../../../core/notify'
 
 const props = defineProps<{ role?: string }>()
 const readonly = computed(() => props.role === 'readonly')
+const canEditCredentials = computed(() => props.role === 'superadmin')
 
 const loading = ref(false)
 const savingAll = ref(false)

@@ -1,5 +1,9 @@
 # NexVia — HANDOFF
 
+## 2027-01-01 NexVia 独立交叉审查专项整改接力（WIP）
+
+用户确认由 Codex 执行已归档的 [专项整改实施清单](reviews/NEXPROXY_ANTIGRAVITY_REMEDIATION_PLAN_2027_01_01.md)，先处理六项 P0，再完成 P1/P2 及 Antigravity 两次基础系统/扩展服务交付全面审查。策略组由模板独占，ZA 固定 v3.22.0。审查基线 93a088c，第一批 P0 六项代码整改及离线/独立 Debian DEB 子项验证通过，见 [第一批检查点](reviews/NEXPROXY_P0_RETEST_2027_01_01.md)。整体仍 WIP，真实高风险运行态和剩余 P1/P2 待验证。下一步第二批 P1。固定双轨继续独立运行，BASE-D08 保留，不操作物理机、不制作正式 ISO、不合入 dev。
+
 ## 2027-01-01 `SYS-10：计划任务` 完整后端调度引擎与爱快风格可视化三页签实现检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

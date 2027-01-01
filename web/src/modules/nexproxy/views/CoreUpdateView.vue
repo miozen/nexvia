@@ -151,6 +151,7 @@
 </template>
 
 <script setup lang="ts">
+import { ElMessageBox } from 'element-plus'
 import { computed, onMounted, reactive, ref } from 'vue'
 import type { UploadFile, UploadInstance, UploadRawFile } from 'element-plus'
 import { apiRequest, formatErrorMessage } from '../../../core/api'
@@ -309,12 +310,22 @@ function readFileBase64(file: File): Promise<string> {
 
 async function uploadUpgrade() {
   if (!selectedFile.value) return
+  let expectedSHA256: string
+  try {
+    const result = await ElMessageBox.prompt('请输入从可信发布渠道独立取得的 SHA256 摘要', '离线内核完整性验证', {
+      inputPattern: /^[0-9a-fA-F]{64}$/,
+      inputErrorMessage: '请输入 64 位十六进制 SHA256',
+    })
+    expectedSHA256 = result.value
+  } catch {
+    return
+  }
   upgrading.value = true
   try {
     const b64 = await readFileBase64(selectedFile.value)
     const res = await apiRequest<any>('/api/v1/nexproxy/core/upgrade', {
       method: 'POST',
-      body: JSON.stringify({ binary_base64: b64 }),
+      body: JSON.stringify({ binary_base64: b64, sha256: expectedSHA256 }),
     })
     notifySuccess('内核升级成功', res?.message || '')
     selectedFile.value = null

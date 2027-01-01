@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -160,13 +162,42 @@ func (m *Manager) GetRuntimeSettings() PanelSettings {
 	return cfg
 }
 
+// NormalizeClashAddress accepts only numeric private/loopback hosts and a numeric TCP port.
+// localhost is pinned to the loopback address instead of being resolved through DNS.
+func NormalizeClashAddress(listen string) (string, error) {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(listen))
+	if err != nil {
+		return "", fmt.Errorf("invalid Clash API listen address")
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+		return "", fmt.Errorf("invalid Clash API port")
+	}
+	if host == "localhost" {
+		host = "127.0.0.1"
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || (!ip.IsLoopback() && !ip.IsPrivate()) {
+		return "", fmt.Errorf("Clash API address must be loopback or private IP")
+	}
+	return net.JoinHostPort(ip.String(), port), nil
+}
+
 func (m *Manager) SaveRuntimeSettings(in PanelSettings) (PanelSettings, error) {
 	in.ClashAPIListen = strings.TrimSpace(in.ClashAPIListen)
 	if in.ClashAPIListen == "" {
 		in.ClashAPIListen = "127.0.0.1:9090"
 	}
-	if strings.HasPrefix(in.ClashAPIListen, "0.0.0.0:") || strings.HasPrefix(in.ClashAPIListen, "[::]:") || strings.HasPrefix(in.ClashAPIListen, ":") {
-		return PanelSettings{}, fmt.Errorf("安全边界：控制面板接口禁止监听全网 0.0.0.0，请绑定 127.0.0.1 或内网管理 IP")
+	listen, err := NormalizeClashAddress(in.ClashAPIListen)
+	if err != nil {
+		return PanelSettings{}, err
+	}
+	in.ClashAPIListen = listen
+	if in.ClashAPISecret == "***CONFIGURED***" {
+		in.ClashAPISecret = m.GetRuntimeSettings().ClashAPISecret
+	}
+	if in.ClashAPISecret == "__CLEAR__" {
+		in.ClashAPISecret = ""
 	}
 	if in.SingBoxAPIListen != "" {
 		in.SingBoxAPIListen = strings.TrimSpace(in.SingBoxAPIListen)
@@ -208,9 +239,26 @@ func (m *Manager) ProbeBinary(ctx context.Context, explicitPath string) (present
 	return true, p, firstLine, bErr == nil
 }
 
+// VerifySHA256 checks the expected digest before any executable file is written or run.
+func VerifySHA256(data []byte, expected string) error {
+	expected = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(expected)), "sha256:")
+	decoded, err := hex.DecodeString(expected)
+	if err != nil || len(decoded) != sha256.Size {
+		return fmt.Errorf("缺少有效的预期 SHA256")
+	}
+	actual := sha256.Sum256(data)
+	if !bytes.Equal(actual[:], decoded) {
+		return fmt.Errorf("SHA256 校验失败")
+	}
+	return nil
+}
+
 // UpgradeBinaryFromBytes atomically installs a new sing-box binary, verifies `sing-box version`
 // (and optional active config check), and automatically rolls back to `.prev` if verification fails.
-func (m *Manager) UpgradeBinaryFromBytes(ctx context.Context, newBin []byte, activeConfigPath string) (BinaryUpgradeResult, error) {
+func (m *Manager) UpgradeBinaryFromBytes(ctx context.Context, newBin []byte, activeConfigPath, expectedSHA256 string) (BinaryUpgradeResult, error) {
+	if err := VerifySHA256(newBin, expectedSHA256); err != nil {
+		return BinaryUpgradeResult{}, err
+	}
 	if len(newBin) < 8 {
 		return BinaryUpgradeResult{}, fmt.Errorf("内核二进制内容无效或过短")
 	}
@@ -340,6 +388,7 @@ type ReleaseInfo struct {
 	AssetName   string `json:"asset_name"`
 	DownloadURL string `json:"download_url"`
 	AssetSize   int64  `json:"asset_size,omitempty"`
+	AssetDigest string `json:"asset_digest,omitempty"`
 	Channel     string `json:"channel"`
 }
 
@@ -347,6 +396,7 @@ type ghReleaseAsset struct {
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
 	Size               int64  `json:"size"`
+	Digest             string `json:"digest"`
 }
 
 type ghRelease struct {
@@ -403,6 +453,17 @@ func pickLinuxAMD64Asset(assets []ghReleaseAsset) *ghReleaseAsset {
 }
 
 // CheckLatestRelease queries the configured sing-box release source using strict outbound isolation.
+func trustedReleaseURL(u *url.URL) bool {
+	if u == nil || u.User != nil || u.Hostname() == "" {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Scheme == "http" && ip != nil && ip.IsLoopback()
+}
+
 func (m *Manager) CheckLatestRelease(ctx context.Context, explicitProxyURL string) (ReleaseInfo, error) {
 	src := m.GetSource()
 	if src.Channel == "offline" {
@@ -421,6 +482,9 @@ func (m *Manager) CheckLatestRelease(ctx context.Context, explicitProxyURL strin
 	if err != nil {
 		return ReleaseInfo{}, err
 	}
+	if !trustedReleaseURL(req.URL) {
+		return ReleaseInfo{}, fmt.Errorf("更新源必须使用 HTTPS 或显式本机地址")
+	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "NexProxy/1.0")
 
@@ -429,6 +493,9 @@ func (m *Manager) CheckLatestRelease(ctx context.Context, explicitProxyURL strin
 		return ReleaseInfo{}, fmt.Errorf("检查最新内核版本失败: %w", err)
 	}
 	defer resp.Body.Close()
+	if !trustedReleaseURL(resp.Request.URL) {
+		return ReleaseInfo{}, fmt.Errorf("不可信的更新源重定向")
+	}
 	if resp.StatusCode != http.StatusOK {
 		return ReleaseInfo{}, fmt.Errorf("更新源返回 HTTP %d", resp.StatusCode)
 	}
@@ -465,6 +532,7 @@ func (m *Manager) CheckLatestRelease(ctx context.Context, explicitProxyURL strin
 			AssetName:   asset.Name,
 			DownloadURL: applyMirrorPrefix(asset.BrowserDownloadURL, src.MirrorPrefix),
 			AssetSize:   asset.Size,
+			AssetDigest: asset.Digest,
 			Channel:     src.Channel,
 		}, nil
 	}
@@ -511,6 +579,11 @@ func (m *Manager) UpgradeOnline(ctx context.Context, activeConfigPath, explicitP
 	if err != nil {
 		return BinaryUpgradeResult{}, ReleaseInfo{}, err
 	}
+	digest := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(rel.AssetDigest)), "sha256:")
+	decoded, digestErr := hex.DecodeString(digest)
+	if digestErr != nil || len(decoded) != sha256.Size {
+		return BinaryUpgradeResult{}, rel, fmt.Errorf("发行包缺少可信 SHA256，已拒绝升级")
+	}
 	src := m.GetSource()
 	client, err := m.buildSourceClient(src, explicitProxyURL, 120*time.Second)
 	if err != nil {
@@ -520,12 +593,18 @@ func (m *Manager) UpgradeOnline(ctx context.Context, activeConfigPath, explicitP
 	if err != nil {
 		return BinaryUpgradeResult{}, rel, err
 	}
+	if !trustedReleaseURL(req.URL) {
+		return BinaryUpgradeResult{}, rel, fmt.Errorf("下载地址必须使用 HTTPS 或显式本机地址")
+	}
 	req.Header.Set("User-Agent", "NexProxy/1.0")
 	resp, err := client.Do(req)
 	if err != nil {
 		return BinaryUpgradeResult{}, rel, fmt.Errorf("下载内核发行包失败: %w", err)
 	}
 	defer resp.Body.Close()
+	if !trustedReleaseURL(resp.Request.URL) {
+		return BinaryUpgradeResult{}, rel, fmt.Errorf("不可信的下载重定向")
+	}
 	if resp.StatusCode != http.StatusOK {
 		return BinaryUpgradeResult{}, rel, fmt.Errorf("下载内核返回 HTTP %d", resp.StatusCode)
 	}
@@ -534,6 +613,9 @@ func (m *Manager) UpgradeOnline(ctx context.Context, activeConfigPath, explicitP
 		return BinaryUpgradeResult{}, rel, fmt.Errorf("内核发行包读取失败或为空")
 	}
 
+	if err := VerifySHA256(payload, rel.AssetDigest); err != nil {
+		return BinaryUpgradeResult{}, rel, err
+	}
 	var binBytes []byte
 	if strings.HasSuffix(strings.ToLower(rel.AssetName), ".tar.gz") || strings.HasSuffix(strings.ToLower(rel.DownloadURL), ".tgz") {
 		binBytes, err = extractSingBoxFromTarGz(payload)
@@ -544,6 +626,7 @@ func (m *Manager) UpgradeOnline(ctx context.Context, activeConfigPath, explicitP
 		binBytes = payload
 	}
 
-	res, err := m.UpgradeBinaryFromBytes(ctx, binBytes, activeConfigPath)
+	binDigest := sha256.Sum256(binBytes)
+	res, err := m.UpgradeBinaryFromBytes(ctx, binBytes, activeConfigPath, hex.EncodeToString(binDigest[:]))
 	return res, rel, err
 }

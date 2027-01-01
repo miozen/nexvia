@@ -5,9 +5,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -57,19 +60,19 @@ func TestBinaryUpgradeAutoRollbackAndManualRollback(t *testing.T) {
 	bad := []byte("#!/bin/sh\necho 'broken binary' >&2\nexit 1\n")
 
 	// Install v1
-	res1, err := mgr.UpgradeBinaryFromBytes(context.Background(), v1, "")
+	res1, err := mgr.UpgradeBinaryFromBytes(context.Background(), v1, "", testSHA(v1))
 	if err != nil || !res1.OK || !strings.Contains(res1.CurrentVersion, "1.15.0") {
 		t.Fatalf("v1 install failed: %+v err=%v", res1, err)
 	}
 
 	// Upgrade to v2 -> succeeds & retains v1 backup
-	res2, err := mgr.UpgradeBinaryFromBytes(context.Background(), v2, "")
+	res2, err := mgr.UpgradeBinaryFromBytes(context.Background(), v2, "", testSHA(v2))
 	if err != nil || !res2.OK || !res2.BackupExists || !strings.Contains(res2.CurrentVersion, "1.15.1") {
 		t.Fatalf("v2 upgrade failed: %+v err=%v", res2, err)
 	}
 
 	// Attempt broken upgrade -> must auto-rollback to v2!
-	resBad, err := mgr.UpgradeBinaryFromBytes(context.Background(), bad, "")
+	resBad, err := mgr.UpgradeBinaryFromBytes(context.Background(), bad, "", testSHA(bad))
 	if err == nil || resBad.OK || !resBad.RolledBack {
 		t.Fatalf("expected broken binary to auto-rollback, got %+v err=%v", resBad, err)
 	}
@@ -123,7 +126,7 @@ func TestOnlineCheckAndUpgradeWithAutoRollback(t *testing.T) {
 					Prerelease:  true,
 					PublishedAt: "2026-12-31T00:00:00Z",
 					Assets: []ghReleaseAsset{
-						{Name: "sing-box-1.15.3-beta.1-linux-amd64.tar.gz", BrowserDownloadURL: srv.URL + "/bad.tar.gz", Size: int64(len(badArchive))},
+						{Name: "sing-box-1.15.3-beta.1-linux-amd64.tar.gz", BrowserDownloadURL: srv.URL + "/bad.tar.gz", Size: int64(len(badArchive)), Digest: "sha256:" + testSHA(badArchive)},
 					},
 				},
 				{
@@ -131,7 +134,7 @@ func TestOnlineCheckAndUpgradeWithAutoRollback(t *testing.T) {
 					Prerelease:  false,
 					PublishedAt: "2026-12-30T00:00:00Z",
 					Assets: []ghReleaseAsset{
-						{Name: "sing-box-1.15.2-linux-amd64.tar.gz", BrowserDownloadURL: srv.URL + "/good.tar.gz", Size: int64(len(goodArchive))},
+						{Name: "sing-box-1.15.2-linux-amd64.tar.gz", BrowserDownloadURL: srv.URL + "/good.tar.gz", Size: int64(len(goodArchive)), Digest: "sha256:" + testSHA(goodArchive)},
 					},
 				},
 			}
@@ -151,7 +154,8 @@ func TestOnlineCheckAndUpgradeWithAutoRollback(t *testing.T) {
 	mgr.BinaryPath = filepath.Join(dir, "sing-box")
 
 	// Seed v1.15.0
-	if _, err := mgr.UpgradeBinaryFromBytes(context.Background(), []byte("#!/bin/sh\necho 'sing-box version 1.15.0'\n"), ""); err != nil {
+	seed := []byte("#!/bin/sh\necho 'sing-box version 1.15.0'\n")
+	if _, err := mgr.UpgradeBinaryFromBytes(context.Background(), seed, "", testSHA(seed)); err != nil {
 		t.Fatalf("seed v1.15.0: %v", err)
 	}
 
@@ -189,5 +193,35 @@ func TestOnlineCheckAndUpgradeWithAutoRollback(t *testing.T) {
 	_, _, curVer, _ := mgr.ProbeBinary(context.Background(), "")
 	if !strings.Contains(curVer, "1.15.2") {
 		t.Fatalf("expected binary restored to 1.15.2 after failed beta upgrade, got %q", curVer)
+	}
+}
+
+func testSHA(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
+
+func TestUpgradeRejectsUnverifiedBinaryBeforeExecution(t *testing.T) {
+	dir := t.TempDir()
+	m := NewManager(storage.NewDomainStore(dir))
+	m.BinaryPath = filepath.Join(dir, "sing-box")
+	payload := []byte("#!/bin/sh\nexit 0\n")
+	for _, digest := range []string{"", strings.Repeat("0", 64)} {
+		if _, err := m.UpgradeBinaryFromBytes(context.Background(), payload, "", digest); err == nil {
+			t.Fatal("unverified payload accepted")
+		}
+		if _, err := os.Stat(m.BinaryPath); !os.IsNotExist(err) {
+			t.Fatalf("unverified executable written: %v", err)
+		}
+	}
+}
+
+func TestClashAddressStrict(t *testing.T) {
+	for _, address := range []string{"127.0.0.1:80@example.invalid", "localhost:9090/path", "127.0.0.1:0", "192.168.1.1:65536", "8.8.8.8:9090", "0.0.0.0:9090"} {
+		if _, err := NormalizeClashAddress(address); err == nil {
+			t.Fatalf("unsafe address accepted: %s", address)
+		}
+	}
+	for _, address := range []string{"localhost:9090", "127.0.0.1:9090", "192.168.1.1:9090", "[::1]:9090"} {
+		if _, err := NormalizeClashAddress(address); err != nil {
+			t.Fatalf("valid address rejected: %s: %v", address, err)
+		}
 	}
 }

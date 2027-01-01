@@ -33,17 +33,7 @@
           </el-card>
 
           <el-card v-if="!zaStatus?.zashboard?.installed" shadow="never">
-            <el-empty description="未检测到内置 ZA 面板（v3.22.0）静态资源，请确认 NexProxy 安装包完整，或离线上传 dist-sarasa-only.zip。">
-              <el-upload
-                :show-file-list="false"
-                :auto-upload="false"
-                accept=".zip"
-                :disabled="readonly || zaInstalling"
-                :on-change="onZaZipSelected"
-              >
-                <el-button size="small" type="primary" :disabled="readonly || zaInstalling" :loading="zaInstalling">离线上传 ZIP 安装</el-button>
-              </el-upload>
-            </el-empty>
+            <el-empty description="未检测到固定内置 ZA 面板（v3.22.0）。请通过组件管理中心修复 NexProxy 安装包。" />
           </el-card>
 
           <div v-else class="np-za-frame-box">
@@ -195,7 +185,6 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import type { UploadFile } from 'element-plus'
 import { apiRequest, formatErrorMessage } from '../../../core/api'
 import { notifyError, notifySuccess } from '../../../core/notify'
 import StatusBadge from '../../../core/StatusBadge.vue'
@@ -220,7 +209,6 @@ const readonly = computed(() => props.role === 'readonly')
 
 const panelTab = ref<'zashboard' | 'native'>('zashboard')
 const zaLoading = ref(false)
-const zaInstalling = ref(false)
 const zaStatus = ref<any>(null)
 const zaFrameKey = ref(0)
 
@@ -338,50 +326,6 @@ function onPanelTabChange(name: string | number) {
 
 function reloadZaFrame() {
   zaFrameKey.value += 1
-}
-
-async function installZaOnline() {
-  zaInstalling.value = true
-  try {
-    const res = await apiRequest<any>('/api/v1/nexproxy/zashboard/install', { method: 'POST', body: '{}' })
-    notifySuccess('ZA 面板已就绪', res?.message || '')
-    await loadZaStatus()
-    zaFrameKey.value += 1
-  } catch (e: any) {
-    notifyError('下载安装 ZA 面板失败', formatErrorMessage(e))
-  } finally {
-    zaInstalling.value = false
-  }
-}
-
-function onZaZipSelected(file: UploadFile) {
-  const raw = file.raw as File | undefined
-  if (!raw) return
-  zaInstalling.value = true
-  const reader = new FileReader()
-  reader.onload = async () => {
-    try {
-      const s = String(reader.result || '')
-      const idx = s.indexOf(',')
-      const b64 = idx >= 0 ? s.slice(idx + 1) : s
-      const res = await apiRequest<any>('/api/v1/nexproxy/zashboard/install', {
-        method: 'POST',
-        body: JSON.stringify({ zip_base64: b64 }),
-      })
-      notifySuccess('ZA 面板离线安装完成', res?.message || '')
-      await loadZaStatus()
-      zaFrameKey.value += 1
-    } catch (e: any) {
-      notifyError('离线安装 ZA 面板失败', formatErrorMessage(e))
-    } finally {
-      zaInstalling.value = false
-    }
-  }
-  reader.onerror = () => {
-    zaInstalling.value = false
-    notifyError('读取本地压缩包失败')
-  }
-  reader.readAsDataURL(raw)
 }
 
 async function loadPanel(preferredBackend?: string) {

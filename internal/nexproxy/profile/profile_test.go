@@ -69,3 +69,14 @@ func TestProfileRemoteSyncAndStrictProxyFailClosed(t *testing.T) {
 		t.Fatalf("direct_wan sync failed: err=%v src=%+v", err, src)
 	}
 }
+
+func TestRemoteRuleSetTraversalRejected(t *testing.T) {
+	for _, tag := range []string{"../outside", "/tmp/outside", "a/b", "a\\b", ".."} {
+		if err := ValidateRuleSetTag(tag); err == nil {
+			t.Fatalf("accepted unsafe tag %q", tag)
+		}
+	}
+	if err := ValidateRuleSetTag("geosite-cn"); err != nil {
+		t.Fatal(err)
+	}
+}

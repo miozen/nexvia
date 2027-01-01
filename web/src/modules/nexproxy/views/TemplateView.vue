@@ -104,7 +104,7 @@ import { notifyError, notifySuccess } from '../../../core/notify'
 import StatusBadge from '../../../core/StatusBadge.vue'
 
 const props = defineProps<{ role?: string }>()
-const readonly = computed(() => props.role === 'readonly')
+const readonly = computed(() => props.role !== 'superadmin')
 
 const loading = ref(false)
 const saving = ref(false)

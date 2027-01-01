@@ -57,7 +57,7 @@ import { apiRequest, formatErrorMessage } from '../../../core/api'
 import { notifyError, notifySuccess } from '../../../core/notify'
 
 const props = defineProps<{ role?: string }>()
-const readonly = computed(() => props.role === 'readonly')
+const readonly = computed(() => props.role !== 'superadmin')
 
 const loading = ref(false)
 const saving = ref(false)

@@ -56,3 +56,13 @@ func TestAUDP1010ThreeRoleCredentialProjectionAndMasking(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectOmniaOrdinaryRoleSecrets(t *testing.T) {
+	raw := json.RawMessage(`{"clash_api_secret":"CLASH-SENSITIVE","nexbot_api_token":"BOT-SENSITIVE","content":"CONFIG-SENSITIVE","subscriptions":[{"url":"URL-SENSITIVE","payload":"PAYLOAD-SENSITIVE"}]}`)
+	result := string(projectOmniaResponse(raw, auth.RoleOperator))
+	for _, secret := range []string{"CLASH-SENSITIVE", "BOT-SENSITIVE", "CONFIG-SENSITIVE", "URL-SENSITIVE", "PAYLOAD-SENSITIVE"} {
+		if strings.Contains(result, secret) {
+			t.Fatalf("secret leaked: %s", secret)
+		}
+	}
+}

@@ -7,12 +7,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -144,7 +146,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/system/backups/restore", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("backup_restore")))
 	mux.HandleFunc("/api/v1/system/schedules", s.handleSchedules)
 	mux.HandleFunc("/api/v1/system/schedules/delete", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("sys_sched_delete")))
-	mux.HandleFunc("/api/v1/system/schedules/run", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("sys_sched_run")))
+	mux.HandleFunc("/api/v1/system/schedules/run", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.handleScheduleMutation("sys_sched_run")))
 	mux.HandleFunc("/api/v1/policy/diagnose", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("policy_diagnose")))
 	mux.HandleFunc("/api/v1/components/configure", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("component_configure")))
 	mux.HandleFunc("/api/v1/components/control", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("component_control")))
@@ -214,7 +216,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/nexproxy/core/source", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyOmniaPost("core_source_save")))
 	mux.HandleFunc("/api/v1/nexproxy/core/settings", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyOmniaPost("core_settings_save")))
 	// NexProxy modular subscription & conversion endpoints (F2: PRO-03)
-	mux.HandleFunc("/api/v1/nexproxy/subscriptions", s.handleOmniaDual("np_subs_list", "np_subs_save"))
+	mux.HandleFunc("/api/v1/nexproxy/subscriptions", s.handleOmniaAdminDual("np_subs_list", "np_subs_save"))
 	mux.HandleFunc("/api/v1/nexproxy/subscriptions/delete", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("np_subs_delete")))
 	mux.HandleFunc("/api/v1/nexproxy/subscriptions/fetch", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("np_subs_fetch")))
 	mux.HandleFunc("/api/v1/nexproxy/subscriptions/preview", s.requireAuth(true, nil, s.proxyOmniaPost("np_subs_preview")))
@@ -236,7 +238,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/nexproxy/profile/compile", s.requireAuth(true, nil, s.proxyOmniaPost("np_profile_compile")))
 	mux.HandleFunc("/api/v1/nexproxy/profile/apply", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("np_profile_apply")))
 	mux.HandleFunc("/api/v1/nexproxy/profile/rollback", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("np_profile_rollback")))
-	mux.HandleFunc("/api/v1/nexproxy/rulesets", s.handleOmniaDual("np_rulesets_list", "np_rulesets_save"))
+	mux.HandleFunc("/api/v1/nexproxy/rulesets", s.handleOmniaAdminDual("np_rulesets_list", "np_rulesets_save"))
 	mux.HandleFunc("/api/v1/nexproxy/rulesets/delete", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("np_rulesets_delete")))
 	mux.HandleFunc("/api/v1/nexproxy/rulesets/sync", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("np_rulesets_sync")))
 	mux.HandleFunc("/api/v1/nexproxy/dns", s.handleOmniaDual("np_dns_get", "np_dns_save"))
@@ -250,7 +252,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/nexproxy/notify", s.handleOmniaDual("np_notify_get", "np_notify_save"))
 	mux.HandleFunc("/api/v1/nexproxy/notify/test", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("np_notify_test")))
 	// NexProxy R1 template-driven engine routes
-	mux.HandleFunc("/api/v1/nexproxy/template", s.handleOmniaDual("np_template_get", "np_template_save"))
+	mux.HandleFunc("/api/v1/nexproxy/template", s.handleOmniaAdminDual("np_template_get", "np_template_save"))
 	mux.HandleFunc("/api/v1/nexproxy/template/validate", s.requireAuth(true, nil, s.proxyOmniaPost("np_template_validate")))
 	mux.HandleFunc("/api/v1/nexproxy/template/rollback", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("np_template_rollback")))
 	mux.HandleFunc("/api/v1/nexproxy/template/restore-default", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("np_template_restore_default")))
@@ -275,7 +277,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/nexproxy/panel/select", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("np_panel_select")))
 	mux.HandleFunc("/api/v1/nexproxy/panel/test", s.requireAuth(true, nil, s.proxyOmniaPost("np_panel_test")))
 	mux.HandleFunc("/api/v1/nexproxy/zashboard/status", s.requireAuth(false, nil, s.proxyOmniaGet("np_zashboard_status")))
-	mux.HandleFunc("/api/v1/nexproxy/zashboard/install", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("np_zashboard_install")))
+	mux.HandleFunc("/api/v1/nexproxy/zashboard/install", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, func(w http.ResponseWriter, _ *http.Request, _ *auth.Session) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "ZA 面板固定随 NexProxy DEB 交付"})
+	}))
 	mux.HandleFunc("/api/v1/nexproxy/zashboard/", s.requireAuth(false, nil, s.handleZashboardStatic))
 	mux.HandleFunc("/api/v1/nexproxy/clash-api/", s.requireAuth(false, nil, s.handleClashAPIProxy))
 	// Omnia independent component UDS proxy layer (PRO-01..10)
@@ -1401,7 +1405,7 @@ func (s *Server) proxyOmniaGet(action string) func(http.ResponseWriter, *http.Re
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": cleanErr})
 			return
 		}
-		writeJSON(w, http.StatusOK, sanitizeJSONSecrets(resp.Data))
+		writeJSON(w, http.StatusOK, projectOmniaResponse(resp.Data, sess.Role))
 	}
 }
 
@@ -1428,7 +1432,7 @@ func scrubValue(v any) {
 		for k, val := range cur {
 			lk := strings.ToLower(k)
 			if lk == "password" || lk == "passwd" || lk == "secret" || lk == "uuid" ||
-				lk == "telegram_bot_token" || lk == "private_key" || lk == "psk" ||
+				lk == "telegram_bot_token" || lk == "nexbot_api_token" || lk == "clash_api_secret" || lk == "webhook_url" || lk == "private_key" || lk == "psk" ||
 				lk == "api_token" || lk == "passphrase" || lk == "auth_str" {
 				if s, ok := val.(string); ok && s != "" {
 					cur[k] = "***CONFIGURED***"
@@ -1440,6 +1444,48 @@ func scrubValue(v any) {
 	case []any:
 		for _, item := range cur {
 			scrubValue(item)
+		}
+	}
+}
+
+// projectOmniaResponse additionally removes secret-bearing opaque data from ordinary roles.
+func projectOmniaResponse(raw json.RawMessage, role auth.Role) json.RawMessage {
+	if role == auth.RoleSuperAdmin {
+		return sanitizeJSONSecrets(raw)
+	}
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return json.RawMessage("null")
+	}
+	redactOmniaProjection(value)
+	scrubValue(value)
+	projected, err := json.Marshal(value)
+	if err != nil {
+		return json.RawMessage("null")
+	}
+	return projected
+}
+
+func redactOmniaProjection(value any) {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, item := range v {
+			switch strings.ToLower(key) {
+			case "payload", "url", "download_url", "browser_download_url", "config_json", "content", "params":
+				if text, ok := item.(string); ok && text != "" {
+					v[key] = "***CONFIGURED***"
+					continue
+				}
+				if _, ok := item.(map[string]any); ok {
+					v[key] = map[string]any{}
+					continue
+				}
+			}
+			redactOmniaProjection(item)
+		}
+	case []any:
+		for _, item := range v {
+			redactOmniaProjection(item)
 		}
 	}
 }
@@ -1463,12 +1509,29 @@ func (s *Server) proxyOmniaPost(action string) func(http.ResponseWriter, *http.R
 			return
 		}
 		if !resp.OK {
-			s.Auth.RecordAudit(sess.Username, sess.Role, "omnia:"+action, "REJECTED", resp.Error)
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": resp.Error})
+			cleanErr, _ := ops.RedactSensitiveText(resp.Error)
+			s.Auth.RecordAudit(sess.Username, sess.Role, "omnia:"+action, "REJECTED", cleanErr)
+			if sess.Role != auth.RoleSuperAdmin {
+				cleanErr = "NexProxy 操作失败"
+			}
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": cleanErr})
 			return
 		}
 		s.Auth.RecordAudit(sess.Username, sess.Role, "omnia:"+action, "OK", "")
-		writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+		writeJSON(w, http.StatusOK, projectOmniaResponse(resp.Data, sess.Role))
+	}
+}
+
+func (s *Server) handleOmniaAdminDual(getAction, postAction string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			s.requireAuth(false, nil, s.proxyOmniaGet(getAction))(w, r)
+		case http.MethodPost:
+			s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyOmniaPost(postAction))(w, r)
+		default:
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		}
 	}
 }
 
@@ -1527,12 +1590,44 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request, sess *auth.S
 	writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
 }
 
+// handleScheduleMutation derives permission from the authenticated session and a fresh password.
+// The controller rechecks the authoritative task action while holding its manager lock.
+func (s *Server) handleScheduleMutation(action string) func(http.ResponseWriter, *http.Request, *auth.Session) {
+	return func(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+			return
+		}
+		var payload map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
+			return
+		}
+		var password string
+		_ = json.Unmarshal(payload["reauth_password"], &password)
+		delete(payload, "reauth_password")
+		delete(payload, "authorized_disruptive")
+		authorized := false
+		if password != "" {
+			if sess.Role != auth.RoleSuperAdmin || s.Auth.VerifyPassword(sess.Username, password) != nil {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "reauth_failed"})
+				return
+			}
+			authorized = true
+		}
+		payload["authorized_disruptive"], _ = json.Marshal(authorized)
+		body, _ := json.Marshal(payload)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		s.proxyCtl(action)(w, r, sess)
+	}
+}
+
 func (s *Server) handleSchedules(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		s.requireAuth(false, nil, s.proxyCtlGet("sys_sched_list"))(w, r)
 	case http.MethodPost:
-		s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("sys_sched_save"))(w, r)
+		s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.handleScheduleMutation("sys_sched_save"))(w, r)
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
 	}

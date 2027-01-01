@@ -512,8 +512,15 @@ const DefaultMainProfileJSON = `{
 }
 `
 
-// ValidateContent enforces template structural invariants (TUN, selector, direct, route, x_rule)
-// without hardcoding sing-box TUN version-specific options (which belong to `sing-box check`).
+// ValidateRuleSetTag ensures a rule-set identifier is a single cache filename component.
+func ValidateRuleSetTag(tag string) error {
+	if tag == "" || tag == "." || tag == ".." || strings.TrimSpace(tag) != tag || strings.ContainsAny(tag, "/\\\x00\r\n\t") {
+		return fmt.Errorf("invalid rule-set tag %q", tag)
+	}
+	return nil
+}
+
+// ValidateContent enforces template structural invariants without version-specific sing-box checks.
 func ValidateContent(raw string) (map[string]any, error) {
 	var doc map[string]any
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
@@ -589,8 +596,41 @@ func ValidateContent(raw string) (map[string]any, error) {
 		return nil, fmt.Errorf("模板必须包含 direct 出站")
 	}
 
-	if _, ok := doc["route"].(map[string]any); !ok {
+	route, ok := doc["route"].(map[string]any)
+	if !ok {
 		return nil, fmt.Errorf("模板缺少 route 对象")
+	}
+	if rawSets, ok := route["rule_set"].([]any); ok {
+		for _, item := range rawSets {
+			entry, ok := item.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("invalid rule-set entry")
+			}
+			if entry["type"] != "remote" {
+				continue
+			}
+			switch tags := entry["tag"].(type) {
+			case string:
+				if err := ValidateRuleSetTag(tags); err != nil {
+					return nil, err
+				}
+			case []any:
+				if len(tags) == 0 {
+					return nil, fmt.Errorf("empty rule-set tags")
+				}
+				for _, value := range tags {
+					tag, ok := value.(string)
+					if !ok {
+						return nil, fmt.Errorf("invalid rule-set tag")
+					}
+					if err := ValidateRuleSetTag(tag); err != nil {
+						return nil, err
+					}
+				}
+			default:
+				return nil, fmt.Errorf("missing rule-set tag")
+			}
+		}
 	}
 	return doc, nil
 }

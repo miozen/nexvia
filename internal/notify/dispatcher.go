@@ -102,7 +102,7 @@ func Send(ctx context.Context, cfg Config, ev Event, explicitProxyURL string) Di
 	// 3. Generic Webhook (optional)
 	if cfg.WebhookEnabled {
 		if wErr := sendViaWebhook(ctx, client, cfg, ev, htmlText); wErr != nil {
-			errs = append(errs, "Webhook: "+wErr.Error())
+			errs = append(errs, "Webhook: "+redactSecret(wErr.Error(), cfg.WebhookURL))
 		} else {
 			channels = append(channels, "webhook")
 		}
