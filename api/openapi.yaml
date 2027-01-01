@@ -373,15 +373,27 @@ paths:
           description: Backup verified
   /api/v1/system/schedules:
     get:
-      summary: Read scheduled tasks (SYS-10)
+      summary: Read system scheduled tasks and run history (SYS-10)
       responses:
         "200":
-          description: Scheduled tasks
+          description: Scheduled tasks and execution history
     post:
-      summary: Save scheduled tasks (SYS-10)
+      summary: Create or update one system scheduled task (SYS-10)
       responses:
         "200":
-          description: Saved
+          description: Saved task and updated list
+  /api/v1/system/schedules/delete:
+    post:
+      summary: Delete a custom system scheduled task (SYS-10)
+      responses:
+        "200":
+          description: Updated task list
+  /api/v1/system/schedules/run:
+    post:
+      summary: Trigger immediate manual execution of a system scheduled task (SYS-10)
+      responses:
+        "200":
+          description: Execution record and updated history
   /api/v1/audit:
     get:
       summary: Read redacted operation audit log (LOG-04)

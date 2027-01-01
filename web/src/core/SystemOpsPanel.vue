@@ -164,46 +164,10 @@
       </el-card>
     </template>
 
-    <!-- SYS-10 计划任务 -->
+    <!-- SYS-10 计划任务（完整可视化周期调度 + 组件只读总览 + 运行记录） -->
     <template v-else-if="activeId === 'SYS-10'">
-      <div class="nx-pagehead">
-        <div>
-          <h1>计划任务</h1>
-          <div class="nx-pagehead-sub">管理定时维护任务（按设备配置时区执行，时区切换不重复触发，支持任务互斥与时钟异常保护）。</div>
-        </div>
-        <div class="nx-pagehead-actions">
-          <StatusBadge v-if="schedDirty.dirty.value" tone="warn" label="有未保存更改" />
-          <el-button size="small" :disabled="readonly" @click="openTaskDrawer">
-            <NxIcon name="plus" :size="14" style="margin-right: 4px" />新增
-          </el-button>
-          <el-button size="small" type="primary" :disabled="readonly" :loading="busy" @click="saveSchedules">保存</el-button>
-        </div>
-      </div>
-
-      <el-card shadow="never">
-        <el-table :data="schedules" size="small" border empty-text="暂无计划任务">
-          <el-table-column prop="name" label="任务名称" />
-          <el-table-column label="幂等任务" width="110"><template #default="{ row }"><el-switch v-model="row.idempotent" :disabled="readonly" @change="schedDirty.markDirty()" /></template></el-table-column>
-          <el-table-column label="允许断网补跑" width="130"><template #default="{ row }"><el-switch v-model="row.allow_catchup" :disabled="readonly || !row.idempotent" @change="schedDirty.markDirty()" /></template></el-table-column>
-          <el-table-column label="操作" width="90" fixed="right">
-            <template #default="{ $index, row }"><el-button size="small" link type="danger" :disabled="readonly" @click="deleteSchedule($index, row.name)">删除</el-button></template>
-          </el-table-column>
-        </el-table>
-      </el-card>
+      <SysSchedulesPanel :role="role" />
     </template>
-
-    <!-- 新增计划任务抽屉 -->
-    <el-drawer v-model="taskDrawerOpen" title="新增计划任务" size="min(460px, 100vw)">
-      <el-form label-position="top" size="small">
-        <el-form-item label="任务名称" required><el-input v-model="taskDraft.name" placeholder="例如 daily-backup" /></el-form-item>
-        <el-form-item label="幂等任务（允许安全重试）"><el-switch v-model="taskDraft.idempotent" /></el-form-item>
-        <el-form-item label="允许断网/时钟同步后补跑"><el-switch v-model="taskDraft.allow_catchup" :disabled="!taskDraft.idempotent" /></el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="taskDrawerOpen = false">取消</el-button>
-        <el-button type="primary" @click="saveTaskDraft">保存</el-button>
-      </template>
-    </el-drawer>
   </div>
 </template>
 
@@ -216,6 +180,7 @@ import { notifyError, notifySuccess, notifyWarning } from './notify'
 import NxIcon from './NxIcon.vue'
 import ResourceSourceCard from './ResourceSourceCard.vue'
 import StatusBadge from './StatusBadge.vue'
+import SysSchedulesPanel from './SysSchedulesPanel.vue'
 import SystemUpgradePanel from './SystemUpgradePanel.vue'
 import { formatLocalDateTime } from './time'
 import { formatCapacityGFromMiB } from './units'

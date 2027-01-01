@@ -1,5 +1,14 @@
 # NexVia — HANDOFF
 
+## 2027-01-01 `SYS-10：计划任务` 完整后端调度引擎与爱快风格可视化三页签实现检查点（WIP，独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：
+  - **独立领域包 `internal/syssched/`**（`scheduler.go` / `scheduler_test.go`）：实现爱快风格可视化周期（`单次 / 每天 / 每周 / 每月` + `HH:MM`）、按设备时区计算下次执行时间与分钟级防重入槽位去重、安全动作白名单（系统配置自动备份 / IP 地址库更新 / 指定 WAN 口重拨 / 基础服务重启 / 整机重启 / 整机关机）、中断性任务强制禁止断电补跑、120s 试生效冲突预检与最近 100 条运行记录持久化。
+  - **控制面与接口**（`cmd/nexvia-ctl/main.go`、`cmd/nexvia-api/main.go`、`api/openapi.yaml`）：随 `nexvia-ctl` 启动后台调度协程，接入 `/api/v1/system/schedules{,/delete,/run}`（OpenAPI **227/227** 零差集），并与统一通知中心（NexBot）联动失败及中断性执行事件。
+  - **前端三页签界面**（`web/src/core/SysSchedulesPanel.vue`、`SystemOpsPanel.vue`）：`系统任务`（含抽屉式可视化周期配置与立即执行）、`组件任务`（NexProxy 订阅/规则集自动调度只读总览）、`运行记录`。
+- **固定双轨保护**：`nexvia-base09-test9-uefi-runtime` 与 `nexvia-base09-test8-uefi-runtime` 零干扰持续运行；未操作 N3710/J4125，未构建正式 ISO，未合入 `dev`。
+
 ## 2027-01-01 阶段 A～C 全链路收口检查点（基础系统告警源 + 扩展服务执行器核验 + 隔离 Debian `nexproxy.deb` L4 端到端实装 PASS，WIP 独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

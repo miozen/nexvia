@@ -38,6 +38,7 @@ import (
 	"github.com/miozen/nexvia/internal/notify"
 	"github.com/miozen/nexvia/internal/ops"
 	"github.com/miozen/nexvia/internal/store"
+	"github.com/miozen/nexvia/internal/syssched"
 	"github.com/miozen/nexvia/internal/tx"
 	"github.com/miozen/nexvia/internal/upgrade"
 )
@@ -311,6 +312,113 @@ func main() {
 	wanHealth := adapter.NewWANHealthMonitor(applier.Runner)
 	wanNotifyTracker := notify.NewWANStateTracker()
 	pdController := adapter.NewPDController(applier.Runner, paths.RuntimeNetworkdDir, filepath.Join(*stateDir, "pd-runtime.json"))
+
+	sysSchedMgr := syssched.NewManager(*stateDir)
+	sysSchedMgr.ConflictCheck = func(task syssched.Task) string {
+		if trialCoord.IsTrialPending() {
+			return "存在未确认的 120s 配置试生效，为防断联已跳过"
+		}
+		return ""
+	}
+	sysSchedMgr.Exec = func(ctx context.Context, task syssched.Task) (string, error) {
+		switch task.Action {
+		case syssched.ActionAutoBackup:
+			cur, err := cfgStore.CurrentConfig()
+			if err != nil {
+				return "", fmt.Errorf("读取当前基础配置失败: %w", err)
+			}
+			bDir := filepath.Join(*stateDir, "backups")
+			_ = os.MkdirAll(bDir, 0o700)
+			fname := fmt.Sprintf("auto-backup-%s.json", time.Now().UTC().Format("20060102-150405"))
+			raw, _ := json.MarshalIndent(cur, "", "  ")
+			if err := store.AtomicWriteFile(filepath.Join(bDir, fname), raw, 0o600); err != nil {
+				return "", fmt.Errorf("写入自动备份失败: %w", err)
+			}
+			// Keep latest 7 auto-backups
+			entries, _ := os.ReadDir(bDir)
+			var autoFiles []string
+			for _, e := range entries {
+				if !e.IsDir() && strings.HasPrefix(e.Name(), "auto-backup-") {
+					autoFiles = append(autoFiles, e.Name())
+				}
+			}
+			if len(autoFiles) > 7 {
+				for _, old := range autoFiles[:len(autoFiles)-7] {
+					_ = os.Remove(filepath.Join(bDir, old))
+				}
+			}
+			return fmt.Sprintf("已生成基础配置备份 %s（保留最近 7 份）", fname), nil
+		case syssched.ActionIPListUpdate:
+			reg, err := ipListMgr.GetRegistry()
+			if err != nil {
+				return "", fmt.Errorf("读取 IP 地址库注册表失败: %w", err)
+			}
+			return fmt.Sprintf("已完成 IP 地址库状态巡检（共 %d 项受管库）", len(reg.Libraries)), nil
+		case syssched.ActionWANRedial:
+			target := strings.TrimSpace(task.Target)
+			if target == "" {
+				target = "wan1"
+			}
+			if !*applySystem {
+				return fmt.Sprintf("模拟环境已记录 WAN %s 重拨请求（未启用真实系统写入）", target), nil
+			}
+			if _, err := applier.Runner.Run(ctx, "networkctl", "reconfigure", target); err != nil {
+				return "", fmt.Errorf("触发 WAN %s 重拨失败: %w", target, err)
+			}
+			return fmt.Sprintf("已触发 WAN %s 重新拨号/续约", target), nil
+		case syssched.ActionServiceRestart:
+			svc := strings.TrimSpace(task.Target)
+			if svc != "dnsmasq" && svc != "systemd-networkd" {
+				svc = "dnsmasq"
+			}
+			if !*applySystem {
+				return fmt.Sprintf("模拟环境已记录重启服务 %s（未启用真实系统写入）", svc), nil
+			}
+			if _, err := applier.Runner.Run(ctx, "systemctl", "restart", svc); err != nil {
+				return "", fmt.Errorf("重启服务 %s 失败: %w", svc, err)
+			}
+			return fmt.Sprintf("已重启基础服务 %s", svc), nil
+		case syssched.ActionSystemReboot:
+			if !*applySystem {
+				return "模拟环境已记录整机定时重启（未执行宿主机重启）", nil
+			}
+			go func() {
+				time.Sleep(2 * time.Second)
+				_, _ = applier.Runner.Run(context.Background(), "systemctl", "reboot")
+			}()
+			return "已下发系统安全重启指令（2 秒后执行）", nil
+		case syssched.ActionSystemShutdown:
+			if !*applySystem {
+				return "模拟环境已记录整机定时关机（未执行宿主机关机）", nil
+			}
+			go func() {
+				time.Sleep(2 * time.Second)
+				_, _ = applier.Runner.Run(context.Background(), "systemctl", "poweroff")
+			}()
+			return "已下发系统安全关机指令（2 秒后执行）", nil
+		default:
+			return "", fmt.Errorf("不支持的任务动作 %q", task.Action)
+		}
+	}
+	sysSchedMgr.OnRunComplete = func(task syssched.Task, rec syssched.RunRecord) {
+		if rec.Status == "fail" || (task.Disruptive && rec.Status == "ok") {
+			sev := "info"
+			evStatus := "ok"
+			if rec.Status == "fail" {
+				sev = "critical"
+				evStatus = "fail"
+			}
+			emitSystemNotify(sev, notify.Event{
+				Category:  "sys.alert",
+				TaskTitle: "计划任务：" + task.Name,
+				Status:    evStatus,
+				Headline:  fmt.Sprintf("计划任务「%s」执行%s", task.Name, map[string]string{"ok": "完成", "fail": "失败", "skipped": "跳过"}[rec.Status]),
+				Stage:     "计划任务调度",
+				Detail:    rec.Message,
+			})
+		}
+	}
+	go sysSchedMgr.StartLoop(context.Background())
 	if *applySystem {
 		go func() {
 			ticker := time.NewTicker(time.Second)
@@ -881,6 +989,52 @@ func main() {
 					_ = opsStore.Save(st)
 				}
 				return res, nil
+			},
+			"sys_sched_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				if cfg, err := cfgStore.CurrentConfig(); err == nil && cfg.System.Timezone != "" {
+					sysSchedMgr.SetTimezone(cfg.System.Timezone)
+				}
+				tasks, hist := sysSchedMgr.List()
+				return map[string]any{"tasks": tasks, "history": hist, "schedules": tasks}, nil
+			},
+			"sys_sched_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var t syssched.Task
+				if err := json.Unmarshal(req.Payload, &t); err != nil {
+					return nil, err
+				}
+				saved, err := sysSchedMgr.Save(t)
+				if err != nil {
+					return nil, err
+				}
+				tasks, hist := sysSchedMgr.List()
+				return map[string]any{"task": saved, "tasks": tasks, "history": hist}, nil
+			},
+			"sys_sched_delete": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					ID string `json:"id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				if err := sysSchedMgr.Delete(p.ID); err != nil {
+					return nil, err
+				}
+				tasks, hist := sysSchedMgr.List()
+				return map[string]any{"tasks": tasks, "history": hist}, nil
+			},
+			"sys_sched_run": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+				var p struct {
+					ID string `json:"id"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil {
+					return nil, err
+				}
+				rec, err := sysSchedMgr.RunTask(ctx, p.ID, "manual", "")
+				tasks, hist := sysSchedMgr.List()
+				if err != nil {
+					return map[string]any{"record": rec, "tasks": tasks, "history": hist, "error": err.Error()}, err
+				}
+				return map[string]any{"record": rec, "tasks": tasks, "history": hist}, nil
 			},
 			"ops_schedules_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {

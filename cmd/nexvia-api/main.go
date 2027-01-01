@@ -143,6 +143,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/system/backups/verify", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("backup_verify")))
 	mux.HandleFunc("/api/v1/system/backups/restore", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("backup_restore")))
 	mux.HandleFunc("/api/v1/system/schedules", s.handleSchedules)
+	mux.HandleFunc("/api/v1/system/schedules/delete", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("sys_sched_delete")))
+	mux.HandleFunc("/api/v1/system/schedules/run", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("sys_sched_run")))
 	mux.HandleFunc("/api/v1/policy/diagnose", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("policy_diagnose")))
 	mux.HandleFunc("/api/v1/components/configure", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("component_configure")))
 	mux.HandleFunc("/api/v1/components/control", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("component_control")))
@@ -1528,9 +1530,9 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request, sess *auth.S
 func (s *Server) handleSchedules(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		s.requireAuth(false, nil, s.proxyCtlGet("ops_state_get"))(w, r)
+		s.requireAuth(false, nil, s.proxyCtlGet("sys_sched_list"))(w, r)
 	case http.MethodPost:
-		s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("ops_schedules_save"))(w, r)
+		s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("sys_sched_save"))(w, r)
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
 	}
