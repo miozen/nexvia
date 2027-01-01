@@ -2010,7 +2010,11 @@ func main() {
 			},
 			"app_sources_list": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				store := appplatform.NewUpdateSourceStore("")
-				return map[string]any{"sources": store.LoadAll()}, nil
+				sources, err := store.LoadAll()
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"sources": sources}, nil
 			},
 			"app_source_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {

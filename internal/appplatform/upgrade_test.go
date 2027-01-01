@@ -169,10 +169,22 @@ func TestUpgradeFromSourceNativeDebSuccessAndRollbackOnFailure(t *testing.T) {
 		t.Fatalf("save source: %v", err)
 	}
 
-	res, err := driver.UpgradeFromSource(context.Background(), srcStore, AppUpgradeRequest{
-		AppID:        "cloudflared",
-		OutboundMode: "direct_wan",
-	})
+	request := AppUpgradeRequest{AppID: "cloudflared", OutboundMode: "direct_wan"}
+	if _, err := driver.UpgradeFromSource(context.Background(), srcStore, request); err == nil || len(runner.installed) != 0 {
+		t.Fatal("unconfirmed upgrade executed")
+	}
+	request.Preview = true
+	preview, err := driver.UpgradeFromSource(context.Background(), srcStore, request)
+	if err != nil || len(runner.installed) != 0 || preview.ArtifactSHA256 == "" {
+		t.Fatalf("preview failed: %+v %v", preview, err)
+	}
+	request.Preview = false
+	request.ConfirmedSHA256 = strings.Repeat("0", 64)
+	if _, err := driver.UpgradeFromSource(context.Background(), srcStore, request); err == nil || len(runner.installed) != 0 {
+		t.Fatal("wrong digest executed")
+	}
+	request.ConfirmedSHA256 = preview.ArtifactSHA256
+	res, err := driver.UpgradeFromSource(context.Background(), srcStore, request)
 	if err != nil {
 		t.Fatalf("UpgradeFromSource failed: %v", err)
 	}
@@ -181,10 +193,7 @@ func TestUpgradeFromSourceNativeDebSuccessAndRollbackOnFailure(t *testing.T) {
 	}
 
 	runner.failInstall = true
-	_, err = driver.UpgradeFromSource(context.Background(), srcStore, AppUpgradeRequest{
-		AppID:        "cloudflared",
-		OutboundMode: "direct_wan",
-	})
+	_, err = driver.UpgradeFromSource(context.Background(), srcStore, request)
 	if err == nil {
 		t.Fatalf("expected failure when dpkg -i fails")
 	}
@@ -304,10 +313,15 @@ func TestRealIsolatedDebianDebInstallUpgradeRollback(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("save source: %v", err)
 	}
+	preview, err := driver.UpgradeFromSource(ctx, srcStore, AppUpgradeRequest{Preview: true, AppID: "nexvia-ext-smoke", OutboundMode: "direct_wan", StartAfter: &startFalse})
+	if err != nil {
+		t.Fatal(err)
+	}
 	upRes, err := driver.UpgradeFromSource(ctx, srcStore, AppUpgradeRequest{
-		AppID:        "nexvia-ext-smoke",
-		OutboundMode: "direct_wan",
-		StartAfter:   &startFalse,
+		ConfirmedSHA256: preview.ArtifactSHA256,
+		AppID:           "nexvia-ext-smoke",
+		OutboundMode:    "direct_wan",
+		StartAfter:      &startFalse,
 	})
 	if err != nil {
 		t.Fatalf("real v2 upgrade failed: %v", err)

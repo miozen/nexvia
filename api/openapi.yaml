@@ -1150,7 +1150,8 @@ paths:
           description: Saved or reset app update source
   /api/v1/apps/upgrade:
     post:
-      summary: Upgrade an installed optional app via its configured update source and updater outbound
+      summary: Preview or upgrade an installed optional app using its configured source and outbound
+      description: Downloadable DEB upgrades require preview and an administrator-confirmed exact SHA256 before installation.
       responses:
         "200":
           description: Upgrade execution status

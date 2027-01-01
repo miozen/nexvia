@@ -27,22 +27,23 @@ type CloudflaredConfig struct {
 // CloudflaredStatusSnapshot reports live cloudflared service status, tunnel connectivity,
 // masked token status, runtime options, and externalized update source.
 type CloudflaredStatusSnapshot struct {
-	ServiceInstalled bool            `json:"service_installed"`
-	ServiceState     string          `json:"service_state"` // running | stopped | failed | not-installed
-	Enabled          bool            `json:"enabled"`
-	Version          string          `json:"version,omitempty"`
-	TunnelState      string          `json:"tunnel_state"` // connected | reconnecting | disconnected
-	TunnelDetail     string          `json:"tunnel_detail,omitempty"`
-	Uptime           string          `json:"uptime,omitempty"`
-	CPUPercent       string          `json:"cpu_percent,omitempty"`
-	MemoryUsage      string          `json:"memory_usage,omitempty"`
-	TokenConfigured  bool            `json:"token_configured"`
-	TokenMasked      string          `json:"token_masked,omitempty"`
-	Protocol         string          `json:"protocol"`
-	EdgeIPVersion    string          `json:"edge_ip_version"`
-	ConfigDir        string          `json:"config_dir"`
-	DataDir          string          `json:"data_dir"`
-	UpdateSource     AppUpdateSource `json:"update_source"`
+	ServiceInstalled  bool            `json:"service_installed"`
+	ServiceState      string          `json:"service_state"` // running | stopped | failed | not-installed
+	Enabled           bool            `json:"enabled"`
+	Version           string          `json:"version,omitempty"`
+	TunnelState       string          `json:"tunnel_state"` // connected | reconnecting | disconnected
+	TunnelDetail      string          `json:"tunnel_detail,omitempty"`
+	Uptime            string          `json:"uptime,omitempty"`
+	CPUPercent        string          `json:"cpu_percent,omitempty"`
+	MemoryUsage       string          `json:"memory_usage,omitempty"`
+	TokenConfigured   bool            `json:"token_configured"`
+	TokenMasked       string          `json:"token_masked,omitempty"`
+	Protocol          string          `json:"protocol"`
+	EdgeIPVersion     string          `json:"edge_ip_version"`
+	ConfigDir         string          `json:"config_dir"`
+	DataDir           string          `json:"data_dir"`
+	UpdateSource      AppUpdateSource `json:"update_source"`
+	UpdateSourceError string          `json:"update_source_error,omitempty"`
 }
 
 // CloudflaredSaveRequest updates tunnel token (optional if keeping existing) and transport options.
@@ -218,9 +219,13 @@ func CollectCloudflaredStatus(ctx context.Context, configDir string, sourceStore
 		EdgeIPVersion:    cfg.EdgeIPVersion,
 		ConfigDir:        configDir,
 		DataDir:          DefaultCloudflaredDataDir,
-		UpdateSource:     sourceStore.Get("cloudflared"),
 	}
 
+	if src, err := sourceStore.Get("cloudflared"); err != nil {
+		snap.UpdateSourceError = err.Error()
+	} else {
+		snap.UpdateSource = src
+	}
 	if bin, err := exec.LookPath("cloudflared"); err == nil {
 		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		if out, err := exec.CommandContext(cctx, bin, "--version").CombinedOutput(); err == nil {

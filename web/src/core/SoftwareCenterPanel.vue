@@ -1184,17 +1184,36 @@ async function saveDeployDdnsConfig() {
 
 async function upgradeApp(app: any) {
   const outboundMode = app?.manifest?.runtime?.outbound_defaults?.updater || 'strict_proxy'
-  const ok = await confirmDanger({
-    title: `更新 ${app.manifest.display_name}`,
-    message: `将按当前更新出站（${outboundMode === 'strict_proxy' ? '代理' : '直连'}）检查并拉取新版本，升级前自动留存旧版本以便回退。确认继续？`,
-    confirmText: '确认更新',
-  })
-  if (!ok) return
+  const appId = app.manifest.app_id
+  const source = appSources.value[appId]
+  const needsDigest = app.manifest.deploy_type === 'deb' && source?.source_type !== 'apt' && source?.source_type !== 'offline_deb'
   busy.value = true
   try {
+    let confirmedSHA256 = ''
+    if (needsDigest) {
+      const preview = await apiRequest<any>('/api/v1/apps/upgrade', {
+        method: 'POST',
+        body: JSON.stringify({ app_id: appId, outbound_mode: outboundMode, preview: true }),
+      })
+      confirmedSHA256 = preview.artifact_sha256 || ''
+      if (!/^[a-f0-9]{64}$/i.test(confirmedSHA256)) throw new Error('升级包摘要缺失')
+      const ok = await confirmDanger({
+        title: `确认 ${app.manifest.display_name} 升级包`,
+        message: `目标版本 ${preview.target_version}，SHA256 ${confirmedSHA256}。请与可信发布来源核对摘要。DEB 安装脚本将以 root 权限运行，确认该制品的风险后才能继续。`,
+        confirmText: '已核对摘要并确认风险',
+      })
+      if (!ok) return
+    } else {
+      const ok = await confirmDanger({
+        title: `更新 ${app.manifest.display_name}`,
+        message: `将按当前更新出站（${outboundMode === 'strict_proxy' ? '代理' : '直连'}）检查并拉取新版本，确认继续？`,
+        confirmText: '确认更新',
+      })
+      if (!ok) return
+    }
     await apiRequest('/api/v1/apps/upgrade', {
       method: 'POST',
-      body: JSON.stringify({ app_id: app.manifest.app_id, outbound_mode: outboundMode }),
+      body: JSON.stringify({ app_id: appId, outbound_mode: outboundMode, confirmed_sha256: confirmedSHA256 }),
     })
     notifySuccess(`${app.manifest.display_name} 更新任务已提交`)
     await loadAll()

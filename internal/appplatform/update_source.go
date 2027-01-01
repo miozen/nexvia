@@ -7,7 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/miozen/nexvia/internal/store"
 )
 
 const DefaultAppSourcesPath = "/etc/nexvia/app_sources.json"
@@ -16,16 +19,16 @@ const DefaultAppSourcesPath = "/etc/nexvia/app_sources.json"
 // Official upstream URLs are seeded into /etc/nexvia/app_sources.json by default so users can change
 // mirrors or upstream URLs in UI/config without modifying NexVia source code.
 type AppUpdateSource struct {
-	AppID           string `json:"app_id"`
-	SourceType      string `json:"source_type"` // github_release | custom_url | apt | offline_deb | compose_yaml
-	ReleaseAPIURL   string `json:"release_api_url,omitempty"`
-	AssetPattern    string `json:"asset_pattern,omitempty"`
-	CustomURL       string `json:"custom_url,omitempty"`
-	MirrorPrefix    string `json:"mirror_prefix,omitempty"`
-	APTPackage      string `json:"apt_package,omitempty"`
-	Notes           string `json:"notes,omitempty"`
-	IsDefault       bool   `json:"is_default"`
-	UpdatedAtUTC    string `json:"updated_at_utc,omitempty"`
+	AppID         string `json:"app_id"`
+	SourceType    string `json:"source_type"` // github_release | custom_url | apt | offline_deb | compose_yaml
+	ReleaseAPIURL string `json:"release_api_url,omitempty"`
+	AssetPattern  string `json:"asset_pattern,omitempty"`
+	CustomURL     string `json:"custom_url,omitempty"`
+	MirrorPrefix  string `json:"mirror_prefix,omitempty"`
+	APTPackage    string `json:"apt_package,omitempty"`
+	Notes         string `json:"notes,omitempty"`
+	IsDefault     bool   `json:"is_default"`
+	UpdatedAtUTC  string `json:"updated_at_utc,omitempty"`
 }
 
 // DefaultOfficialAppSources returns the initial official upstream source definitions used to seed
@@ -74,15 +77,29 @@ func NewUpdateSourceStore(path string) *UpdateSourceStore {
 	return &UpdateSourceStore{Path: path}
 }
 
-func (s *UpdateSourceStore) LoadAll() map[string]AppUpdateSource {
+var updateSourcesMu sync.Mutex
+
+func (s *UpdateSourceStore) LoadAll() (map[string]AppUpdateSource, error) {
+	updateSourcesMu.Lock()
+	defer updateSourcesMu.Unlock()
+	return s.loadAllUnlocked()
+}
+
+func (s *UpdateSourceStore) loadAllUnlocked() (map[string]AppUpdateSource, error) {
 	out := DefaultOfficialAppSources()
 	raw, err := os.ReadFile(s.Path)
+	if os.IsNotExist(err) {
+		return out, nil
+	}
 	if err != nil {
-		return out
+		return nil, err
 	}
 	var persisted map[string]AppUpdateSource
 	if err := json.Unmarshal(raw, &persisted); err != nil {
-		return out
+		return nil, fmt.Errorf("invalid app source document: %w", err)
+	}
+	if persisted == nil {
+		return nil, fmt.Errorf("invalid null app source document")
 	}
 	for id, src := range persisted {
 		if strings.TrimSpace(id) == "" {
@@ -93,21 +110,24 @@ func (s *UpdateSourceStore) LoadAll() map[string]AppUpdateSource {
 		}
 		out[id] = src
 	}
-	return out
+	return out, nil
 }
 
-func (s *UpdateSourceStore) Get(appID string) AppUpdateSource {
+func (s *UpdateSourceStore) Get(appID string) (AppUpdateSource, error) {
 	id := strings.TrimSpace(appID)
-	all := s.LoadAll()
+	all, err := s.LoadAll()
+	if err != nil {
+		return AppUpdateSource{}, err
+	}
 	if src, ok := all[id]; ok {
-		return src
+		return src, nil
 	}
 	return AppUpdateSource{
 		AppID:      id,
 		SourceType: "custom_url",
 		Notes:      "自定义更新来源，可填写直链、Release API 或选择离线上传升级。",
 		IsDefault:  true,
-	}
+	}, nil
 }
 
 func ValidateUpdateSource(src AppUpdateSource) error {
@@ -156,7 +176,7 @@ func ValidateUpdateSource(src AppUpdateSource) error {
 	}
 	if src.SourceType == "apt" {
 		pkg := strings.TrimSpace(src.APTPackage)
-		if pkg == "" || strings.ContainsAny(pkg, " \t\r\n;&|$`") {
+		if !validDebPackageName(pkg) {
 			return fmt.Errorf("apt_package must be a valid Debian package name")
 		}
 	}
@@ -176,7 +196,12 @@ func (s *UpdateSourceStore) Save(src AppUpdateSource) (AppUpdateSource, error) {
 	src.IsDefault = false
 	src.UpdatedAtUTC = time.Now().UTC().Format(time.RFC3339)
 
-	all := s.LoadAll()
+	updateSourcesMu.Lock()
+	defer updateSourcesMu.Unlock()
+	all, err := s.loadAllUnlocked()
+	if err != nil {
+		return AppUpdateSource{}, err
+	}
 	all[src.AppID] = src
 	if err := s.writeAll(all); err != nil {
 		return AppUpdateSource{}, err
@@ -197,7 +222,12 @@ func (s *UpdateSourceStore) ResetToDefault(appID string) (AppUpdateSource, error
 	}
 	def.IsDefault = true
 	def.UpdatedAtUTC = time.Now().UTC().Format(time.RFC3339)
-	all := s.LoadAll()
+	updateSourcesMu.Lock()
+	defer updateSourcesMu.Unlock()
+	all, err := s.loadAllUnlocked()
+	if err != nil {
+		return AppUpdateSource{}, err
+	}
 	all[id] = def
 	if err := s.writeAll(all); err != nil {
 		return AppUpdateSource{}, err
@@ -213,9 +243,5 @@ func (s *UpdateSourceStore) writeAll(all map[string]AppUpdateSource) error {
 	if err != nil {
 		return err
 	}
-	tmp := s.Path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.Path)
+	return store.AtomicWriteFile(s.Path, append(b, '\n'), 0o600)
 }

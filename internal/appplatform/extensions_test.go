@@ -13,11 +13,17 @@ func TestUpdateSourceStoreDefaultsOverrideAndReset(t *testing.T) {
 	store := NewUpdateSourceStore(filepath.Join(dir, "app_sources.json"))
 
 	// Default official sources are populated without writing anything yet.
-	cf := store.Get("cloudflared")
+	cf, err := store.Get("cloudflared")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if cf.SourceType != "github_release" || !strings.Contains(cf.ReleaseAPIURL, "cloudflare/cloudflared") || !cf.IsDefault {
 		t.Fatalf("unexpected default cloudflared source: %+v", cf)
 	}
-	ddns := store.Get("ddns")
+	ddns, err := store.Get("ddns")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if ddns.SourceType != "compose_yaml" || !ddns.IsDefault {
 		t.Fatalf("unexpected default ddns source: %+v", ddns)
 	}
@@ -38,7 +44,10 @@ func TestUpdateSourceStoreDefaultsOverrideAndReset(t *testing.T) {
 	if saved.IsDefault || saved.CustomURL != "https://mirror.example.org/packages/cloudflared_amd64.deb" {
 		t.Fatalf("unexpected saved source: %+v", saved)
 	}
-	reloaded := store.Get("cloudflared")
+	reloaded, err := store.Get("cloudflared")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if reloaded.SourceType != "custom_url" || reloaded.CustomURL != saved.CustomURL || reloaded.IsDefault {
 		t.Fatalf("reloaded source mismatch: %+v", reloaded)
 	}
@@ -125,5 +134,24 @@ func TestDDNSConfigClassificationAndRedaction(t *testing.T) {
 	redacted := RedactDDNSSecrets("calling provider api_key=SUPERSECRET12345 ok")
 	if strings.Contains(redacted, "SUPERSECRET12345") {
 		t.Fatalf("secret not redacted: %q", redacted)
+	}
+}
+
+func TestUpdateSourceStoreCorruptDocumentFailsClosed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sources.json")
+	broken := []byte("{invalid")
+	if err := os.WriteFile(path, broken, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := NewUpdateSourceStore(path)
+	if _, err := s.Get("cloudflared"); err == nil {
+		t.Fatal("corrupt source silently replaced by default")
+	}
+	if _, err := s.Save(AppUpdateSource{AppID: "cloudflared", SourceType: "custom_url", CustomURL: "https://example.test/app.deb"}); err == nil {
+		t.Fatal("corrupt source silently overwritten")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != string(broken) {
+		t.Fatalf("original source not preserved: %q %v", data, err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -17,10 +18,12 @@ import (
 // AppUpgradeRequest triggers a real upgrade for an installed optional app using its externalized
 // update source (/etc/nexvia/app_sources.json) and strict updater outbound policy.
 type AppUpgradeRequest struct {
-	AppID        string `json:"app_id"`
-	OutboundMode string `json:"outbound_mode,omitempty"` // direct_wan | strict_proxy
-	ProxyURL     string `json:"proxy_url,omitempty"`
-	StartAfter   *bool  `json:"start_after,omitempty"` // default true
+	AppID           string `json:"app_id"`
+	OutboundMode    string `json:"outbound_mode,omitempty"` // direct_wan | strict_proxy
+	ProxyURL        string `json:"proxy_url,omitempty"`
+	Preview         bool   `json:"preview,omitempty"`
+	ConfirmedSHA256 string `json:"confirmed_sha256,omitempty"`
+	StartAfter      *bool  `json:"start_after,omitempty"` // default true
 }
 
 // AppUpgradeResult reports the concrete upgrade outcome, artifact hash, and rollback status.
@@ -98,6 +101,10 @@ func ResolveGitHubReleaseAsset(ctx context.Context, client *http.Client, apiURL,
 	return "", "", "", fmt.Errorf("no release asset matching %q in %s (tag=%s)", pat, apiURL, payload.TagName)
 }
 
+var debPackageNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+$`)
+
+func validDebPackageName(name string) bool { return debPackageNamePattern.MatchString(name) }
+
 func resolveOutboundProxy(mode, explicitProxy string) (string, string) {
 	m := strings.TrimSpace(mode)
 	if m == "" {
@@ -124,7 +131,10 @@ func (d *HostDriver) UpgradeFromSource(ctx context.Context, store *UpdateSourceS
 	if !ok {
 		return AppUpgradeResult{}, fmt.Errorf("unknown app_id %q", appID)
 	}
-	src := store.Get(appID)
+	src, err := store.Get(appID)
+	if err != nil {
+		return AppUpgradeResult{}, err
+	}
 	outboundMode := strings.TrimSpace(req.OutboundMode)
 	if outboundMode == "" {
 		outboundMode = rec.Manifest.Runtime.OutboundDefaults.Updater
@@ -142,13 +152,16 @@ func (d *HostDriver) UpgradeFromSource(ctx context.Context, store *UpdateSourceS
 	}
 
 	if rec.Manifest.DeployType == "docker_compose" {
+		if req.Preview {
+			return res, fmt.Errorf("Compose 更新不支持 DEB 预览")
+		}
 		return d.upgradeComposeApp(ctx, rec, outboundMode, proxyURL, res)
 	}
 	startAfter := true
 	if req.StartAfter != nil {
 		startAfter = *req.StartAfter
 	}
-	return d.upgradeNativeDebApp(ctx, rec, src, outboundMode, proxyURL, startAfter, res)
+	return d.upgradeNativeDebApp(ctx, rec, src, outboundMode, proxyURL, startAfter, req, res)
 }
 
 func (d *HostDriver) upgradeComposeApp(ctx context.Context, rec AppRecord, outboundMode, proxyURL string, res AppUpgradeResult) (AppUpgradeResult, error) {
@@ -227,18 +240,21 @@ func (d *HostDriver) upgradeComposeApp(ctx context.Context, rec AppRecord, outbo
 	return res, nil
 }
 
-func (d *HostDriver) upgradeNativeDebApp(ctx context.Context, rec AppRecord, src AppUpdateSource, outboundMode, proxyURL string, startAfter bool, res AppUpgradeResult) (AppUpgradeResult, error) {
+func (d *HostDriver) upgradeNativeDebApp(ctx context.Context, rec AppRecord, src AppUpdateSource, outboundMode, proxyURL string, startAfter bool, req AppUpgradeRequest, res AppUpgradeResult) (AppUpgradeResult, error) {
 	switch src.SourceType {
 	case "offline_deb":
 		return res, fmt.Errorf("当前更新来源为离线安装包，请在「部署配置 → 安装与更新来源」中上传新版 .deb 执行升级")
 
 	case "apt":
+		if req.Preview {
+			return res, fmt.Errorf("APT 更新由签名仓库验证，不支持 DEB 预览")
+		}
 		pkg := strings.TrimSpace(src.APTPackage)
 		if pkg == "" && rec.Manifest.Deb != nil {
 			pkg = rec.Manifest.Deb.PackageName
 		}
-		if pkg == "" {
-			return res, fmt.Errorf("apt_package is empty for %s", rec.Manifest.AppID)
+		if rec.Manifest.Deb == nil || pkg == "" || pkg != rec.Manifest.Deb.PackageName || ProtectedCorePackages[pkg] || !validDebPackageName(pkg) {
+			return res, fmt.Errorf("APT 包必须与已登记组件包身份相同")
 		}
 		aptArgs := []string{"-o", "Dpkg::Options::=--force-confold"}
 		if outboundMode == "strict_proxy" {
@@ -312,6 +328,27 @@ func (d *HostDriver) upgradeNativeDebApp(ctx context.Context, rec AppRecord, src
 		updatedManifest := rec.Manifest
 		if targetVer != "" {
 			updatedManifest.Version = targetVer
+		} else {
+			ctrl, err := d.Runner.Run(ctx, "dpkg-deb", "-f", debPath, "Package", "Version", "Architecture")
+			if err != nil {
+				return res, fmt.Errorf("read DEB version: %w", err)
+			}
+			for _, line := range strings.Split(ctrl, "\n") {
+				if strings.HasPrefix(line, "Version:") {
+					updatedManifest.Version = strings.TrimSpace(strings.TrimPrefix(line, "Version:"))
+				}
+			}
+		}
+		if _, err := d.inspectStagedDebFailClosed(ctx, &updatedManifest, debPath); err != nil {
+			return res, err
+		}
+		res.TargetVersion = updatedManifest.Version
+		if req.Preview {
+			res.Message = "已检查 DEB 包身份及内容，请独立核实摘要并确认 root 安装风险"
+			return res, nil
+		}
+		if !strings.EqualFold(strings.TrimSpace(req.ConfirmedSHA256), shaHex) {
+			return res, fmt.Errorf("下载包 SHA256 尚未确认或已变化，请重新预览并确认")
 		}
 		updatedManifest.Artifacts = ArtifactsSpec{
 			SourceType: "manual_offline",
@@ -321,8 +358,8 @@ func (d *HostDriver) upgradeNativeDebApp(ctx context.Context, rec AppRecord, src
 		instRes, err := d.InstallOrUpgrade(ctx, HostInstallRequest{
 			Manifest:           &updatedManifest,
 			DebFilePath:        debPath,
-			ExpectedSHA:        shaHex,
-			ConfirmedSHA256:    shaHex,
+			ExpectedSHA:        req.ConfirmedSHA256,
+			ConfirmedSHA256:    req.ConfirmedSHA256,
 			AdminRiskConfirmed: true,
 			OutboundMode:       outboundMode,
 			ProxyURL:           proxyURL,
