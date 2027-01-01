@@ -1,72 +1,12 @@
 <template>
-  <div class="np-notify-sched" v-loading="loading">
-    <!-- 定时调度卡片 -->
-    <el-card shadow="never" style="margin-bottom: 14px">
-      <template #header>
-        <div class="np-card-head">
-          <div>
-            <strong>资源定时调度</strong>
-            <div class="muted">按小时自动刷新订阅与同步规则集，采用单任务锁防重入</div>
-          </div>
-          <div style="display: flex; gap: 8px; flex-wrap: wrap">
-            <el-button size="small" :disabled="readonly || busy" :loading="runningTask === 'subscription.refresh'" @click="runNow('subscription.refresh')">
-              立即刷新全部订阅
-            </el-button>
-            <el-button size="small" :disabled="readonly || busy" :loading="runningTask === 'ruleset.sync'" @click="runNow('ruleset.sync')">
-              立即同步全部规则集
-            </el-button>
-            <el-button size="small" type="primary" :disabled="readonly || busy" :loading="savingSched" @click="saveSchedule">
-              保存调度
-            </el-button>
-          </div>
-        </div>
-      </template>
-
-      <el-form :model="sched" label-width="150px" style="max-width: 680px" :disabled="readonly">
-        <el-form-item label="定时刷新订阅">
-          <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
-            <el-switch v-model="sched.sub_enabled" />
-            <span>每日</span>
-            <el-input-number v-model="sched.sub_hour" :min="0" :max="23" size="small" style="width: 100px" />
-            <span>点执行</span>
-            <el-checkbox v-model="sched.sub_run_on_boot">开机后补执行一次</el-checkbox>
-          </div>
-        </el-form-item>
-
-        <el-form-item label="定时同步规则集">
-          <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
-            <el-switch v-model="sched.ruleset_enabled" />
-            <span>每日</span>
-            <el-input-number v-model="sched.ruleset_hour" :min="0" :max="23" size="small" style="width: 100px" />
-            <span>点执行</span>
-          </div>
-        </el-form-item>
-
-        <el-form-item label="变更后自动应用">
-          <el-switch v-model="sched.auto_apply_on_change" />
-          <span class="muted" style="margin-left: 10px">刷新或同步产生新快照时，自动编译并通过校验后原子生效</span>
-        </el-form-item>
-      </el-form>
-
-      <el-descriptions :column="2" border size="small" style="margin-top: 8px">
-        <el-descriptions-item label="最近订阅调度">
-          <span class="nx-mono">{{ schedState?.last_sub_run_at || '—' }}</span>
-          <span v-if="schedState?.last_sub_result" class="muted"> · {{ schedState.last_sub_result }}</span>
-        </el-descriptions-item>
-        <el-descriptions-item label="最近规则集调度">
-          <span class="nx-mono">{{ schedState?.last_ruleset_run_at || '—' }}</span>
-          <span v-if="schedState?.last_ruleset_result" class="muted"> · {{ schedState.last_ruleset_result }}</span>
-        </el-descriptions-item>
-      </el-descriptions>
-    </el-card>
-
-    <!-- 通知告警卡片 -->
+  <div class="np-notify" v-loading="loading">
+    <!-- 异常与更新通知（定时调度已归口至订阅管理与规则集各自页签） -->
     <el-card shadow="never">
       <template #header>
         <div class="np-card-head">
           <div>
             <strong>异常与更新通知</strong>
-            <div class="muted">支持 Telegram Bot 与通用 Webhook，严格按指定出站投递，凭据自动掩码脱敏</div>
+            <div class="muted">支持 Telegram 通知与通用 Webhook，按指定出站投递，凭据自动脱敏</div>
           </div>
           <div style="display: flex; gap: 8px">
             <el-button size="small" :disabled="readonly || busy" :loading="testingNotify" @click="testNotify">
@@ -79,8 +19,8 @@
         </div>
       </template>
 
-      <el-form :model="notify" label-width="150px" style="max-width: 680px" :disabled="readonly">
-        <el-form-item label="设备标识名称">
+      <el-form :model="notify" label-width="140px" style="max-width: 680px" :disabled="readonly" size="small">
+        <el-form-item label="设备名称">
           <el-input v-model="notify.location_name" placeholder="NexProxy" />
         </el-form-item>
 
@@ -95,34 +35,41 @@
           <el-input-number v-model="notify.timeout_sec" :min="5" :max="60" size="small" />
         </el-form-item>
 
-        <el-divider content-position="left">Telegram Bot</el-divider>
+        <el-divider content-position="left">Telegram 通知</el-divider>
 
         <el-form-item label="启用 Telegram">
           <el-switch v-model="notify.telegram_enabled" />
         </el-form-item>
 
-        <el-form-item label="触发模式">
+        <el-form-item label="触发条件">
           <el-radio-group v-model="notify.telegram_mode">
             <el-radio-button value="fail_only">仅失败告警</el-radio-button>
             <el-radio-button value="all">全部结果通知</el-radio-button>
           </el-radio-group>
         </el-form-item>
 
-        <el-form-item label="Bot Token">
-          <el-input v-model="notify.telegram_bot_token" placeholder="留空或保持 ***CONFIGURED*** 不修改；输入 __CLEAR__ 清除" />
+        <el-form-item label="机器人令牌">
+          <div style="display: flex; gap: 8px; width: 100%; align-items: center">
+            <el-input
+              v-model="notify.telegram_bot_token"
+              :placeholder="tokenConfigured ? '已配置（留空保持不变）' : '输入 Telegram Bot Token'"
+              style="flex: 1"
+            />
+            <el-button v-if="tokenConfigured" size="small" plain type="warning" @click="clearBotToken">清除令牌</el-button>
+          </div>
         </el-form-item>
 
-        <el-form-item label="Chat ID">
+        <el-form-item label="会话 ID">
           <el-input v-model="notify.telegram_chat_id" placeholder="例如 123456789" />
         </el-form-item>
 
-        <el-divider content-position="left">Webhook（可选）</el-divider>
+        <el-divider content-position="left">Webhook 通知（可选）</el-divider>
 
         <el-form-item label="启用 Webhook">
           <el-switch v-model="notify.webhook_enabled" />
         </el-form-item>
 
-        <el-form-item label="Webhook URL">
+        <el-form-item label="Webhook 地址">
           <el-input v-model="notify.webhook_url" placeholder="https://..." />
         </el-form-item>
       </el-form>
@@ -148,21 +95,12 @@ const props = defineProps<{ role?: string }>()
 const readonly = computed(() => props.role === 'readonly')
 
 const loading = ref(false)
-const savingSched = ref(false)
 const savingNotify = ref(false)
 const testingNotify = ref(false)
-const runningTask = ref('')
-const busy = computed(() => savingSched.value || savingNotify.value || testingNotify.value || !!runningTask.value)
+const busy = computed(() => savingNotify.value || testingNotify.value)
 
-const sched = reactive({
-  sub_enabled: false,
-  sub_hour: 4,
-  sub_run_on_boot: false,
-  ruleset_enabled: false,
-  ruleset_hour: 5,
-  auto_apply_on_change: false,
-})
-const schedState = ref<any>(null)
+const tokenConfigured = ref(false)
+const pendingClearToken = ref(false)
 
 const notify = reactive({
   telegram_enabled: false,
@@ -182,54 +120,47 @@ const notify = reactive({
 async function loadAll() {
   loading.value = true
   try {
-    const [sRes, nRes] = await Promise.all([
-      apiRequest<any>('/api/v1/nexproxy/schedule'),
-      apiRequest<any>('/api/v1/nexproxy/notify'),
-    ])
-    if (sRes?.config) Object.assign(sched, sRes.config)
-    schedState.value = sRes?.state || null
-    if (nRes) Object.assign(notify, nRes)
+    const nRes = await apiRequest<any>('/api/v1/nexproxy/notify')
+    if (nRes) {
+      Object.assign(notify, nRes)
+      tokenConfigured.value = nRes.telegram_bot_token === '***CONFIGURED***'
+      if (tokenConfigured.value) {
+        notify.telegram_bot_token = ''
+      }
+      pendingClearToken.value = false
+    }
   } catch (e: any) {
-    notifyError('加载调度与通知配置失败', formatErrorMessage(e))
+    notifyError('加载通知配置失败', formatErrorMessage(e))
   } finally {
     loading.value = false
   }
 }
 
-async function saveSchedule() {
-  savingSched.value = true
-  try {
-    await apiRequest('/api/v1/nexproxy/schedule', { method: 'POST', body: JSON.stringify({ ...sched }) })
-    notifySuccess('已保存定时调度设置')
-    await loadAll()
-  } catch (e: any) {
-    notifyError('保存调度失败', formatErrorMessage(e))
-  } finally {
-    savingSched.value = false
-  }
-}
-
-async function runNow(taskType: string) {
-  runningTask.value = taskType
-  try {
-    const res = await apiRequest<any>('/api/v1/nexproxy/schedule/run', {
-      method: 'POST',
-      body: JSON.stringify({ task_type: taskType }),
-    })
-    schedState.value = res?.state || schedState.value
-    notifySuccess('任务执行完成', res?.summary || '')
-  } catch (e: any) {
-    notifyError('执行任务失败', formatErrorMessage(e))
-  } finally {
-    runningTask.value = ''
-  }
+function clearBotToken() {
+  notify.telegram_bot_token = ''
+  tokenConfigured.value = false
+  pendingClearToken.value = true
 }
 
 async function saveNotify() {
   savingNotify.value = true
   try {
-    const res = await apiRequest<any>('/api/v1/nexproxy/notify', { method: 'POST', body: JSON.stringify({ ...notify }) })
-    if (res) Object.assign(notify, res)
+    const payload = { ...notify }
+    if (pendingClearToken.value && !payload.telegram_bot_token) {
+      payload.telegram_bot_token = '__CLEAR__'
+    } else if (tokenConfigured.value && !payload.telegram_bot_token) {
+      payload.telegram_bot_token = '***CONFIGURED***'
+    }
+    const res = await apiRequest<any>('/api/v1/nexproxy/notify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+    if (res) {
+      Object.assign(notify, res)
+      tokenConfigured.value = res.telegram_bot_token === '***CONFIGURED***'
+      if (tokenConfigured.value) notify.telegram_bot_token = ''
+      pendingClearToken.value = false
+    }
     notifySuccess('已保存通知设置')
   } catch (e: any) {
     notifyError('保存通知设置失败', formatErrorMessage(e))
@@ -269,5 +200,6 @@ onMounted(loadAll)
 .muted {
   color: var(--nx-muted);
   font-size: 12px;
+  margin-top: 2px;
 }
 </style>

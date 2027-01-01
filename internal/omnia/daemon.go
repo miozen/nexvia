@@ -208,6 +208,9 @@ func (d *Daemon) Server() *ipc.Server {
 			"np_panel_mode":               d.handleNPPanelMode,
 			"np_panel_select":             d.handleNPPanelSelect,
 			"np_panel_test":               d.handleNPPanelTest,
+			"np_zashboard_status":         d.handleNPZashboardStatus,
+			"np_zashboard_install":        d.handleNPZashboardInstall,
+			"np_zashboard_runtime_meta":   d.handleNPZashboardRuntimeMeta,
 		},
 	}
 }
@@ -832,6 +835,58 @@ func (d *Daemon) handleNPPanelTest(ctx context.Context, peer ipc.PeerCred, req i
 		return nil, err
 	}
 	return map[string]any{"node": p.Node, "delay": ms, "backend": "clash"}, nil
+}
+
+func (d *Daemon) handleNPZashboardStatus(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	st := d.CoreMgr.GetZashboardStatus(d.DomainStore.BaseDir)
+	ps := d.CoreMgr.GetRuntimeSettings()
+	sb := d.Supervisor.Status()
+	return map[string]any{
+		"zashboard":          st,
+		"runtime_running":    sb.Running,
+		"clash_api_enabled":  ps.ClashAPIEnabled,
+		"clash_api_listen":   ps.ClashAPIListen,
+		"clash_api_secret_set": strings.TrimSpace(ps.ClashAPISecret) != "",
+	}, nil
+}
+
+func (d *Daemon) handleNPZashboardRuntimeMeta(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	st := d.CoreMgr.GetZashboardStatus(d.DomainStore.BaseDir)
+	ps := d.CoreMgr.GetRuntimeSettings()
+	sb := d.Supervisor.Status()
+	return map[string]any{
+		"installed":         st.Installed,
+		"dir":               st.Dir,
+		"clash_api_enabled": ps.ClashAPIEnabled,
+		"clash_api_listen":  ps.ClashAPIListen,
+		"clash_api_secret":  ps.ClashAPISecret,
+		"runtime_running":   sb.Running,
+	}, nil
+}
+
+func (d *Daemon) handleNPZashboardInstall(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		ZipBase64 string `json:"zip_base64"`
+	}
+	if len(req.Payload) > 0 {
+		_ = json.Unmarshal(req.Payload, &p)
+	}
+	if strings.TrimSpace(p.ZipBase64) != "" {
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(p.ZipBase64))
+		if err != nil {
+			return nil, fmt.Errorf("ZA 面板资源包 Base64 解码失败: %w", err)
+		}
+		st, err := d.CoreMgr.InstallZashboardFromZip(raw, d.DomainStore.BaseDir)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"zashboard": st, "message": "ZA 面板资源包已安装完成"}, nil
+	}
+	st, err := d.CoreMgr.InstallZashboardOnline(ctx, d.DomainStore.BaseDir, "")
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"zashboard": st, "message": "ZA 面板资源包已下载并安装完成"}, nil
 }
 
 func (d *Daemon) handleNPRuleSetsList(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -1541,7 +1596,7 @@ func (d *Daemon) handleConvertSubscription(ctx context.Context, peer ipc.PeerCre
 			return nil, err
 		}
 		if err := CheckWithSingBox(ctx, d.SingBoxBin, cfgBytes); err != nil {
-			return nil, fmt.Errorf("sing-box check converted outbounds failed: %w", err)
+			return nil, fmt.Errorf("sing-box 校验转换节点失败: %w", err)
 		}
 		checked = true
 	}
@@ -1799,14 +1854,14 @@ func (d *Daemon) handleSubscriptionFetch(ctx context.Context, peer ipc.PeerCred,
 		}
 	}
 	if idx < 0 {
-		return nil, fmt.Errorf("subscription %q not found", p.ID)
+		return nil, fmt.Errorf("未找到订阅源 %q", p.ID)
 	}
 	sub := ex.Subscriptions[idx]
 	raw, err := FetchRemoteURL(ctx, sub.URL, sub.OutboundMode, p.ProxyURL)
 	if err != nil {
 		ex.Subscriptions[idx].LastError = err.Error()
 		_ = d.Store.SaveExtra(ex)
-		return nil, fmt.Errorf("fetch subscription %s failed (last-good preserved): %w", sub.Name, err)
+		return nil, fmt.Errorf("拉取订阅 %s 失败（已保留上次可用快照）: %w", sub.Name, err)
 	}
 	opCfg := convert.OperatorConfig{
 		Deduplicate: ex.SubPolicy.Deduplicate || len(ex.SubPolicy.BannedKeywords) == 0,

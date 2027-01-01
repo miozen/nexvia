@@ -38,7 +38,7 @@
       <template #header>
         <div class="np-card-head">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-            <strong>main-profile.json 配置模板</strong>
+            <strong>基础配置模板</strong>
             <StatusBadge :tone="snapshot?.valid ? 'ok' : 'err'" :label="snapshot?.valid ? '结构校验通过' : '结构异常'" />
             <StatusBadge :tone="dirty ? 'warn' : 'ok'" :label="dirty ? '未保存修改' : '已同步'" />
             <span class="muted nx-mono">规则集 {{ declaredCount }} 项</span>

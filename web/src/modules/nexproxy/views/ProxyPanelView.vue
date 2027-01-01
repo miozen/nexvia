@@ -1,147 +1,219 @@
 <template>
-  <div class="np-panel" v-loading="loading">
-    <!-- 顶部工具栏（模式切换 + sing-box/Clash API 切换 + 分组筛选 + 搜索 + 刷新/展开/测速） -->
-    <el-card shadow="never" style="margin-bottom: 14px">
-      <div class="np-panel-bar">
-        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-          <StatusBadge
-            :tone="availableApis.length > 0 ? 'ok' : 'neutral'"
-            :label="availableApis.length > 0 ? (activeApi === 'singbox' ? 'sing-box API 在线' : 'Clash API 在线') : '代理接口未连接'"
-          />
+  <div class="np-panel">
+    <!-- 顶部面板模式切换（原生面板 / ZA 面板） -->
+    <el-tabs v-model="panelTab" class="np-panel-tabs" @tab-change="onPanelTabChange">
+      <el-tab-pane label="原生面板" name="native">
+        <div v-loading="loading">
+          <!-- 顶部工具栏（模式切换 + sing-box/Clash API 切换 + 分组筛选 + 搜索 + 刷新/展开/测速） -->
+          <el-card shadow="never" style="margin-bottom: 14px">
+            <div class="np-panel-bar">
+              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+                <StatusBadge
+                  :tone="availableApis.length > 0 ? 'ok' : 'neutral'"
+                  :label="availableApis.length > 0 ? (activeApi === 'singbox' ? 'sing-box API 在线' : 'Clash API 在线') : '代理接口未连接'"
+                />
 
-          <el-select
-            v-if="availableApis.length > 0"
-            v-model="mode"
-            size="small"
-            style="width: 100px"
-            :disabled="readonly || busy || modes.length === 0"
-            @change="changeMode"
-          >
-            <el-option
-              v-for="m in modeOptions"
-              :key="m.value"
-              :label="m.label"
-              :value="m.value"
-              :disabled="!m.available"
-            />
-          </el-select>
+                <el-select
+                  v-if="availableApis.length > 0"
+                  v-model="mode"
+                  size="small"
+                  style="width: 100px"
+                  :disabled="readonly || busy || modes.length === 0"
+                  @change="changeMode"
+                >
+                  <el-option
+                    v-for="m in modeOptions"
+                    :key="m.value"
+                    :label="m.label"
+                    :value="m.value"
+                    :disabled="!m.available"
+                  />
+                </el-select>
 
-          <el-select
-            v-if="availableApis.length > 1"
-            v-model="activeApi"
-            size="small"
-            style="width: 132px"
-            :disabled="busy"
-            @change="switchBackend"
-          >
-            <el-option label="sing-box API" value="singbox" />
-            <el-option label="Clash API" value="clash" />
-          </el-select>
+                <el-select
+                  v-if="availableApis.length > 1"
+                  v-model="activeApi"
+                  size="small"
+                  style="width: 132px"
+                  :disabled="busy"
+                  @change="switchBackend"
+                >
+                  <el-option label="sing-box API" value="singbox" />
+                  <el-option label="Clash API" value="clash" />
+                </el-select>
 
-          <el-radio-group v-if="availableApis.length > 0" v-model="category" size="small">
-            <el-radio-button value="all">全部</el-radio-button>
-            <el-radio-button value="policy">策略组</el-radio-button>
-            <el-radio-button value="node">节点组</el-radio-button>
-          </el-radio-group>
+                <el-radio-group v-if="availableApis.length > 0" v-model="category" size="small">
+                  <el-radio-button value="all">全部</el-radio-button>
+                  <el-radio-button value="policy">策略组</el-radio-button>
+                  <el-radio-button value="node">节点组</el-radio-button>
+                </el-radio-group>
 
-          <el-input
-            v-if="availableApis.length > 0"
-            v-model="keyword"
-            size="small"
-            clearable
-            placeholder="搜索节点或策略组..."
-            style="width: 190px"
-          />
-        </div>
+                <el-input
+                  v-if="availableApis.length > 0"
+                  v-model="keyword"
+                  size="small"
+                  clearable
+                  placeholder="搜索节点或策略组..."
+                  style="width: 190px"
+                />
+              </div>
 
-        <div style="display: flex; gap: 8px; flex-wrap: wrap">
-          <a
-            v-if="dashboardUrl"
-            :href="dashboardUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="el-button el-button--small"
-          >
-            打开 Zashboard
-          </a>
-          <el-button v-if="availableApis.length > 0" size="small" @click="toggleAllExpand">
-            {{ allExpanded ? '全部收起' : '全部展开' }}
-          </el-button>
-          <el-button size="small" :loading="loading" @click="loadPanel()">刷新</el-button>
-          <el-button
-            v-if="availableApis.length > 0"
-            size="small"
-            type="primary"
-            plain
-            :loading="testingAll"
-            @click="testAllGroups"
-          >
-            全部测速
-          </el-button>
-        </div>
-      </div>
-    </el-card>
-
-    <!-- 未启动 / 控制接口离线态：如实提示，绝不伪造 Proxy/Auto 假组 -->
-    <el-card v-if="availableApis.length === 0" shadow="never">
-      <el-empty :description="unavailableReason || '无法连接代理面板，请确认 sing-box 已运行并启用 sing-box API 或 Clash API。'">
-        <div style="display: flex; gap: 8px; justify-content: center">
-          <el-button size="small" @click="loadPanel()">重新检测</el-button>
-        </div>
-      </el-empty>
-    </el-card>
-
-    <el-empty v-else-if="filteredGroups.length === 0" description="暂无匹配的代理组" />
-
-    <!-- 双列卡片式代理组（与原版 panel.js 逻辑一致） -->
-    <div v-else class="np-group-grid">
-      <el-card v-for="g in filteredGroups" :key="g.name" shadow="never" class="np-group-card">
-        <template #header>
-          <div class="np-group-head" @click="toggleGroup(g.name)">
-            <div>
-              <div class="np-group-title">{{ g.name }}</div>
-              <div class="np-group-sub">
-                {{ g.type || '-' }} · {{ (g.all || []).length }} 项
-                <span v-if="g.now"> · 当前：<strong>{{ g.now }}</strong></span>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap">
+                <el-button v-if="availableApis.length > 0" size="small" @click="toggleAllExpand">
+                  {{ allExpanded ? '全部收起' : '全部展开' }}
+                </el-button>
+                <el-button size="small" :loading="loading" @click="loadPanel()">刷新</el-button>
+                <el-button
+                  v-if="availableApis.length > 0"
+                  size="small"
+                  type="primary"
+                  plain
+                  :loading="testingAll"
+                  @click="testAllGroups"
+                >
+                  全部测速
+                </el-button>
               </div>
             </div>
-            <div style="display: flex; gap: 6px; align-items: center" @click.stop>
-              <el-button size="small" link type="primary" :disabled="busy" @click="testGroup(g)">组测速</el-button>
-              <el-button size="small" link @click="toggleGroup(g.name)">{{ expanded[g.name] ? '收起' : '展开' }}</el-button>
-            </div>
-          </div>
-        </template>
+          </el-card>
 
-        <div v-if="expanded[g.name]" class="np-node-grid">
-          <div
-            v-for="opt in visibleOptions(g)"
-            :key="opt.name"
-            class="np-node-tile"
-            :class="{ active: g.now === opt.name, clickable: g.controllable && !readonly }"
-            @click="switchNode(g, opt.name)"
-          >
-            <div class="np-node-info">
-              <div class="np-node-name" :title="opt.name">{{ opt.name }}</div>
-              <div v-if="opt.type" class="np-node-type">{{ opt.type }}</div>
-            </div>
-            <button
-              type="button"
-              class="np-node-delay nx-mono"
-              :style="{ color: delayColor(resolvedDelay(opt)) }"
-              :disabled="busy"
-              @click.stop="testSingle(opt.name)"
-            >
-              {{ testingNodes[opt.name] ? '测速中' : delayLabel(resolvedDelay(opt)) }}
-            </button>
+          <!-- 未启动 / 控制接口离线态：如实提示，绝不伪造 Proxy/Auto 假组 -->
+          <el-card v-if="availableApis.length === 0" shadow="never">
+            <el-empty :description="unavailableReason || '无法连接代理面板，请确认 sing-box 已运行并启用 sing-box API 或 Clash API。'">
+              <div style="display: flex; gap: 8px; justify-content: center">
+                <el-button size="small" @click="loadPanel()">重新检测</el-button>
+              </div>
+            </el-empty>
+          </el-card>
+
+          <el-empty v-else-if="filteredGroups.length === 0" description="暂无匹配的代理组" />
+
+          <!-- 双列卡片式代理组 -->
+          <div v-else class="np-group-grid">
+            <el-card v-for="g in filteredGroups" :key="g.name" shadow="never" class="np-group-card">
+              <template #header>
+                <div class="np-group-head" @click="toggleGroup(g.name)">
+                  <div>
+                    <div class="np-group-title">{{ g.name }}</div>
+                    <div class="np-group-sub">
+                      {{ g.type || '-' }} · {{ (g.all || []).length }} 项
+                      <span v-if="g.now"> · 当前：<strong>{{ g.now }}</strong></span>
+                    </div>
+                  </div>
+                  <div style="display: flex; gap: 6px; align-items: center" @click.stop>
+                    <el-button size="small" link type="primary" :disabled="busy" @click="testGroup(g)">组测速</el-button>
+                    <el-button size="small" link @click="toggleGroup(g.name)">{{ expanded[g.name] ? '收起' : '展开' }}</el-button>
+                  </div>
+                </div>
+              </template>
+
+              <div v-if="expanded[g.name]" class="np-node-grid">
+                <div
+                  v-for="opt in visibleOptions(g)"
+                  :key="opt.name"
+                  class="np-node-tile"
+                  :class="{ active: g.now === opt.name, clickable: g.controllable && !readonly }"
+                  @click="switchNode(g, opt.name)"
+                >
+                  <div class="np-node-info">
+                    <div class="np-node-name" :title="opt.name">{{ opt.name }}</div>
+                    <div v-if="opt.type" class="np-node-type">{{ opt.type }}</div>
+                  </div>
+                  <button
+                    type="button"
+                    class="np-node-delay nx-mono"
+                    :style="{ color: delayColor(resolvedDelay(opt)) }"
+                    :disabled="busy"
+                    @click.stop="testSingle(opt.name)"
+                  >
+                    {{ testingNodes[opt.name] ? '测速中' : delayLabel(resolvedDelay(opt)) }}
+                  </button>
+                </div>
+              </div>
+            </el-card>
           </div>
         </div>
-      </el-card>
-    </div>
+      </el-tab-pane>
+
+      <el-tab-pane label="ZA 面板" name="zashboard">
+        <div v-loading="zaLoading" class="np-za-wrap">
+          <el-card shadow="never" style="margin-bottom: 10px">
+            <div class="np-panel-bar">
+              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+                <StatusBadge
+                  :tone="zaStatus?.zashboard?.installed ? 'ok' : 'warn'"
+                  :label="zaStatus?.zashboard?.installed ? 'ZA 面板已就绪' : 'ZA 面板未安装'"
+                />
+                <StatusBadge
+                  :tone="zaStatus?.runtime_running && zaStatus?.clash_api_enabled ? 'ok' : 'neutral'"
+                  :label="zaStatus?.runtime_running && zaStatus?.clash_api_enabled ? '同源反代在线' : '等待内核与 Clash API 启动'"
+                />
+                <span class="muted">通过 NexVia 同源鉴权反代连接本机接口，内网与穿透访问无需配置端口或密钥</span>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+                <el-button v-if="zaStatus?.zashboard?.installed" size="small" @click="reloadZaFrame">刷新面板</el-button>
+                <a
+                  v-if="zaStatus?.zashboard?.installed"
+                  :href="zaEmbedUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="el-button el-button--small"
+                >
+                  新窗口打开
+                </a>
+                <el-button
+                  size="small"
+                  type="primary"
+                  plain
+                  :disabled="readonly || zaInstalling"
+                  :loading="zaInstalling"
+                  @click="installZaOnline"
+                >
+                  {{ zaStatus?.zashboard?.installed ? '重新下载资源包' : '一键下载并启用' }}
+                </el-button>
+              </div>
+            </div>
+          </el-card>
+
+          <el-card v-if="!zaStatus?.zashboard?.installed" shadow="never">
+            <el-empty description="尚未检测到 ZA 面板（Zashboard v3.22.0）静态资源包。可一键在线下载，或离线上传 dist-sarasa-only.zip。">
+              <div style="display: flex; flex-direction: column; align-items: center; gap: 12px">
+                <div class="muted nx-mono">默认下载地址：{{ zaStatus?.zashboard?.download_url || 'https://github.com/Zephyruso/zashboard/releases/download/v3.22.0/dist-sarasa-only.zip' }}</div>
+                <div style="display: flex; gap: 10px; flex-wrap: wrap; justify-content: center">
+                  <el-button type="primary" size="small" :disabled="readonly || zaInstalling" :loading="zaInstalling" @click="installZaOnline">
+                    一键下载并启用 ZA 面板
+                  </el-button>
+                  <el-upload
+                    :show-file-list="false"
+                    :auto-upload="false"
+                    accept=".zip"
+                    :disabled="readonly || zaInstalling"
+                    :on-change="onZaZipSelected"
+                  >
+                    <el-button size="small" :disabled="readonly || zaInstalling">离线上传 ZIP 安装</el-button>
+                  </el-upload>
+                </div>
+              </div>
+            </el-empty>
+          </el-card>
+
+          <div v-else class="np-za-frame-box">
+            <iframe
+              :key="zaFrameKey"
+              :src="zaEmbedUrl"
+              class="np-za-frame"
+              title="ZA 代理面板"
+            />
+          </div>
+        </div>
+      </el-tab-pane>
+    </el-tabs>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import type { UploadFile } from 'element-plus'
 import { apiRequest, formatErrorMessage } from '../../../core/api'
 import { notifyError, notifySuccess } from '../../../core/notify'
 import StatusBadge from '../../../core/StatusBadge.vue'
@@ -164,12 +236,33 @@ interface LiveGroup {
 const props = defineProps<{ role?: string }>()
 const readonly = computed(() => props.role === 'readonly')
 
+const panelTab = ref<'native' | 'zashboard'>('native')
+const zaLoading = ref(false)
+const zaInstalling = ref(false)
+const zaStatus = ref<any>(null)
+const zaFrameKey = ref(0)
+
+const zaEmbedUrl = computed(() => {
+  if (typeof window === 'undefined') return '/api/v1/nexproxy/zashboard/'
+  const loc = window.location
+  const proto = loc.protocol === 'https:' ? 'https' : 'http'
+  const port = loc.port || (proto === 'https' ? '443' : '80')
+  const params = new URLSearchParams({
+    protocol: proto,
+    hostname: loc.hostname,
+    port,
+    secondaryPath: '/api/v1/nexproxy/clash-api',
+    disableUpgradeCore: '1',
+    disableTunMode: '1',
+  })
+  return `/api/v1/nexproxy/zashboard/#/setup?${params.toString()}`
+})
+
 const loading = ref(false)
 const busy = ref(false)
 const testingAll = ref(false)
 const availableApis = ref<string[]>([])
 const activeApi = ref('')
-const dashboardUrl = ref('')
 const unavailableReason = ref('')
 const mode = ref('')
 const modes = ref<string[]>([])
@@ -242,20 +335,80 @@ function delayColor(ms: number | null): string {
   return '#dc2626'
 }
 
+async function loadZaStatus() {
+  zaLoading.value = true
+  try {
+    zaStatus.value = await apiRequest<any>('/api/v1/nexproxy/zashboard/status')
+  } catch (e: any) {
+    notifyError('读取 ZA 面板状态失败', formatErrorMessage(e))
+  } finally {
+    zaLoading.value = false
+  }
+}
+
+function onPanelTabChange(name: string | number) {
+  if (name === 'zashboard') {
+    loadZaStatus()
+  }
+}
+
+function reloadZaFrame() {
+  zaFrameKey.value += 1
+}
+
+async function installZaOnline() {
+  zaInstalling.value = true
+  try {
+    const res = await apiRequest<any>('/api/v1/nexproxy/zashboard/install', { method: 'POST', body: '{}' })
+    notifySuccess('ZA 面板已就绪', res?.message || '')
+    await loadZaStatus()
+    zaFrameKey.value += 1
+  } catch (e: any) {
+    notifyError('下载安装 ZA 面板失败', formatErrorMessage(e))
+  } finally {
+    zaInstalling.value = false
+  }
+}
+
+function onZaZipSelected(file: UploadFile) {
+  const raw = file.raw as File | undefined
+  if (!raw) return
+  zaInstalling.value = true
+  const reader = new FileReader()
+  reader.onload = async () => {
+    try {
+      const s = String(reader.result || '')
+      const idx = s.indexOf(',')
+      const b64 = idx >= 0 ? s.slice(idx + 1) : s
+      const res = await apiRequest<any>('/api/v1/nexproxy/zashboard/install', {
+        method: 'POST',
+        body: JSON.stringify({ zip_base64: b64 }),
+      })
+      notifySuccess('ZA 面板离线安装完成', res?.message || '')
+      await loadZaStatus()
+      zaFrameKey.value += 1
+    } catch (e: any) {
+      notifyError('离线安装 ZA 面板失败', formatErrorMessage(e))
+    } finally {
+      zaInstalling.value = false
+    }
+  }
+  reader.onerror = () => {
+    zaInstalling.value = false
+    notifyError('读取本地压缩包失败')
+  }
+  reader.readAsDataURL(raw)
+}
+
 async function loadPanel(preferredBackend?: string) {
   loading.value = true
   try {
-    const [res, coreSt] = await Promise.all([
-      preferredBackend
-        ? apiRequest<any>('/api/v1/nexproxy/panel/state', {
-            method: 'POST',
-            body: JSON.stringify({ backend: preferredBackend }),
-          })
-        : apiRequest<any>('/api/v1/nexproxy/panel/state'),
-      apiRequest<any>('/api/v1/nexproxy/core/status').catch(() => null),
-    ])
-    const ps = coreSt?.panel_settings || coreSt?.core_settings || {}
-    dashboardUrl.value = ps.dashboard_enabled && ps.dashboard_url ? String(ps.dashboard_url) : ''
+    const res = preferredBackend
+      ? await apiRequest<any>('/api/v1/nexproxy/panel/state', {
+          method: 'POST',
+          body: JSON.stringify({ backend: preferredBackend }),
+        })
+      : await apiRequest<any>('/api/v1/nexproxy/panel/state')
     availableApis.value = res?.available_apis || []
     activeApi.value = res?.active_api || ''
     unavailableReason.value = res?.unavailable_reason || ''
@@ -437,5 +590,25 @@ onMounted(() => loadPanel())
   .np-group-grid {
     grid-template-columns: 1fr;
   }
+}
+.np-panel-tabs :deep(.el-tabs__header) {
+  margin-bottom: 12px;
+}
+.np-za-frame-box {
+  border: 1px solid var(--nx-border, #e2e8f0);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--nx-surface, #fff);
+}
+.np-za-frame {
+  display: block;
+  width: 100%;
+  min-height: 620px;
+  height: calc(100vh - 230px);
+  border: none;
+}
+.muted {
+  color: var(--nx-muted);
+  font-size: 12px;
 }
 </style>

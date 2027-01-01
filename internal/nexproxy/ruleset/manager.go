@@ -139,7 +139,7 @@ func (m *Manager) Save(item RuleSetItem) (RuleSetItem, error) {
 	item.Tag = strings.TrimSpace(item.Tag)
 	item.URL = strings.TrimSpace(item.URL)
 	if item.Tag == "" || strings.ContainsAny(item.Tag, "/\\ ") {
-		return RuleSetItem{}, fmt.Errorf("invalid ruleset tag %q", item.Tag)
+		return RuleSetItem{}, fmt.Errorf("规则集标识无效: %q", item.Tag)
 	}
 	u, err := url.Parse(item.URL)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
@@ -212,7 +212,7 @@ func (m *Manager) Sync(ctx context.Context, id, explicitProxyURL string) (RuleSe
 		}
 	}
 	if target == nil {
-		return RuleSetItem{}, fmt.Errorf("ruleset %q not found", id)
+		return RuleSetItem{}, fmt.Errorf("未找到规则集 %q", id)
 	}
 
 	proxyURL := strings.TrimSpace(explicitProxyURL)
@@ -249,7 +249,7 @@ func (m *Manager) Sync(ctx context.Context, id, explicitProxyURL string) (RuleSe
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return recordErr(fmt.Errorf("download ruleset failed: %w", err))
+		return recordErr(fmt.Errorf("下载规则集失败: %w", err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

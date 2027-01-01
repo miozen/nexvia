@@ -823,6 +823,30 @@ paths:
       responses:
         "200":
           description: Delay test result
+  /api/v1/nexproxy/zashboard/status:
+    get:
+      summary: Read Zashboard static asset status and local Clash API availability
+      responses:
+        "200":
+          description: Zashboard installation and runtime metadata
+  /api/v1/nexproxy/zashboard/install:
+    post:
+      summary: Download or upload and extract Zashboard dist zip into NexProxy data directory (superadmin/operator)
+      responses:
+        "200":
+          description: Updated Zashboard installation status
+  /api/v1/nexproxy/zashboard/:
+    get:
+      summary: Serve bundled or installed Zashboard static assets behind NexVia authentication
+      responses:
+        "200":
+          description: Static Zashboard asset
+  /api/v1/nexproxy/clash-api/:
+    get:
+      summary: Authenticated same-origin HTTP and WebSocket reverse proxy to local sing-box Clash API
+      responses:
+        "200":
+          description: Proxied Clash API response
   /api/v1/omnia/health:
     get:
       summary: Omnia UDS contract health report (PRO-01; 503 if not installed)

@@ -2,7 +2,7 @@
   <div class="np-subs" v-loading="loading">
     <!-- 1. 顶部全局操作栏 -->
     <div class="np-top-bar">
-      <div class="muted">管理远程订阅与本地节点源、区域分组矩阵、源级 DNS、过滤策略与节点快照。</div>
+      <div class="muted">管理远程订阅、本地节点、区域分组、源级 DNS 与过滤策略。</div>
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
         <el-select v-model="globalRefreshMode" size="small" style="width: 112px" :disabled="readonly">
           <el-option label="直连刷新" value="direct_wan" />
@@ -20,13 +20,13 @@
       </div>
     </div>
 
-    <!-- 2. 核心主表：订阅源区域矩阵 -->
+    <!-- 2. 核心主表：订阅源列表 -->
     <el-card shadow="never" style="margin-bottom: 14px">
       <template #header>
         <div class="np-card-head">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-            <strong>订阅源区域矩阵</strong>
-            <span class="muted">共 {{ subscriptions.length }} 个订阅源 · {{ totalNodes }} 个节点</span>
+            <strong>订阅源列表</strong>
+            <span class="muted">共 {{ subscriptions.length }} 个 · {{ totalNodes }} 个节点</span>
           </div>
           <el-button size="small" type="primary" plain :disabled="readonly" @click="openDrawer()">
             添加订阅源
@@ -35,19 +35,18 @@
       </template>
 
       <el-table :data="subscriptions" size="small" border empty-text="暂无订阅源，点击右上角「添加订阅源」添加远程订阅或本地节点">
-        <el-table-column label="名称" min-width="250">
+        <el-table-column label="名称" min-width="170">
           <template #default="{ row }">
-            <div class="np-src-name">{{ row.name }}</div>
-            <div class="np-src-sub">
-              <el-tag v-if="row.type === 'local'" size="small" type="primary" effect="dark">本地节点</el-tag>
-              <span v-else class="nx-mono muted" :title="row.url">{{ shortUrl(row.url) }}</span>
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
+              <span class="np-src-name">{{ row.name }}</span>
+              <el-tag v-if="row.type === 'local'" size="small" type="primary" effect="plain">本地</el-tag>
             </div>
             <div v-if="(row.dns && row.dns.mode && row.dns.mode !== 'none') || (row.operators || []).length > 0" class="np-src-badges">
               <el-tag v-if="row.dns && row.dns.mode && row.dns.mode !== 'none'" size="small" type="success" effect="plain">
                 {{ row.dns.mode === 'profile' ? `模板 DNS: ${row.dns.tag || '-'}` : `自建 DNS: ${row.dns.server || row.dns.tag || '-'}` }}
               </el-tag>
               <el-tag v-if="(row.operators || []).length > 0" size="small" type="warning" effect="plain">
-                {{ row.operators.length }} 算子
+                {{ row.operators.length }} 条规则
               </el-tag>
             </div>
             <div v-if="row.traffic && row.traffic.total_bytes > 0" class="muted nx-mono" style="margin-top: 2px">
@@ -57,7 +56,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="启用" width="58" align="center">
+        <el-table-column label="启用" width="50" align="center">
           <template #default="{ row }">
             <el-checkbox v-model="row.enabled" :disabled="readonly" />
           </template>
@@ -67,7 +66,7 @@
           v-for="reg in regionColumns"
           :key="reg"
           :label="regionLabel(reg)"
-          width="74"
+          width="62"
           align="center"
         >
           <template #default="{ row }">
@@ -79,13 +78,13 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="节点" width="64" align="right">
+        <el-table-column label="节点" width="56" align="right">
           <template #default="{ row }">
             <span class="nx-mono">{{ row.node_count || 0 }}</span>
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="244" align="right" fixed="right">
+        <el-table-column label="操作" width="210" align="right" fixed="right">
           <template #default="{ row }">
             <div class="np-row-ops">
               <el-button size="small" link @click="openDrawer(row)">编辑</el-button>
@@ -106,7 +105,7 @@
         <template #title>
           <div class="np-collapse-title">
             <strong>全局策略</strong>
-            <span class="muted">区域关键字、DNS 专用出站组、手动选择组、清洗规则与完整倍率过滤</span>
+            <span class="muted">区域关键字、DNS 专用节点组、手动选择组、节点清洗与倍率过滤</span>
           </div>
         </template>
 
@@ -133,11 +132,11 @@
               <el-button size="small" link :disabled="readonly" @click="restoreDefaultRegions">恢复出厂五区</el-button>
             </div>
 
-            <el-divider content-position="left">DNS 专用出站组（📡 dns-out）</el-divider>
+            <el-divider content-position="left">DNS 专用节点组（dns-out）</el-divider>
             <el-form :model="matrix.dns_urltest" label-width="110px" size="small" :disabled="readonly">
               <el-form-item label="启用">
                 <el-switch v-model="matrix.dns_urltest.enabled" />
-                <span class="muted" style="margin-left: 8px">接管模板中带 detour 的 DNS 服务器，关闭或无匹配时回退主选择器</span>
+                <span class="muted" style="margin-left: 8px">接管模板中指定出站策略（detour）的 DNS，关闭或无匹配时回退主选择器</span>
               </el-form-item>
               <el-form-item label="筛选关键词">
                 <el-input
@@ -171,7 +170,7 @@
 
           <!-- 右列 -->
           <el-card shadow="never">
-            <div class="np-sub-title">清洗与 URLTest</div>
+            <div class="np-sub-title">清洗与自动测速参数</div>
             <el-form :model="matrix" label-width="115px" size="small" :disabled="readonly">
               <el-form-item label="过滤关键字">
                 <el-input v-model="matrix.banned_keywords" type="textarea" :rows="2" placeholder="使用 | 分隔" />
@@ -389,42 +388,42 @@
         <template v-if="editForm.dns.mode === 'dedicated'">
           <template v-if="!dnsJsonMode">
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
-              <el-form-item label="DNS 标签 (tag)">
+              <el-form-item label="DNS 标签（tag）">
                 <el-input v-model="editForm.dns.tag" placeholder="留空自动生成" />
               </el-form-item>
-              <el-form-item label="协议类型 (type)">
+              <el-form-item label="协议类型（type）">
                 <el-select v-model="editForm.dns.type" style="width: 100%">
-                  <el-option label="DoH (https)" value="https" />
-                  <el-option label="DoT (tls)" value="tls" />
-                  <el-option label="UDP (udp)" value="udp" />
-                  <el-option label="TCP (tcp)" value="tcp" />
-                  <el-option label="DoQ (quic)" value="quic" />
-                  <el-option label="HTTP/3 (h3)" value="h3" />
+                  <el-option label="DoH（https）" value="https" />
+                  <el-option label="DoT（tls）" value="tls" />
+                  <el-option label="UDP（udp）" value="udp" />
+                  <el-option label="TCP（tcp）" value="tcp" />
+                  <el-option label="DoQ（quic）" value="quic" />
+                  <el-option label="HTTP/3（h3）" value="h3" />
                 </el-select>
               </el-form-item>
-              <el-form-item label="服务器地址 (server)">
+              <el-form-item label="服务器地址（server）">
                 <el-input v-model="editForm.dns.server" placeholder="doh.example.com 或 223.5.5.5" />
               </el-form-item>
-              <el-form-item label="服务端口 (port)">
+              <el-form-item label="服务端口（server_port）">
                 <el-input-number v-model="editForm.dns.server_port" :min="0" :max="65535" placeholder="默认" style="width: 100%" />
               </el-form-item>
-              <el-form-item label="请求路径 (path)">
+              <el-form-item label="请求路径（path）">
                 <el-input v-model="editForm.dns.path" placeholder="/dns-query" />
               </el-form-item>
-              <el-form-item label="出站连接 (detour)">
+              <el-form-item label="出站策略（detour）">
                 <el-input v-model="editForm.dns.detour" placeholder="留空直连" />
               </el-form-item>
-              <el-form-item label="前置解析器 (domain_resolver)">
+              <el-form-item label="解析器（domain_resolver）">
                 <el-select v-model="editForm.dns.domain_resolver" clearable allow-create filterable placeholder="如 Ali-DNS" style="width: 100%">
                   <el-option v-for="t in profileDnsTags" :key="t" :label="t" :value="t" />
                 </el-select>
               </el-form-item>
-              <el-form-item label="解析策略 (strategy)">
+              <el-form-item label="解析策略（strategy）">
                 <el-select v-model="editForm.dns.strategy" clearable placeholder="跟随全局" style="width: 100%">
-                  <el-option label="prefer_ipv4" value="prefer_ipv4" />
-                  <el-option label="prefer_ipv6" value="prefer_ipv6" />
-                  <el-option label="ipv4_only" value="ipv4_only" />
-                  <el-option label="ipv6_only" value="ipv6_only" />
+                  <el-option label="优先 IPv4（prefer_ipv4）" value="prefer_ipv4" />
+                  <el-option label="优先 IPv6（prefer_ipv6）" value="prefer_ipv6" />
+                  <el-option label="仅 IPv4（ipv4_only）" value="ipv4_only" />
+                  <el-option label="仅 IPv6（ipv6_only）" value="ipv6_only" />
                 </el-select>
               </el-form-item>
             </div>
@@ -440,14 +439,14 @@
           </template>
         </template>
 
-        <!-- 操作符管线（卡片 <-> 高级 JSON 切换 + 预设） -->
-        <el-divider content-position="left">操作符管线（有序执行）</el-divider>
+        <!-- 节点处理规则（卡片 <-> 高级 JSON 切换） -->
+        <el-divider content-position="left">节点处理规则（有序执行）</el-divider>
         <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap">
           <div style="display: flex; gap: 6px; flex-wrap: wrap">
             <el-button size="small" @click="addOperator('regex_filter')">+ 正则过滤</el-button>
             <el-button size="small" @click="addOperator('regex_rename')">+ 重命名</el-button>
-            <el-button size="small" @click="addOperator('flag')">+ 国旗</el-button>
-            <el-button size="small" @click="addOperator('sort')">+ 排序</el-button>
+            <el-button size="small" @click="addOperator('flag')">+ 自动国旗</el-button>
+            <el-button size="small" @click="addOperator('sort')">+ 节点排序</el-button>
           </div>
           <el-button size="small" link type="primary" @click="toggleOpsJsonMode">
             {{ opsJsonMode ? '切换卡片模式' : '切换高级 JSON' }}
@@ -455,10 +454,10 @@
         </div>
 
         <template v-if="!opsJsonMode">
-          <div v-if="editForm.operators.length === 0" class="muted" style="margin-bottom: 8px">暂无操作符，节点按原样保留。</div>
+          <div v-if="editForm.operators.length === 0" class="muted" style="margin-bottom: 8px">暂无处理规则，节点按原样保留。</div>
           <div v-for="(op, idx) in editForm.operators" :key="idx" class="np-op-item">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px">
-              <strong style="font-size: 12px">{{ idx + 1 }}. {{ op.type }}</strong>
+              <strong style="font-size: 12px">{{ idx + 1 }}. {{ operatorLabel(op.type) }}</strong>
               <el-button size="small" link type="danger" @click="editForm.operators.splice(idx, 1)">移除</el-button>
             </div>
             <div v-if="op.type === 'regex_filter'" style="display: flex; gap: 6px">
@@ -469,7 +468,7 @@
               <el-input v-model="op.pattern" size="small" placeholder="匹配正则" style="flex: 1" />
               <el-input v-model="op.replacement" size="small" placeholder="替换为" style="flex: 1" />
             </div>
-            <div v-else class="muted">自动应用 {{ op.type }} 规则</div>
+            <div v-else class="muted">自动应用「{{ operatorLabel(op.type) }}」</div>
           </div>
         </template>
         <template v-else>
@@ -902,6 +901,16 @@ function applyDnsPreset() {
   if (selectedDnsPreset.value === '') return
   const preset = dnsPresets[Number(selectedDnsPreset.value)]
   if (preset) dnsJsonText.value = JSON.stringify(preset.data, null, 2)
+}
+
+function operatorLabel(type: string): string {
+  const m: Record<string, string> = {
+    regex_filter: '正则过滤（regex_filter）',
+    regex_rename: '正则重命名（regex_rename）',
+    flag: '自动国旗（flag）',
+    sort: '节点排序（sort）',
+  }
+  return m[type] || type
 }
 
 function addOperator(type: string) {

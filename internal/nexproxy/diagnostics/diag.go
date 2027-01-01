@@ -205,17 +205,17 @@ func ProbeTUNReadiness(ctx context.Context, tunName string, runtimeRunning bool,
 	switch {
 	case !runtimeRunning:
 		rep.FaultLayer = "proxy_stopped"
-		rep.Summary = "代理核心未运行（基础路由器普通直连上网不受影响）"
+		rep.Summary = "代理内核未运行（基础路由器普通直连上网不受影响）"
 	case !clashReady:
 		rep.FaultLayer = "clash_api_unreachable"
-		rep.Summary = "代理进程运行中但 Clash API 控制面不可达"
+		rep.Summary = "代理内核运行中，但控制接口暂不可达"
 	case !rep.TUNPresent || !rep.TUNUp:
 		rep.FaultLayer = "tun_not_ready"
-		rep.Summary = fmt.Sprintf("TUN 接口 %s 未就绪或未 UP", tunName)
+		rep.Summary = fmt.Sprintf("TUN 接口 %s 未就绪或未启用", tunName)
 	default:
 		rep.Ready = true
 		rep.FaultLayer = "none"
-		rep.Summary = "代理核心、控制面与 TUN 接口均已就绪"
+		rep.Summary = "代理内核、控制接口与 TUN 接口均已就绪"
 	}
 	return rep
 }

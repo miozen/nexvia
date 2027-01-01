@@ -39,7 +39,7 @@
     </el-card>
 
     <!-- 当前生效配置只读查看弹窗 -->
-    <el-dialog v-model="configDialogOpen" title="当前生效运行配置（active.json）" width="78%" top="5vh">
+    <el-dialog v-model="configDialogOpen" title="当前生效配置" width="78%" top="5vh">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px">
         <span class="muted nx-mono">{{ activeConfigPath || '尚未生成运行配置' }}</span>
         <el-button size="small" link :disabled="!activeConfigText" @click="copyText(activeConfigText, '生效运行配置')">复制全部</el-button>
@@ -76,9 +76,10 @@ const activeConfigPath = ref('')
 const currentText = computed(() =>
   (logChannel.value === 'singbox' ? singboxLines.value : serviceLines.value).join('\n')
 )
-const currentSource = computed(() =>
-  logChannel.value === 'singbox' ? singboxSource.value : serviceSource.value
-)
+const currentSource = computed(() => {
+  const src = logChannel.value === 'singbox' ? singboxSource.value : serviceSource.value
+  return !src || src === 'none' ? '暂无' : src
+})
 const emptyHint = computed(() =>
   logChannel.value === 'singbox'
     ? '暂无 sing-box 内核日志（内核未启动或尚未产生输出）。'

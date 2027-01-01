@@ -326,7 +326,7 @@ func (m *Manager) Fetch(ctx context.Context, id, explicitProxyURL string) (Fetch
 		}
 	}
 	if target == nil {
-		return FetchResult{}, fmt.Errorf("subscription %q not found", id)
+		return FetchResult{}, fmt.Errorf("未找到订阅源 %q", id)
 	}
 
 	proxyURL := strings.TrimSpace(explicitProxyURL)
@@ -362,7 +362,7 @@ func (m *Manager) Fetch(ctx context.Context, id, explicitProxyURL string) (Fetch
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return recordFailure(fmt.Errorf("fetch via %s failed: %w", target.OutboundMode, err))
+		return recordFailure(fmt.Errorf("拉取订阅失败（%s）: %w", target.OutboundMode, err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -376,7 +376,7 @@ func (m *Manager) Fetch(ctx context.Context, id, explicitProxyURL string) (Fetch
 	traffic := convert.ParseSubscriptionUserinfo(resp.Header.Get("Subscription-Userinfo"))
 	rep, err := convert.RunPipeline(string(rawBytes), target.ID, target.Operators, false)
 	if err != nil {
-		return recordFailure(fmt.Errorf("convert failed (old snapshot preserved): %w", err))
+		return recordFailure(fmt.Errorf("订阅解析失败（已保留旧快照）: %w", err))
 	}
 	if rep.FinalCount == 0 {
 		return recordFailure(fmt.Errorf("subscription yielded 0 valid nodes after filtering (old snapshot preserved)"))

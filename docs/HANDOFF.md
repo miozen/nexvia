@@ -1,5 +1,14 @@
 # NexVia — HANDOFF
 
+## 2027-01-01 NexProxy ZA 面板同源内嵌反代、窄屏收口与全模块中文化检查点（WIP，独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：
+  - **ZA 面板（Zashboard `v3.22.0`）同源托管与鉴权反代**（`internal/nexproxy/coremgr/zashboard.go` + `cmd/nexvia-api/zashboard_proxy.go` + `ProxyPanelView.vue`）：保持侧栏 4 入口对称，在「代理面板」内提供 `原生面板` / `ZA 面板` 双页签；支持 `/api/v1/nexproxy/zashboard/` 静态托管（优先数据目录、回退 `/usr/share/nexproxy/zashboard` 随包内置目录）、`/api/v1/nexproxy/zashboard/install` 在线/离线 ZIP 解压安装，以及 `/api/v1/nexproxy/clash-api/` 同源鉴权 HTTP + WebSocket 反向代理（自动附带密钥、校验同源写入，内网与 Cloudflared 穿透免填密钥直接使用）；OpenAPI **225/225** 零差集。
+  - **订阅管理窄屏与标签收口**（`SubscriptionsView.vue`）：列表名称下不再平铺长 URL、压缩列宽适配窄屏、保留「手动选择组（🍭 手动选择）」、英文配置项统一为「中文名称（英文）」并中文化节点处理规则。
+  - **系统维护去重与全模块中文化**（`NotifyScheduleView.vue`、`LogsMaintenanceView.vue`、`TemplateView.vue`、`diagnostics/diag.go`、`subscription/manager.go`、`ruleset/manager.go`、`daemon.go`）：移除系统维护中重复的「资源定时调度」卡片，改为纯通知设置与独立清除令牌交互，统一前后端中文提示与零 `Omnia` 残留。
+- **固定双轨保护**：`nexvia-base09-test9-uefi-runtime` 与 `nexvia-base09-test8-uefi-runtime` 零干扰持续运行；未操作 N3710/J4125，未构建正式 ISO，未合入 `dev`。
+
 ## 2026-12-31 NexProxy 逐页源码核对与前后端业务能力全量对齐检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
