@@ -65,3 +65,14 @@ func TestParseAutoURIBase64ClashAndOperators(t *testing.T) {
 		t.Fatalf("expected SG flag on clash node, got %q", clashRep.Nodes[0].Name)
 	}
 }
+
+func TestConditionalFilterAndUnsupportedOperatorFailsClosed(t *testing.T) {
+	source := "trojan://pass@hk.example.com:443#HK\ntrojan://pass@jp.example.com:443#JP"
+	rep, err := RunPipeline(source, "sub", []OperatorSpec{{Type: "conditional_filter", Conditions: []OperatorCondition{{Field: "name", Op: "EQUALS", Value: "HK"}}}}, false)
+	if err != nil || rep.FinalCount != 1 || rep.Nodes[0].Name != "HK" {
+		t.Fatalf("conditional filter %+v %v", rep, err)
+	}
+	if _, err := RunPipeline(source, "sub", []OperatorSpec{{Type: "script"}}, false); err == nil {
+		t.Fatal("unsupported script silently ignored")
+	}
+}

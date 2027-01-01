@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -115,13 +118,107 @@ func DefaultOfficialRuleSets() []RuleSetItem {
 
 // Manager persists rule-set configs in rulesets.json and stores synced .srs artifacts in CacheDir.
 type Manager struct {
-	CacheDir string
-	Store    *storage.DomainStore
-	mu       sync.Mutex
+	CacheDir   string
+	SingBoxBin string
+	Store      *storage.DomainStore
+	mu         sync.Mutex
 }
 
 func NewManager(cacheDir string, ds *storage.DomainStore) *Manager {
 	return &Manager{CacheDir: cacheDir, Store: ds}
+}
+
+// VerifiedArtifact requires the exact bytes validated by the core during synchronization.
+func VerifiedArtifact(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 32<<20 {
+		return false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	marker, err := os.ReadFile(path + ".verified.sha256")
+	if err != nil {
+		return false
+	}
+	sum := sha256.Sum256(raw)
+	return strings.TrimSpace(string(marker)) == hex.EncodeToString(sum[:])
+}
+
+func (m *Manager) verifyArtifact(ctx context.Context, raw []byte, format string) error {
+	if len(raw) == 0 || len(raw) > 32<<20 {
+		return fmt.Errorf("invalid rule-set payload size")
+	}
+	if format == "source" {
+		var source struct {
+			Version int               `json:"version"`
+			Rules   []json.RawMessage `json:"rules"`
+		}
+		if err := json.Unmarshal(raw, &source); err != nil || source.Version <= 0 || source.Rules == nil {
+			return fmt.Errorf("invalid source rule-set")
+		}
+	}
+	bin := m.SingBoxBin
+	if bin == "" {
+		bin, _ = exec.LookPath("sing-box")
+	}
+	if bin == "" {
+		return fmt.Errorf("缺少 sing-box 内核，不能验证规则集")
+	}
+	dir, err := os.MkdirTemp("", "nexvia-rule-set-check-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	artifact := filepath.Join(dir, "artifact.srs")
+	if format == "source" {
+		artifact = filepath.Join(dir, "artifact.json")
+	}
+	if err := os.WriteFile(artifact, raw, 0600); err != nil {
+		return err
+	}
+	config := map[string]any{
+		"outbounds": []any{map[string]any{"type": "direct", "tag": "direct"}},
+		"route":     map[string]any{"rule_set": []any{map[string]any{"type": "local", "tag": "verify", "format": format, "path": artifact}}, "rules": []any{map[string]any{"rule_set": "verify", "action": "route", "outbound": "direct"}}},
+	}
+	data, err := json.Marshal(config)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		return err
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if output, err := exec.CommandContext(checkCtx, bin, "check", "-c", path).CombinedOutput(); err != nil {
+		return fmt.Errorf("规则集校验失败: %s", strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+func (m *Manager) saveVerifiedArtifact(path string, data []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	previous, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	hadPrevious := err == nil
+	if err := store.AtomicWriteFile(path, data, 0644); err != nil {
+		return err
+	}
+	sum := sha256.Sum256(data)
+	if err := store.AtomicWriteFile(path+".verified.sha256", []byte(hex.EncodeToString(sum[:])), 0600); err != nil {
+		var restoreErr error
+		if hadPrevious {
+			restoreErr = store.AtomicWriteFile(path, previous, 0644)
+		} else {
+			restoreErr = os.Remove(path)
+		}
+		return errors.Join(err, restoreErr)
+	}
+	return nil
 }
 
 func (m *Manager) loadDoc() rulesetsDoc {
@@ -272,7 +369,10 @@ func (m *Manager) Sync(ctx context.Context, id, explicitProxyURL string) (RuleSe
 		ext = ".json"
 	}
 	dest := filepath.Join(m.CacheDir, target.Tag+ext)
-	if err := store.AtomicWriteFile(dest, raw, 0o644); err != nil {
+	if err := m.verifyArtifact(ctx, raw, target.Format); err != nil {
+		return recordErr(err)
+	}
+	if err := m.saveVerifiedArtifact(dest, raw); err != nil {
 		return recordErr(err)
 	}
 
@@ -344,7 +444,7 @@ func (m *Manager) InventoryForTemplate(declared []profile.DeclaredRuleSet) Templ
 			URL:            d.URL,
 			DownloadDetour: d.DownloadDetour,
 		}
-		if fi, err := os.Lstat(lp); profile.ValidateRuleSetTag(d.Tag) == nil && err == nil && fi.Mode().IsRegular() && fi.Size() > 0 {
+		if fi, err := os.Lstat(lp); profile.ValidateRuleSetTag(d.Tag) == nil && err == nil && fi.Mode().IsRegular() && VerifiedArtifact(lp) {
 			st.Ready = true
 			st.LocalPath = lp
 			st.SizeBytes = fi.Size()
@@ -406,7 +506,10 @@ func (m *Manager) SyncTemplateRuleSet(ctx context.Context, d profile.DeclaredRul
 		ext = ".json"
 	}
 	dest := filepath.Join(m.CacheDir, d.Tag+ext)
-	if err := store.AtomicWriteFile(dest, raw, 0o644); err != nil {
+	if err := m.verifyArtifact(ctx, raw, d.Format); err != nil {
+		return TemplateRuleSetStatus{Tag: d.Tag}, err
+	}
+	if err := m.saveVerifiedArtifact(dest, raw); err != nil {
 		return TemplateRuleSetStatus{Tag: d.Tag, URL: d.URL}, err
 	}
 	return TemplateRuleSetStatus{

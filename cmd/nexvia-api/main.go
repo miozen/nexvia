@@ -300,7 +300,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/omnia/dns", s.handleOmniaDual("dns_get", "dns_save"))
 	mux.HandleFunc("/api/v1/omnia/diagnostics", s.handleOmniaDual("diagnostics", "diagnostics"))
 	mux.HandleFunc("/api/v1/omnia/notify", s.handleOmniaDual("notify_get", "notify_save"))
-	mux.HandleFunc("/api/v1/omnia/notify/test", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("notify_test")))
+	mux.HandleFunc("/api/v1/omnia/notify/test", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, func(w http.ResponseWriter, _ *http.Request, _ *auth.Session) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "通知统一由 NexVia 日志与告警配置"})
+	}))
 	mux.HandleFunc("/api/v1/omnia/backup", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyOmniaPost("backup_data")))
 	// NP-04: NexProxy extended business APIs (O01..O03)
 	mux.HandleFunc("/api/v1/omnia/subscriptions/delete", s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyOmniaPost("subscription_delete")))

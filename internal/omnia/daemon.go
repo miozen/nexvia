@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -60,6 +62,8 @@ type Daemon struct {
 
 func NewDaemon(sockPath, dataDir, singBoxBin string) *Daemon {
 	ds := npstore.NewDomainStore(filepath.Join(dataDir, "domains"))
+	rsManager := nprs.NewManager(filepath.Join(dataDir, "rulesets"), ds)
+	rsManager.SingBoxBin = singBoxBin
 	return &Daemon{
 		SocketPath:  sockPath,
 		SingBoxBin:  singBoxBin,
@@ -74,7 +78,7 @@ func NewDaemon(sockPath, dataDir, singBoxBin string) *Daemon {
 		SelMgr:      npsel.NewManager(ds),
 		ProfMgr:     npprof.NewManager(filepath.Join(dataDir, "profiles"), ds),
 		GenMgr:      npgen.NewManager(filepath.Join(dataDir, "generated"), ds),
-		RuleSetMgr:  nprs.NewManager(filepath.Join(dataDir, "rulesets"), ds),
+		RuleSetMgr:  rsManager,
 		SchedMgr:    npsched.NewManager(ds),
 		faultState:  contract.FaultNone,
 	}
@@ -212,6 +216,7 @@ func (d *Daemon) Server() *ipc.Server {
 			"np_panel_test":               d.handleNPPanelTest,
 			"np_zashboard_status":         d.handleNPZashboardStatus,
 			"np_zashboard_install":        d.handleNPZashboardInstall,
+			"np_notify_proxy_meta":        d.handleNotifyProxyMeta,
 			"np_zashboard_runtime_meta":   d.handleNPZashboardRuntimeMeta,
 		},
 	}
@@ -469,17 +474,29 @@ func (d *Daemon) handleNPOpsCheck(ctx context.Context, peer ipc.PeerCred, req ip
 	return map[string]any{"valid": true, "checked_by_singbox": checked, "output": checkOut}, nil
 }
 
-func (d *Daemon) restartRuntimeHook(ctx context.Context, activePath string) error {
-	sb := d.Supervisor.Status()
-	if !sb.Running || !sb.BinaryPresent {
-		return nil
+// Capture the intended running state before any mutation so recovery can restart a stopped process.
+func (d *Daemon) runtimeRestartHook() func(context.Context, string) error {
+	shouldRun := d.Supervisor.Status().Running
+	return func(ctx context.Context, path string) error {
+		if !shouldRun {
+			return nil
+		}
+		return d.Supervisor.Start(ctx, path)
 	}
-	d.Supervisor.Stop()
-	return d.Supervisor.Start(ctx, activePath)
+}
+
+func (d *Daemon) activeConfigPath() string {
+	if d.GenMgr != nil {
+		status := d.GenMgr.Status()
+		if status.ActiveExists {
+			return status.ActivePath
+		}
+	}
+	return filepath.Join(d.Store.DataDir, "active_profile.json")
 }
 
 func (d *Daemon) handleNPOpsApply(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	st, err := d.GenMgr.ApplyCandidate(ctx, d.SingBoxBin, d.restartRuntimeHook)
+	st, err := d.GenMgr.ApplyCandidate(ctx, d.SingBoxBin, d.runtimeRestartHook())
 	if err != nil {
 		return nil, err
 	}
@@ -487,7 +504,7 @@ func (d *Daemon) handleNPOpsApply(ctx context.Context, peer ipc.PeerCred, req ip
 }
 
 func (d *Daemon) handleNPOpsOneClick(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	out, st, err := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, d.restartRuntimeHook)
+	out, st, err := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, d.runtimeRestartHook())
 	if err != nil {
 		return nil, err
 	}
@@ -495,7 +512,7 @@ func (d *Daemon) handleNPOpsOneClick(ctx context.Context, peer ipc.PeerCred, req
 }
 
 func (d *Daemon) handleNPOpsRollback(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	st, err := d.GenMgr.Rollback(ctx, d.restartRuntimeHook)
+	st, err := d.GenMgr.Rollback(ctx, d.runtimeRestartHook())
 	if err != nil {
 		return nil, err
 	}
@@ -593,12 +610,13 @@ func (d *Daemon) handleNPCoreUpgrade(ctx context.Context, peer ipc.PeerCred, req
 	if err != nil {
 		return nil, fmt.Errorf("内核二进制 Base64 解码失败: %w", err)
 	}
-	res, err := d.CoreMgr.UpgradeBinaryFromBytes(ctx, raw, d.GenMgr.Status().ActivePath, p.SHA256)
+	restart := d.runtimeRestartHook()
+	res, err := d.CoreMgr.UpgradeBinaryFromBytes(ctx, raw, d.activeConfigPath(), p.SHA256)
 	if err != nil {
 		return nil, err
 	}
-	if d.Supervisor.Status().Running && d.GenMgr.Status().ActivePath != "" {
-		_ = d.restartRuntimeHook(ctx, d.GenMgr.Status().ActivePath)
+	if err := d.restartCoreOrRollback(ctx, restart); err != nil {
+		return nil, err
 	}
 	return res, nil
 }
@@ -617,7 +635,8 @@ func (d *Daemon) handleNPCoreUpgradeOnline(ctx context.Context, peer ipc.PeerCre
 		}
 		return map[string]any{"release": rel}, nil
 	}
-	res, rel, err := d.CoreMgr.UpgradeOnline(ctx, d.GenMgr.Status().ActivePath, "")
+	restart := d.runtimeRestartHook()
+	res, rel, err := d.CoreMgr.UpgradeOnline(ctx, d.activeConfigPath(), "")
 	if err != nil {
 		status := "fail"
 		headline := "sing-box 内核在线更新失败"
@@ -634,8 +653,8 @@ func (d *Daemon) handleNPCoreUpgradeOnline(ctx context.Context, peer ipc.PeerCre
 		})
 		return nil, err
 	}
-	if d.Supervisor.Status().Running && d.GenMgr.Status().ActivePath != "" {
-		_ = d.restartRuntimeHook(ctx, d.GenMgr.Status().ActivePath)
+	if err := d.restartCoreOrRollback(ctx, restart); err != nil {
+		return nil, err
 	}
 	d.dispatchUnifiedNotify(ctx, notify.Event{
 		Category:  "proxy.core",
@@ -649,8 +668,31 @@ func (d *Daemon) handleNPCoreUpgradeOnline(ctx context.Context, peer ipc.PeerCre
 	return map[string]any{"result": res, "release": rel, "message": res.Message}, nil
 }
 
+func (d *Daemon) restartCoreOrRollback(ctx context.Context, restart func(context.Context, string) error) error {
+	if err := restart(ctx, d.activeConfigPath()); err != nil {
+		recoveryCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if _, rbErr := d.CoreMgr.RollbackBinary(recoveryCtx); rbErr != nil {
+			return errors.Join(err, fmt.Errorf("内核回退失败: %w", rbErr))
+		}
+		if rbErr := restart(recoveryCtx, d.activeConfigPath()); rbErr != nil {
+			return errors.Join(err, fmt.Errorf("旧内核运行恢复失败: %w", rbErr))
+		}
+		return fmt.Errorf("新内核运行失败，已恢复旧内核: %w", err)
+	}
+	return nil
+}
+
 func (d *Daemon) handleNPCoreRollback(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	return d.CoreMgr.RollbackBinary(ctx)
+	restart := d.runtimeRestartHook()
+	res, err := d.CoreMgr.RollbackBinary(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := restart(ctx, d.activeConfigPath()); err != nil {
+		return nil, fmt.Errorf("回退文件已恢复但启动失败: %w", err)
+	}
+	return res, nil
 }
 
 func (d *Daemon) handleNPOverviewMetrics(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -862,6 +904,45 @@ func (d *Daemon) handleNPPanelTest(ctx context.Context, peer ipc.PeerCred, req i
 	return map[string]any{"node": p.Node, "delay": ms, "backend": "clash"}, nil
 }
 
+// handleNotifyProxyMeta exposes only the verified running configuration's strict mixed endpoint.
+func (d *Daemon) handleNotifyProxyMeta(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	st := d.Supervisor.Status()
+	if !st.Running || st.ConfigPath == "" {
+		return nil, fmt.Errorf("strict proxy unavailable")
+	}
+	raw, err := os.ReadFile(st.ConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	var cfg struct {
+		Inbounds []struct {
+			Type   string `json:"type"`
+			Tag    string `json:"tag"`
+			Listen string `json:"listen"`
+			Port   int    `json:"listen_port"`
+		} `json:"inbounds"`
+		Route struct {
+			Rules []struct {
+				Inbound  string `json:"inbound"`
+				Action   string `json:"action"`
+				Outbound string `json:"outbound"`
+			} `json:"rules"`
+		} `json:"route"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return nil, err
+	}
+	if len(cfg.Route.Rules) == 0 || cfg.Route.Rules[0].Action != "route" || cfg.Route.Rules[0].Outbound == "" {
+		return nil, fmt.Errorf("strict proxy route unavailable")
+	}
+	for _, in := range cfg.Inbounds {
+		if in.Type == "mixed" && in.Listen == "127.0.0.1" && in.Port == 7890 && in.Tag == cfg.Route.Rules[0].Inbound {
+			return map[string]string{"proxy_url": "http://127.0.0.1:7890"}, nil
+		}
+	}
+	return nil, fmt.Errorf("strict proxy endpoint unavailable")
+}
+
 func (d *Daemon) handleNPZashboardStatus(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 	st := d.CoreMgr.GetZashboardStatus(d.DomainStore.BaseDir)
 	ps := d.CoreMgr.GetRuntimeSettings()
@@ -1058,7 +1139,15 @@ func (d *Daemon) dispatchUnifiedNotify(ctx context.Context, ev notify.Event) {
 	if err != nil {
 		return
 	}
-	_, _ = ipc.Call(ctlSock, ipc.Request{Action: "ops_notify_dispatch", Payload: raw}, 15*time.Second)
+	resp, callErr := ipc.Call(ctlSock, ipc.Request{Action: "ops_notify_dispatch", Payload: raw}, 25*time.Second)
+	if callErr != nil || !resp.OK {
+		log.Printf("unified notification dispatch failed: category=%s", ev.Category)
+		return
+	}
+	var result notify.DispatchResult
+	if err := json.Unmarshal(resp.Data, &result); err != nil || (!result.Sent && !result.Accepted && !result.Skipped) {
+		log.Printf("unified notification not delivered: category=%s", ev.Category)
+	}
 }
 
 func (d *Daemon) ExecuteScheduledTask(ctx context.Context, taskType string) (string, any, error) {
@@ -1090,7 +1179,7 @@ func (d *Daemon) ExecuteScheduledTask(ctx context.Context, taskType string) (str
 			taskFailed = failCnt > 0
 			summary = fmt.Sprintf("订阅刷新完成：成功 %d / 失败 %d", okCnt, failCnt)
 			if cfg.AutoApplyOnChange && okCnt > 0 {
-				if _, _, aErr := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, d.restartRuntimeHook); aErr == nil {
+				if _, _, aErr := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, d.runtimeRestartHook()); aErr == nil {
 					autoApplyStatus = "成功"
 					stageText = "配置已生成、校验并应用"
 					verifyText = "通过"
@@ -1121,7 +1210,7 @@ func (d *Daemon) ExecuteScheduledTask(ctx context.Context, taskType string) (str
 			taskFailed = failCnt > 0
 			summary = fmt.Sprintf("规则集同步完成：成功 %d / 失败 %d", okCnt, failCnt)
 			if cfg.AutoApplyOnChange && okCnt > 0 {
-				if _, _, aErr := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, d.restartRuntimeHook); aErr == nil {
+				if _, _, aErr := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, d.runtimeRestartHook()); aErr == nil {
 					autoApplyStatus = "成功"
 					stageText = "稳定运行验证成功"
 					verifyText = "通过"
@@ -1242,20 +1331,15 @@ func (d *Daemon) handleNPScheduleRun(ctx context.Context, peer ipc.PeerCred, req
 }
 
 func (d *Daemon) handleNPNotifyGet(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	return d.SchedMgr.GetNotifyMasked(), nil
+	return nil, fmt.Errorf("通知统一由 NexVia 日志与告警配置")
 }
 
 func (d *Daemon) handleNPNotifySave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	var cfg npsched.NotifyConfig
-	if err := json.Unmarshal(req.Payload, &cfg); err != nil {
-		return nil, err
-	}
-	return d.SchedMgr.SaveNotify(cfg)
+	return nil, fmt.Errorf("通知统一由 NexVia 日志与告警配置")
 }
 
 func (d *Daemon) handleNPNotifyTest(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	sent, reason := d.SchedMgr.SendNotification(ctx, "manual-test", "NexProxy 测试通知", "这是一条来自 NexVia 代理服务的连通性测试消息。", "", true)
-	return map[string]any{"sent": sent, "reason": reason}, nil
+	return nil, fmt.Errorf("通知统一由 NexVia 日志与告警配置")
 }
 
 func (d *Daemon) handleNPProfileStatus(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -1267,7 +1351,7 @@ func (d *Daemon) handleNPProfileCompile(ctx context.Context, peer ipc.PeerCred, 
 }
 
 func (d *Daemon) handleNPProfileApply(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	out, st, err := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, nil)
+	out, st, err := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, d.runtimeRestartHook())
 	if err != nil {
 		return nil, err
 	}
@@ -1279,7 +1363,7 @@ func (d *Daemon) handleNPProfileApply(ctx context.Context, peer ipc.PeerCred, re
 }
 
 func (d *Daemon) handleNPProfileRollback(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	st, err := d.GenMgr.Rollback(ctx, nil)
+	st, err := d.GenMgr.Rollback(ctx, d.runtimeRestartHook())
 	if err != nil {
 		return nil, err
 	}
@@ -1776,6 +1860,9 @@ func (d *Daemon) handleProfileSave(ctx context.Context, peer ipc.PeerCred, req i
 }
 
 func (d *Daemon) handleProfileActivate(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	if d.GenMgr != nil && d.GenMgr.Status().ActiveExists {
+		return nil, fmt.Errorf("模板配置已生效，请通过 NexProxy 模板入口操作")
+	}
 	var p struct {
 		ID string `json:"id"`
 	}
@@ -1894,7 +1981,7 @@ func (d *Daemon) handleSingBoxControl(ctx context.Context, peer ipc.PeerCred, re
 		d.Supervisor.Stop()
 		return map[string]any{"action": p.Action, "singbox": d.Supervisor.Status()}, nil
 	case "start", "reload":
-		activeCfg := filepath.Join(d.Store.DataDir, "active_profile.json")
+		activeCfg := d.activeConfigPath()
 		if err := d.Supervisor.Start(ctx, activeCfg); err != nil {
 			return nil, err
 		}
@@ -2100,33 +2187,11 @@ func (d *Daemon) handleDNSSave(ctx context.Context, peer ipc.PeerCred, req ipc.R
 }
 
 func (d *Daemon) handleNotifyGet(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	cfg := d.Store.LoadExtra().Notify
-	if cfg.TelegramBotToken != "" {
-		cfg.TelegramBotToken = "***CONFIGURED***"
-	}
-	return cfg, nil
+	return nil, fmt.Errorf("通知统一由 NexVia 日志与告警配置")
 }
 
 func (d *Daemon) handleNotifySave(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	var cfg OmniaNotifyConfig
-	if err := json.Unmarshal(req.Payload, &cfg); err != nil {
-		return nil, err
-	}
-	ex := d.Store.LoadExtra()
-	if cfg.TelegramBotToken == "***CONFIGURED***" {
-		cfg.TelegramBotToken = ex.Notify.TelegramBotToken
-	} else if cfg.TelegramBotToken == "__CLEAR__" {
-		cfg.TelegramBotToken = ""
-	}
-	ex.Notify = cfg
-	if err := d.Store.SaveExtra(ex); err != nil {
-		return nil, err
-	}
-	masked := ex.Notify
-	if masked.TelegramBotToken != "" {
-		masked.TelegramBotToken = "***CONFIGURED***"
-	}
-	return masked, nil
+	return nil, fmt.Errorf("通知统一由 NexVia 日志与告警配置")
 }
 
 func (d *Daemon) handleNotifyTest(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

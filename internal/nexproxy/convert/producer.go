@@ -14,6 +14,9 @@ type PipelineReport struct {
 
 // RunPipeline parses raw subscription text, runs ordered operators, and compiles sing-box outbounds.
 func RunPipeline(raw, source string, ops []OperatorSpec, includeOutbounds bool) (PipelineReport, error) {
+	if err := ValidateOperators(ops); err != nil {
+		return PipelineReport{}, err
+	}
 	format, parsed, skipped, err := ParseAuto(raw, source)
 	if err != nil {
 		return PipelineReport{}, err

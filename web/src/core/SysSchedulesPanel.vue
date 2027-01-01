@@ -165,6 +165,9 @@
           </el-select>
         </el-form-item>
 
+        <el-form-item v-if="draft.action === 'sys.backup'" label="自动备份密钥（留空保留已设置密钥）">
+          <el-input v-model="backupPassphrase" type="password" show-password :disabled="role !== 'superadmin'" placeholder="至少 8 个字符" />
+        </el-form-item>
         <el-form-item v-if="draft.action === 'net.wan_redial'" label="目标 WAN 接口">
           <el-input v-model="draft.target" placeholder="例如 wan1" />
         </el-form-item>
@@ -248,6 +251,7 @@ const tasks = ref<any[]>([])
 const history = ref<any[]>([])
 const componentTasks = ref<any[]>([])
 const drawerOpen = ref(false)
+const backupPassphrase = ref('')
 
 const weekdayOpts = [
   { val: 1, label: '周一' },
@@ -297,6 +301,8 @@ function statusLabel(s: string): string {
     fail: '失败',
     skipped: '已跳过',
     running: '运行中',
+    submitted: '请求已提交',
+    unknown: '结果待核对',
   }
   return m[s] || s
 }
@@ -353,6 +359,7 @@ async function loadAll() {
 }
 
 function openDrawer(row?: any) {
+  backupPassphrase.value = ''
   if (row) {
     Object.assign(draft, {
       id: row.id || '',
@@ -415,17 +422,18 @@ async function authorizeDisruptive(disruptive: boolean): Promise<string | undefi
 
 async function saveDraft() {
   const previous = tasks.value.find(row => row.id === draft.id)
-  const password = await authorizeDisruptive(isDisruptiveAction(draft.action) || !!previous?.disruptive)
+  const password = await authorizeDisruptive(isDisruptiveAction(draft.action) || !!previous?.disruptive || !!backupPassphrase.value)
   if (password === undefined) return
   saving.value = true
   try {
     const res = await apiRequest<any>('/api/v1/system/schedules', {
       method: 'POST',
-      body: JSON.stringify({ ...draft, reauth_password: password }),
+      body: JSON.stringify({ ...draft, reauth_password: password, backup_passphrase: backupPassphrase.value }),
     })
     tasks.value = res?.tasks || tasks.value
     history.value = res?.history || history.value
     drawerOpen.value = false
+    backupPassphrase.value = ''
     notifySuccess('计划任务已保存')
   } catch (e: any) {
     notifyError('保存计划任务失败', formatErrorMessage(e))
@@ -471,7 +479,13 @@ async function runNow(row: any) {
     })
     tasks.value = res?.tasks || tasks.value
     history.value = res?.history || history.value
-    notifySuccess(`「${row.name}」执行完成`, res?.record?.message || '')
+    if (res?.record?.status === 'skipped') {
+      notifyError(`「${row.name}」已跳过`, res.record.message || '')
+    } else if (res?.record?.status === 'ok' || res?.record?.status === 'submitted') {
+      notifySuccess(`「${row.name}」执行结果`, res.record.message || '')
+    } else {
+      notifyError(`「${row.name}」执行状态异常`, res?.record?.message || '')
+    }
   } catch (e: any) {
     notifyError(`执行「${row.name}」失败`, formatErrorMessage(e))
     await loadAll()

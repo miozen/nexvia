@@ -27,6 +27,9 @@ func wanSessionInterface(w domain.WANConfig) string {
 	return w.Interface
 }
 
+// WANSessionInterface returns the managed data-plane interface for a WAN.
+func WANSessionInterface(w domain.WANConfig) string { return wanSessionInterface(w) }
+
 func orderedWANs(cfg domain.BaseConfig) []domain.WANConfig {
 	if len(cfg.WANs) == 0 {
 		return nil

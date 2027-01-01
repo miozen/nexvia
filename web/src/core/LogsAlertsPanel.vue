@@ -293,7 +293,7 @@
           <span>ⓘ</span>
           <div>
             最近投递：<span class="nx-mono">{{ formatLocalDateTime(notifyForm.last_attempt_at) }}</span>
-            · 状态：<strong>{{ notifyForm.last_sent ? '已送达' : '失败' }}</strong>
+            · 状态：<strong>{{ notifyForm.last_sent ? '已送达' : (notifyForm.last_accepted ? '网关已接受，待投递' : '失败') }}</strong>
             <span v-if="notifyForm.last_channel"> · 渠道：{{ notifyForm.last_channel }}</span>
             <span v-if="notifyForm.last_reason">（{{ notifyForm.last_reason }}）</span>
           </div>
@@ -361,6 +361,7 @@ const notifyForm = reactive({
   proxy_core_events: true,
   last_attempt_at: '',
   last_sent: false,
+  last_accepted: false,
   last_channel: '',
   last_job_id: '',
   last_reason: '',
@@ -511,6 +512,8 @@ async function testNotify() {
       if (res?.notify_channel) applyNotifyResponse(res.notify_channel)
       if (res?.delivered || res?.result?.sent) {
         notifySuccess('测试通知已送达', res?.result?.reason || '')
+      } else if (res?.accepted || res?.result?.accepted) {
+        notifySuccess('网关已接受，等待实际投递', res?.result?.reason || '')
       } else {
         notifyError('测试通知未送达', res?.result?.reason || '请检查渠道配置与出站设置')
       }

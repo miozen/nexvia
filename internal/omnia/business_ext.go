@@ -332,6 +332,9 @@ func (d *Daemon) handleConfigGenerate(ctx context.Context, peer ipc.PeerCred, re
 
 // handleConfigRollback atomically restores the unified active_profile.prev.json -> active_profile.json (AUD-P1-005).
 func (d *Daemon) handleConfigRollback(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	if d.GenMgr != nil && d.GenMgr.Status().ActiveExists {
+		return d.GenMgr.Rollback(ctx, d.runtimeRestartHook())
+	}
 	prevPath := filepath.Join(d.Store.DataDir, "active_profile.prev.json")
 	activePath := filepath.Join(d.Store.DataDir, "active_profile.json")
 	b, err := os.ReadFile(prevPath)

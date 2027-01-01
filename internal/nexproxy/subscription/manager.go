@@ -2,10 +2,12 @@ package subscription
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -77,12 +79,13 @@ type FetchResult struct {
 
 // Manager owns subscription CRUD, strict-outbound fetching, conversion, and fail-safe node snapshots.
 type Manager struct {
-	Store *storage.DomainStore
-	mu    sync.Mutex
+	Store    *storage.DomainStore
+	mu       sync.Mutex
+	fetching map[string]bool
 }
 
 func NewManager(ds *storage.DomainStore) *Manager {
-	return &Manager{Store: ds}
+	return &Manager{Store: ds, fetching: make(map[string]bool)}
 }
 
 func (m *Manager) List() ([]Subscription, error) {
@@ -126,6 +129,9 @@ func (m *Manager) Save(sub Subscription) (Subscription, error) {
 	}
 
 	var localNodes []convert.NodeIR
+	if err := convert.ValidateOperators(sub.Operators); err != nil {
+		return Subscription{}, err
+	}
 	var localFmt string
 	if sub.Type == "local" && strings.TrimSpace(sub.Payload) != "" {
 		rep, err := convert.RunPipeline(sub.Payload, sub.ID, sub.Operators, false)
@@ -261,12 +267,12 @@ func (m *Manager) TestSource(ctx context.Context, typ, rawURL, payload, ua, outb
 		return nil, err
 	}
 	return map[string]any{
-		"ok":          true,
-		"latency_ms":  time.Since(start).Milliseconds(),
-		"format":      rep.Format,
-		"node_count":  rep.FinalCount,
-		"traffic":     convert.ParseSubscriptionUserinfo(resp.Header.Get("Subscription-Userinfo")),
-		"nodes":       rep.Nodes,
+		"ok":         true,
+		"latency_ms": time.Since(start).Milliseconds(),
+		"format":     rep.Format,
+		"node_count": rep.FinalCount,
+		"traffic":    convert.ParseSubscriptionUserinfo(resp.Header.Get("Subscription-Userinfo")),
+		"nodes":      rep.Nodes,
 	}, nil
 }
 
@@ -313,6 +319,18 @@ func (m *Manager) ListAllNodes() []convert.NodeIR {
 // Fetch pulls a subscription using strict outbound isolation, parses Subscription-Userinfo,
 // runs the native conversion pipeline, and retains the previous good snapshot on any failure.
 func (m *Manager) Fetch(ctx context.Context, id, explicitProxyURL string) (FetchResult, error) {
+	m.mu.Lock()
+	if m.fetching == nil {
+		m.fetching = make(map[string]bool)
+	}
+	if m.fetching[id] {
+		m.mu.Unlock()
+		return FetchResult{}, fmt.Errorf("订阅源已在刷新")
+	}
+	m.fetching[id] = true
+	m.mu.Unlock()
+	defer func() { m.mu.Lock(); delete(m.fetching, id); m.mu.Unlock() }()
+
 	subs, err := m.List()
 	if err != nil {
 		return FetchResult{}, err
@@ -382,20 +400,35 @@ func (m *Manager) Fetch(ctx context.Context, id, explicitProxyURL string) (Fetch
 		return recordFailure(fmt.Errorf("subscription yielded 0 valid nodes after filtering (old snapshot preserved)"))
 	}
 
-	// Atomically persist new node snapshot for this subscription only.
+	// Publish only if the source configuration still matches the fetched request.
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	var doc subsDoc
+	if _, err := m.Store.Load("subscriptions", &doc); err != nil {
+		return FetchResult{}, err
+	}
+	index := -1
+	for i, current := range doc.Subscriptions {
+		if current.ID == target.ID && subscriptionConfigEqual(current, *target) {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return FetchResult{KeptOldBackup: true}, fmt.Errorf("订阅配置已变化，拒绝发布过期刷新快照")
+	}
 	var snap nodesSnapshotDoc
-	_, _ = m.Store.Load("nodes_snapshot", &snap)
+	if _, err := m.Store.Load("nodes_snapshot", &snap); err != nil {
+		return FetchResult{}, err
+	}
 	if snap.BySource == nil {
 		snap.BySource = map[string][]convert.NodeIR{}
 	}
+	oldNodes, hadOld := snap.BySource[target.ID]
 	snap.BySource[target.ID] = rep.Nodes
-	saveSnapErr := m.Store.Save("nodes_snapshot", snap)
-	m.mu.Unlock()
-	if saveSnapErr != nil {
-		return recordFailure(saveSnapErr)
+	if err := m.Store.Save("nodes_snapshot", snap); err != nil {
+		return FetchResult{KeptOldBackup: true}, err
 	}
-
 	target.NodeCount = rep.FinalCount
 	target.LastFormat = rep.Format
 	target.LastStatus = "ok"
@@ -404,7 +437,16 @@ func (m *Manager) Fetch(ctx context.Context, id, explicitProxyURL string) (Fetch
 	if traffic != nil {
 		target.Traffic = traffic
 	}
-	_ = m.updateTelemetry(*target)
+	doc.Subscriptions[index] = *target
+	if err := m.Store.Save("subscriptions", doc); err != nil {
+		if hadOld {
+			snap.BySource[target.ID] = oldNodes
+		} else {
+			delete(snap.BySource, target.ID)
+		}
+		rollbackErr := m.Store.Save("nodes_snapshot", snap)
+		return FetchResult{KeptOldBackup: rollbackErr == nil}, errors.Join(err, rollbackErr)
+	}
 
 	return FetchResult{
 		Subscription: *target,
@@ -416,13 +458,27 @@ func (m *Manager) Fetch(ctx context.Context, id, explicitProxyURL string) (Fetch
 	}, nil
 }
 
+// Compare all configured fields while excluding refresh telemetry.
+func subscriptionConfigEqual(a, b Subscription) bool {
+	clear := func(s Subscription) Subscription {
+		s.NodeCount = 0
+		s.LastFormat = ""
+		s.LastStatus = ""
+		s.LastError = ""
+		s.LastUpdatedAt = ""
+		s.Traffic = nil
+		return s
+	}
+	return reflect.DeepEqual(clear(a), clear(b))
+}
+
 func (m *Manager) updateTelemetry(sub Subscription) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var doc subsDoc
 	_, _ = m.Store.Load("subscriptions", &doc)
 	for i := range doc.Subscriptions {
-		if doc.Subscriptions[i].ID == sub.ID {
+		if doc.Subscriptions[i].ID == sub.ID && subscriptionConfigEqual(doc.Subscriptions[i], sub) {
 			doc.Subscriptions[i] = sub
 			return m.Store.Save("subscriptions", doc)
 		}

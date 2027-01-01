@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -36,6 +37,8 @@ type SingBoxProcessStatus struct {
 
 // SingBoxSupervisor manages the real sing-box child process lifecycle.
 type SingBoxSupervisor struct {
+	opMu         sync.Mutex
+	done         chan struct{}
 	mu           sync.Mutex
 	binPath      string
 	cmd          *exec.Cmd
@@ -66,12 +69,11 @@ func (s *SingBoxSupervisor) resolveBin() string {
 }
 
 func (s *SingBoxSupervisor) Start(ctx context.Context, cfgPath string) error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	bin := s.resolveBin()
 	if bin == "" {
-		return errors.New("sing-box binary not installed (install sing-box stable/beta package first)")
-	}
-	if _, err := os.Stat(bin); err != nil {
-		return fmt.Errorf("sing-box binary %q not found: %w", bin, err)
+		return errors.New("sing-box binary not installed")
 	}
 	raw, err := os.ReadFile(cfgPath)
 	if err != nil {
@@ -80,48 +82,154 @@ func (s *SingBoxSupervisor) Start(ctx context.Context, cfgPath string) error {
 	if err := CheckWithSingBox(ctx, bin, raw); err != nil {
 		return fmt.Errorf("sing-box preflight check failed: %w", err)
 	}
-
-	s.Stop()
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if err := s.stopLocked(); err != nil {
+		return err
+	}
 	cmd := exec.Command(bin, "run", "-c", cfgPath)
 	if err := cmd.Start(); err != nil {
-		s.lastErr = err.Error()
 		return fmt.Errorf("start sing-box: %w", err)
 	}
+	done := make(chan struct{})
+	s.mu.Lock()
 	s.cmd = cmd
-	s.running = true
+	s.done = done
 	s.pid = cmd.Process.Pid
+	s.running = true
 	s.cfgPath = cfgPath
 	s.lastErr = ""
 	s.startedAtUTC = time.Now().UTC().Format(time.RFC3339)
-
-	go func(c *exec.Cmd) {
-		err := c.Wait()
+	s.mu.Unlock()
+	go func() {
+		err := cmd.Wait()
 		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.cmd == c {
+		if s.cmd == cmd {
 			s.running = false
 			s.pid = 0
 			if err != nil {
 				s.lastErr = err.Error()
 			}
 		}
-	}(cmd)
+		s.mu.Unlock()
+		close(done)
+	}()
+	if err := waitSingBoxReady(ctx, done, raw); err != nil {
+		stopErr := s.stopLocked()
+		s.mu.Lock()
+		s.lastErr = err.Error()
+		s.mu.Unlock()
+		return errors.Join(err, stopErr)
+	}
 	return nil
 }
 
-func (s *SingBoxSupervisor) Stop() {
-	s.mu.Lock()
-	cmd := s.cmd
-	s.running = false
-	s.pid = 0
-	s.cmd = nil
-	s.mu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
+func waitSingBoxReady(ctx context.Context, done <-chan struct{}, raw []byte) error {
+	var cfg struct {
+		Inbounds []struct {
+			Type      string `json:"type"`
+			Interface string `json:"interface_name"`
+		} `json:"inbounds"`
+		Services []struct {
+			Type   string `json:"type"`
+			Listen string `json:"listen"`
+			Port   int    `json:"listen_port"`
+		} `json:"services"`
+		Experimental struct {
+			ClashAPI struct {
+				Listen string `json:"external_controller"`
+			} `json:"clash_api"`
+		} `json:"experimental"`
 	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return err
+	}
+	deadline := time.NewTimer(8 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+			return fmt.Errorf("sing-box exited before readiness")
+		case <-deadline.C:
+			return fmt.Errorf("sing-box readiness timeout")
+		case <-tick.C:
+			ready := true
+			for _, in := range cfg.Inbounds {
+				if in.Type == "tun" {
+					iface, err := net.InterfaceByName(in.Interface)
+					if err != nil || iface.Flags&net.FlagUp == 0 {
+						ready = false
+					}
+				}
+			}
+			addresses := []string{}
+			if cfg.Experimental.ClashAPI.Listen != "" {
+				addresses = append(addresses, cfg.Experimental.ClashAPI.Listen)
+			}
+			for _, svc := range cfg.Services {
+				if svc.Type == "api" && svc.Port > 0 {
+					addresses = append(addresses, net.JoinHostPort(svc.Listen, strconv.Itoa(svc.Port)))
+				}
+			}
+			for _, address := range addresses {
+				conn, err := net.DialTimeout("tcp", address, 200*time.Millisecond)
+				if err != nil {
+					ready = false
+				} else {
+					conn.Close()
+				}
+			}
+			if ready {
+				select {
+				case <-done:
+					return fmt.Errorf("sing-box exited before readiness")
+				default:
+					return nil
+				}
+			}
+		}
+	}
+}
+
+func (s *SingBoxSupervisor) Stop() {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	_ = s.stopLocked()
+}
+
+func (s *SingBoxSupervisor) stopLocked() error {
+	s.mu.Lock()
+	cmd, done := s.cmd, s.done
+	s.mu.Unlock()
+	if cmd == nil || done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+	default:
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			_ = cmd.Process.Kill()
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				return fmt.Errorf("sing-box process failed to exit")
+			}
+		}
+	}
+	s.mu.Lock()
+	if s.cmd == cmd {
+		s.cmd = nil
+		s.done = nil
+		s.running = false
+		s.pid = 0
+	}
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *SingBoxSupervisor) Status() SingBoxProcessStatus {

@@ -24,12 +24,17 @@ type wanTrackEntry struct {
 // WANStateTracker detects real UP<->DOWN transitions and produces upsert-mode
 // sys.link notifications so offline->recovery updates the same Telegram message in place.
 type WANStateTracker struct {
-	mu      sync.Mutex
-	entries map[string]*wanTrackEntry
+	mu       sync.Mutex
+	entries  map[string]*wanTrackEntry
+	deviceID string
 }
 
-func NewWANStateTracker() *WANStateTracker {
-	return &WANStateTracker{entries: make(map[string]*wanTrackEntry)}
+func NewWANStateTracker(deviceID ...string) *WANStateTracker {
+	tracker := &WANStateTracker{entries: make(map[string]*wanTrackEntry)}
+	if len(deviceID) > 0 {
+		tracker.deviceID = deviceID[0]
+	}
+	return tracker
 }
 
 func formatDurationCN(d time.Duration) string {
@@ -64,6 +69,12 @@ func (t *WANStateTracker) Observe(now time.Time, samples []WANObservation) []Eve
 	var events []Event
 	for _, s := range samples {
 		state := strings.ToUpper(strings.TrimSpace(s.State))
+		switch state {
+		case "HEALTHY":
+			state = "UP"
+		case "UNHEALTHY":
+			state = "DOWN"
+		}
 		if state != "UP" && state != "DOWN" {
 			continue
 		}
@@ -73,6 +84,9 @@ func (t *WANStateTracker) Observe(now time.Time, samples []WANObservation) []Eve
 		}
 		key := fmt.Sprintf("%s:v%d", strings.TrimSpace(s.WANName), fam)
 		logicalKey := fmt.Sprintf("nexvia:link:%s:v%d", strings.ToLower(strings.TrimSpace(s.WANName)), fam)
+		if t.deviceID != "" {
+			logicalKey = "nexvia:" + t.deviceID + ":" + strings.TrimPrefix(logicalKey, "nexvia:")
+		}
 
 		ent, exists := t.entries[key]
 		if !exists {
@@ -96,7 +110,7 @@ func (t *WANStateTracker) Observe(now time.Time, samples []WANObservation) []Eve
 					Detail:            detail,
 					Mode:              "upsert",
 					LogicalMessageKey: logicalKey,
-					OccurredAt:        now.Format("2006-01-02 15:04:05"),
+					OccurredAt:        now.UTC().Format(time.RFC3339Nano),
 				})
 			}
 			continue
@@ -123,7 +137,7 @@ func (t *WANStateTracker) Observe(now time.Time, samples []WANObservation) []Eve
 				Detail:            detail,
 				Mode:              "upsert",
 				LogicalMessageKey: logicalKey,
-				OccurredAt:        now.Format("2006-01-02 15:04:05"),
+				OccurredAt:        now.UTC().Format(time.RFC3339Nano),
 			})
 		} else if prev == "DOWN" && state == "UP" {
 			dur := now.Sub(ent.downSince)
@@ -142,7 +156,7 @@ func (t *WANStateTracker) Observe(now time.Time, samples []WANObservation) []Eve
 				Verify:            "通过",
 				Mode:              "upsert",
 				LogicalMessageKey: logicalKey,
-				OccurredAt:        now.Format("2006-01-02 15:04:05"),
+				OccurredAt:        now.UTC().Format(time.RFC3339Nano),
 			})
 		}
 	}

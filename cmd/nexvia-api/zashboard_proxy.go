@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -85,17 +86,30 @@ func (s *Server) handleZashboardStatic(w http.ResponseWriter, r *http.Request, _
 // from /api/v1/nexproxy/clash-api/* to the local sing-box Clash API (e.g. 127.0.0.1:9090).
 // Works identically on direct LAN and over Cloudflared HTTPS/WSS tunnels without exposing port 9090.
 func (s *Server) handleClashAPIProxy(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
-	// Write methods require operator or superadmin role and same-origin request
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
-		if sess == nil || (sess.Role != auth.RoleSuperAdmin && sess.Role != auth.RoleOperator) {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "当前账号权限不足"})
+	if sess == nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	websocket := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+	write := r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
+	if write && sess.Role != auth.RoleSuperAdmin && sess.Role != auth.RoleOperator {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "当前账号权限不足"})
+		return
+	}
+	if write || websocket {
+		origin, err := url.Parse(strings.TrimSpace(r.Header.Get("Origin")))
+		if err != nil || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" || !strings.EqualFold(origin.Host, r.Host) || (origin.Scheme != "http" && origin.Scheme != "https") || (r.TLS != nil && origin.Scheme != "https") {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "拒绝跨源或无 Origin 的请求"})
 			return
 		}
-		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
-			if ou, err := url.Parse(origin); err != nil || !strings.EqualFold(ou.Host, r.Host) {
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": "拒绝跨源写入请求"})
-				return
-			}
+	}
+	if websocket {
+		endpoint := strings.TrimPrefix(r.URL.Path, "/api/v1/nexproxy/clash-api")
+		switch endpoint {
+		case "/traffic", "/memory", "/logs", "/connections":
+		default:
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "不支持的 WebSocket 端点"})
+			return
 		}
 	}
 
@@ -116,31 +130,35 @@ func (s *Server) handleClashAPIProxy(w http.ResponseWriter, r *http.Request, ses
 		strippedPath = "/"
 	}
 
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
+	transport := &http.Transport{DialContext: (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext}
 	defer transport.CloseIdleConnections()
 	proxy := &httputil.ReverseProxy{
 		Transport:     transport,
 		FlushInterval: 100 * time.Millisecond,
-		Director: func(req *http.Request) {
+		Rewrite: func(proxyReq *httputil.ProxyRequest) {
+			req := proxyReq.Out
 			req.URL.Scheme = targetURL.Scheme
 			req.URL.Host = targetURL.Host
 			req.URL.Path = strippedPath
 			req.URL.RawPath = ""
 			req.Host = targetURL.Host
-			// Strip NexVia management session cookie before forwarding to sing-box
 			req.Header.Del("Cookie")
 			req.Header.Del("Authorization")
-			// Auto-inject Clash API secret so Zashboard never asks user to type it
+			q := req.URL.Query()
+			q.Del("token")
 			if info.ClashAPISecret != "" {
 				req.Header.Set("Authorization", "Bearer "+info.ClashAPISecret)
-				q := req.URL.Query()
-				if q.Get("token") == "" && strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
+				if websocket {
 					q.Set("token", info.ClashAPISecret)
-					req.URL.RawQuery = q.Encode()
 				}
 			}
+			req.URL.RawQuery = q.Encode()
 		},
+		ModifyResponse: func(resp *http.Response) error {
+			resp.Header.Del("Set-Cookie")
+			return nil
+		},
+
 		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, _ error) {
 			writeJSON(rw, http.StatusBadGateway, map[string]string{"error": "无法连接本机 Clash API，请确认 sing-box 已运行且已开启 Clash API"})
 		},

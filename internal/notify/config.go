@@ -45,6 +45,7 @@ type Config struct {
 	// Last delivery telemetry
 	LastAttemptAt string `json:"last_attempt_at,omitempty"`
 	LastSent      bool   `json:"last_sent"`
+	LastAccepted  bool   `json:"last_accepted,omitempty"`
 	LastChannel   string `json:"last_channel,omitempty"`
 	LastJobID     string `json:"last_job_id,omitempty"`
 	LastReason    string `json:"last_reason,omitempty"`
@@ -75,8 +76,11 @@ func Normalize(in, prev Config) Config {
 	if out.DeviceName == "" {
 		out.DeviceName = "NexVia"
 	}
-	if out.OutboundMode != "strict_proxy" {
-		out.OutboundMode = "direct_wan"
+	if out.OutboundMode == "" {
+		out.OutboundMode = prev.OutboundMode
+		if out.OutboundMode == "" {
+			out.OutboundMode = "direct_wan"
+		}
 	}
 	if out.TimeoutSec < 5 {
 		out.TimeoutSec = 15
@@ -105,6 +109,7 @@ func Normalize(in, prev Config) Config {
 	// Preserve telemetry
 	out.LastAttemptAt = prev.LastAttemptAt
 	out.LastSent = prev.LastSent
+	out.LastAccepted = prev.LastAccepted
 	out.LastChannel = prev.LastChannel
 	out.LastJobID = prev.LastJobID
 	out.LastReason = prev.LastReason

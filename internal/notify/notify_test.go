@@ -82,7 +82,7 @@ func TestNexBotDispatchCreateUpsertAndErrors(t *testing.T) {
 		IdempotencyKey:    "nexvia-wan1-up-1",
 	}, "")
 
-	if !res.Sent || res.JobID != "job_01TEST" || res.Channel != "nexbot" {
+	if res.Sent || !res.Accepted || res.JobID != "job_01TEST" {
 		t.Fatalf("expected NexBot delivery success, got %+v", res)
 	}
 	if gotAuth != "Bearer secret-nexbot-token-123" || gotService != "nexvia" || gotIdem != "nexvia-wan1-up-1" {

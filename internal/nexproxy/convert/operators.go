@@ -9,14 +9,108 @@ import (
 
 // OperatorSpec defines one ordered transformation step in NexProxy's native conversion pipeline.
 type OperatorSpec struct {
-	Type    string            `json:"type"`              // regex_filter | type_filter | regex_rename | flag | quick_setting | handle_duplicate | sort
-	Enabled *bool             `json:"enabled,omitempty"` // nil => enabled
-	Pattern string            `json:"pattern,omitempty"`
-	Replace string            `json:"replace,omitempty"`
-	Inverse bool              `json:"inverse,omitempty"`
-	Mode    string            `json:"mode,omitempty"`   // add|remove (flag), delete|rename (dedup), asc|desc|region (sort)
-	Values  []string          `json:"values,omitempty"` // protocol types or region priority keywords
-	Params  map[string]string `json:"params,omitempty"` // quick_setting key/values
+	Type       string              `json:"type"`              // regex_filter | type_filter | regex_rename | flag | quick_setting | handle_duplicate | sort
+	Enabled    *bool               `json:"enabled,omitempty"` // nil => enabled
+	Pattern    string              `json:"pattern,omitempty"`
+	Replace    string              `json:"replace,omitempty"`
+	Inverse    bool                `json:"inverse,omitempty"`
+	Mode       string              `json:"mode,omitempty"`   // add|remove (flag), delete|rename (dedup), asc|desc|region (sort)
+	Values     []string            `json:"values,omitempty"` // protocol types or region priority keywords
+	Logic      string              `json:"logic,omitempty"`
+	Conditions []OperatorCondition `json:"conditions,omitempty"`
+	Params     map[string]string   `json:"params,omitempty"` // quick_setting key/values
+}
+
+type OperatorCondition struct {
+	Field string `json:"field"`
+	Op    string `json:"op,omitempty"`
+	Value any    `json:"value,omitempty"`
+}
+
+func ValidateOperators(ops []OperatorSpec) error {
+	for _, op := range ops {
+		if !op.isEnabled() {
+			continue
+		}
+		switch op.Type {
+		case "regex_filter", "regex_rename":
+			if _, err := compilePattern(op.Pattern); err != nil {
+				return err
+			}
+		case "conditional_filter":
+			if op.Logic != "" && op.Logic != "AND" && op.Logic != "OR" {
+				return fmt.Errorf("invalid conditional filter logic")
+			}
+			for _, c := range op.Conditions {
+				if c.Field == "" {
+					return fmt.Errorf("missing conditional filter field")
+				}
+				switch c.Op {
+				case "", "EQUALS", "NOT_EQUALS", "EXISTS", "NOT_EXISTS", "CONTAINS", "NOT_CONTAINS", "IN":
+				default:
+					return fmt.Errorf("unsupported condition operator %q", c.Op)
+				}
+			}
+		case "type_filter", "flag", "quick_setting", "handle_duplicate", "sort":
+		default:
+			return fmt.Errorf("unsupported subscription operator %q", op.Type)
+		}
+	}
+	return nil
+}
+
+func matchCondition(n NodeIR, c OperatorCondition) bool {
+	actual := any(nil)
+	switch c.Field {
+	case "name", "tag":
+		actual = n.Name
+	case "type":
+		actual = n.Type
+	case "server":
+		actual = n.Server
+	case "port", "server_port":
+		actual = n.Port
+	case "id":
+		actual = n.ID
+	case "source":
+		actual = n.Source
+	default:
+		if value, ok := n.Params[c.Field]; ok {
+			actual = value
+		}
+	}
+	text, isString := actual.(string)
+	equals := fmt.Sprint(actual) == fmt.Sprint(c.Value)
+	switch c.Op {
+	case "EXISTS":
+		return actual != nil && actual != ""
+	case "NOT_EXISTS":
+		return actual == nil || actual == ""
+	case "", "EQUALS":
+		return equals
+	case "NOT_EQUALS":
+		return !equals
+	case "CONTAINS":
+		return isString && strings.Contains(text, fmt.Sprint(c.Value))
+	case "NOT_CONTAINS":
+		return !isString || !strings.Contains(text, fmt.Sprint(c.Value))
+	case "IN":
+		if values, ok := c.Value.([]any); ok {
+			for _, v := range values {
+				if fmt.Sprint(v) == fmt.Sprint(actual) {
+					return true
+				}
+			}
+		}
+		if values, ok := c.Value.([]string); ok {
+			for _, v := range values {
+				if v == fmt.Sprint(actual) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (o OperatorSpec) isEnabled() bool {
@@ -127,6 +221,30 @@ func ApplyOperators(input []NodeIR, ops []OperatorSpec) []NodeIR {
 			for _, n := range nodes {
 				inSet := allow[strings.ToLower(n.Type)]
 				if (inSet && !op.Inverse) || (!inSet && op.Inverse) {
+					next = append(next, n)
+				}
+			}
+			nodes = next
+
+		case "conditional_filter":
+			if len(op.Conditions) == 0 {
+				continue
+			}
+			var next []NodeIR
+			for _, n := range nodes {
+				passed := op.Logic != "OR"
+				for _, c := range op.Conditions {
+					matched := matchCondition(n, c)
+					if op.Logic == "OR" && matched {
+						passed = true
+						break
+					}
+					if op.Logic != "OR" && !matched {
+						passed = false
+						break
+					}
+				}
+				if passed != op.Inverse {
 					next = append(next, n)
 				}
 			}

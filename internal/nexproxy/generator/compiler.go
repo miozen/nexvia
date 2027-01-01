@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -18,8 +19,10 @@ import (
 	"github.com/miozen/nexvia/internal/nexproxy/convert"
 	"github.com/miozen/nexvia/internal/nexproxy/coremgr"
 	npprof "github.com/miozen/nexvia/internal/nexproxy/profile"
+	"github.com/miozen/nexvia/internal/nexproxy/ruleset"
 	"github.com/miozen/nexvia/internal/nexproxy/storage"
 	"github.com/miozen/nexvia/internal/nexproxy/subscription"
+	"github.com/miozen/nexvia/internal/store"
 )
 
 const (
@@ -411,7 +414,7 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 
 	// 1. Filter & compile nodes (inactive source -> banned -> rate_filter drop)
 	for _, n := range in.Nodes {
-		if len(in.EnabledSourceIDs) > 0 && n.Source != "" && !in.EnabledSourceIDs[n.Source] {
+		if in.EnabledSourceIDs != nil && n.Source != "" && n.Source != "manual" && !in.EnabledSourceIDs[n.Source] {
 			skippedInactive++
 			continue
 		}
@@ -507,7 +510,11 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 				tag = flag + " " + tag
 			}
 			if usedTags[tag] {
-				continue
+				base := tag + " [" + sid + "]"
+				tag = base
+				for i := 2; usedTags[tag]; i++ {
+					tag = fmt.Sprintf("%s %d", base, i)
+				}
 			}
 			usedTags[tag] = true
 			regionGroupTags = append(regionGroupTags, tag)
@@ -632,7 +639,7 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 				if cfg == nil || cfg.Mode == "" || cfg.Mode == "none" {
 					continue
 				}
-				if len(in.EnabledSourceIDs) > 0 && !in.EnabledSourceIDs[sid] {
+				if in.EnabledSourceIDs != nil && !in.EnabledSourceIDs[sid] {
 					continue
 				}
 				if cfg.Mode == "profile" {
@@ -842,6 +849,9 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 					nextSets = append(nextSets, entry)
 					continue
 				}
+				if rsMode == "local" && strings.TrimSpace(in.RuleSetCacheDir) == "" {
+					return CompileOutput{}, fmt.Errorf("本地规则集缓存目录未配置")
+				}
 				if rsMode == "remote" || strings.TrimSpace(in.RuleSetCacheDir) == "" {
 					switch tv := entry["tag"].(type) {
 					case string:
@@ -880,18 +890,18 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 				var localTags, missingTags []string
 				for _, t := range tags {
 					lp := filepath.Join(in.RuleSetCacheDir, t+ext)
-					if fi, err := os.Stat(lp); err == nil && fi.Size() > 0 {
+					if ruleset.VerifiedArtifact(lp) {
 						localTags = append(localTags, t)
 					} else {
 						missingTags = append(missingTags, t)
 					}
 				}
-				rsLocalized += len(localTags)
 				rsMissing += len(missingTags)
 				if len(missingTags) > 0 && rsMode == "local" {
 					return CompileOutput{}, fmt.Errorf("本地规则集 %s 缺失，请先在「配置管理 → 规则集」执行同步", strings.Join(missingTags, ", "))
 				}
 				if len(localTags) == len(tags) {
+					rsLocalized += len(localTags)
 					if len(tags) == 1 {
 						nextSets = append(nextSets, map[string]any{
 							"type":   "local",
@@ -908,56 +918,50 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 						})
 					}
 				} else {
-					for _, lt := range localTags {
-						nextSets = append(nextSets, map[string]any{
-							"type":   "local",
-							"tag":    lt,
-							"format": format,
-							"path":   filepath.Join(in.RuleSetCacheDir, lt+ext),
-						})
-					}
-					if len(missingTags) > 0 {
-						rem := map[string]any{}
-						for k, v := range entry {
-							rem[k] = v
-						}
-						if len(missingTags) == 1 {
-							rem["tag"] = missingTags[0]
-							if u, ok := rem["url"].(string); ok {
-								rem["url"] = strings.ReplaceAll(u, "{tag}", missingTags[0])
-							}
-						} else {
-							rem["tag"] = missingTags
-						}
-						rsRemote += len(missingTags)
-						nextSets = append(nextSets, rem)
-					}
+					// Preserve array declarations as one remote group if any member is missing.
+					rsRemote += len(tags)
+					nextSets = append(nextSets, entry)
 				}
 			}
 			route["rule_set"] = nextSets
 		}
 	}
 
-	// 9. Ensure control-plane local mixed inbound (127.0.0.1:7890) if absent
+	// The control-plane mixed endpoint is reserved for strict proxy outbound.
+	// Force its route ahead of user traffic rules so direct/global mode cannot downgrade it.
 	if inbounds, ok := doc["inbounds"].([]any); ok {
-		hasMixed := false
-		for _, it := range inbounds {
-			if m, ok := it.(map[string]any); ok {
-				if t, _ := m["type"].(string); t == "mixed" {
-					hasMixed = true
-					break
+		mixedTag := "nexvia-control-proxy"
+		found := false
+		for _, entry := range inbounds {
+			m, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			if m["type"] == "mixed" && m["listen_port"] == float64(7890) {
+				if m["listen"] != "127.0.0.1" {
+					return CompileOutput{}, fmt.Errorf("control proxy port 7890 must bind 127.0.0.1")
 				}
+				tag, ok := m["tag"].(string)
+				if !ok || tag == "" {
+					return CompileOutput{}, fmt.Errorf("control proxy inbound missing tag")
+				}
+				mixedTag = tag
+				found = true
+				break
 			}
 		}
-		if !hasMixed {
-			inbounds = append(inbounds, map[string]any{
-				"type":        "mixed",
-				"tag":         "mixed-in",
-				"listen":      "127.0.0.1",
-				"listen_port": 7890,
-			})
+		if !found {
+			inbounds = append(inbounds, map[string]any{"type": "mixed", "tag": mixedTag, "listen": "127.0.0.1", "listen_port": 7890})
 			doc["inbounds"] = inbounds
 		}
+		route := doc["route"].(map[string]any)
+		rules, _ := route["rules"].([]any)
+		strictRule := map[string]any{"inbound": mixedTag, "action": "reject"}
+		if len(compiledNodeOutbounds) > 0 && mainSelectorTag != "" {
+			strictRule["action"] = "route"
+			strictRule["outbound"] = mainSelectorTag
+		}
+		route["rules"] = append([]any{strictRule}, rules...)
 	}
 
 	// 10. Inject official sing-box API service & experimental.clash_api
@@ -1142,26 +1146,29 @@ func (m *Manager) SaveMatrixPolicy(p RegionMatrixPolicy) (RegionMatrixPolicy, er
 }
 
 func (m *Manager) GenerateCandidate(in TemplateCompileInput) (CompileOutput, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.generateCandidateLocked(in)
+}
+
+func (m *Manager) generateCandidateLocked(in TemplateCompileInput) (CompileOutput, error) {
 	out, err := CompileTemplate(in)
 	if err != nil {
 		return CompileOutput{}, err
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := os.MkdirAll(m.ConfigDir, 0o750); err != nil {
-		return CompileOutput{}, err
-	}
-	tmp := m.candidatePath() + ".tmp"
-	if err := os.WriteFile(tmp, []byte(out.ConfigJSON), 0o600); err != nil {
-		return CompileOutput{}, err
-	}
-	if err := os.Rename(tmp, m.candidatePath()); err != nil {
+	if err := store.AtomicWriteFile(m.candidatePath(), []byte(out.ConfigJSON), 0600); err != nil {
 		return CompileOutput{}, err
 	}
 	return out, nil
 }
 
-func (m *Manager) CheckCandidate(ctx context.Context, singBoxBin string) (checkedByCore bool, checkOut string, err error) {
+func (m *Manager) CheckCandidate(ctx context.Context, singBoxBin string) (bool, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.checkCandidateLocked(ctx, singBoxBin)
+}
+
+func (m *Manager) checkCandidateLocked(ctx context.Context, singBoxBin string) (checkedByCore bool, checkOut string, err error) {
 	raw, rErr := os.ReadFile(m.candidatePath())
 	if rErr != nil {
 		return false, "", fmt.Errorf("候选配置尚未生成，请先执行「生成配置」")
@@ -1191,87 +1198,117 @@ func (m *Manager) CheckCandidate(ctx context.Context, singBoxBin string) (checke
 }
 
 func (m *Manager) ApplyCandidate(ctx context.Context, singBoxBin string, onRestart func(ctx context.Context, activePath string) error) (ProfileStatus, error) {
-	if _, _, err := m.CheckCandidate(ctx, singBoxBin); err != nil {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	checked, _, err := m.checkCandidateLocked(ctx, singBoxBin)
+	if err == nil && !checked {
+		err = fmt.Errorf("缺少 sing-box 内核，拒绝应用未经内核校验的候选配置")
+	}
+	if err != nil {
 		m.saveApplyMeta("check_failed", err.Error())
 		return m.Status(), err
 	}
+	return m.applyCheckedLocked(ctx, onRestart)
+}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	candBytes, err := os.ReadFile(m.candidatePath())
+func (m *Manager) applyCheckedLocked(ctx context.Context, onRestart func(context.Context, string) error) (ProfileStatus, error) {
+	candidate, err := os.ReadFile(m.candidatePath())
 	if err != nil {
 		return m.Status(), err
 	}
-	hadPrev := false
-	var prevBytes []byte
-	if b, rErr := os.ReadFile(m.activePath()); rErr == nil && len(b) > 0 {
-		hadPrev = true
-		prevBytes = b
-		_ = os.WriteFile(m.lastGoodPath()+".tmp", prevBytes, 0o600)
-		_ = os.Rename(m.lastGoodPath()+".tmp", m.lastGoodPath())
-	}
-
-	tmp := m.activePath() + ".tmp"
-	if err := os.WriteFile(tmp, candBytes, 0o600); err != nil {
+	previous, err := os.ReadFile(m.activePath())
+	hadPrevious := err == nil
+	if err != nil && !os.IsNotExist(err) {
 		return m.Status(), err
 	}
-	if err := os.Rename(tmp, m.activePath()); err != nil {
-		return m.Status(), err
-	}
-
-	if onRestart != nil {
-		if rErr := onRestart(ctx, m.activePath()); rErr != nil {
-			if hadPrev {
-				_ = os.WriteFile(tmp, prevBytes, 0o600)
-				_ = os.Rename(tmp, m.activePath())
-				_ = onRestart(ctx, m.activePath())
-			}
-			m.saveApplyMeta("rolled_back", rErr.Error())
-			return m.Status(), fmt.Errorf("应用配置后服务拉起失败（已自动回滚至上一版本）: %w", rErr)
+	if hadPrevious {
+		if err := store.AtomicWriteFile(m.lastGoodPath(), previous, 0600); err != nil {
+			return m.Status(), err
 		}
 	}
-
+	if err := store.AtomicWriteFile(m.activePath(), candidate, 0600); err != nil {
+		return m.Status(), err
+	}
+	if onRestart != nil {
+		if err := onRestart(ctx, m.activePath()); err != nil {
+			restoreErr := m.restoreActiveLocked(previous, hadPrevious, onRestart)
+			if restoreErr != nil {
+				combined := errors.Join(err, restoreErr)
+				m.saveApplyMeta("rollback_failed", combined.Error())
+				return m.Status(), combined
+			}
+			m.saveApplyMeta("rolled_back", err.Error())
+			return m.Status(), fmt.Errorf("应用失败，原活动文件已恢复: %w", err)
+		}
+	}
 	m.saveApplyMeta("apply_ok", "")
 	return m.Status(), nil
 }
 
-func (m *Manager) OneClickApply(ctx context.Context, in TemplateCompileInput, singBoxBin string, onRestart func(ctx context.Context, activePath string) error) (CompileOutput, ProfileStatus, error) {
-	out, err := m.GenerateCandidate(in)
-	if err != nil {
-		return CompileOutput{}, m.Status(), fmt.Errorf("第 1 阶段（生成配置）失败: %w", err)
+func (m *Manager) restoreActiveLocked(previous []byte, hadPrevious bool, onRestart func(context.Context, string) error) error {
+	if !hadPrevious {
+		if err := os.Remove(m.activePath()); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
 	}
-	checked, checkOut, err := m.CheckCandidate(ctx, singBoxBin)
-	out.CheckedByCore = checked
-	out.CheckOutput = checkOut
-	if err != nil {
-		return out, m.Status(), fmt.Errorf("第 2 阶段（语法检查）失败: %w", err)
+	if err := store.AtomicWriteFile(m.activePath(), previous, 0600); err != nil {
+		return err
 	}
-	st, err := m.ApplyCandidate(ctx, singBoxBin, onRestart)
-	if err != nil {
-		return out, st, fmt.Errorf("第 3 阶段（应用配置）失败: %w", err)
+	if onRestart != nil {
+		recoveryCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return onRestart(recoveryCtx, m.activePath())
 	}
-	return out, st, nil
+	return nil
 }
 
-func (m *Manager) Rollback(ctx context.Context, onRestart func(ctx context.Context, activePath string) error) (ProfileStatus, error) {
+func (m *Manager) OneClickApply(ctx context.Context, in TemplateCompileInput, singBoxBin string, onRestart func(context.Context, string) error) (CompileOutput, ProfileStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	prev, err := os.ReadFile(m.lastGoodPath())
+	out, err := m.generateCandidateLocked(in)
 	if err != nil {
-		return m.Status(), fmt.Errorf("暂无可回滚的上一生效版本（last_good.json）")
+		return CompileOutput{}, m.Status(), fmt.Errorf("生成配置失败: %w", err)
 	}
-	tmp := m.activePath() + ".rb"
-	if err := os.WriteFile(tmp, prev, 0o600); err != nil {
+	checked, checkOut, err := m.checkCandidateLocked(ctx, singBoxBin)
+	out.CheckedByCore = checked
+	out.CheckOutput = checkOut
+	if err == nil && !checked {
+		err = fmt.Errorf("缺少 sing-box 内核，拒绝应用未经内核校验的候选配置")
+	}
+	if err != nil {
+		m.saveApplyMeta("check_failed", err.Error())
+		return out, m.Status(), err
+	}
+	st, err := m.applyCheckedLocked(ctx, onRestart)
+	return out, st, err
+}
+
+func (m *Manager) Rollback(ctx context.Context, onRestart func(context.Context, string) error) (ProfileStatus, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	previous, err := os.ReadFile(m.lastGoodPath())
+	if err != nil {
+		return m.Status(), fmt.Errorf("暂无可回滚的上一生效版本: %w", err)
+	}
+	current, err := os.ReadFile(m.activePath())
+	hadCurrent := err == nil
+	if err != nil && !os.IsNotExist(err) {
 		return m.Status(), err
 	}
-	if err := os.Rename(tmp, m.activePath()); err != nil {
+	if err := store.AtomicWriteFile(m.activePath(), previous, 0600); err != nil {
 		return m.Status(), err
 	}
 	if onRestart != nil {
-		if rErr := onRestart(ctx, m.activePath()); rErr != nil {
-			m.saveApplyMeta("rollback_restart_failed", rErr.Error())
-			return m.Status(), rErr
+		if err := onRestart(ctx, m.activePath()); err != nil {
+			restoreErr := m.restoreActiveLocked(current, hadCurrent, onRestart)
+			combined := errors.Join(err, restoreErr)
+			if restoreErr != nil {
+				m.saveApplyMeta("rollback_failed", combined.Error())
+			} else {
+				m.saveApplyMeta("rollback_restart_failed", err.Error())
+			}
+			return m.Status(), combined
 		}
 	}
 	m.saveApplyMeta("rollback_ok", "")

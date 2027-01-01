@@ -312,6 +312,11 @@ func (m *Manager) UpgradeBinaryFromBytes(ctx context.Context, newBin []byte, act
 
 	if verifyErr != nil {
 		rolledBack := false
+		if !prevExists {
+			if removeErr := os.Remove(target); removeErr != nil {
+				verifyErr = fmt.Errorf("%v; 清理未验证首次安装内核失败: %w", verifyErr, removeErr)
+			}
+		}
 		if prevExists {
 			if prevBytes, rErr := os.ReadFile(backup); rErr == nil {
 				if wErr := os.WriteFile(tmp, prevBytes, 0o755); wErr == nil {

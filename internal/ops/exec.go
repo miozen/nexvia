@@ -413,6 +413,10 @@ func (s *OpsStateStore) path() string { return filepath.Join(s.Dir, "ops_state.j
 func (s *OpsStateStore) Load() PersistedOpsState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.loadUnlocked()
+}
+
+func (s *OpsStateStore) loadUnlocked() PersistedOpsState {
 	b, err := os.ReadFile(s.path())
 	if err != nil {
 		return PersistedOpsState{
@@ -444,9 +448,30 @@ func (s *OpsStateStore) Load() PersistedOpsState {
 func (s *OpsStateStore) Save(st PersistedOpsState) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.saveUnlocked(st)
+}
+
+func (s *OpsStateStore) saveUnlocked(st PersistedOpsState) error {
 	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
 	}
 	return store.AtomicWriteFile(s.path(), b, 0o600)
+}
+
+// Update serializes read-modify-write against concurrent notification and alert mutations.
+func (s *OpsStateStore) Update(fn func(*PersistedOpsState)) (PersistedOpsState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if raw, err := os.ReadFile(s.path()); err == nil {
+		var check PersistedOpsState
+		if err := json.Unmarshal(raw, &check); err != nil {
+			return PersistedOpsState{}, err
+		}
+	} else if !os.IsNotExist(err) {
+		return PersistedOpsState{}, err
+	}
+	st := s.loadUnlocked()
+	fn(&st)
+	return st, s.saveUnlocked(st)
 }

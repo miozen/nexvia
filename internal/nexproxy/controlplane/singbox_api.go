@@ -212,8 +212,18 @@ func (c *SingBoxAPIClient) call(ctx context.Context, method string, payload []by
 			trailer = string(chunk)
 		}
 	}
-	if trailer != "" && !strings.Contains(strings.ToLower(trailer), "grpc-status: 0") && !strings.Contains(strings.ToLower(trailer), "grpc-status:0") {
-		return nil, fmt.Errorf("sing-box API gRPC error: %s", strings.TrimSpace(trailer))
+	status := ""
+	for _, line := range strings.Split(trailer, "\r\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if ok && strings.EqualFold(key, "grpc-status") {
+			if status != "" {
+				return nil, fmt.Errorf("duplicate gRPC status")
+			}
+			status = strings.TrimSpace(value)
+		}
+	}
+	if status != "0" {
+		return nil, fmt.Errorf("sing-box API gRPC response missing successful status: %q", status)
 	}
 	return msg, nil
 }

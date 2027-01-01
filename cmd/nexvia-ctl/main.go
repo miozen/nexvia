@@ -9,6 +9,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -96,6 +97,84 @@ func main() {
 	trialCoord := tx.NewTrialCoordinator(artStore)
 	var writeMu sync.Mutex
 
+	// Unified delivery is ordered for internally generated events and uses one state transaction.
+	sendNotification := func(ctx context.Context, cfg notify.Config, ev notify.Event) notify.DispatchResult {
+		redact := func(value string) string { clean, _ := ops.RedactSensitiveText(value); return clean }
+		ev.Detail = redact(ev.Detail)
+		ev.Headline = redact(ev.Headline)
+		ev.Stage = redact(ev.Stage)
+		for i := range ev.Items {
+			ev.Items[i] = redact(ev.Items[i])
+		}
+		proxyURL := ""
+		if cfg.OutboundMode == "strict_proxy" {
+			resp, err := ipc.Call(contract.NexProxySocketPath, ipc.Request{Action: "np_notify_proxy_meta"}, 2*time.Second)
+			if err == nil && resp.OK {
+				var info struct {
+					ProxyURL string `json:"proxy_url"`
+				}
+				if json.Unmarshal(resp.Data, &info) == nil {
+					proxyURL = info.ProxyURL
+				}
+			}
+		}
+		allowed := map[string]bool{}
+		if base, err := cfgStore.CurrentConfig(); err == nil {
+			for _, wan := range base.WANs {
+				allowed[adapter.WANSessionInterface(wan)] = true
+			}
+			for _, lan := range base.LANs {
+				allowed[lan.BridgeName] = false
+			}
+		}
+		return notify.Send(ctx, cfg, ev, proxyURL, allowed)
+	}
+	saveNotifyResult := func(result notify.DispatchResult) (ops.PersistedOpsState, error) {
+		return opsStore.Update(func(st *ops.PersistedOpsState) {
+			if !result.Skipped {
+				st.NotifyChannel.LastAttemptAt = result.AttemptAt
+				st.NotifyChannel.LastSent = result.Sent
+				st.NotifyChannel.LastAccepted = result.Accepted
+				st.NotifyChannel.LastChannel = result.Channel
+				st.NotifyChannel.LastJobID = result.JobID
+				st.NotifyChannel.LastReason = result.Reason
+			}
+		})
+	}
+	addNotifyAlert := func(severity string, ev notify.Event) (ops.PersistedOpsState, error) {
+		return opsStore.Update(func(st *ops.PersistedOpsState) {
+			if st.NotifyChannel.InAppEnabled {
+				message, _ := ops.RedactSensitiveText(ev.Headline + "：" + ev.Detail)
+				st.Alerts = append(st.Alerts, ops.AlertRecord{ID: fmt.Sprintf("alt-%d", time.Now().UnixNano()), Severity: severity, Message: message, CreatedUTC: time.Now().UTC().Format(time.RFC3339)})
+				if len(st.Alerts) > 200 {
+					st.Alerts = st.Alerts[len(st.Alerts)-200:]
+				}
+			}
+		})
+	}
+	notifyQueue := make(chan notify.Event, 128)
+	go func() {
+		for ev := range notifyQueue {
+			cfg := opsStore.Load().NotifyChannel
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			result := sendNotification(ctx, cfg, ev)
+			cancel()
+			if _, err := saveNotifyResult(result); err != nil {
+				log.Printf("notification state persistence failed: %v", err)
+			}
+		}
+	}()
+	emitSystemNotify := func(severity string, ev notify.Event) {
+		if _, err := addNotifyAlert(severity, ev); err != nil {
+			log.Printf("alert persistence failed: %v", err)
+		}
+		select {
+		case notifyQueue <- ev:
+		default:
+			log.Printf("notification queue full: category=%s", ev.Category)
+		}
+	}
+
 	applyBaseWith := func(ctx context.Context, cfg domain.BaseConfig, apply func(context.Context, domain.BaseConfig) (adapter.ApplyReport, error)) (adapter.ApplyReport, error) {
 		rep, err := apply(ctx, cfg)
 		if err == nil {
@@ -154,39 +233,8 @@ func main() {
 			if *applySystem {
 				reapplyIPList()
 			}
-			go func(ver int64) {
-				st := opsStore.Load()
-				ev := notify.Event{
-					Category:  "sys.alert",
-					TaskTitle: "配置安全回退",
-					Status:    "warn",
-					Headline:  "未确认的试生效配置已自动回退",
-					Stage:     "启动自检恢复完成",
-					Detail:    fmt.Sprintf("已恢复并应用上一份已验证配置（v%d），管理与基础网络不受影响。", ver),
-					Verify:    "已恢复",
-				}
-				if st.NotifyChannel.InAppEnabled {
-					st.Alerts = append(st.Alerts, ops.AlertRecord{
-						ID:         fmt.Sprintf("alt-%d", time.Now().UnixNano()),
-						Severity:   "warn",
-						Message:    ev.Headline + "：" + ev.Detail,
-						CreatedUTC: time.Now().UTC().Format(time.RFC3339),
-					})
-					_ = opsStore.Save(st)
-				}
-				dCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				defer cancel()
-				res := notify.Send(dCtx, st.NotifyChannel, ev, "")
-				if !res.Skipped {
-					st = opsStore.Load()
-					st.NotifyChannel.LastAttemptAt = res.AttemptAt
-					st.NotifyChannel.LastSent = res.Sent
-					st.NotifyChannel.LastChannel = res.Channel
-					st.NotifyChannel.LastJobID = res.JobID
-					st.NotifyChannel.LastReason = res.Reason
-					_ = opsStore.Save(st)
-				}
-			}(env.Version)
+			emitSystemNotify("warn", notify.Event{Category: "sys.alert", TaskTitle: "配置安全回退", Status: "warn", Headline: "未确认的试生效配置已自动回退", Stage: "启动自检恢复完成", Detail: fmt.Sprintf("已恢复并应用上一份已验证配置（v%d）", env.Version)})
+
 		} else if *applySystem {
 			if env, err := artStore.LoadVerifiedLastGood(); err == nil {
 				if _, applyErr := applier.Apply(context.Background(), env.Config); applyErr != nil {
@@ -237,12 +285,18 @@ func main() {
 			}
 			nowUTC := time.Now().UTC()
 			if iplist.ShouldRunScheduledUpdate(reg.Schedule, nowUTC) {
+				writeMu.Lock()
+				if trialCoord.IsTrialPending() {
+					writeMu.Unlock()
+					continue
+				}
 				ipListMgr.MarkAutoRun(nowUTC)
 				bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 				res, uErr := ipListMgr.UpdateAll(bgCtx, ipListFetcher, func(snap iplist.Snapshot) error {
 					return adapter.ApplyIPListNft(bgCtx, applier, paths.NftablesDir, snap)
 				})
 				cancel()
+				writeMu.Unlock()
 				if uErr != nil {
 					log.Printf("WARN scheduled OBJ-08 auto-update failed: %v", uErr)
 				} else {
@@ -279,41 +333,106 @@ func main() {
 		}()
 	}
 
-	emitSystemNotify := func(severity string, ev notify.Event) {
-		go func() {
-			st := opsStore.Load()
-			if st.NotifyChannel.InAppEnabled {
-				st.Alerts = append(st.Alerts, ops.AlertRecord{
-					ID:         fmt.Sprintf("alt-%d", time.Now().UnixNano()),
-					Severity:   severity,
-					Message:    ev.Headline + "：" + ev.Detail,
-					CreatedUTC: time.Now().UTC().Format(time.RFC3339),
-				})
-				if len(st.Alerts) > 200 {
-					st.Alerts = st.Alerts[len(st.Alerts)-200:]
-				}
-				_ = opsStore.Save(st)
-			}
-			dCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			res := notify.Send(dCtx, st.NotifyChannel, ev, "")
-			if !res.Skipped {
-				st = opsStore.Load()
-				st.NotifyChannel.LastAttemptAt = res.AttemptAt
-				st.NotifyChannel.LastSent = res.Sent
-				st.NotifyChannel.LastChannel = res.Channel
-				st.NotifyChannel.LastJobID = res.JobID
-				st.NotifyChannel.LastReason = res.Reason
-				_ = opsStore.Save(st)
-			}
-		}()
-	}
-
 	wanHealth := adapter.NewWANHealthMonitor(applier.Runner)
-	wanNotifyTracker := notify.NewWANStateTracker()
+	deviceIDBytes, _ := os.ReadFile("/etc/machine-id")
+	deviceHash := sha256.Sum256(deviceIDBytes)
+	wanNotifyTracker := notify.NewWANStateTracker(fmt.Sprintf("%x", deviceHash[:8]))
 	pdController := adapter.NewPDController(applier.Runner, paths.RuntimeNetworkdDir, filepath.Join(*stateDir, "pd-runtime.json"))
 
+	createBaseBackup := func(passphrase string) (map[string]any, error) {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if trialCoord.IsTrialPending() {
+			return nil, errors.New("conflict: active trial pending")
+		}
+		if err := tx.RequireNoConfigRecovery(artStore); err != nil {
+			return nil, err
+		}
+		files := map[string][]byte{}
+		cfg, err := cfgStore.CurrentConfig()
+		if err != nil {
+			return nil, fmt.Errorf("backup_create requires valid committed base config: %w", err)
+		}
+		verified, err := artStore.LoadVerifiedLastGood()
+		if err != nil {
+			return nil, fmt.Errorf("backup_create requires verified last-good: %w", err)
+		}
+		b, err := json.MarshalIndent(cfg, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		verifiedConfig, err := json.MarshalIndent(verified.Config, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		if verified.Version != cfg.Version || !bytes.Equal(b, verifiedConfig) {
+			return nil, errors.New("backup_create: SQLite and verified last-good differ")
+		}
+		files["base_config.json"] = b
+		lg, err := json.MarshalIndent(verified, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		files["last_good.json"] = lg
+		host, _ := os.Hostname()
+		nicRoles := map[string]string{}
+		vlanParents := map[string]string{}
+		for _, v := range cfg.VLANs {
+			vlanParents[v.InterfaceName()] = v.ParentIface
+		}
+		usedNICs := map[string]bool{}
+		register := func(role, iface string) {
+			if iface != "" && !usedNICs[iface] {
+				nicRoles[role] = iface
+				usedNICs[iface] = true
+			}
+		}
+		for _, w := range cfg.WANs {
+			iface := w.Interface
+			if parent := vlanParents[iface]; parent != "" {
+				iface = parent
+			}
+			register(w.Name, iface)
+		}
+		for _, l := range cfg.LANs {
+			for idx, m := range l.Members {
+				role := l.Name
+				if idx > 0 {
+					role = fmt.Sprintf("%s:%d", l.Name, idx)
+				}
+				register(role, m)
+			}
+		}
+		for _, v := range cfg.VLANs {
+			register("vlan:"+v.ParentIface, v.ParentIface)
+		}
+		man := backup.Manifest{
+			SchemaVersion:      1,
+			Scope:              "base",
+			SourceHostname:     host,
+			NICRoles:           nicRoles,
+			OptionalComponents: []string{"omnia", "paopaodns", "substore", "cloudflared", "ddns", "docker"},
+		}
+		enc, sha, err := backup.CreateEncryptedArchive(man, files, passphrase)
+		if err != nil {
+			return nil, err
+		}
+		name := fmt.Sprintf("nexvia-base-%s.tar.gz.age", time.Now().UTC().Format("20060102T150405.000000000Z"))
+		savedPath, err := backupRet.SaveWithRetention(name, enc)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"name": name, "path": savedPath, "sha256": sha, "size_bytes": len(enc)}, nil
+	}
+	autoBackupKey := filepath.Join(*stateDir, "auto-backup.key")
+
 	sysSchedMgr := syssched.NewManager(*stateDir)
+	sysSchedMgr.TimezoneSource = func() string {
+		if cfg, err := cfgStore.CurrentConfig(); err == nil {
+			return cfg.System.Timezone
+		}
+		return ""
+	}
 	sysSchedMgr.ConflictCheck = func(task syssched.Task) string {
 		if trialCoord.IsTrialPending() {
 			return "存在未确认的 120s 配置试生效，为防断联已跳过"
@@ -330,64 +449,79 @@ func main() {
 		}
 		switch task.Action {
 		case syssched.ActionAutoBackup:
+			key, err := os.ReadFile(autoBackupKey)
+			if err != nil || len(key) < 8 {
+				return "", fmt.Errorf("未设置自动备份密钥，拒绝生成明文备份")
+			}
+			res, err := createBaseBackup(string(key))
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("已生成加密备份 %s", res["name"]), nil
+		case syssched.ActionIPListUpdate:
+			writeMu.Lock()
+			defer writeMu.Unlock()
+			if trialCoord.IsTrialPending() {
+				return "", fmt.Errorf("存在未确认的 120s 配置试生效")
+			}
+			result, err := ipListMgr.UpdateAll(ctx, ipListFetcher, func(snap iplist.Snapshot) error { return adapter.ApplyIPListNft(ctx, applier, paths.NftablesDir, snap) })
+			if err != nil {
+				return "", err
+			}
+			summary := fmt.Sprintf("IP 地址库更新成功 %d、未变化 %d、失败 %d、跳过 %d", result.Succeeded, result.Unchanged, result.Failed, result.Skipped)
+			if result.Failed > 0 {
+				return "", errors.New(summary)
+			}
+			return summary, nil
+		case syssched.ActionWANRedial:
 			cur, err := cfgStore.CurrentConfig()
 			if err != nil {
-				return "", fmt.Errorf("读取当前基础配置失败: %w", err)
+				return "", err
 			}
-			bDir := filepath.Join(*stateDir, "backups")
-			_ = os.MkdirAll(bDir, 0o700)
-			fname := fmt.Sprintf("auto-backup-%s.json", time.Now().UTC().Format("20060102-150405"))
-			raw, _ := json.MarshalIndent(cur, "", "  ")
-			if err := store.AtomicWriteFile(filepath.Join(bDir, fname), raw, 0o600); err != nil {
-				return "", fmt.Errorf("写入自动备份失败: %w", err)
-			}
-			// Keep latest 7 auto-backups
-			entries, _ := os.ReadDir(bDir)
-			var autoFiles []string
-			for _, e := range entries {
-				if !e.IsDir() && strings.HasPrefix(e.Name(), "auto-backup-") {
-					autoFiles = append(autoFiles, e.Name())
+			for _, wan := range cur.WANs {
+				if wan.Name != task.Target {
+					continue
 				}
-			}
-			if len(autoFiles) > 7 {
-				for _, old := range autoFiles[:len(autoFiles)-7] {
-					_ = os.Remove(filepath.Join(bDir, old))
+				if !*applySystem {
+					return "", fmt.Errorf("当前未启用真实系统写入")
 				}
+				switch wan.Mode {
+				case domain.WANModePPPoE:
+					_, err = applier.Runner.Run(ctx, "systemctl", "restart", "nexvia-pppoe@"+wan.Name+".service")
+				case domain.WANModeDHCP:
+					_, err = applier.Runner.Run(ctx, "networkctl", "renew", adapter.WANSessionInterface(wan))
+				default:
+					return "", fmt.Errorf("静态 WAN 不支持重拨")
+				}
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("已提交 WAN %s 重连请求", wan.Name), nil
 			}
-			return fmt.Sprintf("已生成基础配置备份 %s（保留最近 7 份）", fname), nil
-		case syssched.ActionIPListUpdate:
-			reg, err := ipListMgr.GetRegistry()
-			if err != nil {
-				return "", fmt.Errorf("读取 IP 地址库注册表失败: %w", err)
-			}
-			return fmt.Sprintf("已完成 IP 地址库状态巡检（共 %d 项受管库）", len(reg.Libraries)), nil
-		case syssched.ActionWANRedial:
-			target := strings.TrimSpace(task.Target)
-			if target == "" {
-				target = "wan1"
-			}
-			if !*applySystem {
-				return fmt.Sprintf("模拟环境已记录 WAN %s 重拨请求（未启用真实系统写入）", target), nil
-			}
-			if _, err := applier.Runner.Run(ctx, "networkctl", "reconfigure", target); err != nil {
-				return "", fmt.Errorf("触发 WAN %s 重拨失败: %w", target, err)
-			}
-			return fmt.Sprintf("已触发 WAN %s 重新拨号/续约", target), nil
+			return "", fmt.Errorf("未知 WAN %q", task.Target)
 		case syssched.ActionServiceRestart:
-			svc := strings.TrimSpace(task.Target)
-			if svc != "dnsmasq" && svc != "systemd-networkd" {
-				svc = "dnsmasq"
+			svc := ""
+			switch task.Target {
+			case "dnsmasq", "nexvia-dnsmasq.service":
+				svc = "nexvia-dnsmasq.service"
+			case "systemd-networkd":
+				svc = "systemd-networkd.service"
+			default:
+				return "", fmt.Errorf("不支持的基础服务")
 			}
 			if !*applySystem {
-				return fmt.Sprintf("模拟环境已记录重启服务 %s（未启用真实系统写入）", svc), nil
+				return "", fmt.Errorf("当前未启用真实系统写入")
 			}
 			if _, err := applier.Runner.Run(ctx, "systemctl", "restart", svc); err != nil {
-				return "", fmt.Errorf("重启服务 %s 失败: %w", svc, err)
+				return "", err
 			}
-			return fmt.Sprintf("已重启基础服务 %s", svc), nil
+			if out, err := applier.Runner.Run(ctx, "systemctl", "is-active", svc); err != nil || strings.TrimSpace(string(out)) != "active" {
+				return "", fmt.Errorf("服务重启后未处于 active")
+			}
+			return fmt.Sprintf("已重启并回读基础服务 %s", svc), nil
 		case syssched.ActionSystemReboot:
 			if !*applySystem {
-				return "模拟环境已记录整机定时重启（未执行宿主机重启）", nil
+				return "", fmt.Errorf("当前未启用真实系统写入")
 			}
 			if _, err := applier.Runner.Run(ctx, "systemctl", "--no-block", "reboot"); err != nil {
 				return "", err
@@ -395,7 +529,7 @@ func main() {
 			return "系统已接受重启请求，实际完成状态需重启后核对", nil
 		case syssched.ActionSystemShutdown:
 			if !*applySystem {
-				return "模拟环境已记录整机定时关机（未执行宿主机关机）", nil
+				return "", fmt.Errorf("当前未启用真实系统写入")
 			}
 			if _, err := applier.Runner.Run(ctx, "systemctl", "--no-block", "poweroff"); err != nil {
 				return "", err
@@ -406,9 +540,13 @@ func main() {
 		}
 	}
 	sysSchedMgr.OnRunComplete = func(task syssched.Task, rec syssched.RunRecord) {
-		if rec.Status == "fail" || (task.Disruptive && rec.Status == "ok") {
+		if rec.Status == "fail" || rec.Status == "skipped" || (task.Disruptive && (rec.Status == "ok" || rec.Status == "submitted")) {
 			sev := "info"
 			evStatus := "ok"
+			if rec.Status == "skipped" {
+				sev = "warn"
+				evStatus = "warn"
+			}
 			if rec.Status == "fail" {
 				sev = "critical"
 				evStatus = "fail"
@@ -417,7 +555,7 @@ func main() {
 				Category:  "sys.alert",
 				TaskTitle: "计划任务：" + task.Name,
 				Status:    evStatus,
-				Headline:  fmt.Sprintf("计划任务「%s」执行%s", task.Name, map[string]string{"ok": "完成", "fail": "失败", "skipped": "跳过"}[rec.Status]),
+				Headline:  fmt.Sprintf("计划任务「%s」执行%s", task.Name, map[string]string{"ok": "完成", "fail": "失败", "skipped": "跳过", "submitted": "已提交"}[rec.Status]),
 				Stage:     "计划任务调度",
 				Detail:    rec.Message,
 			})
@@ -728,6 +866,14 @@ func main() {
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
+				if p.Enabled {
+					tasks, _ := sysSchedMgr.List()
+					for _, task := range tasks {
+						if task.Action == syssched.ActionIPListUpdate && task.Enabled {
+							return nil, fmt.Errorf("系统计划任务已管理地址库自动更新")
+						}
+					}
+				}
 				return ipListMgr.UpdateSchedule(p)
 			},
 			"maintenance_rollback": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
@@ -955,13 +1101,14 @@ func main() {
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
-				st := opsStore.Load()
-				for i := range st.Alerts {
-					if st.Alerts[i].ID == p.ID {
-						st.Alerts[i].Acknowledged = true
+				st, err := opsStore.Update(func(st *ops.PersistedOpsState) {
+					for i := range st.Alerts {
+						if st.Alerts[i].ID == p.ID {
+							st.Alerts[i].Acknowledged = true
+						}
 					}
-				}
-				if err := opsStore.Save(st); err != nil {
+				})
+				if err != nil {
 					return nil, err
 				}
 				st.NotifyChannel = st.NotifyChannel.MaskSecrets()
@@ -972,9 +1119,11 @@ func main() {
 				if err := json.Unmarshal(req.Payload, &nc); err != nil {
 					return nil, err
 				}
-				st := opsStore.Load()
-				st.NotifyChannel = notify.Normalize(nc, st.NotifyChannel)
-				if err := opsStore.Save(st); err != nil {
+				if nc.OutboundMode != "direct_wan" && nc.OutboundMode != "strict_proxy" {
+					return nil, fmt.Errorf("invalid notification outbound mode")
+				}
+				st, err := opsStore.Update(func(st *ops.PersistedOpsState) { st.NotifyChannel = notify.Normalize(nc, st.NotifyChannel) })
+				if err != nil {
 					return nil, err
 				}
 				return st.NotifyChannel.MaskSecrets(), nil
@@ -984,15 +1133,19 @@ func main() {
 				if err := json.Unmarshal(req.Payload, &ev); err != nil {
 					return nil, err
 				}
-				st := opsStore.Load()
-				res := notify.Send(ctx, st.NotifyChannel, ev, "")
-				if !res.Skipped {
-					st.NotifyChannel.LastAttemptAt = res.AttemptAt
-					st.NotifyChannel.LastSent = res.Sent
-					st.NotifyChannel.LastChannel = res.Channel
-					st.NotifyChannel.LastJobID = res.JobID
-					st.NotifyChannel.LastReason = res.Reason
-					_ = opsStore.Save(st)
+				severity := "info"
+				if ev.Status == "fail" {
+					severity = "critical"
+				} else if ev.Status == "warn" {
+					severity = "warn"
+				}
+				st, err := addNotifyAlert(severity, ev)
+				if err != nil {
+					return nil, err
+				}
+				res := sendNotification(ctx, st.NotifyChannel, ev)
+				if _, err := saveNotifyResult(res); err != nil {
+					return nil, err
 				}
 				return res, nil
 			},
@@ -1006,10 +1159,28 @@ func main() {
 			"sys_sched_save": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
 					syssched.Task
-					Authorized bool `json:"authorized_disruptive"`
+					Authorized       bool   `json:"authorized_disruptive"`
+					BackupPassphrase string `json:"backup_passphrase,omitempty"`
 				}
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
+				}
+				if p.Action == syssched.ActionAutoBackup && p.Enabled {
+					if p.BackupPassphrase != "" {
+						if !p.Authorized || len(p.BackupPassphrase) < 8 {
+							return nil, fmt.Errorf("自动备份密钥设置需要超管重新认证且至少 8 个字符")
+						}
+						if err := store.AtomicWriteFile(autoBackupKey, []byte(p.BackupPassphrase), 0600); err != nil {
+							return nil, err
+						}
+					} else if key, err := os.ReadFile(autoBackupKey); err != nil || len(key) < 8 {
+						return nil, fmt.Errorf("请先设置自动备份密钥")
+					}
+				}
+				if p.Action == syssched.ActionIPListUpdate && p.Enabled {
+					if reg, err := ipListMgr.GetRegistry(); err != nil || reg.Schedule.Enabled {
+						return nil, fmt.Errorf("请先停用原地址库自动更新计划，避免重复执行")
+					}
 				}
 				saved, err := sysSchedMgr.Save(p.Task, p.Authorized)
 				if err != nil {
@@ -1053,12 +1224,11 @@ func main() {
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
-				st := opsStore.Load()
-				st.Schedules = p.Schedules
-				if err := opsStore.Save(st); err != nil {
+				_, err := opsStore.Update(func(st *ops.PersistedOpsState) { st.Schedules = p.Schedules })
+				if err != nil {
 					return nil, err
 				}
-				return map[string]any{"schedules": st.Schedules}, nil
+				return map[string]any{"schedules": p.Schedules}, nil
 			},
 			"sys_apt_status": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				return ops.ReadAPTAndKernelStatus(ctx), nil
@@ -1170,96 +1340,15 @@ func main() {
 				return map[string]any{"backups": out, "max_retention": backup.MaxRetentionCopies}, nil
 			},
 			"backup_create": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-				writeMu.Lock()
-				defer writeMu.Unlock()
-				if trialCoord.IsTrialPending() {
-					return nil, errors.New("conflict: active trial pending")
-				}
-				if err := tx.RequireNoConfigRecovery(artStore); err != nil {
-					return nil, err
-				}
 				var p struct {
 					Passphrase string `json:"passphrase"`
 				}
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
-				files := map[string][]byte{}
-				cfg, err := cfgStore.CurrentConfig()
-				if err != nil {
-					return nil, fmt.Errorf("backup_create requires valid committed base config: %w", err)
-				}
-				verified, err := artStore.LoadVerifiedLastGood()
-				if err != nil {
-					return nil, fmt.Errorf("backup_create requires verified last-good: %w", err)
-				}
-				b, err := json.MarshalIndent(cfg, "", "  ")
-				if err != nil {
-					return nil, err
-				}
-				verifiedConfig, err := json.MarshalIndent(verified.Config, "", "  ")
-				if err != nil {
-					return nil, err
-				}
-				if verified.Version != cfg.Version || !bytes.Equal(b, verifiedConfig) {
-					return nil, errors.New("backup_create: SQLite and verified last-good differ")
-				}
-				files["base_config.json"] = b
-				lg, err := json.MarshalIndent(verified, "", "  ")
-				if err != nil {
-					return nil, err
-				}
-				files["last_good.json"] = lg
-				host, _ := os.Hostname()
-				nicRoles := map[string]string{}
-				vlanParents := map[string]string{}
-				for _, v := range cfg.VLANs {
-					vlanParents[v.InterfaceName()] = v.ParentIface
-				}
-				usedNICs := map[string]bool{}
-				register := func(role, iface string) {
-					if iface != "" && !usedNICs[iface] {
-						nicRoles[role] = iface
-						usedNICs[iface] = true
-					}
-				}
-				for _, w := range cfg.WANs {
-					iface := w.Interface
-					if parent := vlanParents[iface]; parent != "" {
-						iface = parent
-					}
-					register(w.Name, iface)
-				}
-				for _, l := range cfg.LANs {
-					for idx, m := range l.Members {
-						role := l.Name
-						if idx > 0 {
-							role = fmt.Sprintf("%s:%d", l.Name, idx)
-						}
-						register(role, m)
-					}
-				}
-				for _, v := range cfg.VLANs {
-					register("vlan:"+v.ParentIface, v.ParentIface)
-				}
-				man := backup.Manifest{
-					SchemaVersion:      1,
-					Scope:              "base",
-					SourceHostname:     host,
-					NICRoles:           nicRoles,
-					OptionalComponents: []string{"omnia", "paopaodns", "substore", "cloudflared", "ddns", "docker"},
-				}
-				enc, sha, err := backup.CreateEncryptedArchive(man, files, p.Passphrase)
-				if err != nil {
-					return nil, err
-				}
-				name := fmt.Sprintf("nexvia-base-%s.tar.gz.age", time.Now().UTC().Format("20060102T150405.000000000Z"))
-				savedPath, err := backupRet.SaveWithRetention(name, enc)
-				if err != nil {
-					return nil, err
-				}
-				return map[string]any{"name": name, "path": savedPath, "sha256": sha, "size_bytes": len(enc)}, nil
+				return createBaseBackup(p.Passphrase)
 			},
+
 			"backup_download": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
 					Name string `json:"name"`
@@ -1546,15 +1635,14 @@ func main() {
 					Verify:    "通过",
 					Force:     true,
 				}
-				res := notify.Send(ctx, cfg, ev, "")
-				st.NotifyChannel.LastAttemptAt = res.AttemptAt
-				st.NotifyChannel.LastSent = res.Sent
-				st.NotifyChannel.LastChannel = res.Channel
-				st.NotifyChannel.LastJobID = res.JobID
-				st.NotifyChannel.LastReason = res.Reason
-				_ = opsStore.Save(st)
+				res := sendNotification(ctx, cfg, ev)
+				st, err := saveNotifyResult(res)
+				if err != nil {
+					return nil, err
+				}
 				return map[string]any{
 					"delivered":      res.Sent,
+					"accepted":       res.Accepted,
 					"result":         res,
 					"notify_channel": st.NotifyChannel.MaskSecrets(),
 				}, nil

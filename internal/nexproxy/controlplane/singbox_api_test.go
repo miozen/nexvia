@@ -68,3 +68,18 @@ func TestSingBoxAPIClientListGroupsAndMode(t *testing.T) {
 		t.Fatalf("URLTest failed: %v", err)
 	}
 }
+
+func TestUnaryGRPCRequiresExactSuccessTrailer(t *testing.T) {
+	for _, status := range []string{"", "00", "01", "7"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if status != "" {
+				w.Write(grpcTrailerFrame(status))
+			}
+		}))
+		err := NewSingBoxAPIClient(srv.URL, "").SetMode(context.Background(), "rule")
+		srv.Close()
+		if err == nil {
+			t.Fatalf("accepted malformed grpc-status %q", status)
+		}
+	}
+}

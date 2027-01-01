@@ -57,6 +57,10 @@ func TestTickDueDedupeAndConflictSkip(t *testing.T) {
 	}
 
 	loc, _ := time.LoadLocation("Asia/Shanghai")
+	// Explicitly configure the safe backup task; it is disabled by default until key setup.
+	if _, err := mgr.Save(Task{ID: "builtin-auto-backup", Name: "backup", Action: ActionAutoBackup, Enabled: true, Cycle: CycleDaily, TimeOfDay: "03:00"}, false); err != nil {
+		t.Fatal(err)
+	}
 	// Add a daily WAN redial at 03:00 (conflict will skip it)
 	_, err := mgr.Save(Task{
 		Name:      "WAN1 定时重拨",

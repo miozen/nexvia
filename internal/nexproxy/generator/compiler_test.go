@@ -25,6 +25,10 @@ func TestWordBoundaryAndRateFilterAndDNSOutAndDedicatedDNS(t *testing.T) {
 	}
 
 	dir := t.TempDir()
+	checker := filepath.Join(dir, "sing-box-check-fixture")
+	if err := os.WriteFile(checker, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	cacheDir := filepath.Join(dir, "rulesets")
 	_ = os.MkdirAll(cacheDir, 0o750)
 	_ = os.WriteFile(filepath.Join(cacheDir, "geosite-cn.srs"), []byte("srs-binary-data"), 0o644)
@@ -59,7 +63,7 @@ func TestWordBoundaryAndRateFilterAndDNSOutAndDedicatedDNS(t *testing.T) {
 		RuleSetCacheDir: cacheDir,
 	}
 
-	out1, st1, err := mgr.OneClickApply(context.Background(), in, "nonexistent-sing-box", nil)
+	out1, st1, err := mgr.OneClickApply(context.Background(), in, checker, nil)
 	if err != nil {
 		t.Fatalf("OneClickApply v1 failed: %v", err)
 	}
@@ -69,8 +73,8 @@ func TestWordBoundaryAndRateFilterAndDNSOutAndDedicatedDNS(t *testing.T) {
 	if out1.DNSGroupNodes != 1 || out1.DedicatedDNSCnt != 1 || out1.AssignedDNSNodes != 3 {
 		t.Fatalf("expected dns-out=1, dedicatedDNS=1, assignedNodes=3, got %+v", out1)
 	}
-	if out1.RuleSetLocalized != 1 || out1.RuleSetMissing < 20 {
-		t.Fatalf("expected 1 localized + >=20 missing rulesets, got %+v", out1)
+	if out1.RuleSetLocalized != 0 || out1.RuleSetMissing < 20 {
+		t.Fatalf("expected complete array preserved remotely + >=20 missing rulesets, got %+v", out1)
 	}
 	if !strings.Contains(out1.ConfigJSON, `"tag": "📡 dns-out"`) || !strings.Contains(out1.ConfigJSON, `"detour": "📡 dns-out"`) {
 		t.Fatalf("expected dns-out group and dns server detour takeover")
@@ -94,7 +98,7 @@ func TestWordBoundaryAndRateFilterAndDNSOutAndDedicatedDNS(t *testing.T) {
 		t.Fatal(err)
 	}
 	failFirst := true
-	_, applyErr := mgr.ApplyCandidate(context.Background(), "nonexistent-sing-box", func(ctx context.Context, activePath string) error {
+	_, applyErr := mgr.ApplyCandidate(context.Background(), checker, func(ctx context.Context, activePath string) error {
 		if failFirst {
 			failFirst = false
 			return fmt.Errorf("simulated sing-box boot failure")
@@ -106,5 +110,42 @@ func TestWordBoundaryAndRateFilterAndDNSOutAndDedicatedDNS(t *testing.T) {
 	}
 	if stAfter := mgr.Status(); stAfter.ActiveSHA256 != st1.ActiveSHA256 || stAfter.LastApplyResult != "rolled_back" {
 		t.Fatalf("expected auto-rollback to v1 SHA %s, got %+v", st1.ActiveSHA256, stAfter)
+	}
+}
+
+func TestEnabledSourceFilterAndUniqueRegionGroup(t *testing.T) {
+	nodes := []convert.NodeIR{
+		{Name: "HK manual", Source: "manual", Type: "shadowsocks", Server: "192.0.2.1", Port: 443, Params: map[string]string{"method": "aes-128-gcm", "password": "fixture"}},
+		{Name: "HK A", Source: "a", Type: "shadowsocks", Server: "192.0.2.2", Port: 443, Params: map[string]string{"method": "aes-128-gcm", "password": "fixture"}},
+		{Name: "HK B", Source: "b", Type: "shadowsocks", Server: "192.0.2.3", Port: 443, Params: map[string]string{"method": "aes-128-gcm", "password": "fixture"}},
+	}
+	input := TemplateCompileInput{Nodes: nodes, EnabledSourceIDs: map[string]bool{}, SourceNames: map[string]string{"a": "same", "b": "same"}, SourceOrder: []string{"a", "b"}}
+	out, err := CompileTemplate(input)
+	if err != nil || out.NodeCount != 1 || out.SkippedInactive != 2 {
+		t.Fatalf("all disabled: %+v %v", out, err)
+	}
+	input.EnabledSourceIDs = map[string]bool{"a": true, "b": true}
+	out, err = CompileTemplate(input)
+	if err != nil || out.NodeCount != 3 || out.RegionGroupCount != 3 {
+		t.Fatalf("duplicate source labels: %+v %v", out, err)
+	}
+}
+
+func TestFirstApplyFailureRemovesActiveAndRejectsMissingCore(t *testing.T) {
+	dir := t.TempDir()
+	m := NewManager(dir, storage.NewDomainStore(dir))
+	if _, err := m.GenerateCandidate(TemplateCompileInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ApplyCandidate(context.Background(), filepath.Join(dir, "missing"), nil); err == nil {
+		t.Fatal("accepted JSON-only apply")
+	}
+	checker := filepath.Join(dir, "checker")
+	if err := os.WriteFile(checker, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	status, err := m.ApplyCandidate(context.Background(), checker, func(context.Context, string) error { return fmt.Errorf("fixture service startup failure") })
+	if err == nil || status.ActiveExists || status.RollbackExists {
+		t.Fatalf("first apply retained invalid active: %+v %v", status, err)
 	}
 }

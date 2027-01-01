@@ -77,3 +77,37 @@ func TestSubscriptionFetchTrafficFailSafeAndStrictProxy(t *testing.T) {
 		t.Fatalf("strict_proxy leaked request to direct server!")
 	}
 }
+
+func TestFetchDoesNotOverwriteEditedSubscription(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-release
+		_, _ = w.Write([]byte("trojan://secret@hk.example.com:443#HongKong\n"))
+	}))
+	defer srv.Close()
+	mgr := NewManager(storage.NewDomainStore(t.TempDir()))
+	sub, err := mgr.Save(Subscription{Name: "initial", URL: srv.URL, Enabled: true, OutboundMode: "direct_wan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := mgr.Fetch(context.Background(), sub.ID, "")
+		done <- err
+	}()
+	<-entered
+	sub.Name = "edited"
+	_, saveErr := mgr.Save(sub)
+	close(release)
+	if saveErr != nil {
+		t.Fatal(saveErr)
+	}
+	if err := <-done; err == nil {
+		t.Fatal("stale fetch was published")
+	}
+	list, err := mgr.List()
+	if err != nil || len(list) != 1 || list[0].Name != "edited" || len(mgr.ListAllNodes()) != 0 {
+		t.Fatalf("edited source or snapshot changed: %+v, %v", list, err)
+	}
+}
