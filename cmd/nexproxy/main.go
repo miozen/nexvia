@@ -51,6 +51,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	go d.StartScheduler(ctx)
+
 	log.Printf("nexproxy %s listening on %s (data=%s, contract=%s)", omnia.OmniaVersion, *sockPath, *dataDir, contract.ContractVersion)
 	if err := d.Server().ListenAndServe(ctx); err != nil {
 		log.Fatalf("serve: %v", err)

@@ -142,7 +142,7 @@
               <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
                 <StatusBadge
                   :tone="zaStatus?.zashboard?.installed ? 'ok' : 'warn'"
-                  :label="zaStatus?.zashboard?.installed ? 'ZA 面板已就绪' : 'ZA 面板未安装'"
+                  :label="zaStatus?.zashboard?.installed ? `ZA 面板 ${zaStatus?.zashboard?.version || 'v3.22.0'} 已就绪` : 'ZA 面板未安装'"
                 />
                 <StatusBadge
                   :tone="zaStatus?.runtime_running && zaStatus?.clash_api_enabled ? 'ok' : 'neutral'"

@@ -940,6 +940,13 @@ func (d *Daemon) handleNPDNSSave(ctx context.Context, peer ipc.PeerCred, req ipc
 func (d *Daemon) handleNPDiagOverview(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 	sb := d.Supervisor.Status()
 	core := d.CoreMgr.GetRuntimeSettings()
+	sbAPIOK := false
+	if sb.Running && core.SingBoxAPIEnabled && strings.TrimSpace(core.SingBoxAPIListen) != "" {
+		if conn, err := net.DialTimeout("tcp", strings.TrimSpace(core.SingBoxAPIListen), 600*time.Millisecond); err == nil {
+			_ = conn.Close()
+			sbAPIOK = true
+		}
+	}
 	clashOK := false
 	if core.ClashAPIEnabled && core.ClashAPIListen != "" {
 		cp := npcp.NewClient(core.ClashAPIListen, core.ClashAPISecret)
@@ -947,12 +954,14 @@ func (d *Daemon) handleNPDiagOverview(ctx context.Context, peer ipc.PeerCred, re
 			clashOK = true
 		}
 	}
-	readiness := npdiag.ProbeTUNReadiness(ctx, d.templateTUNInterface(), sb.Running, clashOK)
+	readiness := npdiag.ProbeTUNReadiness(ctx, d.templateTUNInterface(), sb.Running, sbAPIOK || clashOK)
 	return map[string]any{
-		"readiness":         readiness,
-		"singbox":           sb,
-		"clash_api_enabled": core.ClashAPIEnabled,
-		"clash_api_listen":  core.ClashAPIListen,
+		"readiness":           readiness,
+		"singbox":             sb,
+		"singbox_api_enabled": core.SingBoxAPIEnabled,
+		"singbox_api_listen":  core.SingBoxAPIListen,
+		"clash_api_enabled":   core.ClashAPIEnabled,
+		"clash_api_listen":    core.ClashAPIListen,
 	}, nil
 }
 
@@ -1036,17 +1045,12 @@ func (d *Daemon) handleNPScheduleSave(ctx context.Context, peer ipc.PeerCred, re
 	return map[string]any{"config": saved}, nil
 }
 
-func (d *Daemon) handleNPScheduleRun(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
-	var p struct {
-		TaskType string `json:"task_type"`
-	}
-	if err := json.Unmarshal(req.Payload, &p); err != nil {
-		return nil, err
-	}
+func (d *Daemon) ExecuteScheduledTask(ctx context.Context, taskType string) (string, any, error) {
 	cfg, _ := d.SchedMgr.GetSchedule()
 	var summary string
-	st, err := d.SchedMgr.RunTaskLocked(p.TaskType, func() (string, error) {
-		switch p.TaskType {
+	var taskFailed bool
+	st, err := d.SchedMgr.RunTaskLocked(taskType, func() (string, error) {
+		switch taskType {
 		case "subscription.refresh":
 			subs, _ := d.SubMgr.List()
 			okCnt, failCnt := 0, 0
@@ -1060,10 +1064,14 @@ func (d *Daemon) handleNPScheduleRun(ctx context.Context, peer ipc.PeerCred, req
 					okCnt++
 				}
 			}
+			taskFailed = failCnt > 0
 			summary = fmt.Sprintf("订阅刷新完成：成功 %d / 失败 %d", okCnt, failCnt)
 			if cfg.AutoApplyOnChange && okCnt > 0 {
-				if _, _, aErr := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, nil); aErr == nil {
+				if _, _, aErr := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, d.restartRuntimeHook); aErr == nil {
 					summary += "（已自动生效）"
+				} else {
+					taskFailed = true
+					summary += fmt.Sprintf("（自动生效失败：%v）", aErr)
 				}
 			}
 			return summary, nil
@@ -1077,17 +1085,76 @@ func (d *Daemon) handleNPScheduleRun(ctx context.Context, peer ipc.PeerCred, req
 					okCnt++
 				}
 			}
+			taskFailed = failCnt > 0
 			summary = fmt.Sprintf("规则集同步完成：成功 %d / 失败 %d", okCnt, failCnt)
 			if cfg.AutoApplyOnChange && okCnt > 0 {
-				if _, _, aErr := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, nil); aErr == nil {
+				if _, _, aErr := d.GenMgr.OneClickApply(ctx, d.buildTemplateCompileInput(), d.SingBoxBin, d.restartRuntimeHook); aErr == nil {
 					summary += "（已自动生效）"
+				} else {
+					taskFailed = true
+					summary += fmt.Sprintf("（自动生效失败：%v）", aErr)
 				}
 			}
 			return summary, nil
 		default:
-			return "", fmt.Errorf("unsupported task_type %q", p.TaskType)
+			return "", fmt.Errorf("不支持的调度任务类型 %q", taskType)
 		}
 	})
+	if err != nil {
+		_, _ = d.SchedMgr.SendNotification(ctx, taskType+".fail", "定时任务执行失败", fmt.Sprintf("%s: %v", taskType, err), "", false)
+		return "", st, err
+	}
+	if taskFailed || d.SchedMgr.GetNotifyMasked().TelegramMode == "all" {
+		_, _ = d.SchedMgr.SendNotification(ctx, taskType+".done", "定时任务执行结果", summary, "", false)
+	}
+	return summary, st, nil
+}
+
+// StartScheduler runs the hourly background scheduler loop for automatic subscription refresh
+// and rule-set updates, plus optional one-shot boot catch-up, honoring ctx cancellation.
+func (d *Daemon) StartScheduler(ctx context.Context) {
+	if d.SchedMgr == nil {
+		return
+	}
+	bootTimer := time.NewTimer(30 * time.Second)
+	defer bootTimer.Stop()
+	ticker := time.NewTicker(1 * time.Minute)
+	defer ticker.Stop()
+
+	checkAndRun := func(now time.Time) {
+		cfg, st := d.SchedMgr.GetSchedule()
+		today := now.Format("2006-01-02")
+		if cfg.SubEnabled && now.Hour() == cfg.SubHour && !strings.HasPrefix(st.LastSubRunAt, today) {
+			_, _, _ = d.ExecuteScheduledTask(ctx, "subscription.refresh")
+		}
+		if cfg.RuleSetEnabled && now.Hour() == cfg.RuleSetHour && !strings.HasPrefix(st.LastRuleSetRunAt, today) {
+			_, _, _ = d.ExecuteScheduledTask(ctx, "ruleset.sync")
+		}
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-bootTimer.C:
+			cfg, st := d.SchedMgr.GetSchedule()
+			if cfg.SubEnabled && cfg.SubRunOnBoot && !strings.HasPrefix(st.LastSubRunAt, time.Now().Format("2006-01-02")) {
+				_, _, _ = d.ExecuteScheduledTask(ctx, "subscription.refresh")
+			}
+		case now := <-ticker.C:
+			checkAndRun(now)
+		}
+	}
+}
+
+func (d *Daemon) handleNPScheduleRun(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
+	var p struct {
+		TaskType string `json:"task_type"`
+	}
+	if err := json.Unmarshal(req.Payload, &p); err != nil {
+		return nil, err
+	}
+	summary, st, err := d.ExecuteScheduledTask(ctx, p.TaskType)
 	if err != nil {
 		return nil, err
 	}

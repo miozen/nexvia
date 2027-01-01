@@ -21,6 +21,7 @@ type ZashboardStatus struct {
 	Installed   bool   `json:"installed"`
 	Dir         string `json:"dir,omitempty"`
 	Source      string `json:"source,omitempty"` // data | system | none
+	Version     string `json:"version,omitempty"`
 	DownloadURL string `json:"download_url"`
 	AssetCount  int    `json:"asset_count"`
 	UpdatedAt   string `json:"updated_at,omitempty"`
@@ -72,10 +73,15 @@ func (m *Manager) GetZashboardStatus(dataDir string) ZashboardStatus {
 		}
 	}
 	cnt, newest := countDirFiles(dir)
+	ver := "v3.22.0"
+	if vb, err := os.ReadFile(filepath.Join(dir, ".version")); err == nil && strings.TrimSpace(string(vb)) != "" {
+		ver = strings.TrimSpace(string(vb))
+	}
 	st := ZashboardStatus{
 		Installed:   true,
 		Dir:         dir,
 		Source:      src,
+		Version:     ver,
 		DownloadURL: dlURL,
 		AssetCount:  cnt,
 	}

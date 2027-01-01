@@ -26,6 +26,7 @@ mkdir -p "$PKG_ROOT/DEBIAN" \
   "$PKG_ROOT/usr/bin" \
   "$PKG_ROOT/lib/systemd/system" \
   "$PKG_ROOT/usr/share/nexvia/apps/nexproxy/web" \
+  "$PKG_ROOT/usr/share/nexproxy/zashboard" \
   "$PKG_ROOT/etc/nexvia/apps/nexproxy" \
   "$PKG_ROOT/var/lib/nexvia/apps/nexproxy"
 
@@ -37,6 +38,31 @@ fi
 cat > "$PKG_ROOT/usr/share/nexvia/apps/nexproxy/web/version.json" <<EOF
 {"app_id":"nexproxy","version":"${VER}","independent_frontend":true}
 EOF
+
+# Bundle pinned Zashboard v3.22.0 (dist-sarasa-only) out-of-the-box into /usr/share/nexproxy/zashboard
+ZA_ZIP="${NEXPROXY_ZASHBOARD_ZIP:-packaging/nexproxy/zashboard-v3.22.0-dist-sarasa-only.zip}"
+ZA_SHA="${NEXPROXY_ZASHBOARD_SHA:-packaging/nexproxy/zashboard-v3.22.0.sha256}"
+if [[ -f "$ZA_ZIP" ]]; then
+  if [[ -f "$ZA_SHA" ]]; then
+    (cd "$(dirname "$ZA_ZIP")" && sha256sum -c "$(basename "$ZA_SHA")" >/dev/null)
+  fi
+  python3 - "$ZA_ZIP" "$PKG_ROOT/usr/share/nexproxy/zashboard" <<'PYEOF'
+import os, shutil, sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+out = sys.argv[2]
+names = z.namelist()
+prefix = 'dist/' if all(n.startswith('dist/') for n in names) else ''
+for info in z.infolist():
+    rel = info.filename[len(prefix):] if prefix and info.filename.startswith(prefix) else info.filename
+    if not rel or info.is_dir():
+        continue
+    dest = os.path.join(out, rel)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with z.open(info) as src, open(dest, 'wb') as dst:
+        shutil.copyfileobj(src, dst)
+PYEOF
+  echo "v3.22.0" > "$PKG_ROOT/usr/share/nexproxy/zashboard/.version"
+fi
 
 cat > "$PKG_ROOT/lib/systemd/system/nexproxy.service" <<'EOF'
 [Unit]

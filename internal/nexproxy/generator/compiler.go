@@ -722,7 +722,7 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 		}
 
 		switch {
-		case xRule == "" || xRule == "keep":
+		case xRule == "keep":
 			if cur, ok := ob["outbounds"].([]any); !ok || len(cur) == 0 {
 				next := appendUnique(nil, mainSelectorTag)
 				if manualConsumers[tag] && manualSelector != nil {
@@ -730,6 +730,21 @@ func CompileTemplate(in TemplateCompileInput) (CompileOutput, error) {
 				}
 				ob["outbounds"] = next
 				injectedSelectors++
+			}
+			continue
+		case xRule == "":
+			if cur, ok := ob["outbounds"].([]any); !ok || len(cur) == 0 {
+				next := appendUnique(nil, mainSelectorTag)
+				for _, gt := range regionGroupTags {
+					next = appendUnique(next, gt)
+				}
+				if manualConsumers[tag] && manualSelector != nil {
+					next = appendUnique(next, ManualSelectorTag)
+				}
+				if len(next) > 0 {
+					ob["outbounds"] = next
+					injectedSelectors++
+				}
 			}
 			continue
 		case xRule == "all_regions":

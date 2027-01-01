@@ -1,5 +1,14 @@
 # NexVia — HANDOFF
 
+## 2027-01-01 NexProxy ZA 面板 v3.22.0 开箱内置与 1:1 领域架构审计修复检查点（WIP，独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付**：
+  - **ZA 面板固定 `v3.22.0` 开箱内置**：将官方 `dist-sarasa-only.zip`（SHA256 `aed92f2a184cbc42194f6e9911c82973dc4b48c1bc2ac9ff8f627157ab21476a`）固定归档于 `packaging/nexproxy/`，并在 `packaging/deb/build_nexproxy_deb.sh` 构建 `nexproxy.deb` 时校验哈希并自动解压内置至 `/usr/share/nexproxy/zashboard/`，开箱即用无需联网下载。
+  - **逐领域 1:1 功能核对与架构解耦审查**：确认 `internal/nexproxy/` 下 12 个领域包为单向无环 DAG、零反向耦合 `internal/omnia`、零 `Omnia` 残留；并修复 3 项实质逻辑缺陷：① `cmd/nexproxy` 启动 `Daemon.StartScheduler(ctx)` 后台定时调度协程及 `ExecuteScheduledTask` 补齐 `restartRuntimeHook` 与通知投递；② `generator/compiler.go` 拆分无 `x_rule` 空选择器（如 `Netflix`/`Hamivideo`）与 `x_rule: keep`，对齐原版全地区分组注入；③ `handleNPDiagOverview` 健康检查同时兼容 `sing-box API` 与 `Clash API`。
+- **验证**：Go `-race` 16/16 包 PASS（OpenAPI 225/225 零差集）、Web `typecheck`/`vite build`（1736 modules）PASS，内置浏览器实测 `ZA 面板 v3.22.0` 开箱渲染成功。
+- **固定双轨保护**：`nexvia-base09-test9-uefi-runtime` 与 `nexvia-base09-test8-uefi-runtime` 零干扰持续运行；未操作 N3710/J4125，未构建正式 ISO，未合入 `dev`。
+
 ## 2027-01-01 NexProxy ZA 面板同源内嵌反代、窄屏收口与全模块中文化检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
