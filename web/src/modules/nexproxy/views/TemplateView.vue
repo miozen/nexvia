@@ -39,7 +39,10 @@
         <div class="np-card-head">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
             <strong>基础配置模板</strong>
-            <StatusBadge :tone="snapshot?.valid ? 'ok' : 'err'" :label="snapshot?.valid ? '结构校验通过' : '结构异常'" />
+            <StatusBadge
+              :tone="validating ? 'neutral' : (liveValid ? 'ok' : 'err')"
+              :label="validating ? '校验中...' : (liveValid ? '实时校验通过' : '模板异常')"
+            />
             <StatusBadge :tone="dirty ? 'warn' : 'ok'" :label="dirty ? '未保存修改' : '已同步'" />
             <span class="muted nx-mono">规则集 {{ declaredCount }} 项</span>
           </div>
@@ -66,7 +69,7 @@
         spellcheck="false"
         autocomplete="off"
         placeholder="main-profile.json"
-        @input="dirty = true"
+        @input="onEditorInput"
         @keydown="onEditorKeydown"
       />
     </el-card>
@@ -74,7 +77,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { apiRequest, formatErrorMessage } from '../../../core/api'
 import { confirmDanger } from '../../../core/confirm'
 import { notifyError, notifySuccess } from '../../../core/notify'
@@ -96,8 +99,11 @@ const declaredCount = ref(0)
 const editorContent = ref('')
 const hiddenSchema = ref('https://sing-box.sagernet.org/schema.json')
 const dirty = ref(false)
+const liveValid = ref(true)
 const validationMsg = ref('')
 const validationOk = ref(true)
+let liveValidateTimer: ReturnType<typeof setTimeout> | null = null
+let liveValidateSeq = 0
 
 const sourceForm = reactive({
   url: '',
@@ -146,6 +152,52 @@ function buildPersistContent(): string {
   return editorContent.value
 }
 
+function scheduleLiveValidate() {
+  if (liveValidateTimer) clearTimeout(liveValidateTimer)
+  const trimmed = (editorContent.value || '').trim()
+  if (!trimmed) {
+    liveValid.value = false
+    validationOk.value = false
+    validationMsg.value = '模板内容不能为空'
+    return
+  }
+  try {
+    JSON.parse(trimmed)
+  } catch (e: any) {
+    liveValid.value = false
+    validationOk.value = false
+    validationMsg.value = `JSON 语法错误：${e?.message || '格式无效'}`
+    return
+  }
+  // Syntax valid -> run debounced structural validation against backend
+  const seq = ++liveValidateSeq
+  liveValidateTimer = setTimeout(async () => {
+    validating.value = true
+    try {
+      const res = await apiRequest<any>('/api/v1/nexproxy/template/validate', {
+        method: 'POST',
+        body: JSON.stringify({ content: buildPersistContent() }),
+      })
+      if (seq !== liveValidateSeq) return
+      liveValid.value = !!res?.valid
+      validationOk.value = !!res?.valid
+      validationMsg.value = res?.valid ? '' : (res?.error || '模板结构校验未通过')
+    } catch (e: any) {
+      if (seq !== liveValidateSeq) return
+      liveValid.value = false
+      validationOk.value = false
+      validationMsg.value = formatErrorMessage(e)
+    } finally {
+      if (seq === liveValidateSeq) validating.value = false
+    }
+  }, 450)
+}
+
+function onEditorInput() {
+  dirty.value = true
+  scheduleLiveValidate()
+}
+
 function onEditorKeydown(ev: KeyboardEvent) {
   if (ev.key === 'Tab') {
     ev.preventDefault()
@@ -154,6 +206,7 @@ function onEditorKeydown(ev: KeyboardEvent) {
     const end = ta.selectionEnd
     editorContent.value = editorContent.value.slice(0, start) + '  ' + editorContent.value.slice(end)
     dirty.value = true
+    scheduleLiveValidate()
     requestAnimationFrame(() => {
       ta.selectionStart = ta.selectionEnd = start + 2
     })
@@ -162,6 +215,10 @@ function onEditorKeydown(ev: KeyboardEvent) {
     if (!readonly.value && !busy.value) saveTemplate()
   }
 }
+
+onBeforeUnmount(() => {
+  if (liveValidateTimer) clearTimeout(liveValidateTimer)
+})
 
 async function loadAll() {
   loading.value = true
@@ -174,6 +231,7 @@ async function loadAll() {
     if (res?.source) Object.assign(sourceForm, res.source)
     validationMsg.value = res?.snapshot?.validation_error || ''
     validationOk.value = !!res?.snapshot?.valid
+    liveValid.value = !!res?.snapshot?.valid
   } catch (e: any) {
     notifyError('加载配置模板失败', formatErrorMessage(e))
   } finally {
@@ -204,9 +262,11 @@ async function validateTemplate() {
       body: JSON.stringify({ content: buildPersistContent() }),
     })
     validationOk.value = !!res?.valid
+    liveValid.value = !!res?.valid
     validationMsg.value = res?.valid ? '模板结构校验通过' : (res?.error || '校验未通过')
   } catch (e: any) {
     validationOk.value = false
+    liveValid.value = false
     validationMsg.value = formatErrorMessage(e)
   } finally {
     validating.value = false

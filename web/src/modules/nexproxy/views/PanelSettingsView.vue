@@ -5,7 +5,7 @@
         <div class="np-card-head">
           <div>
             <strong>代理面板与接口设置</strong>
-            <div class="muted">默认使用 sing-box 官方 API，同时支持 Clash API 兼容接口与外部控制台；生成配置时自动注入模板</div>
+            <div class="muted">配置 sing-box API 与 Clash API（内嵌 ZA 面板通过本机 Clash API 同源鉴权反代工作）；生成配置时自动注入模板</div>
           </div>
           <el-button size="small" type="primary" :disabled="readonly" :loading="saving" @click="saveSettings">
             保存设置
@@ -45,16 +45,6 @@
             <el-radio-button value="direct">全局直连</el-radio-button>
             <el-radio-button value="global">全局代理</el-radio-button>
           </el-radio-group>
-        </el-form-item>
-
-        <el-divider content-position="left">外部控制台（Zashboard）</el-divider>
-
-        <el-form-item label="启用外部控制台">
-          <el-switch v-model="form.dashboard_enabled" />
-        </el-form-item>
-
-        <el-form-item label="资源包下载地址">
-          <el-input v-model="form.dashboard_url" placeholder="https://github.com/Zephyruso/zashboard/..." />
         </el-form-item>
       </el-form>
     </el-card>

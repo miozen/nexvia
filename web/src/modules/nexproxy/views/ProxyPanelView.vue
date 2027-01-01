@@ -1,7 +1,62 @@
 <template>
   <div class="np-panel">
-    <!-- 顶部面板模式切换（原生面板 / ZA 面板） -->
+    <!-- 顶部面板模式切换（默认 ZA 面板，原生面板作为辅助） -->
     <el-tabs v-model="panelTab" class="np-panel-tabs" @tab-change="onPanelTabChange">
+      <el-tab-pane label="ZA 面板" name="zashboard">
+        <div v-loading="zaLoading" class="np-za-wrap">
+          <el-card shadow="never" style="margin-bottom: 10px">
+            <div class="np-panel-bar">
+              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+                <StatusBadge
+                  :tone="zaStatus?.zashboard?.installed ? 'ok' : 'warn'"
+                  :label="zaStatus?.zashboard?.installed ? `ZA 面板 ${zaStatus?.zashboard?.version || 'v3.22.0'} 已就绪` : 'ZA 面板未内置'"
+                />
+                <StatusBadge
+                  :tone="zaStatus?.runtime_running && zaStatus?.clash_api_enabled ? 'ok' : 'neutral'"
+                  :label="zaStatus?.runtime_running && zaStatus?.clash_api_enabled ? '同源反代在线' : '等待内核与 Clash API 启动'"
+                />
+                <span class="muted">同源鉴权自动连接本机接口，内网直连与内网穿透均免填地址、端口和密钥</span>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+                <el-button v-if="zaStatus?.zashboard?.installed" size="small" @click="reloadZaFrame">刷新面板</el-button>
+                <a
+                  v-if="zaStatus?.zashboard?.installed"
+                  :href="zaEmbedUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="el-button el-button--small"
+                >
+                  新窗口打开
+                </a>
+              </div>
+            </div>
+          </el-card>
+
+          <el-card v-if="!zaStatus?.zashboard?.installed" shadow="never">
+            <el-empty description="未检测到内置 ZA 面板（v3.22.0）静态资源，请确认 NexProxy 安装包完整，或离线上传 dist-sarasa-only.zip。">
+              <el-upload
+                :show-file-list="false"
+                :auto-upload="false"
+                accept=".zip"
+                :disabled="readonly || zaInstalling"
+                :on-change="onZaZipSelected"
+              >
+                <el-button size="small" type="primary" :disabled="readonly || zaInstalling" :loading="zaInstalling">离线上传 ZIP 安装</el-button>
+              </el-upload>
+            </el-empty>
+          </el-card>
+
+          <div v-else class="np-za-frame-box">
+            <iframe
+              :key="zaFrameKey"
+              :src="zaEmbedUrl"
+              class="np-za-frame"
+              title="ZA 代理面板"
+            />
+          </div>
+        </div>
+      </el-tab-pane>
+
       <el-tab-pane label="原生面板" name="native">
         <div v-loading="loading">
           <!-- 顶部工具栏（模式切换 + sing-box/Clash API 切换 + 分组筛选 + 搜索 + 刷新/展开/测速） -->
@@ -134,79 +189,6 @@
           </div>
         </div>
       </el-tab-pane>
-
-      <el-tab-pane label="ZA 面板" name="zashboard">
-        <div v-loading="zaLoading" class="np-za-wrap">
-          <el-card shadow="never" style="margin-bottom: 10px">
-            <div class="np-panel-bar">
-              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-                <StatusBadge
-                  :tone="zaStatus?.zashboard?.installed ? 'ok' : 'warn'"
-                  :label="zaStatus?.zashboard?.installed ? `ZA 面板 ${zaStatus?.zashboard?.version || 'v3.22.0'} 已就绪` : 'ZA 面板未安装'"
-                />
-                <StatusBadge
-                  :tone="zaStatus?.runtime_running && zaStatus?.clash_api_enabled ? 'ok' : 'neutral'"
-                  :label="zaStatus?.runtime_running && zaStatus?.clash_api_enabled ? '同源反代在线' : '等待内核与 Clash API 启动'"
-                />
-                <span class="muted">通过 NexVia 同源鉴权反代连接本机接口，内网与穿透访问无需配置端口或密钥</span>
-              </div>
-              <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
-                <el-button v-if="zaStatus?.zashboard?.installed" size="small" @click="reloadZaFrame">刷新面板</el-button>
-                <a
-                  v-if="zaStatus?.zashboard?.installed"
-                  :href="zaEmbedUrl"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="el-button el-button--small"
-                >
-                  新窗口打开
-                </a>
-                <el-button
-                  size="small"
-                  type="primary"
-                  plain
-                  :disabled="readonly || zaInstalling"
-                  :loading="zaInstalling"
-                  @click="installZaOnline"
-                >
-                  {{ zaStatus?.zashboard?.installed ? '重新下载资源包' : '一键下载并启用' }}
-                </el-button>
-              </div>
-            </div>
-          </el-card>
-
-          <el-card v-if="!zaStatus?.zashboard?.installed" shadow="never">
-            <el-empty description="尚未检测到 ZA 面板（Zashboard v3.22.0）静态资源包。可一键在线下载，或离线上传 dist-sarasa-only.zip。">
-              <div style="display: flex; flex-direction: column; align-items: center; gap: 12px">
-                <div class="muted nx-mono">默认下载地址：{{ zaStatus?.zashboard?.download_url || 'https://github.com/Zephyruso/zashboard/releases/download/v3.22.0/dist-sarasa-only.zip' }}</div>
-                <div style="display: flex; gap: 10px; flex-wrap: wrap; justify-content: center">
-                  <el-button type="primary" size="small" :disabled="readonly || zaInstalling" :loading="zaInstalling" @click="installZaOnline">
-                    一键下载并启用 ZA 面板
-                  </el-button>
-                  <el-upload
-                    :show-file-list="false"
-                    :auto-upload="false"
-                    accept=".zip"
-                    :disabled="readonly || zaInstalling"
-                    :on-change="onZaZipSelected"
-                  >
-                    <el-button size="small" :disabled="readonly || zaInstalling">离线上传 ZIP 安装</el-button>
-                  </el-upload>
-                </div>
-              </div>
-            </el-empty>
-          </el-card>
-
-          <div v-else class="np-za-frame-box">
-            <iframe
-              :key="zaFrameKey"
-              :src="zaEmbedUrl"
-              class="np-za-frame"
-              title="ZA 代理面板"
-            />
-          </div>
-        </div>
-      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
@@ -236,7 +218,7 @@ interface LiveGroup {
 const props = defineProps<{ role?: string }>()
 const readonly = computed(() => props.role === 'readonly')
 
-const panelTab = ref<'native' | 'zashboard'>('native')
+const panelTab = ref<'zashboard' | 'native'>('zashboard')
 const zaLoading = ref(false)
 const zaInstalling = ref(false)
 const zaStatus = ref<any>(null)
@@ -349,6 +331,8 @@ async function loadZaStatus() {
 function onPanelTabChange(name: string | number) {
   if (name === 'zashboard') {
     loadZaStatus()
+  } else if (name === 'native') {
+    loadPanel()
   }
 }
 
@@ -506,7 +490,7 @@ async function testAllGroups() {
   }
 }
 
-onMounted(() => loadPanel())
+onMounted(() => loadZaStatus())
 </script>
 
 <style scoped>
