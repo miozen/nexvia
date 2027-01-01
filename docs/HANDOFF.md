@@ -1,5 +1,14 @@
 # NexVia — HANDOFF
 
+## 2027-01-01 阶段 A～C 全链路收口检查点（基础系统告警源 + 扩展服务执行器核验 + 隔离 Debian `nexproxy.deb` L4 端到端实装 PASS，WIP 独立分支）
+
+- **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。
+- **本轮交付（阶段 A → B → C）**：
+  - **阶段 A（NexVia 基础系统真实告警源接入统一通知中心）**：新增 `internal/notify/wan_tracker.go`（`WANStateTracker` 检测真实 `UP↔DOWN` 状态切换、自动计算中断时长并通过 `upsert` + `nexvia:link:<wan>:v<4|6>` 原地更新），在 `cmd/nexvia-ctl/main.go` 接通 WAN 健康监测、启动未确认试生效回退、试生效失败自动回退、手动回退及应急模式切换 4 类真实事件至站内告警 + 统一通知中心（NexBot / Telegram 直连 / Webhook）。
+  - **阶段 B（扩展服务后端执行器核验）**：实证 `internal/appplatform/`（PaoPaoDNS / Sub-Store / Cloudflared / DDNS-Go）已全量接入 `HostDriver`（真实 `docker compose` / `systemctl` / `dpkg` / `UpgradeFromSource`），零桩代码、零 TODO，全套 `-race` 测试（44.5s）PASS。
+  - **阶段 C（隔离 Debian `nexproxy.deb` 打包与 5 链路 L4 端到端实装验证）**：修复 `packaging/deb/build_nexproxy_deb.sh` 中 `DEBIAN` 目录权限（`chmod 0755`）；构建 `nexproxy_1.0.0-1_amd64.deb`（14 MB，内置固定 `Zashboard v3.22.0` 138 项静态资源）；在无网络隔离 Debian 容器中真实执行 `dpkg -i` 并完成 5 项端到端校验（登录鉴权、`/usr/share/nexproxy/zashboard` 开箱托管、`/api/v1/nexproxy/clash-api/` 同源鉴权反代自动注密钥、模板编译与无 `x_rule` 地区组注入、NexBot `/api/gw/v1/messages/dispatch` 真实协议投递）全部 PASS；临时产物与测试容器已清理。
+- **固定双轨保护**：`nexvia-base09-test9-uefi-runtime`（Up 2 days）与 `nexvia-base09-test8-uefi-runtime`（Up 6 days）零干扰持续运行；未操作 N3710/J4125，未构建正式 ISO，未合入 `dev`。
+
 ## 2027-01-01 NexVia + NexProxy 统一通知中心（NexBot 网关为主 + Telegram 直连 / Webhook）检查点（WIP，独立分支）
 
 - **任务与分支**：项目 `/home/miozen/projects/nexvia`，独立迁移分支 `feature/omnia-nexproxy-migration`（与 `feature/base-09-system-integration` 及 `dev` 隔离；保留未跟踪 `docs/ikuaiOS 4.0.zip:Zone.Identifier`）。

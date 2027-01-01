@@ -116,7 +116,7 @@ if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
   fi
 fi
 EOF
-chmod 0755 "$PKG_ROOT/DEBIAN/postinst"
+chmod 0755 "$PKG_ROOT/DEBIAN" "$PKG_ROOT/DEBIAN/postinst"
 
 DEB_FILE="$OUT_DIR/nexproxy_${VER}_amd64.deb"
 dpkg-deb --build --root-owner-group "$PKG_ROOT" "$DEB_FILE" >/dev/null
