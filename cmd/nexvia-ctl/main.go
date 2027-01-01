@@ -153,6 +153,39 @@ func main() {
 			if *applySystem {
 				reapplyIPList()
 			}
+			go func(ver int64) {
+				st := opsStore.Load()
+				ev := notify.Event{
+					Category:  "sys.alert",
+					TaskTitle: "配置安全回退",
+					Status:    "warn",
+					Headline:  "未确认的试生效配置已自动回退",
+					Stage:     "启动自检恢复完成",
+					Detail:    fmt.Sprintf("已恢复并应用上一份已验证配置（v%d），管理与基础网络不受影响。", ver),
+					Verify:    "已恢复",
+				}
+				if st.NotifyChannel.InAppEnabled {
+					st.Alerts = append(st.Alerts, ops.AlertRecord{
+						ID:         fmt.Sprintf("alt-%d", time.Now().UnixNano()),
+						Severity:   "warn",
+						Message:    ev.Headline + "：" + ev.Detail,
+						CreatedUTC: time.Now().UTC().Format(time.RFC3339),
+					})
+					_ = opsStore.Save(st)
+				}
+				dCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				res := notify.Send(dCtx, st.NotifyChannel, ev, "")
+				if !res.Skipped {
+					st = opsStore.Load()
+					st.NotifyChannel.LastAttemptAt = res.AttemptAt
+					st.NotifyChannel.LastSent = res.Sent
+					st.NotifyChannel.LastChannel = res.Channel
+					st.NotifyChannel.LastJobID = res.JobID
+					st.NotifyChannel.LastReason = res.Reason
+					_ = opsStore.Save(st)
+				}
+			}(env.Version)
 		} else if *applySystem {
 			if env, err := artStore.LoadVerifiedLastGood(); err == nil {
 				if _, applyErr := applier.Apply(context.Background(), env.Config); applyErr != nil {
@@ -245,7 +278,38 @@ func main() {
 		}()
 	}
 
+	emitSystemNotify := func(severity string, ev notify.Event) {
+		go func() {
+			st := opsStore.Load()
+			if st.NotifyChannel.InAppEnabled {
+				st.Alerts = append(st.Alerts, ops.AlertRecord{
+					ID:         fmt.Sprintf("alt-%d", time.Now().UnixNano()),
+					Severity:   severity,
+					Message:    ev.Headline + "：" + ev.Detail,
+					CreatedUTC: time.Now().UTC().Format(time.RFC3339),
+				})
+				if len(st.Alerts) > 200 {
+					st.Alerts = st.Alerts[len(st.Alerts)-200:]
+				}
+				_ = opsStore.Save(st)
+			}
+			dCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			res := notify.Send(dCtx, st.NotifyChannel, ev, "")
+			if !res.Skipped {
+				st = opsStore.Load()
+				st.NotifyChannel.LastAttemptAt = res.AttemptAt
+				st.NotifyChannel.LastSent = res.Sent
+				st.NotifyChannel.LastChannel = res.Channel
+				st.NotifyChannel.LastJobID = res.JobID
+				st.NotifyChannel.LastReason = res.Reason
+				_ = opsStore.Save(st)
+			}
+		}()
+	}
+
 	wanHealth := adapter.NewWANHealthMonitor(applier.Runner)
+	wanNotifyTracker := notify.NewWANStateTracker()
 	pdController := adapter.NewPDController(applier.Runner, paths.RuntimeNetworkdDir, filepath.Join(*stateDir, "pd-runtime.json"))
 	if *applySystem {
 		go func() {
@@ -262,6 +326,23 @@ func main() {
 				probeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				status := wanHealth.ProbeDue(probeCtx, cur.WANs)
 				cancel()
+				obs := make([]notify.WANObservation, 0, len(status))
+				for _, s := range status {
+					obs = append(obs, notify.WANObservation{
+						WANName:   s.WANName,
+						Interface: s.Interface,
+						Family:    s.Family,
+						State:     s.State,
+						Detail:    s.LastError,
+					})
+				}
+				for _, ev := range wanNotifyTracker.Observe(time.Now(), obs) {
+					sev := "info"
+					if ev.Status == "fail" {
+						sev = "critical"
+					}
+					emitSystemNotify(sev, ev)
+				}
 				if !writeMu.TryLock() {
 					continue
 				}
@@ -544,6 +625,15 @@ func main() {
 					return nil, err
 				}
 				if restored {
+					emitSystemNotify("warn", notify.Event{
+						Category:  "sys.alert",
+						TaskTitle: "系统配置回退",
+						Status:    "warn",
+						Headline:  "已执行手动配置回退",
+						Stage:     "恢复至上一份可用配置",
+						Detail:    fmt.Sprintf("目标版本：v%d", env.Version),
+						Verify:    "通过",
+					})
 					return map[string]any{"restored_version": env.Version, "sha256": env.SHA256}, nil
 				}
 				env, err = artStore.LoadVerifiedLastGood()
@@ -572,8 +662,24 @@ func main() {
 					if err := store.AtomicWriteFile(flagPath, []byte(payload), 0o600); err != nil {
 						return nil, err
 					}
+					emitSystemNotify("critical", notify.Event{
+						Category:  "sys.alert",
+						TaskTitle: "应急维护模式",
+						Status:    "warn",
+						Headline:  "路由器已进入手动应急模式",
+						Stage:     "维护接管中",
+						Detail:    "已写入 manual_emergency.flag，自动配置覆盖已暂停。",
+					})
 				} else {
 					_ = os.Remove(flagPath)
+					emitSystemNotify("info", notify.Event{
+						Category:  "sys.alert",
+						TaskTitle: "应急维护模式",
+						Status:    "ok",
+						Headline:  "路由器已退出应急模式",
+						Stage:     "恢复正常运行",
+						Detail:    "manual_emergency.flag 已清除。",
+					})
 				}
 				return map[string]any{"manual_emergency": p.Enter}, nil
 			},
@@ -2282,6 +2388,14 @@ func main() {
 					return applyErr
 				}); err != nil {
 					_, _, rollbackErr := tx.ReconcileWithApply(artStore, recoverBase)
+					emitSystemNotify("critical", notify.Event{
+						Category:  "sys.alert",
+						TaskTitle: "配置试生效回退",
+						Status:    "fail",
+						Headline:  "网络配置试生效失败，已自动回退",
+						Stage:     "自动恢复原可用配置",
+						Detail:    fmt.Sprintf("试生效编号：%s；失败原因：%v", p.TrialID, err),
+					})
 					if rollbackErr == nil {
 						stopWatchdog(p.TrialID)
 					} else {
