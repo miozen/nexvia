@@ -54,6 +54,21 @@ func composeProject(m AppManifest) string {
 }
 
 func (d *HostDriver) resolveCompose(ctx context.Context, path, override string, asJSON bool) (string, error) {
+	// Real host execution parses all untrusted Compose sources in the same
+	// unprivileged, network-isolated worker used by dry-run. Test runners keep
+	// their existing command injection seam.
+	if _, real := d.Runner.(OSCommandRunner); real {
+		env := filepath.Join(filepath.Dir(path), ".env")
+		if strings.HasSuffix(path, ".resolved.yml") {
+			// Already-expanded configuration must not interpolate from .env again.
+			env = ""
+		}
+		jsonOut, yamlOut, err := resolveComposeSandbox(ctx, path, env, override, filepath.Dir(path), "nexvia-app-"+filepath.Base(filepath.Dir(path)), asJSON, !asJSON)
+		if asJSON {
+			return string(jsonOut), err
+		}
+		return string(yamlOut), err
+	}
 	args := []string{"compose", "-f", path}
 	if override != "" {
 		args = append(args, "-f", override)

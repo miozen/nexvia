@@ -139,7 +139,14 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 	if req.Manifest != nil {
 		m = *req.Manifest
 	} else if req.GenericCompose != nil {
-		gen, err := GenerateGenericComposeManifest(*req.GenericCompose)
+		input := *req.GenericCompose
+		if composeYAML != "" {
+			if input.ComposeYAML != "" && input.ComposeYAML != composeYAML {
+				return HostInstallResult{}, fmt.Errorf("conflicting Compose YAML fields")
+			}
+			input.ComposeYAML = composeYAML
+		}
+		gen, err := GenerateGenericComposeManifest(input)
 		if err != nil {
 			return HostInstallResult{}, err
 		}
@@ -574,15 +581,10 @@ func (d *HostDriver) executeComposeInstall(ctx context.Context, m *AppManifest, 
 		}
 	}
 
-	// 1. Resolve final Compose JSON via `docker compose config --format json` (R04)
-	args := []string{"compose", "-f", ymlPath}
-	if _, err := os.Stat(envPath); err == nil {
-		args = append(args, "--env-file", envPath)
-	}
-	args = append(args, "config", "--format", "json")
-	resolvedJSONStr, err := d.Runner.Run(ctx, "docker", args...)
+	// 1. Resolve final Compose JSON in the isolated parser.
+	resolvedJSONStr, err := d.resolveCompose(ctx, ymlPath, "", true)
 	if err != nil {
-		return fmt.Errorf("docker compose config failed: %v (%s)", err, truncateLog(resolvedJSONStr))
+		return err
 	}
 
 	// 2. Inspect resolved JSON against R04 security guard
@@ -602,14 +604,9 @@ func (d *HostDriver) executeComposeInstall(ctx context.Context, m *AppManifest, 
 	}
 
 	// 3. Persist locked .resolved.yml & SHA256
-	resolvedYAMLArgs := []string{"compose", "-f", ymlPath}
-	if _, err := os.Stat(envPath); err == nil {
-		resolvedYAMLArgs = append(resolvedYAMLArgs, "--env-file", envPath)
-	}
-	resolvedYAMLArgs = append(resolvedYAMLArgs, "config")
-	resolvedYAMLStr, err := d.Runner.Run(ctx, "docker", resolvedYAMLArgs...)
+	resolvedYAMLStr, err := d.resolveCompose(ctx, ymlPath, "", false)
 	if err != nil {
-		return fmt.Errorf("docker compose config (yaml) failed: %v", err)
+		return err
 	}
 	resolvedPath := filepath.Join(cfgDir, ".resolved.yml")
 	if err := store.AtomicWriteFile(resolvedPath, []byte(resolvedYAMLStr), 0o640); err != nil {
@@ -999,17 +996,13 @@ func (d *HostDriver) SaveAndApplyConfig(ctx context.Context, appID string, value
 			if rec.Manifest.DeployType == "docker_compose" {
 				// AUD-P1-007: Re-resolve docker-compose.yml with updated .env via `docker compose config` + R04 guard
 				ymlPath := filepath.Join(cfgDir, "docker-compose.yml")
-				envPath := filepath.Join(cfgDir, ".env")
 				if _, sErr := os.Stat(ymlPath); sErr == nil {
-					cfgArgs := []string{"compose", "-f", ymlPath}
-					if _, eErr := os.Stat(envPath); eErr == nil {
-						cfgArgs = append(cfgArgs, "--env-file", envPath)
-					}
-					resolvedJSONStr, cErr := d.Runner.Run(ctx, "docker", append(append([]string{}, cfgArgs...), "config", "--format", "json")...)
+					resolvedJSONStr, cErr := d.resolveCompose(ctx, ymlPath, "", true)
 					if cErr != nil {
 						opErr = fmt.Errorf("docker compose config failed after env update: %v (%s)", cErr, truncateLog(resolvedJSONStr))
 						return nil, opErr
 					}
+					overridePath := ""
 					if len(rec.ComposeImages) != 0 {
 						refs, err := composeServiceImages(resolvedJSONStr)
 						if err != nil || len(refs) != len(rec.ComposeImages) {
@@ -1030,9 +1023,8 @@ func (d *HostDriver) SaveAndApplyConfig(ctx context.Context, appID string, value
 							return nil, opErr
 						}
 						defer os.Remove(override)
-						// Insert the override immediately after the primary file, before --env-file.
-						cfgArgs = append(append(append([]string{}, cfgArgs[:3]...), "-f", override), cfgArgs[3:]...)
-						resolvedJSONStr, cErr = d.Runner.Run(ctx, "docker", append(append([]string{}, cfgArgs...), "config", "--format", "json")...)
+						overridePath = override
+						resolvedJSONStr, cErr = d.resolveCompose(ctx, ymlPath, overridePath, true)
 						if cErr != nil {
 							opErr = cErr
 							return nil, opErr
@@ -1052,7 +1044,7 @@ func (d *HostDriver) SaveAndApplyConfig(ctx context.Context, appID string, value
 						opErr = fmt.Errorf("compose security guard rejected updated config: %s", strings.Join(secRep.Violations, "; "))
 						return nil, opErr
 					}
-					resolvedYAMLStr, yErr := d.Runner.Run(ctx, "docker", append(append([]string{}, cfgArgs...), "config")...)
+					resolvedYAMLStr, yErr := d.resolveCompose(ctx, ymlPath, overridePath, false)
 					if yErr != nil {
 						opErr = fmt.Errorf("docker compose config yaml failed: %v", yErr)
 						return nil, opErr

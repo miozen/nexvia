@@ -17,6 +17,17 @@ import (
 	"github.com/miozen/nexvia/internal/ipc"
 )
 
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == ComposeValidationWorkerFlag {
+		if err := RunComposeValidationWorker(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
 // Run against the real ctl worker in a disposable standard Debian VM.
 func TestIsolatedComposeValidationSandbox(t *testing.T) {
 	binary := os.Getenv("NEXVIA_COMPOSE_SANDBOX_CTL")
@@ -102,4 +113,93 @@ func TestIsolatedComposeValidationSandbox(t *testing.T) {
 		t.Fatalf("remote include crossed network namespace: %d", hits.Load())
 	}
 	t.Log("valid Compose admitted; root and public file reads rejected; remote include received zero requests")
+}
+
+// Real Compose config plus the guard used by install/update, on the independent VM.
+func TestIsolatedHostComposeParserSecurity(t *testing.T) {
+	if os.Getenv("NEXVIA_ISOLATED_CONFIG_TRANSACTION") != "1" {
+		t.Skip("requires disposable Debian guest")
+	}
+	if os.Geteuid() != 0 {
+		t.Fatal("requires root in isolated guest")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	root := t.TempDir()
+	d := NewHostDriver(NewPlatformManager(filepath.Join(root, "state")))
+	d.ConfigRoot, d.DataRoot = filepath.Join(root, "config"), filepath.Join(root, "data")
+	const appID = "parser-real"
+	cfg := d.appConfigDir(appID)
+	if err := os.MkdirAll(cfg, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(cfg, "docker-compose.yml")
+	parse := func(raw string) (string, error) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return d.resolveCompose(ctx, path, "", true)
+	}
+	base := "services:\n  web:\n    image: nginx:1.27\n"
+	positive, err := parse(base + "    volumes:\n      - data:/data\nvolumes:\n  data: {}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectResolvedComposeJSON([]byte(positive), ComposePolicyOptions{AppID: appID, AllowMutableTag: true}); err != nil {
+		t.Fatalf("app-owned named volume/network rejected: %v", err)
+	}
+	if !strings.Contains(positive, "nexvia-app-parser-real_data") || !strings.Contains(positive, "nexvia-app-parser-real_default") {
+		t.Fatalf("resolved resources not scoped to app: %s", positive)
+	}
+	t.Log("real Compose generated isolated app-specific volume and network names")
+	sentinel, err := os.CreateTemp("/tmp", "nexvia-parser-test-*.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(sentinel.Name())
+	if err := sentinel.Chmod(0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sentinel.WriteString("SECRET=PARSER_SENTINEL_VALUE\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sentinel.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{
+		base + "    env_file: /etc/shadow\n",
+		base + "    env_file: " + sentinel.Name() + "\n",
+	} {
+		out, err := parse(raw)
+		if err == nil || strings.Contains(out, "PARSER_SENTINEL_VALUE") || strings.Contains(err.Error(), "PARSER_SENTINEL_VALUE") {
+			t.Fatal("privileged host-file parse accepted or leaked secret")
+		}
+	}
+	t.Log("actual lifecycle parser rejected root and public external env_file reads")
+	for name, raw := range map[string]string{
+		"volume driver mount": base + "    volumes:\n      - data:/data\nvolumes:\n  data:\n    driver: local\n    driver_opts:\n      type: none\n      o: bind\n      device: /etc\n",
+		"external network":    base + "    networks: [shared]\nnetworks:\n  shared:\n    external: true\n",
+		"external config":     base + "    configs: [sensitive]\nconfigs:\n  sensitive:\n    file: /etc/shadow\n",
+		"container namespace": base + "    network_mode: container:other-app\n",
+	} {
+		out, err := parse(raw)
+		if err != nil {
+			t.Fatalf("actual Compose parser did not resolve %s fixture: %v", name, err)
+		}
+		if _, err := InspectResolvedComposeJSON([]byte(out), ComposePolicyOptions{AppID: appID, AllowMutableTag: true}); err == nil {
+			t.Fatalf("guard accepted %s", name)
+		}
+		t.Logf("resolved %s rejected", name)
+	}
+	// Exercise the initial host entry using the exact split fields sent by Web.
+	_, err = d.InstallOrUpgrade(ctx, HostInstallRequest{
+		GenericCompose:     &GenericComposeInput{AppID: "parser-install", DisplayName: "Parser install"},
+		ComposeYAML:        base + "    env_file: /etc/shadow\n",
+		AdminRiskConfirmed: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "isolated Compose validation failed") {
+		t.Fatalf("initial install did not reach isolated parser: %v", err)
+	}
+	t.Log("Web split-field request reached isolated initial deployment parser and failed closed")
 }

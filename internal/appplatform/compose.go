@@ -1,6 +1,7 @@
 package appplatform
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -97,6 +98,10 @@ func InspectResolvedComposeJSON(resolvedJSON []byte, opts ComposePolicyOptions) 
 	}
 	var doc struct {
 		Services map[string]map[string]any `json:"services"`
+		Volumes  map[string]map[string]any `json:"volumes"`
+		Networks map[string]map[string]any `json:"networks"`
+		Configs  map[string]map[string]any `json:"configs"`
+		Secrets  map[string]map[string]any `json:"secrets"`
 	}
 	if err := json.Unmarshal(resolvedJSON, &doc); err != nil {
 		return nil, verr("ERR_COMPOSE_INVALID_JSON", "compose", fmt.Sprintf("parse resolved compose JSON: %v", err))
@@ -134,8 +139,40 @@ func InspectResolvedComposeJSON(resolvedJSON []byte, opts ComposePolicyOptions) 
 		rep.Violations = append(rep.Violations, fmt.Sprintf("%s: %s", code, detail))
 	}
 
+	// Resolved top-level resources can otherwise bypass per-service bind
+	// restrictions through external names, custom drivers, or driver_opts.
+	projectPrefix := "nexvia-app-" + opts.AppID + "_"
+	for name, volume := range doc.Volumes {
+		external, _ := volume["external"].(bool)
+		physical, _ := volume["name"].(string)
+		driver, _ := volume["driver"].(string)
+		if external || (physical != "" && physical != projectPrefix+name) || (driver != "" && driver != "local") || volume["driver_opts"] != nil {
+			addViolation("ERR_COMPOSE_VOLUME_OWNERSHIP", fmt.Sprintf("volume %q must be app-owned with the default local driver", name))
+		}
+	}
+	for name, network := range doc.Networks {
+		external, _ := network["external"].(bool)
+		physical, _ := network["name"].(string)
+		driver, _ := network["driver"].(string)
+		if external || (physical != "" && physical != projectPrefix+name) || (driver != "" && driver != "bridge") || network["driver_opts"] != nil {
+			addViolation("ERR_COMPOSE_NETWORK_OWNERSHIP", fmt.Sprintf("network %q must be an app-owned bridge", name))
+		}
+	}
+	if len(doc.Configs) != 0 || len(doc.Secrets) != 0 {
+		addViolation("ERR_COMPOSE_EXTERNAL_RESOURCE", "Compose configs/secrets must be represented by app-owned validated configuration; unsupported runtime file references")
+	}
+
 	for _, name := range svcNames {
 		svc := doc.Services[name]
+		if svc["volumes_from"] != nil {
+			addViolation("ERR_COMPOSE_VOLUME_OWNERSHIP", fmt.Sprintf("service %q inherits external container volumes", name))
+		}
+		for _, key := range []string{"network_mode", "pid", "ipc"} {
+			mode, _ := svc[key].(string)
+			if strings.HasPrefix(strings.ToLower(mode), "container:") {
+				addViolation("ERR_COMPOSE_HOST_NAMESPACE", fmt.Sprintf("service %q joins an external container via %s", name, key))
+			}
+		}
 
 		// 1. Disallow build: directives by default (prevents outbound bypass at `up` time)
 		if _, hasBuild := svc["build"]; hasBuild && !opts.AllowBuild {
@@ -279,7 +316,16 @@ func isWithinDir(target, base string) bool {
 // ResolveComposeWithCLI invokes real `docker compose config --format json` (and YAML),
 // falling back to standalone `docker-compose` if needed, to expand all variables,
 // includes, extends, and overrides before inspection.
-func ResolveComposeWithCLI(ctx context.Context, composeFile, envFile string) (resolvedJSON, resolvedYAML []byte, err error) {
+func ResolveComposeWithCLI(ctx context.Context, composeFile, envFile, appID string) (resolvedJSON, resolvedYAML []byte, err error) {
+	if !reAppID.MatchString(appID) {
+		return nil, nil, fmt.Errorf("invalid app_id")
+	}
+	return resolveComposeSandbox(ctx, composeFile, envFile, "", "", "nexvia-app-"+appID, true, true)
+}
+
+// resolveComposeSandbox isolates raw parsing for both dry-run and lifecycle operations.
+// projectDir controls relative bind path expansion without granting access to its contents.
+func resolveComposeSandbox(ctx context.Context, composeFile, envFile, overrideFile, projectDir, projectName string, wantJSON, wantYAML bool) (resolvedJSON, resolvedYAML []byte, err error) {
 	dockerBin, dockerErr := exec.LookPath("docker")
 	standaloneBin, standaloneErr := exec.LookPath("docker-compose")
 	if dockerErr != nil && standaloneErr != nil {
@@ -292,7 +338,10 @@ func ResolveComposeWithCLI(ctx context.Context, composeFile, envFile string) (re
 		return nil, nil, err
 	}
 	defer os.RemoveAll(workspace)
-	for _, item := range []struct{ source, name string }{{composeFile, "compose.yaml"}, {envFile, ".env"}} {
+	for _, item := range []struct{ source, name string }{{composeFile, "compose.yaml"}, {envFile, ".env"}, {overrideFile, "override.json"}} {
+		if item.name == "override.json" && item.source == "" {
+			continue
+		}
 		var raw []byte
 		if item.source != "" {
 			raw, err = os.ReadFile(item.source)
@@ -329,10 +378,17 @@ func ResolveComposeWithCLI(ctx context.Context, composeFile, envFile string) (re
 		} else {
 			bin = standaloneBin
 		}
-		args = append(args, "-f", filepath.Join(workspace, "compose.yaml"), "--env-file", filepath.Join(workspace, ".env"), "config", "--format", format)
+		args = append(args, "-p", projectName, "-f", filepath.Join(workspace, "compose.yaml"))
+		if overrideFile != "" {
+			args = append(args, "-f", filepath.Join(workspace, "override.json"))
+		}
+		if projectDir != "" {
+			args = append(args, "--project-directory", projectDir)
+		}
+		args = append(args, "--env-file", filepath.Join(workspace, ".env"), "config", "--format", format)
 		cmd := exec.CommandContext(cctx, worker, append([]string{ComposeValidationWorkerFlag, workspace, bin}, args...)...)
 		cmd.Dir = workspace
-		cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + workspace, "DOCKER_CONFIG=" + workspace, "DOCKER_HOST=unix:///nonexistent", "COMPOSE_PROJECT_NAME=nexvia-validation", "LANG=C"}
+		cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + workspace, "DOCKER_CONFIG=" + workspace, "DOCKER_HOST=unix:///nonexistent", "COMPOSE_PROJECT_NAME=" + projectName, "LANG=C"}
 		cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNET, Setpgid: true}
 		if os.Geteuid() == 0 {
 			cmd.SysProcAttr.Credential = &syscall.Credential{Uid: 65534, Gid: 65534}
@@ -344,20 +400,26 @@ func ResolveComposeWithCLI(ctx context.Context, composeFile, envFile string) (re
 		}
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 		cmd.WaitDelay = 2 * time.Second
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return nil, fmt.Errorf("isolated Compose validation failed: %w: %s", err, truncateLog(string(out)))
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			return nil, fmt.Errorf("isolated Compose validation failed: %w: %s", err, truncateLog(stderr.String()))
 		}
-		return out, nil
+		return stdout.Bytes(), nil
 	}
 
-	resolvedJSON, err = runCfg("json")
-	if err != nil {
-		return nil, nil, err
+	if wantJSON {
+		resolvedJSON, err = runCfg("json")
+		if err != nil {
+			return nil, nil, err
+		}
 	}
-	resolvedYAML, err = runCfg("yaml")
-	if err != nil {
-		return nil, nil, err
+	if wantYAML {
+		resolvedYAML, err = runCfg("yaml")
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	return resolvedJSON, resolvedYAML, nil
 }

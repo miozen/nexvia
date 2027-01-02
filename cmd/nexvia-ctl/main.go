@@ -1922,7 +1922,7 @@ func main() {
 					if len(p.Env) > 0 {
 						_ = os.WriteFile(envPath, appplatform.RenderDotEnv(p.Env), 0o600)
 					}
-					rj, _, err := appplatform.ResolveComposeWithCLI(ctx, ymlPath, envPath)
+					rj, _, err := appplatform.ResolveComposeWithCLI(ctx, ymlPath, envPath, p.AppID)
 					if err != nil {
 						return nil, err
 					}
