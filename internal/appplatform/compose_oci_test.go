@@ -324,5 +324,24 @@ func TestRegistryBearerAndAMD64ManifestIndex(t *testing.T) {
 			t.Fatalf("real Docker image identity: %s %v", id, err)
 		}
 		t.Logf("real Docker image load verified %s -> %s", result.LocalRef, id)
+		// A similarly named unrelated container must never be selected.
+		runner := OSCommandRunner{}
+		_, err = runner.Run(context.Background(), "docker", "create", "--name", "decoy-substore", "--network", "none", "--label", "com.docker.compose.project=unrelated-project", "--label", "com.docker.compose.service=sub-store", result.LocalRef, "/missing")
+		if err != nil {
+			t.Fatal(err)
+		}
+		owned, err := runner.Run(context.Background(), "docker", "create", "--name", "owned-substore", "--network", "none", "--label", "com.docker.compose.project=nexvia-app-substore", "--label", "com.docker.compose.service=sub-store", result.LocalRef, "/missing")
+		if err != nil {
+			t.Fatal(err)
+		}
+		found, ok := findSubStoreContainer(context.Background())
+		if !ok || found != strings.TrimSpace(owned) {
+			t.Fatalf("real Docker owned service selection failed: %s", found)
+		}
+		if _, err := managedDiagnosticEndpoint(context.Background(), "substore", found, "tcp", "127.0.0.1:3001"); err == nil {
+			t.Fatal("stopped container diagnostic endpoint accepted")
+		}
+		t.Log("real Docker project ownership verified; stopped container probe refused")
+
 	}
 }

@@ -66,26 +66,26 @@ type WANInterfaceAddr struct {
 
 // DDNSStatusSnapshot reports live ddns-go Docker container status, digest, metrics, LAN URL, and Compose YAML.
 type DDNSStatusSnapshot struct {
-	DockerInstalled  bool               `json:"docker_installed"`
-	ContainerFound   bool               `json:"container_found"`
-	ContainerName    string             `json:"container_name,omitempty"`
-	ContainerState   string             `json:"container_state"` // running | exited | not-installed
-	ImageRef         string             `json:"image_ref,omitempty"`
-	ImageDigest      string             `json:"image_digest,omitempty"`
-	HTTPProbeOK      bool               `json:"http_probe_ok"`
-	HTTPProbeDetail  string             `json:"http_probe_detail,omitempty"`
-	Uptime           string             `json:"uptime,omitempty"`
-	CPUPercent       string             `json:"cpu_percent,omitempty"`
-	MemoryUsage      string             `json:"memory_usage,omitempty"`
-	Endpoints        []string           `json:"endpoints"`
-	ListenPort       int                `json:"listen_port"`
-	SyncIntervalSec  int                `json:"sync_interval_sec"`
-	LANBaseURL       string             `json:"lan_base_url"`
-	OpenURL          string             `json:"open_url"`
-	WANInterfaces    []WANInterfaceAddr `json:"wan_interfaces"`
-	DataDir          string             `json:"data_dir"`
-	ComposeYAML      string             `json:"compose_yaml"`
-	ComposeFromDisk  bool               `json:"compose_from_disk"`
+	DockerInstalled bool               `json:"docker_installed"`
+	ContainerFound  bool               `json:"container_found"`
+	ContainerName   string             `json:"container_name,omitempty"`
+	ContainerState  string             `json:"container_state"` // running | exited | not-installed
+	ImageRef        string             `json:"image_ref,omitempty"`
+	ImageDigest     string             `json:"image_digest,omitempty"`
+	HTTPProbeOK     bool               `json:"http_probe_ok"`
+	HTTPProbeDetail string             `json:"http_probe_detail,omitempty"`
+	Uptime          string             `json:"uptime,omitempty"`
+	CPUPercent      string             `json:"cpu_percent,omitempty"`
+	MemoryUsage     string             `json:"memory_usage,omitempty"`
+	Endpoints       []string           `json:"endpoints"`
+	ListenPort      int                `json:"listen_port"`
+	SyncIntervalSec int                `json:"sync_interval_sec"`
+	LANBaseURL      string             `json:"lan_base_url"`
+	OpenURL         string             `json:"open_url"`
+	WANInterfaces   []WANInterfaceAddr `json:"wan_interfaces"`
+	DataDir         string             `json:"data_dir"`
+	ComposeYAML     string             `json:"compose_yaml"`
+	ComposeFromDisk bool               `json:"compose_from_disk"`
 }
 
 // DDNSDiagRequest runs HTTP probe or fetches redacted container logs for ddns-go.
@@ -227,7 +227,7 @@ func probeLocalHTTP(ctx context.Context, targetURL string) (bool, string) {
 	if err != nil {
 		return false, err.Error()
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
 	if err != nil {
 		return false, err.Error()
 	}
@@ -236,24 +236,7 @@ func probeLocalHTTP(ctx context.Context, targetURL string) (bool, string) {
 }
 
 func findDDNSContainer(ctx context.Context) (string, bool) {
-	dockerBin, err := exec.LookPath("docker")
-	if err != nil {
-		return "", false
-	}
-	cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(cctx, dockerBin, "ps", "-a", "--format", "{{.Names}}").Output()
-	if err != nil {
-		return "", false
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		name := strings.TrimSpace(line)
-		low := strings.ToLower(name)
-		if name != "" && (low == "ddns-go" || strings.Contains(low, "ddns")) {
-			return name, true
-		}
-	}
-	return "", false
+	return findManagedContainer(ctx, "ddns", "ddns-go")
 }
 
 func CollectDDNSStatus(ctx context.Context, dataDir, composeDir, lanIP string) DDNSStatusSnapshot {
@@ -307,6 +290,7 @@ func CollectDDNSStatus(ctx context.Context, dataDir, composeDir, lanIP string) D
 	out, err := exec.CommandContext(cctx, dockerBin, "inspect", cname).Output()
 	if err == nil {
 		var arr []struct {
+			Name  string `json:"Name"`
 			Image string `json:"Image"`
 			State struct {
 				Status  string `json:"Status"`
@@ -324,6 +308,9 @@ func CollectDDNSStatus(ctx context.Context, dataDir, composeDir, lanIP string) D
 		}
 		if json.Unmarshal(out, &arr) == nil && len(arr) > 0 {
 			c := arr[0]
+			if c.Name != "" {
+				snap.ContainerName = strings.TrimPrefix(c.Name, "/")
+			}
 			snap.ContainerState = c.State.Status
 			if c.State.Running {
 				snap.ContainerState = "running"
@@ -335,7 +322,11 @@ func CollectDDNSStatus(ctx context.Context, dataDir, composeDir, lanIP string) D
 				snap.Uptime = m.Uptime
 				snap.CPUPercent = m.CPUPercent
 				snap.MemoryUsage = m.MemoryUsage
-				snap.HTTPProbeOK, snap.HTTPProbeDetail = probeLocalHTTP(ctx, "http://127.0.0.1:9876/")
+				if endpoint, err := managedDiagnosticEndpoint(ctx, "ddns", cname, "tcp", "127.0.0.1:"+strconv.Itoa(DefaultDDNSPort)); err == nil {
+					snap.HTTPProbeOK, snap.HTTPProbeDetail = probeLocalHTTP(ctx, "http://"+endpoint+"/")
+				} else {
+					snap.HTTPProbeDetail = err.Error()
+				}
 			}
 		}
 	}
@@ -350,7 +341,18 @@ func RunDDNSDiag(ctx context.Context, lanIP string, req DDNSDiagRequest) DDNSDia
 	}
 	switch req.Action {
 	case "probe":
-		target := fmt.Sprintf("http://%s:%d/", ip, DefaultDDNSPort)
+		container, found := findDDNSContainer(ctx)
+		if !found {
+			return DDNSDiagResult{Action: "probe", Error: "未检测到受管 DDNS 容器"}
+		}
+		endpoint, err := managedDiagnosticEndpoint(ctx, "ddns", container, "tcp", net.JoinHostPort(ip, strconv.Itoa(DefaultDDNSPort)))
+		if err != nil {
+			endpoint, err = managedDiagnosticEndpoint(ctx, "ddns", container, "tcp", "127.0.0.1:"+strconv.Itoa(DefaultDDNSPort))
+		}
+		if err != nil {
+			return DDNSDiagResult{Action: "probe", Error: err.Error()}
+		}
+		target := "http://" + endpoint + "/"
 		ok, detail := probeLocalHTTP(ctx, target)
 		return DDNSDiagResult{
 			Action:    "probe",

@@ -189,7 +189,7 @@ func (s *Server) Handler() http.Handler {
 		case http.MethodGet:
 			s.requireAuth(false, nil, s.proxyCtlGet("app_paopaodns_rules_get"))(w, r)
 		case http.MethodPost:
-			s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin, auth.RoleOperator}, s.proxyCtl("app_paopaodns_rules_save"))(w, r)
+			s.requireAuth(true, []auth.Role{auth.RoleSuperAdmin}, s.proxyCtl("app_paopaodns_rules_save"))(w, r)
 		default:
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
 		}
@@ -1279,6 +1279,13 @@ func (s *Server) proxyCtl(action string) func(http.ResponseWriter, *http.Request
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
 			return
 		}
+		if isAppAction(action) {
+			w.Header().Set("Cache-Control", "no-store")
+			if sess.Role != auth.RoleSuperAdmin && (appDiagnosticRequiresAdmin(action, raw) || appRawComposeRequiresAdmin(action, raw)) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "extension_admin_required"})
+				return
+			}
+		}
 		opID := r.Header.Get("Idempotency-Key")
 		resp, err := ipc.Call(s.CtlSocketPath, ipc.Request{Action: action, OpID: opID, Payload: raw}, ipc.ActionResponseTimeout(action))
 		if err != nil {
@@ -1288,12 +1295,20 @@ func (s *Server) proxyCtl(action string) func(http.ResponseWriter, *http.Request
 		}
 		if !resp.OK {
 			code := ctlErrorHTTPStatus(resp.Error)
-			s.Auth.RecordAudit(sess.Username, sess.Role, action, "REJECTED", resp.Error)
-			writeJSON(w, code, map[string]string{"error": resp.Error})
+			detail := resp.Error
+			if isAppAction(action) {
+				detail = redactAppDiagnosticText(detail)
+			}
+			s.Auth.RecordAudit(sess.Username, sess.Role, action, "REJECTED", detail)
+			writeJSON(w, code, map[string]string{"error": detail})
 			return
 		}
 		s.Auth.RecordAudit(sess.Username, sess.Role, action, "OK", "op_id="+opID)
-		writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+		if isAppAction(action) {
+			writeJSON(w, http.StatusOK, projectAppResponse(resp.Data, action, sess.Role))
+		} else {
+			writeJSON(w, http.StatusOK, json.RawMessage(resp.Data))
+		}
 	}
 }
 
@@ -1302,6 +1317,9 @@ func (s *Server) proxyCtlGet(action string) func(http.ResponseWriter, *http.Requ
 		if r.Method != http.MethodGet {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
 			return
+		}
+		if isAppAction(action) {
+			w.Header().Set("Cache-Control", "no-store")
 		}
 		if s.CtlSocketPath == "" {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "ctl_socket_not_configured"})
@@ -1314,10 +1332,18 @@ func (s *Server) proxyCtlGet(action string) func(http.ResponseWriter, *http.Requ
 		}
 		if !resp.OK {
 			cleanErr, _ := ops.RedactSensitiveText(resp.Error)
+			if isAppAction(action) {
+				cleanErr = redactAppDiagnosticText(resp.Error)
+			}
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": cleanErr})
 			return
 		}
-		writeJSON(w, http.StatusOK, sanitizeJSONSecrets(resp.Data))
+		if isAppAction(action) {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, projectAppResponse(resp.Data, action, sess.Role))
+		} else {
+			writeJSON(w, http.StatusOK, sanitizeJSONSecrets(resp.Data))
+		}
 	}
 }
 

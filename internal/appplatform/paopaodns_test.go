@@ -84,3 +84,33 @@ func TestPaoPaoDiagInputValidation(t *testing.T) {
 		t.Fatalf("expected unknown action rejected")
 	}
 }
+
+func TestPaoPaoRuleFileRejectsContainerSymlink(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(outside, []byte("outside-sensitive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	name := "custom_mod.yaml"
+	if err := os.Symlink(outside, filepath.Join(dir, name)); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range ListPaoPaoRuleFiles(dir) {
+		if item.Name == name && (item.Content != "" || item.Error == "") {
+			t.Fatal("unsafe rule was read")
+		}
+	}
+	if _, err := SavePaoPaoRuleFile(dir, name, "replacement"); err == nil {
+		t.Fatal("symlink accepted for save")
+	}
+	if _, err := ResetPaoPaoRuleFile(dir, name); err == nil {
+		t.Fatal("symlink accepted for reset")
+	}
+	if _, err := os.Stat(filepath.Join(dir, name+".bak")); !os.IsNotExist(err) {
+		t.Fatal("outside secret copied to backup")
+	}
+	data, err := os.ReadFile(outside)
+	if err != nil || string(data) != "outside-sensitive" {
+		t.Fatal("outside file modified")
+	}
+}

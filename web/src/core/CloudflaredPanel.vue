@@ -92,7 +92,7 @@
       </el-tab-pane>
 
       <!-- 页签 3：运行日志 -->
-      <el-tab-pane label="运行日志" name="logs">
+      <el-tab-pane v-if="role === 'superadmin'" label="运行日志" name="logs">
         <div class="cf-head-row" style="margin-bottom: 10px">
           <span class="muted">运行日志已自动脱敏遮蔽隧道 Token</span>
           <div style="display: flex; gap: 8px; align-items: center">

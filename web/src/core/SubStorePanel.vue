@@ -80,7 +80,7 @@
       </el-tab-pane>
 
       <!-- 页签 2：运行日志 -->
-      <el-tab-pane label="运行日志" name="logs">
+      <el-tab-pane v-if="role === 'superadmin'" label="运行日志" name="logs">
         <div class="ss-head-row" style="margin-bottom: 10px">
           <span class="muted">容器日志已自动脱敏遮蔽后端敏感路径</span>
           <div style="display: flex; gap: 8px; align-items: center">

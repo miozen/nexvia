@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/miozen/nexvia/internal/store"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -33,6 +35,7 @@ type PaoPaoRuleFileMeta struct {
 	SizeBytes   int64  `json:"size_bytes"`
 	ModifiedAt  string `json:"modified_at,omitempty"`
 	Content     string `json:"content"`
+	Error       string `json:"error,omitempty"`
 }
 
 var paopaoRuleWhitelist = []PaoPaoRuleFileMeta{
@@ -81,6 +84,43 @@ func isAllowedPaoPaoRuleFile(name string) (PaoPaoRuleFileMeta, bool) {
 	return PaoPaoRuleFileMeta{}, false
 }
 
+// Open only regular files within the managed data directory. The container can
+// write this directory, so symlinks and FIFOs must never be followed by root.
+func readPaoPaoRuleFile(dataDir, name string) ([]byte, os.FileInfo, error) {
+	dirInfo, err := os.Lstat(dataDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !dirInfo.IsDir() {
+		return nil, nil, fmt.Errorf("PaoPaoDNS data directory is not a real directory")
+	}
+	root, err := os.OpenRoot(dataDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(name, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxPaoPaoRuleBytes {
+		return nil, nil, fmt.Errorf("PaoPaoDNS rule must be a bounded regular file")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxPaoPaoRuleBytes+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(raw) > maxPaoPaoRuleBytes {
+		return nil, nil, fmt.Errorf("rule file exceeds limit")
+	}
+	return raw, info, nil
+}
+
 // ListPaoPaoRuleFiles reads the whitelisted official /data rule files.
 func ListPaoPaoRuleFiles(dataDir string) []PaoPaoRuleFileMeta {
 	if strings.TrimSpace(dataDir) == "" {
@@ -89,14 +129,14 @@ func ListPaoPaoRuleFiles(dataDir string) []PaoPaoRuleFileMeta {
 	out := make([]PaoPaoRuleFileMeta, 0, len(paopaoRuleWhitelist))
 	for _, meta := range paopaoRuleWhitelist {
 		item := meta
-		p := filepath.Join(dataDir, meta.Name)
-		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+		raw, info, err := readPaoPaoRuleFile(dataDir, meta.Name)
+		if err == nil {
 			item.Exists = true
-			item.SizeBytes = fi.Size()
-			item.ModifiedAt = fi.ModTime().UTC().Format(time.RFC3339)
-			if raw, rerr := os.ReadFile(p); rerr == nil && len(raw) <= maxPaoPaoRuleBytes {
-				item.Content = string(raw)
-			}
+			item.SizeBytes = info.Size()
+			item.ModifiedAt = info.ModTime().UTC().Format(time.RFC3339)
+			item.Content = string(raw)
+		} else if !os.IsNotExist(err) {
+			item.Error = "规则文件无法安全读取"
 		}
 		out = append(out, item)
 	}
@@ -125,8 +165,12 @@ func SavePaoPaoRuleFile(dataDir, name, content string) (PaoPaoRuleFileMeta, erro
 		return PaoPaoRuleFileMeta{}, err
 	}
 	target := filepath.Join(dataDir, meta.Name)
-	if old, err := os.ReadFile(target); err == nil {
-		_ = store.AtomicWriteFile(target+".bak", old, 0o644)
+	if old, _, err := readPaoPaoRuleFile(dataDir, meta.Name); err == nil {
+		if err := store.AtomicWriteFile(target+".bak", old, 0o600); err != nil {
+			return PaoPaoRuleFileMeta{}, err
+		}
+	} else if !os.IsNotExist(err) {
+		return PaoPaoRuleFileMeta{}, fmt.Errorf("cannot safely back up rule file: %w", err)
 	}
 	if err := store.AtomicWriteFile(target, []byte(normalized), 0o644); err != nil {
 		return PaoPaoRuleFileMeta{}, err
@@ -151,8 +195,12 @@ func ResetPaoPaoRuleFile(dataDir, name string) (PaoPaoRuleFileMeta, error) {
 		dataDir = DefaultPaoPaoDataDir
 	}
 	target := filepath.Join(dataDir, meta.Name)
-	if old, err := os.ReadFile(target); err == nil {
-		_ = store.AtomicWriteFile(target+".bak", old, 0o644)
+	if old, _, err := readPaoPaoRuleFile(dataDir, meta.Name); err == nil {
+		if err := store.AtomicWriteFile(target+".bak", old, 0o600); err != nil {
+			return PaoPaoRuleFileMeta{}, err
+		}
+	} else if !os.IsNotExist(err) {
+		return PaoPaoRuleFileMeta{}, fmt.Errorf("cannot safely back up rule file: %w", err)
 	}
 	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return PaoPaoRuleFileMeta{}, err
@@ -165,50 +213,26 @@ func ResetPaoPaoRuleFile(dataDir, name string) (PaoPaoRuleFileMeta, error) {
 
 // PaoPaoStatusSnapshot reports live host container, image digest, bound endpoints, and Compose YAML.
 type PaoPaoStatusSnapshot struct {
-	DockerInstalled  bool     `json:"docker_installed"`
-	ContainerFound   bool     `json:"container_found"`
-	ContainerName    string   `json:"container_name,omitempty"`
-	ContainerState   string   `json:"container_state"`
-	ImageRef         string   `json:"image_ref,omitempty"`
-	ImageDigest      string   `json:"image_digest,omitempty"`
-	DNSProbeOK       bool     `json:"dns_probe_ok"`
-	DNSProbeDetail   string   `json:"dns_probe_detail,omitempty"`
-	Uptime           string   `json:"uptime,omitempty"`
-	CPUPercent       string   `json:"cpu_percent,omitempty"`
-	MemoryUsage      string   `json:"memory_usage,omitempty"`
-	Endpoints        []string `json:"endpoints"`
-	SingBoxSnippet   string   `json:"singbox_snippet,omitempty"`
-	DataDir          string   `json:"data_dir"`
-	ComposeYAML      string   `json:"compose_yaml"`
-	ComposeFromDisk  bool     `json:"compose_from_disk"`
+	DockerInstalled bool     `json:"docker_installed"`
+	ContainerFound  bool     `json:"container_found"`
+	ContainerName   string   `json:"container_name,omitempty"`
+	ContainerState  string   `json:"container_state"`
+	ImageRef        string   `json:"image_ref,omitempty"`
+	ImageDigest     string   `json:"image_digest,omitempty"`
+	DNSProbeOK      bool     `json:"dns_probe_ok"`
+	DNSProbeDetail  string   `json:"dns_probe_detail,omitempty"`
+	Uptime          string   `json:"uptime,omitempty"`
+	CPUPercent      string   `json:"cpu_percent,omitempty"`
+	MemoryUsage     string   `json:"memory_usage,omitempty"`
+	Endpoints       []string `json:"endpoints"`
+	SingBoxSnippet  string   `json:"singbox_snippet,omitempty"`
+	DataDir         string   `json:"data_dir"`
+	ComposeYAML     string   `json:"compose_yaml"`
+	ComposeFromDisk bool     `json:"compose_from_disk"`
 }
 
-func findPaoPaoContainer(ctx context.Context) (name string, ok bool) {
-	dockerBin, err := exec.LookPath("docker")
-	if err != nil {
-		return "", false
-	}
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(cctx, dockerBin, "ps", "-a", "--format", "{{.Names}}\t{{.Image}}").CombinedOutput()
-	if err != nil {
-		return "", false
-	}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		parts := strings.SplitN(strings.TrimSpace(line), "\t", 2)
-		if len(parts) == 0 || parts[0] == "" {
-			continue
-		}
-		lowerName := strings.ToLower(parts[0])
-		lowerImg := ""
-		if len(parts) > 1 {
-			lowerImg = strings.ToLower(parts[1])
-		}
-		if strings.Contains(lowerName, "paopaodns") || strings.Contains(lowerImg, "paopaodns") {
-			return parts[0], true
-		}
-	}
-	return "", false
+func findPaoPaoContainer(ctx context.Context) (string, bool) {
+	return findManagedContainer(ctx, "paopaodns", "paopaodns")
 }
 
 // ReadPaoPaoStatus inspects real PaoPaoDNS container, image digest, bound endpoints, and live DNS health.
@@ -255,6 +279,7 @@ func ReadPaoPaoStatus(ctx context.Context, dataDir, composeDir, lanIP string) Pa
 	out, err := exec.CommandContext(cctx, dockerBin, "inspect", cname).Output()
 	if err == nil {
 		var arr []struct {
+			Name  string `json:"Name"`
 			Image string `json:"Image"`
 			State struct {
 				Status  string `json:"Status"`
@@ -272,6 +297,9 @@ func ReadPaoPaoStatus(ctx context.Context, dataDir, composeDir, lanIP string) Pa
 		}
 		if json.Unmarshal(out, &arr) == nil && len(arr) > 0 {
 			c := arr[0]
+			if c.Name != "" {
+				snap.ContainerName = strings.TrimPrefix(c.Name, "/")
+			}
 			snap.ContainerState = c.State.Status
 			snap.ImageRef = c.Config.Image
 			snap.ImageDigest = c.Image
@@ -375,7 +403,7 @@ func RunPaoPaoDiag(ctx context.Context, req PaoPaoDiagRequest) (PaoPaoDiagResult
 	}
 	host, port, err := net.SplitHostPort(endpoint)
 	if err != nil {
-		host, port = "127.0.0.1", "5353"
+		return PaoPaoDiagResult{}, fmt.Errorf("invalid diagnostic endpoint %q", endpoint)
 	}
 	if ip := net.ParseIP(host); ip == nil {
 		return PaoPaoDiagResult{}, fmt.Errorf("invalid diagnostic endpoint host %q", host)
@@ -433,6 +461,19 @@ func RunPaoPaoDiag(ctx context.Context, req PaoPaoDiagRequest) (PaoPaoDiagResult
 		if !allowedQType[qtype] {
 			return PaoPaoDiagResult{}, fmt.Errorf("unsupported query type %q", qtype)
 		}
+		container, found := findPaoPaoContainer(ctx)
+		if !found {
+			return PaoPaoDiagResult{Action: action, OK: false, Error: "未检测到受管 PaoPaoDNS 容器"}, nil
+		}
+		target, err := managedDiagnosticEndpoint(ctx, "paopaodns", container, "udp", endpoint)
+		if err != nil {
+			return PaoPaoDiagResult{}, err
+		}
+		host, port, err = net.SplitHostPort(target)
+		if err != nil {
+			return PaoPaoDiagResult{}, err
+		}
+
 		digBin, err := exec.LookPath("dig")
 		if err != nil {
 			return PaoPaoDiagResult{Action: action, OK: false, Error: "系统未安装 dig 工具（dnsutils / bind9-dnsutils）"}, nil

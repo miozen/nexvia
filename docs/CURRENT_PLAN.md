@@ -1,6 +1,8 @@
 # Nexvia — CURRENT_PLAN
 
 
+2027-01-02 [扩展服务权限与诊断安全检查点](reviews/ANTIGRAVITY_EXTENSION_SECURITY_RETEST_2027_01_02.md)：SYS-03：组件管理中心、DNS-02：自建 DNS（PaoPaoDNS）、EXT-01：Sub-Store、EXT-02：Cloudflared 隧道、EXT-03：DDNS 动态域名。AG-P0-02 凭据投影及 AG-P0-03 诊断归属/探测和特权文件边界定向复验通过；实际独立 Debian KVM 受管 HTTP 服务成功、非受管端点拒绝、运行态日志秘密脱敏 PASS。整体 WIP，下一项 AG-P0-04 Compose 原始 YAML 特权解析隔离，后续配置事务及各组件实效审查。
+
 2027-01-02 [组件 APT 安全升级与失败恢复检查点](reviews/ANTIGRAVITY_APT_UPGRADE_RETEST_2027_01_02.md)：SYS-03：组件管理中心、SYS-05：Debian 软件源及更新，AG-P1-02 独立 Debian KVM 真实签名 APT、断代理/坏签名拒绝、升级 v1→v2、v3 启动失败补偿、手动回退 v1 通过，16 次严格代理请求、direct 0；整体验收仍 WIP。继续优先复查新增 AG-P0-02 扩展服务凭据投影，再 AG-P1-04 配置事务、AG-P1-05 通用 Compose 初装及 AG-P1-06～08。
 
 2027-01-02 [组件 Compose 多镜像升级与回退检查点](reviews/ANTIGRAVITY_COMPOSE_UPGRADE_RETEST_2027_01_02.md)：SYS-03：组件管理中心、SYS-04：Docker 管理，AG-P1-01 真实独立 Debian KVM 双服务旧到新及实际启动失败补偿 PASS，真实 Docker image ID 回读，最终 Go race 34/34、Go build、两前端构建和类型检查均通过。整体 WIP；继续 AG-P1-02 APT 出站/状态/恢复及新增 AG-P1-04 配置事务、AG-P1-05 通用 Compose 初装。

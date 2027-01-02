@@ -76,7 +76,7 @@
       </el-tab-pane>
 
       <!-- 页签 2：运行日志 -->
-      <el-tab-pane label="运行日志" name="logs">
+      <el-tab-pane v-if="role === 'superadmin'" label="运行日志" name="logs">
         <div class="ddns-head-row" style="margin-bottom: 10px">
           <span class="muted">容器日志已自动脱敏遮蔽 API 密钥</span>
           <div style="display: flex; gap: 8px; align-items: center">

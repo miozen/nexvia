@@ -69,7 +69,7 @@
       </el-tab-pane>
 
       <!-- 页签 2：自定义 -->
-      <el-tab-pane label="自定义" name="rules">
+      <el-tab-pane v-if="role === 'superadmin'" label="自定义" name="rules">
         <div class="nx-notice-bar" style="margin-bottom: 12px">
           <span>ⓘ</span>
           <div>
@@ -82,12 +82,13 @@
             <el-option v-for="f in ruleFiles" :key="f.name" :label="`${f.label} (${f.name})`" :value="f.name" />
           </el-select>
           <div style="display: flex; gap: 8px">
-            <el-button size="small" type="primary" :disabled="readonly || busy" :loading="busy" @click="saveRuleFile(false)">保存</el-button>
-            <el-button size="small" type="success" plain :disabled="readonly || busy" :loading="busy" @click="saveRuleFile(true)">保存并重启生效</el-button>
-            <el-button size="small" type="warning" plain :disabled="readonly || busy" :loading="busy" @click="resetRuleFile">恢复默认</el-button>
+            <el-button size="small" type="primary" :disabled="readonly || busy || Boolean(currentRuleMeta?.error)" :loading="busy" @click="saveRuleFile(false)">保存</el-button>
+            <el-button size="small" type="success" plain :disabled="readonly || busy || Boolean(currentRuleMeta?.error)" :loading="busy" @click="saveRuleFile(true)">保存并重启生效</el-button>
+            <el-button size="small" type="warning" plain :disabled="readonly || busy || Boolean(currentRuleMeta?.error)" :loading="busy" @click="resetRuleFile">恢复默认</el-button>
           </div>
         </div>
 
+        <div v-if="currentRuleMeta?.error" class="nx-notice-bar err">{{ currentRuleMeta.error }}</div>
         <div v-if="currentRuleMeta" class="pp-rule-hint">
           <div>{{ currentRuleMeta.description }}</div>
           <div class="nx-mono" style="margin-top: 2px; color: var(--nx-muted)">语法：{{ currentRuleMeta.syntax_hint }}</div>
@@ -104,7 +105,7 @@
       </el-tab-pane>
 
       <!-- 页签 3：运行日志 -->
-      <el-tab-pane label="运行日志" name="logs">
+      <el-tab-pane v-if="role === 'superadmin'" label="运行日志" name="logs">
         <div class="pp-head-row" style="margin-bottom: 10px">
           <span class="muted">容器标准输出日志</span>
           <div style="display: flex; gap: 8px; align-items: center">
@@ -123,7 +124,7 @@
       <!-- 页签 4：服务诊断 -->
       <el-tab-pane label="服务诊断" name="diag">
         <div class="pp-diag-bar">
-          <el-button size="small" type="primary" :loading="diagBusy" @click="runDiag('test_sh')">官方自检</el-button>
+          <el-button size="small" type="primary" :loading="diagBusy" v-if="role === 'superadmin'" @click="runDiag('test_sh')">官方自检</el-button>
           <el-button size="small" type="primary" plain :loading="diagBusy" @click="runDiag('whoami')">出口与分流检测</el-button>
           <el-divider direction="vertical" />
           <el-input v-model="digDomain" size="small" placeholder="输入测试域名，如 baidu.com" style="width: 220px" @keyup.enter="runDiag('dig')" />

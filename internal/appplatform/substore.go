@@ -94,52 +94,28 @@ func RedactSubStoreSecret(text, secretPath string) string {
 
 // SubStoreStatusSnapshot reports live Sub-Store container, digest, LAN entry URL, and Compose YAML.
 type SubStoreStatusSnapshot struct {
-	DockerInstalled  bool     `json:"docker_installed"`
-	ContainerFound   bool     `json:"container_found"`
-	ContainerName    string   `json:"container_name,omitempty"`
-	ContainerState   string   `json:"container_state"`
-	ImageRef         string   `json:"image_ref,omitempty"`
-	ImageDigest      string   `json:"image_digest,omitempty"`
-	HTTPProbeOK      bool     `json:"http_probe_ok"`
-	HTTPProbeDetail  string   `json:"http_probe_detail,omitempty"`
-	Uptime           string   `json:"uptime,omitempty"`
-	CPUPercent       string   `json:"cpu_percent,omitempty"`
-	MemoryUsage      string   `json:"memory_usage,omitempty"`
-	Endpoints        []string `json:"endpoints"`
-	LANBaseURL       string   `json:"lan_base_url"`
-	OpenURL          string   `json:"open_url"`
-	BackendPathSet   bool     `json:"backend_path_set"`
-	DataDir          string   `json:"data_dir"`
-	ComposeYAML      string   `json:"compose_yaml"`
-	ComposeFromDisk  bool     `json:"compose_from_disk"`
+	DockerInstalled bool     `json:"docker_installed"`
+	ContainerFound  bool     `json:"container_found"`
+	ContainerName   string   `json:"container_name,omitempty"`
+	ContainerState  string   `json:"container_state"`
+	ImageRef        string   `json:"image_ref,omitempty"`
+	ImageDigest     string   `json:"image_digest,omitempty"`
+	HTTPProbeOK     bool     `json:"http_probe_ok"`
+	HTTPProbeDetail string   `json:"http_probe_detail,omitempty"`
+	Uptime          string   `json:"uptime,omitempty"`
+	CPUPercent      string   `json:"cpu_percent,omitempty"`
+	MemoryUsage     string   `json:"memory_usage,omitempty"`
+	Endpoints       []string `json:"endpoints"`
+	LANBaseURL      string   `json:"lan_base_url"`
+	OpenURL         string   `json:"open_url"`
+	BackendPathSet  bool     `json:"backend_path_set"`
+	DataDir         string   `json:"data_dir"`
+	ComposeYAML     string   `json:"compose_yaml"`
+	ComposeFromDisk bool     `json:"compose_from_disk"`
 }
 
 func findSubStoreContainer(ctx context.Context) (string, bool) {
-	dockerBin, err := exec.LookPath("docker")
-	if err != nil {
-		return "", false
-	}
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(cctx, dockerBin, "ps", "-a", "--format", "{{.Names}}\t{{.Image}}").CombinedOutput()
-	if err != nil {
-		return "", false
-	}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		parts := strings.SplitN(strings.TrimSpace(line), "\t", 2)
-		if len(parts) == 0 || parts[0] == "" {
-			continue
-		}
-		ln := strings.ToLower(parts[0])
-		li := ""
-		if len(parts) > 1 {
-			li = strings.ToLower(parts[1])
-		}
-		if strings.Contains(ln, "sub-store") || strings.Contains(ln, "substore") || strings.Contains(li, "sub-store") {
-			return parts[0], true
-		}
-	}
-	return "", false
+	return findManagedContainer(ctx, "substore", "sub-store")
 }
 
 // ReadSubStoreStatus inspects real Sub-Store container, image digest, bound ports, and Compose YAML.
@@ -195,6 +171,7 @@ func ReadSubStoreStatus(ctx context.Context, dataDir, composeDir, lanIP string) 
 	out, err := exec.CommandContext(cctx, dockerBin, "inspect", cname).Output()
 	if err == nil {
 		var arr []struct {
+			Name  string `json:"Name"`
 			Image string `json:"Image"`
 			State struct {
 				Status  string `json:"Status"`
@@ -213,6 +190,9 @@ func ReadSubStoreStatus(ctx context.Context, dataDir, composeDir, lanIP string) 
 		}
 		if json.Unmarshal(out, &arr) == nil && len(arr) > 0 {
 			c := arr[0]
+			if c.Name != "" {
+				snap.ContainerName = strings.TrimPrefix(c.Name, "/")
+			}
 			snap.ContainerState = c.State.Status
 			snap.ImageRef = c.Config.Image
 			snap.ImageDigest = c.Image
@@ -275,7 +255,7 @@ func probeSubStoreHTTP(ctx context.Context, url string) (bool, string) {
 	if err != nil {
 		return false, err.Error()
 	}
-	resp, err := (&http.Client{Timeout: 4 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
 	if err != nil {
 		return false, "端口暂不可达：" + err.Error()
 	}
@@ -321,14 +301,15 @@ func RunSubStoreDiag(ctx context.Context, req SubStoreDiagRequest, composeDir st
 		if ep == "" {
 			ep = "127.0.0.1:3001"
 		}
-		h, p, err := net.SplitHostPort(ep)
-		if err != nil || net.ParseIP(h) == nil {
-			return SubStoreDiagResult{}, fmt.Errorf("invalid endpoint %q", ep)
+		container, found := findSubStoreContainer(ctx)
+		if !found {
+			return SubStoreDiagResult{}, fmt.Errorf("managed Sub-Store container unavailable")
 		}
-		if pn, err := strconv.Atoi(p); err != nil || pn < 1 || pn > 65535 {
-			return SubStoreDiagResult{}, fmt.Errorf("invalid port %q", p)
+		target, err := managedDiagnosticEndpoint(ctx, "substore", container, "tcp", ep)
+		if err != nil {
+			return SubStoreDiagResult{}, err
 		}
-		ok, detail := probeSubStoreHTTP(ctx, fmt.Sprintf("http://%s/", net.JoinHostPort(h, p)))
+		ok, detail := probeSubStoreHTTP(ctx, "http://"+target+"/")
 		return SubStoreDiagResult{
 			Action:    action,
 			OK:        ok,
@@ -356,6 +337,9 @@ func RunSubStoreDiag(ctx context.Context, req SubStoreDiagRequest, composeDir st
 		defer cancel()
 		out, err := exec.CommandContext(cctx, dockerBin, "logs", "--tail", strconv.Itoa(lines), cname).CombinedOutput()
 		text := RedactSubStoreSecret(strings.TrimSpace(string(out)), secretPath)
+		if runtimePath := readManagedSubStoreBackendPath(ctx, cname); runtimePath != "" {
+			text = RedactSubStoreSecret(text, runtimePath)
+		}
 		if flt := strings.TrimSpace(strings.ToLower(req.Filter)); flt != "" && text != "" {
 			var matched []string
 			for _, line := range strings.Split(text, "\n") {
@@ -379,4 +363,23 @@ func RunSubStoreDiag(ctx context.Context, req SubStoreDiagRequest, composeDir st
 	default:
 		return SubStoreDiagResult{}, fmt.Errorf("unsupported substore diagnostic action %q", req.Action)
 	}
+}
+
+func readManagedSubStoreBackendPath(ctx context.Context, container string) string {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(cctx, "docker", "container", "inspect", "--format", "{{json .Config.Env}}", container).Output()
+	if err != nil {
+		return ""
+	}
+	var env []string
+	if json.Unmarshal(out, &env) != nil {
+		return ""
+	}
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "SUB_STORE_FRONTEND_BACKEND_PATH=") {
+			return strings.TrimPrefix(entry, "SUB_STORE_FRONTEND_BACKEND_PATH=")
+		}
+	}
+	return ""
 }
