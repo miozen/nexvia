@@ -22,22 +22,23 @@ import (
 // OutboundPullPolicy governs how an OCI image is pulled WITHOUT ever mutating
 // global dockerd proxy settings (R05: Candidate A bypass OCI pull + docker load).
 type OutboundPullPolicy struct {
-	Mode             string       `json:"mode"` // direct_wan | strict_proxy
-	ProxyURL         string       `json:"proxy_url,omitempty"`
-	AllowInsecureHTTP bool        `json:"allow_insecure_http,omitempty"` // For local test registries only
-	ProxyHealthCheck func() error `json:"-"`
+	Mode              string       `json:"mode"` // direct_wan | strict_proxy
+	ProxyURL          string       `json:"proxy_url,omitempty"`
+	AllowInsecureHTTP bool         `json:"allow_insecure_http,omitempty"` // For local test registries only
+	ProxyHealthCheck  func() error `json:"-"`
 }
 
 // PulledImageResult records the verified digest and docker-loadable archive path.
 type PulledImageResult struct {
-	ImageRef      string `json:"image_ref"`
-	PinnedRef     string `json:"pinned_ref"`     // repo@sha256:...
-	ManifestSHA   string `json:"manifest_sha256"`
-	ConfigDigest  string `json:"config_digest"`
-	LayerCount    int    `json:"layer_count"`
-	TarPath       string `json:"tar_path"`
-	OutboundMode  string `json:"outbound_mode"`
-	ViaProxy      bool   `json:"via_proxy"`
+	ImageRef     string `json:"image_ref"`
+	LocalRef     string `json:"local_ref,omitempty"` // digest-specific local tag for managed upgrades
+	PinnedRef    string `json:"pinned_ref"`          // repo@sha256:...
+	ManifestSHA  string `json:"manifest_sha256"`
+	ConfigDigest string `json:"config_digest"`
+	LayerCount   int    `json:"layer_count"`
+	TarPath      string `json:"tar_path"`
+	OutboundMode string `json:"outbound_mode"`
+	ViaProxy     bool   `json:"via_proxy"`
 }
 
 type ociManifestV2 struct {
@@ -124,7 +125,11 @@ func parseImageRef(ref string) (registry, repo, tagOrDigest string, err error) {
 	}
 	parts := strings.SplitN(ref, "/", 2)
 	if len(parts) == 2 && (strings.Contains(parts[0], ".") || strings.Contains(parts[0], ":") || parts[0] == "localhost") {
-		return parts[0], parts[1], tagOrDigest, nil
+		registry = parts[0]
+		if registry == "docker.io" || registry == "index.docker.io" {
+			registry = "registry-1.docker.io"
+		}
+		return registry, parts[1], tagOrDigest, nil
 	}
 	if len(parts) == 1 {
 		return "registry-1.docker.io", "library/" + parts[0], tagOrDigest, nil
@@ -136,6 +141,10 @@ func parseImageRef(ref string) (registry, repo, tagOrDigest string, err error) {
 // verifies SHA256 digests of manifest, config, and all layers, and writes a docker-loadable tar.
 // Concurrent direct_wan and strict_proxy pulls NEVER touch global dockerd proxy config.
 func PullImageWithOutbound(ctx context.Context, imageRef string, pol OutboundPullPolicy, destTarPath string) (*PulledImageResult, error) {
+	return pullImageWithOutbound(ctx, imageRef, pol, destTarPath, false)
+}
+
+func pullImageWithOutbound(ctx context.Context, imageRef string, pol OutboundPullPolicy, destTarPath string, immutableLocalTag bool) (*PulledImageResult, error) {
 	client, viaProxy, err := BuildIsolatedHTTPClient(pol, 2*time.Minute)
 	if err != nil {
 		return nil, err
@@ -149,32 +158,24 @@ func PullImageWithOutbound(ctx context.Context, imageRef string, pol OutboundPul
 		scheme = "http"
 	}
 
-	// 1. Fetch manifest
-	manURL := fmt.Sprintf("%s://%s/v2/%s/manifests/%s", scheme, registry, repo, reference)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, manURL, nil)
-	if err != nil {
-		return nil, err
+	// 1. Resolve the image manifest over the selected outbound (including
+	// anonymous bearer token exchange and linux/amd64 manifest indexes).
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 || req.URL.User != nil || (req.URL.Scheme != "https" && !(pol.AllowInsecureHTTP && req.URL.Scheme == "http")) {
+			return fmt.Errorf("registry redirect rejected")
+		}
+		if req.URL.Host != registry {
+			req.Header.Del("Authorization")
+		}
+		return nil
 	}
-	req.Header.Set("Accept", "application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json")
-	resp, err := client.Do(req)
+	session := &registrySession{client: client, registry: registry, repo: repo, scheme: scheme}
+	manBytes, manSHA, err := session.resolveImageManifest(ctx, reference)
 	if err != nil {
 		if viaProxy {
 			return nil, verr("ERR_STRICT_PROXY_PULL_FAILED", "updater_outbound", fmt.Sprintf("strict_proxy pull failed (zero direct fallback): %v", err))
 		}
-		return nil, fmt.Errorf("fetch manifest %s: %w", manURL, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("manifest HTTP %d for %s", resp.StatusCode, imageRef)
-	}
-	manBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
-	if err != nil {
 		return nil, err
-	}
-	manSum := sha256.Sum256(manBytes)
-	manSHA := "sha256:" + hex.EncodeToString(manSum[:])
-	if strings.HasPrefix(reference, "sha256:") && reference != manSHA {
-		return nil, verr("ERR_DIGEST_MISMATCH", "image.manifest", fmt.Sprintf("manifest digest mismatch: got %s, want %s", manSHA, reference))
 	}
 
 	var man ociManifestV2
@@ -190,11 +191,7 @@ func PullImageWithOutbound(ctx context.Context, imageRef string, pol OutboundPul
 			return nil, fmt.Errorf("unsupported digest format %q", digest)
 		}
 		blobURL := fmt.Sprintf("%s://%s/v2/%s/blobs/%s", scheme, registry, repo, digest)
-		breq, err := http.NewRequestWithContext(ctx, http.MethodGet, blobURL, nil)
-		if err != nil {
-			return nil, err
-		}
-		bresp, err := client.Do(breq)
+		bresp, err := session.get(ctx, blobURL, "")
 		if err != nil {
 			return nil, err
 		}
@@ -216,6 +213,13 @@ func PullImageWithOutbound(ctx context.Context, imageRef string, pol OutboundPul
 	cfgBytes, err := fetchVerifiedBlob(man.Config.Digest)
 	if err != nil {
 		return nil, err
+	}
+	var imageConfig struct {
+		OS           string `json:"os"`
+		Architecture string `json:"architecture"`
+	}
+	if err := json.Unmarshal(cfgBytes, &imageConfig); err != nil || imageConfig.OS != "linux" || imageConfig.Architecture != "amd64" {
+		return nil, fmt.Errorf("image config does not match linux/amd64")
 	}
 
 	// 2. Write standard docker-loadable tar archive
@@ -276,6 +280,9 @@ func PullImageWithOutbound(ctx context.Context, imageRef string, pol OutboundPul
 	if idx := strings.Index(repoTag, "@"); idx > 0 {
 		repoTag = repoTag[:idx] + ":pinned"
 	}
+	if immutableLocalTag {
+		repoTag = "nexvia-local/image:sha256-" + strings.TrimPrefix(manSHA, "sha256:")
+	}
 	dockerMan := []map[string]any{
 		{
 			"Config":   cfgFile,
@@ -306,6 +313,7 @@ func PullImageWithOutbound(ctx context.Context, imageRef string, pol OutboundPul
 
 	return &PulledImageResult{
 		ImageRef:     imageRef,
+		LocalRef:     repoTag,
 		PinnedRef:    fmt.Sprintf("%s/%s@%s", registry, repo, manSHA),
 		ManifestSHA:  manSHA,
 		ConfigDigest: man.Config.Digest,

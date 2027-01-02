@@ -253,3 +253,76 @@ func TestComposeResolvedSecurityAndAntiDriftLock(t *testing.T) {
 		})
 	}
 }
+
+func TestRegistryBearerAndAMD64ManifestIndex(t *testing.T) {
+	layer := MakeMinimalValidImageTar()
+	layerDigest := "sha256:" + sha256Hex(layer)
+	config := []byte(`{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":["` + layerDigest + `"]}}`)
+	cfgDigest := "sha256:" + sha256Hex(config)
+	child, _ := json.Marshal(map[string]any{
+		"schemaVersion": 2,
+		"config":        map[string]any{"digest": cfgDigest, "size": len(config)},
+		"layers":        []map[string]any{{"digest": layerDigest, "size": len(layer)}},
+	})
+	childDigest := "sha256:" + sha256Hex(child)
+	index, _ := json.Marshal(map[string]any{
+		"schemaVersion": 2,
+		"manifests": []any{
+			map[string]any{"digest": "sha256:" + strings.Repeat("0", 64), "platform": map[string]string{"os": "linux", "architecture": "arm64"}},
+			map[string]any{"digest": childDigest, "size": len(child), "platform": map[string]string{"os": "linux", "architecture": "amd64"}},
+		},
+	})
+	var tokenHits, registryHits atomic.Int32
+	var serverURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			tokenHits.Add(1)
+			if r.URL.Query().Get("scope") != "repository:example/test:pull" || r.URL.Query().Get("service") != "example-registry" {
+				http.Error(w, "bad token request", http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`{"access_token":"fixture-token"}`))
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer fixture-token" {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="`+serverURL+`/token",service="example-registry",scope="repository:example/test:pull"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		registryHits.Add(1)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/manifests/latest"):
+			w.Header().Set("Docker-Content-Digest", "sha256:"+sha256Hex(index))
+			_, _ = w.Write(index)
+		case strings.HasSuffix(r.URL.Path, "/manifests/"+childDigest):
+			_, _ = w.Write(child)
+		case strings.HasSuffix(r.URL.Path, "/blobs/"+cfgDigest):
+			_, _ = w.Write(config)
+		case strings.HasSuffix(r.URL.Path, "/blobs/"+layerDigest):
+			_, _ = w.Write(layer)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	serverURL = srv.URL
+	ref := strings.TrimPrefix(srv.URL, "http://") + "/example/test:latest"
+	result, err := pullImageWithOutbound(context.Background(), ref, OutboundPullPolicy{Mode: "direct_wan", AllowInsecureHTTP: true}, filepath.Join(t.TempDir(), "image.tar"), true)
+	if err != nil || result.ManifestSHA != childDigest || result.ConfigDigest != cfgDigest || tokenHits.Load() != 1 || registryHits.Load() != 4 {
+		t.Fatalf("Bearer/index pull: %+v %v token=%d registry=%d", result, err, tokenHits.Load(), registryHits.Load())
+	}
+	if os.Getenv("NEXVIA_ISOLATED_DOCKER_LOAD") == "1" {
+		if !strings.HasPrefix(os.Getenv("DOCKER_HOST"), "unix:///tmp/nexvia-private-docker.") {
+			t.Fatal("requires the dedicated disposable Docker daemon socket")
+		}
+		if out, err := LoadImageTarIntoDocker(context.Background(), result.TarPath); err != nil {
+			t.Fatalf("real Docker image load failed: %s %v", out, err)
+		}
+		driver := &HostDriver{Runner: OSCommandRunner{}}
+		id, err := driver.inspectImageID(context.Background(), result.LocalRef)
+		if err != nil || id != cfgDigest {
+			t.Fatalf("real Docker image identity: %s %v", id, err)
+		}
+		t.Logf("real Docker image load verified %s -> %s", result.LocalRef, id)
+	}
+}

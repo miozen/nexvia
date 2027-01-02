@@ -1,5 +1,7 @@
 # Nexvia 发布前专项整改计划与 40 项缺陷追踪矩阵（PRF-00）
 
+
+2027-01-02 [组件 Compose 多镜像升级与回退检查点](reviews/ANTIGRAVITY_COMPOSE_UPGRADE_RETEST_2027_01_02.md)：SYS-03：组件管理中心、SYS-04：Docker 管理，AG-P1-01 真实独立 Debian KVM 双服务旧到新及实际启动失败补偿 PASS，真实 Docker image ID 回读，最终 Go race 34/34、Go build、两前端构建和类型检查均通过。整体 WIP；继续 AG-P1-02 APT 出站/状态/恢复及新增 AG-P1-04 配置事务、AG-P1-05 通用 Compose 初装。
 ## 2027-01-01 独立专项整改追溯
 
 当前 NexProxy 迁移及 SYS-10：计划任务、LOG-06：消息通知仍为 L2/WIP，第一批安全专项代码整改及实际子项测试证据见 [P0 检查点](reviews/NEXPROXY_P0_RETEST_2027_01_01.md)，O01～O04 和原 91/40 验收项保持追踪。后续 P1/P2 与 Antigravity 基础交付审查见 [用户确认清单](reviews/NEXPROXY_ANTIGRAVITY_REMEDIATION_PLAN_2027_01_01.md)。

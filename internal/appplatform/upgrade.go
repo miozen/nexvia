@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -28,16 +29,17 @@ type AppUpgradeRequest struct {
 
 // AppUpgradeResult reports the concrete upgrade outcome, artifact hash, and rollback status.
 type AppUpgradeResult struct {
-	AppID           string   `json:"app_id"`
-	DeployType      string   `json:"deploy_type"`
-	SourceType      string   `json:"source_type"`
-	PreviousVersion string   `json:"previous_version,omitempty"`
-	TargetVersion   string   `json:"target_version,omitempty"`
-	ResolvedURL     string   `json:"resolved_url,omitempty"`
-	ArtifactSHA256  string   `json:"artifact_sha256,omitempty"`
-	TaskID          string   `json:"task_id,omitempty"`
-	Message         string   `json:"message"`
-	CommandLog      []string `json:"command_log,omitempty"`
+	AppID           string                          `json:"app_id"`
+	DeployType      string                          `json:"deploy_type"`
+	SourceType      string                          `json:"source_type"`
+	PreviousVersion string                          `json:"previous_version,omitempty"`
+	TargetVersion   string                          `json:"target_version,omitempty"`
+	ResolvedURL     string                          `json:"resolved_url,omitempty"`
+	ArtifactSHA256  string                          `json:"artifact_sha256,omitempty"`
+	TaskID          string                          `json:"task_id,omitempty"`
+	Message         string                          `json:"message"`
+	CommandLog      []string                        `json:"command_log,omitempty"`
+	Images          map[string]ComposeImageIdentity `json:"images,omitempty"`
 }
 
 type githubReleasePayload struct {
@@ -152,10 +154,7 @@ func (d *HostDriver) UpgradeFromSource(ctx context.Context, store *UpdateSourceS
 	}
 
 	if rec.Manifest.DeployType == "docker_compose" {
-		if req.Preview {
-			return res, fmt.Errorf("Compose 更新不支持 DEB 预览")
-		}
-		return d.upgradeComposeApp(ctx, rec, outboundMode, proxyURL, res)
+		return d.upgradeComposeApp(ctx, rec, outboundMode, proxyURL, req, res)
 	}
 	startAfter := true
 	if req.StartAfter != nil {
@@ -164,79 +163,96 @@ func (d *HostDriver) UpgradeFromSource(ctx context.Context, store *UpdateSourceS
 	return d.upgradeNativeDebApp(ctx, rec, src, outboundMode, proxyURL, startAfter, req, res)
 }
 
-func (d *HostDriver) upgradeComposeApp(ctx context.Context, rec AppRecord, outboundMode, proxyURL string, res AppUpgradeResult) (AppUpgradeResult, error) {
+func (d *HostDriver) upgradeComposeApp(ctx context.Context, rec AppRecord, outboundMode, proxyURL string, req AppUpgradeRequest, res AppUpgradeResult) (AppUpgradeResult, error) {
+	if rec.InstallState != InstallInstalled {
+		return res, fmt.Errorf("Compose 应用尚未安装")
+	}
 	cfgDir := d.appConfigDir(rec.Manifest.AppID)
 	ymlPath := filepath.Join(cfgDir, "docker-compose.yml")
 	rawYAML, err := os.ReadFile(ymlPath)
 	if err != nil {
-		if tpl, ok := BuiltinComposeTemplates()[rec.Manifest.AppID]; ok && strings.TrimSpace(tpl.ComposeYAML) != "" {
-			rawYAML = []byte(tpl.ComposeYAML)
-		} else {
-			return res, fmt.Errorf("compose file not found for %s: %w", rec.Manifest.AppID, err)
-		}
+		return res, fmt.Errorf("read installed Compose configuration: %w", err)
 	}
-
+	jsonOut, err := d.resolveCompose(ctx, ymlPath, "", true)
+	if err != nil {
+		return res, err
+	}
+	rep, err := InspectResolvedComposeJSON([]byte(jsonOut), ComposePolicyOptions{
+		AppID: rec.Manifest.AppID, RequirePinnedDigest: false, AllowMutableTag: true,
+	})
+	if err != nil {
+		return res, err
+	}
+	if !rep.Admitted {
+		return res, fmt.Errorf("compose security guard rejected upgrade: %s", strings.Join(rep.Violations, "; "))
+	}
+	services, err := composeServiceImages(jsonOut)
+	if err != nil {
+		return res, err
+	}
 	tmpDir, err := os.MkdirTemp("", "nexvia-upgrade-*")
 	if err != nil {
 		return res, err
 	}
 	defer os.RemoveAll(tmpDir)
 
-	tmpYML := filepath.Join(tmpDir, "docker-compose.yml")
-	if err := os.WriteFile(tmpYML, rawYAML, 0o600); err != nil {
+	plan := &composeUpgradePlan{previous: rec, source: rawYAML, resolved: jsonOut, images: make(map[string]*PulledImageResult), identities: make(map[string]ComposeImageIdentity)}
+	pol := OutboundPullPolicy{Mode: outboundMode, ProxyURL: proxyURL}
+	names := make([]string, 0, len(services))
+	for name := range services {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	bySource := make(map[string]*PulledImageResult)
+	for _, name := range names {
+		img := services[name]
+		pulled := bySource[img]
+		if pulled == nil {
+			tarPath := filepath.Join(tmpDir, fmt.Sprintf("image-%d.tar", len(bySource)))
+			pull := d.pullComposeImage
+			if pull == nil {
+				pull = pullImageWithOutbound
+			}
+			pulled, err = pull(ctx, img, pol, tarPath, true)
+			if err != nil {
+				return res, fmt.Errorf("pull image %s via %s failed (no fallback): %w", img, outboundMode, err)
+			}
+			bySource[img] = pulled
+			res.CommandLog = append(res.CommandLog, fmt.Sprintf("oci pull %s => %s", img, pulled.PinnedRef))
+		}
+		plan.images[name] = pulled
+		plan.identities[name] = ComposeImageIdentity{SourceRef: pulled.ImageRef, ManifestDigest: pulled.ManifestSHA, LocalRef: pulled.LocalRef, ImageID: pulled.ConfigDigest}
+	}
+	res.Images = plan.identities
+	res.SourceType = "compose_yaml"
+	rawIdentities, err := json.Marshal(struct {
+		ConfigSHA256 string                          `json:"config_sha256"`
+		Images       map[string]ComposeImageIdentity `json:"images"`
+	}{sha256Hex([]byte(jsonOut)), res.Images})
+	if err != nil {
 		return res, err
 	}
-
-	jsonOut, err := d.Runner.Run(ctx, "docker", "compose", "-f", tmpYML, "config", "--format", "json")
-	if err != nil {
-		return res, fmt.Errorf("docker compose config failed: %v (%s)", err, truncateLog(jsonOut))
+	res.ArtifactSHA256 = sha256Hex(rawIdentities)
+	res.TargetVersion = "sha256:" + res.ArtifactSHA256
+	if req.Preview {
+		res.Message = "已校验全部服务的镜像摘要，请确认后继续"
+		return res, nil
 	}
-	var parsed struct {
-		Services map[string]struct {
-			Image string `json:"image"`
-		} `json:"services"`
+	if !strings.EqualFold(strings.TrimSpace(req.ConfirmedSHA256), res.ArtifactSHA256) {
+		return res, fmt.Errorf("Compose 镜像摘要尚未确认或已变化，请重新预览")
 	}
-	if err := json.Unmarshal([]byte(jsonOut), &parsed); err != nil {
-		return res, fmt.Errorf("parse compose config json: %w", err)
-	}
-
-	var lastTarPath, lastDigest string
-	pol := OutboundPullPolicy{Mode: outboundMode, ProxyURL: proxyURL}
-	for svcName, svc := range parsed.Services {
-		img := strings.TrimSpace(svc.Image)
-		if img == "" {
-			continue
-		}
-		tarPath := filepath.Join(tmpDir, fmt.Sprintf("pull-%s-%s.tar", rec.Manifest.AppID, svcName))
-		pulled, pullErr := PullImageWithOutbound(ctx, img, pol, tarPath)
-		if pullErr != nil {
-			return res, fmt.Errorf("pull image %s via %s failed (no fallback): %w", img, outboundMode, pullErr)
-		}
-		lastTarPath = tarPath
-		lastDigest = pulled.ManifestSHA
-		res.ArtifactSHA256 = pulled.ManifestSHA
-		res.CommandLog = append(res.CommandLog, fmt.Sprintf("oci pull %s => %s", img, pulled.PinnedRef))
-	}
-
-	startTrue := true
 	instRes, err := d.InstallOrUpgrade(ctx, HostInstallRequest{
-		Manifest:     &rec.Manifest,
-		ComposeYAML:  string(rawYAML),
-		ImageTarPath: lastTarPath,
-		OutboundMode: outboundMode,
-		ProxyURL:     proxyURL,
-		StartAfter:   &startTrue,
+		Manifest: &rec.Manifest, ComposeYAML: string(rawYAML),
+		OutboundMode: outboundMode, ProxyURL: proxyURL, StartAfter: req.StartAfter,
+		AdminRiskConfirmed: true, composeUpgrade: plan,
 	})
 	res.TaskID = instRes.TaskID
 	res.CommandLog = append(res.CommandLog, instRes.CommandLog...)
 	if err != nil {
 		return res, err
 	}
-	res.TargetVersion = lastDigest
-	if res.TargetVersion == "" {
-		res.TargetVersion = instRes.ComposeSHA256
-	}
-	res.Message = fmt.Sprintf("Compose 应用 %s 已按 %s 出站拉取并重建完成", rec.Manifest.DisplayName, outboundMode)
+	res.Images = instRes.App.ComposeImages
+	res.Message = fmt.Sprintf("Compose 应用 %s 已验证并加载 %d 个服务的镜像", rec.Manifest.DisplayName, len(res.Images))
 	return res, nil
 }
 

@@ -64,16 +64,17 @@ type AppTask struct {
 
 // AppRecord combines a registered AppManifest with four-dimensional runtime state.
 type AppRecord struct {
-	Manifest         AppManifest   `json:"manifest"`
-	InstallState     InstallState  `json:"install_state"`
-	EnableState      EnableState   `json:"enable_state"`
-	RunState         RunState      `json:"run_state"`
-	HealthState      HealthState   `json:"health_state"`
-	TrustCategory    TrustCategory `json:"trust_category,omitempty"`
-	ManualStopped    bool          `json:"manual_stopped"`
-	LastHealthAtUTC  string        `json:"last_health_at_utc,omitempty"`
-	LastError        string        `json:"last_error,omitempty"`
-	InstalledVersion string        `json:"installed_version,omitempty"`
+	Manifest         AppManifest                     `json:"manifest"`
+	InstallState     InstallState                    `json:"install_state"`
+	EnableState      EnableState                     `json:"enable_state"`
+	RunState         RunState                        `json:"run_state"`
+	HealthState      HealthState                     `json:"health_state"`
+	TrustCategory    TrustCategory                   `json:"trust_category,omitempty"`
+	ManualStopped    bool                            `json:"manual_stopped"`
+	LastHealthAtUTC  string                          `json:"last_health_at_utc,omitempty"`
+	LastError        string                          `json:"last_error,omitempty"`
+	InstalledVersion string                          `json:"installed_version,omitempty"`
+	ComposeImages    map[string]ComposeImageIdentity `json:"compose_images,omitempty"`
 }
 
 // StoragePolicy configures recommended disk headroom (R07: replaces hardcoded 1024 MiB hard cap).

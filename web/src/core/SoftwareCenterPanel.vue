@@ -1186,7 +1186,8 @@ async function upgradeApp(app: any) {
   const outboundMode = app?.manifest?.runtime?.outbound_defaults?.updater || 'strict_proxy'
   const appId = app.manifest.app_id
   const source = appSources.value[appId]
-  const needsDigest = app.manifest.deploy_type === 'deb' && source?.source_type !== 'apt' && source?.source_type !== 'offline_deb'
+  const isCompose = app.manifest.deploy_type === 'docker_compose'
+  const needsDigest = isCompose || (app.manifest.deploy_type === 'deb' && source?.source_type !== 'apt' && source?.source_type !== 'offline_deb')
   busy.value = true
   try {
     let confirmedSHA256 = ''
@@ -1199,7 +1200,9 @@ async function upgradeApp(app: any) {
       if (!/^[a-f0-9]{64}$/i.test(confirmedSHA256)) throw new Error('升级包摘要缺失')
       const ok = await confirmDanger({
         title: `确认 ${app.manifest.display_name} 升级包`,
-        message: `目标版本 ${preview.target_version}，SHA256 ${confirmedSHA256}。请与可信发布来源核对摘要。DEB 安装脚本将以 root 权限运行，确认该制品的风险后才能继续。`,
+        message: isCompose
+          ? `已校验配置与镜像清单 SHA256 ${confirmedSHA256}。\n${Object.entries(preview.images || {}).map(([name, image]: [string, any]) => `${name}: ${image.source_ref} ${image.manifest_digest}`).join('\n')}\n请确认全部镜像来源及运行风险。`
+          : `目标版本 ${preview.target_version}，SHA256 ${confirmedSHA256}。请与可信发布来源核对摘要。DEB 安装脚本将以 root 权限运行，确认该制品的风险后才能继续。`,
         confirmText: '已核对摘要并确认风险',
       })
       if (!ok) return

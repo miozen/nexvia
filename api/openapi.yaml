@@ -1151,7 +1151,7 @@ paths:
   /api/v1/apps/upgrade:
     post:
       summary: Preview or upgrade an installed optional app using its configured source and outbound
-      description: Downloadable DEB upgrades require preview and an administrator-confirmed exact SHA256 before installation.
+      description: Downloadable DEB and Compose image upgrades require preview and an administrator-confirmed exact SHA256 before installation. Compose confirmation binds all service image identities.
       responses:
         "200":
           description: Upgrade execution status

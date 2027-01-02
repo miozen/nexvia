@@ -49,6 +49,7 @@ type HostDriver struct {
 	DataRoot             string // default: /var/lib/nexvia/apps
 	RollbackRoot         string // default: <stateDir>/app-rollback
 	BackupRoot           string // default: <stateDir>/app-backups
+	pullComposeImage     func(context.Context, string, OutboundPullPolicy, string, bool) (*PulledImageResult, error)
 	CurrentNexViaVersion string // default: 0.20.0 (server-owned; NEVER client-supplied)
 }
 
@@ -99,14 +100,15 @@ type HostInstallRequest struct {
 	ConfirmedSHA256    string `json:"confirmed_sha256,omitempty"` // Binds admin risk confirmation to exact artifact digest (AUD-P0-001)
 
 	// Compose artifact sources
-	ComposeYAML      string            `json:"compose_yaml,omitempty"`
-	ComposeEnv       map[string]string `json:"compose_env,omitempty"`
-	ImageTarPath     string            `json:"image_tar_path,omitempty"`
-	AllowHighRisk    bool              `json:"allow_high_risk,omitempty"`
-	OutboundMode     string            `json:"outbound_mode,omitempty"`      // direct_wan | strict_proxy
-	ProxyURL         string            `json:"proxy_url,omitempty"`          // used when strict_proxy
-	BackupPassphrase string            `json:"backup_passphrase,omitempty"`  // optional pre-upgrade age backup passphrase
-	StartAfter       *bool             `json:"start_after,omitempty"`        // default true
+	ComposeYAML      string              `json:"compose_yaml,omitempty"`
+	ComposeEnv       map[string]string   `json:"compose_env,omitempty"`
+	composeUpgrade   *composeUpgradePlan // internal verified online pull, never decoded from IPC
+	ImageTarPath     string              `json:"image_tar_path,omitempty"`
+	AllowHighRisk    bool                `json:"allow_high_risk,omitempty"`
+	OutboundMode     string              `json:"outbound_mode,omitempty"`     // direct_wan | strict_proxy
+	ProxyURL         string              `json:"proxy_url,omitempty"`         // used when strict_proxy
+	BackupPassphrase string              `json:"backup_passphrase,omitempty"` // optional pre-upgrade age backup passphrase
+	StartAfter       *bool               `json:"start_after,omitempty"`       // default true
 }
 
 type HostInstallResult struct {
@@ -309,7 +311,18 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 	}()
 
 	// 4. Pre-upgrade automatic backup & rollback snapshot (AUD-P1-008: never silently ignore backup failure)
-	if action == "upgrade" {
+	if req.composeUpgrade != nil {
+		current, found := d.PM.GetApp(m.AppID)
+		if !found || current.InstallState != InstallInstalled || current.Manifest.DeployType != "docker_compose" {
+			opErr = fmt.Errorf("Compose 应用状态在拉取期间已变更")
+			return res, opErr
+		}
+		existing = current
+		if err := d.prepareComposeUpgrade(ctx, current, req.composeUpgrade); err != nil {
+			opErr = err
+			return res, opErr
+		}
+	} else if action == "upgrade" {
 		bFile, bErr := d.createRollbackSnapshot(m.AppID, existing, req.BackupPassphrase)
 		if bErr != nil {
 			opErr = fmt.Errorf("pre-upgrade rollback/backup snapshot failed: %w", bErr)
@@ -333,6 +346,8 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 	startAfter := true
 	if req.StartAfter != nil {
 		startAfter = *req.StartAfter
+	} else if req.composeUpgrade != nil {
+		startAfter = req.composeUpgrade.snapshot.Record.RunState == RunRunning
 	}
 
 	switch m.DeployType {
@@ -340,19 +355,35 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 		res.DebRiskReport = preInspectedDeb
 		opErr = d.executeStagedDEBInstall(ctx, &m, stagedDebPath, stagedDebBytes, stagedDebSHA, startAfter, &res)
 	case "docker_compose":
-		opErr = d.executeComposeInstall(ctx, &m, req, composeYAML, composeEnv, startAfter, &res)
+		if req.composeUpgrade != nil {
+			opErr = d.executeVerifiedComposeUpgrade(ctx, existing, req.composeUpgrade, startAfter, &res)
+		} else {
+			opErr = d.executeComposeInstall(ctx, &m, req, composeYAML, composeEnv, startAfter, &res)
+		}
 	default:
 		opErr = verr("ERR_MANIFEST_INVALID", "deploy_type", "unsupported deploy_type")
 	}
 	if opErr != nil {
+		opErr = d.compensateComposeUpgrade(req.composeUpgrade, opErr)
 		return res, opErr
 	}
 
 	// 5. Commit app record and probe real runtime/health state
-	rec, err := d.PM.InstallAppRecord(m, decision)
+	var rec *AppRecord
+	if req.composeUpgrade != nil {
+		updated := existing
+		updated.Manifest = m
+		updated.TrustCategory = decision.Category
+		rec = &updated
+	} else {
+		rec, err = d.PM.InstallAppRecord(m, decision)
+	}
 	if err != nil {
-		opErr = err
+		opErr = d.compensateComposeUpgrade(req.composeUpgrade, err)
 		return res, opErr
+	}
+	if req.composeUpgrade != nil {
+		rec.ComposeImages = req.composeUpgrade.identities
 	}
 	if !startAfter {
 		rec.RunState = RunStopped
@@ -360,12 +391,21 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 		rec.ManualStopped = true
 	} else {
 		probed := d.probeState(ctx, *rec)
+		if req.composeUpgrade != nil && (probed.RunState != RunRunning || probed.HealthState == HealthUnhealthy) {
+			opErr = d.compensateComposeUpgrade(req.composeUpgrade, fmt.Errorf("Compose 运行状态复核失败: %s %s", probed.RunState, probed.LastError))
+			return res, opErr
+		}
+		rec.EnableState = EnableEnabled
+		rec.ManualStopped = false
 		rec.RunState = probed.RunState
 		rec.HealthState = probed.HealthState
 		rec.LastHealthAtUTC = time.Now().UTC().Format(time.RFC3339)
 		rec.LastError = probed.LastError
 	}
-	_ = d.PM.UpdateAppRecord(*rec)
+	if err := d.PM.UpdateAppRecord(*rec); err != nil {
+		opErr = d.compensateComposeUpgrade(req.composeUpgrade, err)
+		return res, opErr
+	}
 	res.App = *rec
 	return res, nil
 }
@@ -632,6 +672,9 @@ func (d *HostDriver) controlAppLocked(ctx context.Context, rec AppRecord, action
 			if err := verifyComposeLock(cfgDir, resolvedPath); err != nil {
 				return rec, err
 			}
+			if err := d.verifyResolvedComposeImages(ctx, rec, resolvedPath); err != nil {
+				return rec, err
+			}
 		}
 		project := "nexvia-app-" + appID
 		if rec.Manifest.Compose != nil && rec.Manifest.Compose.ProjectName != "" {
@@ -646,8 +689,19 @@ func (d *HostDriver) controlAppLocked(ctx context.Context, rec AppRecord, action
 		case "restart":
 			args = []string{"compose", "-p", project, "-f", resolvedPath, "restart"}
 		}
-		if _, err := d.Runner.Run(ctx, "docker", args...); err != nil {
-			return rec, fmt.Errorf("docker compose %s failed: %w", action, err)
+		if len(rec.ComposeImages) != 0 && (action == "start" || action == "enable") {
+			if err := d.startVerifiedCompose(ctx, rec, resolvedPath); err != nil {
+				return rec, err
+			}
+		} else {
+			if _, err := d.Runner.Run(ctx, "docker", args...); err != nil {
+				return rec, fmt.Errorf("docker compose %s failed: %w", action, err)
+			}
+			if action == "restart" && len(rec.ComposeImages) != 0 {
+				if err := d.verifyComposeContainers(ctx, rec, resolvedPath); err != nil {
+					return rec, err
+				}
+			}
 		}
 	}
 
@@ -759,6 +813,20 @@ func (d *HostDriver) RollbackApp(ctx context.Context, appID string) (map[string]
 	}()
 
 	rbDir := d.appRollbackDir(appID)
+	if rec.Manifest.DeployType == "docker_compose" {
+		snapshot, err := d.readComposeRollback(appID)
+		if err == nil {
+			if err := d.restoreComposeSnapshot(ctx, snapshot); err != nil {
+				opErr = err
+				return nil, opErr
+			}
+			return map[string]any{"task_id": task.TaskID, "app_id": appID, "app": snapshot.Record, "rolled_back_from": rec.ComposeImages, "restored_images": snapshot.Record.ComposeImages}, nil
+		}
+		if !os.IsNotExist(err) {
+			opErr = err
+			return nil, opErr
+		}
+	}
 	metaPath := filepath.Join(rbDir, "prev_meta.json")
 	rawMeta, err := os.ReadFile(metaPath)
 	if err != nil {
@@ -872,9 +940,38 @@ func (d *HostDriver) SaveAndApplyConfig(ctx context.Context, appID string, value
 						opErr = fmt.Errorf("docker compose config failed after env update: %v (%s)", cErr, truncateLog(resolvedJSONStr))
 						return nil, opErr
 					}
+					if len(rec.ComposeImages) != 0 {
+						refs, err := composeServiceImages(resolvedJSONStr)
+						if err != nil || len(refs) != len(rec.ComposeImages) {
+							opErr = fmt.Errorf("Compose 镜像来源发生改变，请通过升级入口重新确认")
+							return nil, opErr
+						}
+						overrides := make(map[string]map[string]string, len(refs))
+						for service, image := range rec.ComposeImages {
+							if refs[service] != image.SourceRef {
+								opErr = fmt.Errorf("Compose 服务 %s 镜像来源发生改变，请通过升级入口重新确认", service)
+								return nil, opErr
+							}
+							overrides[service] = map[string]string{"image": image.LocalRef}
+						}
+						override, err := writeComposeImageOverride(overrides)
+						if err != nil {
+							opErr = err
+							return nil, opErr
+						}
+						defer os.Remove(override)
+						// Insert the override immediately after the primary file, before --env-file.
+						cfgArgs = append(append(append([]string{}, cfgArgs[:3]...), "-f", override), cfgArgs[3:]...)
+						resolvedJSONStr, cErr = d.Runner.Run(ctx, "docker", append(append([]string{}, cfgArgs...), "config", "--format", "json")...)
+						if cErr != nil {
+							opErr = cErr
+							return nil, opErr
+						}
+					}
 					secRep, sErr := InspectResolvedComposeJSON([]byte(resolvedJSONStr), ComposePolicyOptions{
 						AppID:               appID,
-						RequirePinnedDigest: true,
+						RequirePinnedDigest: len(rec.ComposeImages) == 0,
+						AllowMutableTag:     len(rec.ComposeImages) != 0,
 						AllowBuild:          false,
 					})
 					if sErr != nil {
@@ -924,9 +1021,9 @@ func (d *HostDriver) SaveAndApplyConfig(ctx context.Context, appID string, value
 
 // ListBackups lists existing age-encrypted independent backups for appID.
 type AppBackupItem struct {
-	File        string `json:"file"`
-	SizeBytes   int64  `json:"size_bytes"`
-	ModTimeUTC  string `json:"mod_time_utc"`
+	File       string `json:"file"`
+	SizeBytes  int64  `json:"size_bytes"`
+	ModTimeUTC string `json:"mod_time_utc"`
 }
 
 func (d *HostDriver) ListBackups(appID string) ([]AppBackupItem, error) {
@@ -1015,6 +1112,11 @@ func (d *HostDriver) createRollbackSnapshot(appID string, prev AppRecord, passph
 	if curVals, err := d.PM.LoadAppConfigRaw(appID); err == nil && len(curVals) > 0 {
 		if rawVals, mErr := json.MarshalIndent(curVals, "", "  "); mErr == nil {
 			_ = store.AtomicWriteFile(filepath.Join(rbDir, "prev_config.json"), rawVals, 0o600)
+		}
+	}
+	if prev.Manifest.DeployType == "docker_compose" {
+		if err := os.Remove(filepath.Join(rbDir, "prev.compose.json")); err != nil && !os.IsNotExist(err) {
+			return "", err
 		}
 	}
 	if strings.TrimSpace(passphrase) != "" {

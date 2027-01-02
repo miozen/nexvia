@@ -1,5 +1,12 @@
 # Nexvia — CURRENT_PLAN
 
+
+2027-01-02 [组件 Compose 多镜像升级与回退检查点](reviews/ANTIGRAVITY_COMPOSE_UPGRADE_RETEST_2027_01_02.md)：SYS-03：组件管理中心、SYS-04：Docker 管理，AG-P1-01 真实独立 Debian KVM 双服务旧到新及实际启动失败补偿 PASS，真实 Docker image ID 回读，最终 Go race 34/34、Go build、两前端构建和类型检查均通过。整体 WIP；继续 AG-P1-02 APT 出站/状态/恢复及新增 AG-P1-04 配置事务、AG-P1-05 通用 Compose 初装。
+
+## 2027-01-02 固定 test9 双轨验收状态更新
+
+2027-01-02 用户确认固定 test9 的 **BASE-09：基础系统集成、安装制品及隔离长稳 72h PASS**，**BASE-10：N3710 实机测试及长稳 168h 仍运行**。只读核对本机终态 summary 与 exit=0，固定源码 e051e8feeb8c92e90f9d926c617e32daba94b80d、ISO SHA256 dbe28e2a477eb5e31584bf82446fd05cb42b0da2aa81cfa8828bd201851e5c0b、连续 guest uptime 259212.43 秒、wall 259211.13 秒、4391 样本、14 次 DHCP 租约更新、3/3 计划故障、0 错误。北京时间 2026-12-30 00:10:50.987 至 2027-01-02 00:11:01.374，Boot ID 连续 89f9fbea-e29f-4951-9ae6-5db69bb359f6，最大采样间隔 154.04 秒。原样归档 [终态 summary](reviews/BASE09_TEST9_LONGSTABLE_SUMMARY_2027_01_02.json)，SHA256 53a0eed1e4a00e554c59c9da1dce7e88651f093782010c88d6a7208f187c8f4b。固定候选证据独立有效；当前 NexProxy/Antigravity 整改分支仍 WIP，物理机和集成验收未收口，不合入 dev。未操作任何长稳容器及物理机。
+
 ## 2027-01-01 NexVia 独立交叉审查专项整改接力（WIP）
 
 用户确认由 Codex 执行已归档的 [专项整改实施清单](reviews/NEXPROXY_ANTIGRAVITY_REMEDIATION_PLAN_2027_01_01.md)，先处理六项 P0，再完成 P1/P2 及 Antigravity 两次基础系统/扩展服务交付全面审查。策略组由模板独占，ZA 固定 v3.22.0。审查基线 93a088c，第一批 P0 六项代码整改及离线/独立 Debian DEB 子项验证通过，见 [第一批检查点](reviews/NEXPROXY_P0_RETEST_2027_01_01.md)。整体仍 WIP，真实高风险运行态和剩余 P1/P2 待验证。下一步第二批 P1。固定双轨继续独立运行，BASE-D08 保留，不操作物理机、不制作正式 ISO、不合入 dev。

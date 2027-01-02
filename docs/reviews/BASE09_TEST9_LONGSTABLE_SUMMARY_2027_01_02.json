@@ -1,0 +1,37 @@
+{
+  "type": "end",
+  "verdict": "PASS",
+  "errors": 0,
+  "samples": 4391,
+  "dhcp_lease_updates": 14,
+  "completed_faults": 3,
+  "guest_uptime_seconds": 259212.43,
+  "wall_seconds": 259211.13,
+  "monotonic_seconds": 264744.48,
+  "passed": true,
+  "resources": {
+    "first_sample_utc": "2026-12-29T16:10:50.987236+00:00",
+    "last_sample_utc": "2027-01-01T16:11:01.374190+00:00",
+    "boot_id": "89f9fbea-e29f-4951-9ae6-5db69bb359f6",
+    "iso_sha256": "dbe28e2a477eb5e31584bf82446fd05cb42b0da2aa81cfa8828bd201851e5c0b",
+    "source_sha": "e051e8feeb8c92e90f9d926c617e32daba94b80d",
+    "guest_uptime_seconds": 259211.94,
+    "memory_available_kib": {
+      "first": 1528324,
+      "last": 1565288,
+      "min": 1528324,
+      "max": 1592516
+    },
+    "disk_used_kib": {
+      "first": 888172,
+      "last": 908612,
+      "max": 908612
+    },
+    "cpu_busy_percent": 3.8,
+    "journal_first": "Archived and active journals take up 16M in the file system.",
+    "journal_last": "Archived and active journals take up 36M in the file system.",
+    "max_sample_gap_seconds": 154.04
+  },
+  "utc": "2027-01-01T16:11:01.756012+00:00",
+  "elapsed": 264744.66
+}
