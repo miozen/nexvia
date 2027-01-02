@@ -97,6 +97,19 @@ func main() {
 	trialCoord := tx.NewTrialCoordinator(artStore)
 	var writeMu sync.Mutex
 
+	resolveRunningStrictProxy := func() (string, error) {
+		resp, err := ipc.Call(contract.NexProxySocketPath, ipc.Request{Action: "np_notify_proxy_meta"}, 2*time.Second)
+		if err != nil || !resp.OK {
+			return "", fmt.Errorf("STRICT_PROXY_UNAVAILABLE")
+		}
+		var info struct {
+			ProxyURL string `json:"proxy_url"`
+		}
+		if json.Unmarshal(resp.Data, &info) != nil || info.ProxyURL == "" {
+			return "", fmt.Errorf("STRICT_PROXY_UNAVAILABLE")
+		}
+		return info.ProxyURL, nil
+	}
 	// Unified delivery is ordered for internally generated events and uses one state transaction.
 	sendNotification := func(ctx context.Context, cfg notify.Config, ev notify.Event) notify.DispatchResult {
 		redact := func(value string) string { clean, _ := ops.RedactSensitiveText(value); return clean }
@@ -108,16 +121,9 @@ func main() {
 		}
 		proxyURL := ""
 		if cfg.OutboundMode == "strict_proxy" {
-			resp, err := ipc.Call(contract.NexProxySocketPath, ipc.Request{Action: "np_notify_proxy_meta"}, 2*time.Second)
-			if err == nil && resp.OK {
-				var info struct {
-					ProxyURL string `json:"proxy_url"`
-				}
-				if json.Unmarshal(resp.Data, &info) == nil {
-					proxyURL = info.ProxyURL
-				}
-			}
+			proxyURL, _ = resolveRunningStrictProxy()
 		}
+
 		allowed := map[string]bool{}
 		if base, err := cfgStore.CurrentConfig(); err == nil {
 			for _, wan := range base.WANs {
@@ -2050,6 +2056,26 @@ func main() {
 				var p appplatform.AppUpgradeRequest
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
+				}
+				if p.OutboundMode == "" {
+					if app, ok := appPlatform.GetApp(p.AppID); ok {
+						p.OutboundMode = app.Manifest.Runtime.OutboundDefaults.Updater
+					}
+					if p.OutboundMode == "" {
+						p.OutboundMode = "strict_proxy"
+					}
+				}
+				switch p.OutboundMode {
+				case "strict_proxy":
+					endpoint, err := resolveRunningStrictProxy()
+					if err != nil {
+						return nil, err
+					}
+					p.ProxyURL = endpoint
+				case "direct_wan":
+					p.ProxyURL = ""
+				default:
+					return nil, fmt.Errorf("invalid updater outbound mode")
 				}
 				return appHostDriver.UpgradeFromSource(ctx, appplatform.NewUpdateSourceStore(""), p)
 			},

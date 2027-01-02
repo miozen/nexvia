@@ -2,7 +2,9 @@ package omnia
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -914,6 +916,18 @@ func (d *Daemon) handleNotifyProxyMeta(ctx context.Context, peer ipc.PeerCred, r
 	if err != nil {
 		return nil, err
 	}
+	sum := sha256.Sum256(raw)
+	if st.ConfigSHA256 == "" || hex.EncodeToString(sum[:]) != st.ConfigSHA256 {
+		return nil, fmt.Errorf("strict proxy running configuration changed or is not ready")
+	}
+	endpoint, err := strictMixedProxyEndpoint(raw)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"proxy_url": endpoint}, nil
+}
+
+func strictMixedProxyEndpoint(raw []byte) (string, error) {
 	var cfg struct {
 		Inbounds []struct {
 			Type   string `json:"type"`
@@ -921,26 +935,85 @@ func (d *Daemon) handleNotifyProxyMeta(ctx context.Context, peer ipc.PeerCred, r
 			Listen string `json:"listen"`
 			Port   int    `json:"listen_port"`
 		} `json:"inbounds"`
+		Outbounds []struct {
+			Type      string   `json:"type"`
+			Tag       string   `json:"tag"`
+			Server    string   `json:"server"`
+			Port      int      `json:"server_port"`
+			Outbounds []string `json:"outbounds"`
+		} `json:"outbounds"`
 		Route struct {
-			Rules []struct {
-				Inbound  string `json:"inbound"`
-				Action   string `json:"action"`
-				Outbound string `json:"outbound"`
-			} `json:"rules"`
+			Rules []map[string]json.RawMessage `json:"rules"`
 		} `json:"route"`
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return nil, err
+		return "", err
 	}
-	if len(cfg.Route.Rules) == 0 || cfg.Route.Rules[0].Action != "route" || cfg.Route.Rules[0].Outbound == "" {
-		return nil, fmt.Errorf("strict proxy route unavailable")
+	if len(cfg.Route.Rules) == 0 || len(cfg.Route.Rules[0]) != 3 {
+		return "", fmt.Errorf("strict proxy route unavailable")
 	}
-	for _, in := range cfg.Inbounds {
-		if in.Type == "mixed" && in.Listen == "127.0.0.1" && in.Port == 7890 && in.Tag == cfg.Route.Rules[0].Inbound {
-			return map[string]string{"proxy_url": "http://127.0.0.1:7890"}, nil
+	first := cfg.Route.Rules[0]
+	var inbound, action, target string
+	if json.Unmarshal(first["inbound"], &inbound) != nil || json.Unmarshal(first["action"], &action) != nil ||
+		json.Unmarshal(first["outbound"], &target) != nil || action != "route" || target == "" {
+		return "", fmt.Errorf("strict proxy route unavailable")
+	}
+	// A selector can be changed via Clash API at runtime, so *every*
+	// reachable member must lead to a real remote proxy.
+	outboundByTag := make(map[string]int, len(cfg.Outbounds))
+	for i, out := range cfg.Outbounds {
+		if out.Tag != "" {
+			if _, exists := outboundByTag[out.Tag]; exists {
+				return "", fmt.Errorf("duplicate outbound tag")
+			}
+			outboundByTag[out.Tag] = i
 		}
 	}
-	return nil, fmt.Errorf("strict proxy endpoint unavailable")
+	visiting, valid := map[string]bool{}, map[string]bool{}
+	var proxyOnly func(string) bool
+	proxyOnly = func(tag string) bool {
+		if visiting[tag] {
+			return false
+		}
+		if valid[tag] {
+			return true
+		}
+		i, exists := outboundByTag[tag]
+		if !exists {
+			return false
+		}
+		out := cfg.Outbounds[i]
+		switch out.Type {
+		case "selector", "urltest":
+			if len(out.Outbounds) == 0 {
+				return false
+			}
+			visiting[tag] = true
+			for _, nested := range out.Outbounds {
+				if !proxyOnly(nested) {
+					return false
+				}
+			}
+			delete(visiting, tag)
+		case "shadowsocks", "vmess", "vless", "trojan", "hysteria", "hysteria2", "tuic", "anytls", "socks", "http", "ssh":
+			if out.Server == "" || out.Port < 1 || out.Port > 65535 {
+				return false
+			}
+		default:
+			return false
+		}
+		valid[tag] = true
+		return true
+	}
+	if !proxyOnly(target) {
+		return "", fmt.Errorf("strict proxy outbound can fall back or is unavailable")
+	}
+	for _, in := range cfg.Inbounds {
+		if in.Type == "mixed" && in.Listen == "127.0.0.1" && in.Port == 7890 && in.Tag == inbound {
+			return "http://127.0.0.1:7890", nil
+		}
+	}
+	return "", fmt.Errorf("strict proxy endpoint unavailable")
 }
 
 func (d *Daemon) handleNPZashboardStatus(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {

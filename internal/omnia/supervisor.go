@@ -2,6 +2,8 @@ package omnia
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +31,7 @@ type SingBoxProcessStatus struct {
 	PID           int    `json:"pid,omitempty"`
 	State         string `json:"state"` // RUNNING | STOPPED | BINARY_NOT_INSTALLED | FAILED
 	ConfigPath    string `json:"config_path,omitempty"`
+	ConfigSHA256  string `json:"-"`
 	TUNPresent    bool   `json:"tun_present"`
 	ClashAPIReady bool   `json:"clash_api_ready"`
 	LastError     string `json:"last_error,omitempty"`
@@ -45,6 +48,7 @@ type SingBoxSupervisor struct {
 	running      bool
 	pid          int
 	cfgPath      string
+	cfgSHA256    string
 	lastErr      string
 	startedAtUTC string
 }
@@ -96,6 +100,7 @@ func (s *SingBoxSupervisor) Start(ctx context.Context, cfgPath string) error {
 	s.pid = cmd.Process.Pid
 	s.running = true
 	s.cfgPath = cfgPath
+	s.cfgSHA256 = ""
 	s.lastErr = ""
 	s.startedAtUTC = time.Now().UTC().Format(time.RFC3339)
 	s.mu.Unlock()
@@ -104,6 +109,7 @@ func (s *SingBoxSupervisor) Start(ctx context.Context, cfgPath string) error {
 		s.mu.Lock()
 		if s.cmd == cmd {
 			s.running = false
+			s.cfgSHA256 = ""
 			s.pid = 0
 			if err != nil {
 				s.lastErr = err.Error()
@@ -119,6 +125,12 @@ func (s *SingBoxSupervisor) Start(ctx context.Context, cfgPath string) error {
 		s.mu.Unlock()
 		return errors.Join(err, stopErr)
 	}
+	sum := sha256.Sum256(raw)
+	s.mu.Lock()
+	if s.cmd == cmd && s.running {
+		s.cfgSHA256 = hex.EncodeToString(sum[:])
+	}
+	s.mu.Unlock()
 	return nil
 }
 
@@ -226,6 +238,7 @@ func (s *SingBoxSupervisor) stopLocked() error {
 		s.cmd = nil
 		s.done = nil
 		s.running = false
+		s.cfgSHA256 = ""
 		s.pid = 0
 	}
 	s.mu.Unlock()
@@ -272,6 +285,7 @@ func (s *SingBoxSupervisor) Status() SingBoxProcessStatus {
 		PID:           s.pid,
 		State:         state,
 		ConfigPath:    s.cfgPath,
+		ConfigSHA256:  s.cfgSHA256,
 		TUNPresent:    tunPresent,
 		ClashAPIReady: clashReady,
 		LastError:     s.lastErr,

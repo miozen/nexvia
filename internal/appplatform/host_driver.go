@@ -49,6 +49,8 @@ type HostDriver struct {
 	DataRoot             string // default: /var/lib/nexvia/apps
 	RollbackRoot         string // default: <stateDir>/app-rollback
 	BackupRoot           string // default: <stateDir>/app-backups
+	aptSourceList        string // isolated APT test source override
+	aptSourceParts       string
 	pullComposeImage     func(context.Context, string, OutboundPullPolicy, string, bool) (*PulledImageResult, error)
 	CurrentNexViaVersion string // default: 0.20.0 (server-owned; NEVER client-supplied)
 }
@@ -91,13 +93,14 @@ type HostInstallRequest struct {
 	Eval           TrustEvalInput       `json:"eval"`
 
 	// DEB artifact sources (one of: DebBase64, DebFilePath, DebURL)
-	DebBase64          string `json:"deb_base64,omitempty"`
-	DebFilePath        string `json:"deb_file_path,omitempty"`
-	DebURL             string `json:"deb_url,omitempty"`
-	ExpectedSHA        string `json:"expected_sha256,omitempty"`
-	Minisig            string `json:"minisig,omitempty"`
-	AdminRiskConfirmed bool   `json:"admin_risk_confirmed,omitempty"`
-	ConfirmedSHA256    string `json:"confirmed_sha256,omitempty"` // Binds admin risk confirmation to exact artifact digest (AUD-P0-001)
+	aptRollback        *aptUpgradeRollback // internal APT-verified recovery artifact
+	DebBase64          string              `json:"deb_base64,omitempty"`
+	DebFilePath        string              `json:"deb_file_path,omitempty"`
+	DebURL             string              `json:"deb_url,omitempty"`
+	ExpectedSHA        string              `json:"expected_sha256,omitempty"`
+	Minisig            string              `json:"minisig,omitempty"`
+	AdminRiskConfirmed bool                `json:"admin_risk_confirmed,omitempty"`
+	ConfirmedSHA256    string              `json:"confirmed_sha256,omitempty"` // Binds admin risk confirmation to exact artifact digest (AUD-P0-001)
 
 	// Compose artifact sources
 	ComposeYAML      string              `json:"compose_yaml,omitempty"`
@@ -323,12 +326,33 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 			return res, opErr
 		}
 	} else if action == "upgrade" {
+		if req.aptRollback != nil {
+			current, found := d.PM.GetApp(m.AppID)
+			if !found || current.InstallState != InstallInstalled || current.Manifest.Deb == nil {
+				opErr = fmt.Errorf("组件安装状态已变化")
+				return res, opErr
+			}
+			existing = current
+			if err := d.prepareAPTRollback(ctx, existing, req.aptRollback); err != nil {
+				opErr = err
+				return res, opErr
+			}
+		}
 		bFile, bErr := d.createRollbackSnapshot(m.AppID, existing, req.BackupPassphrase)
 		if bErr != nil {
 			opErr = fmt.Errorf("pre-upgrade rollback/backup snapshot failed: %w", bErr)
 			return res, opErr
 		}
 		res.PreBackupFile = bFile
+		if req.aptRollback != nil {
+			if err := d.writeAPTRollback(*req.aptRollback); err != nil {
+				opErr = err
+				return res, opErr
+			}
+		}
+	} else if req.aptRollback != nil {
+		opErr = fmt.Errorf("APT 更新仅允许已安装组件")
+		return res, opErr
 	}
 
 	// Ensure isolated app directories exist
@@ -348,12 +372,17 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 		startAfter = *req.StartAfter
 	} else if req.composeUpgrade != nil {
 		startAfter = req.composeUpgrade.snapshot.Record.RunState == RunRunning
+	} else if req.aptRollback != nil {
+		startAfter = req.aptRollback.record.RunState == RunRunning && !req.aptRollback.record.ManualStopped
 	}
 
 	switch m.DeployType {
 	case "deb":
 		res.DebRiskReport = preInspectedDeb
-		opErr = d.executeStagedDEBInstall(ctx, &m, stagedDebPath, stagedDebBytes, stagedDebSHA, startAfter, &res)
+		opErr = d.executeStagedDEBInstall(ctx, &m, stagedDebPath, stagedDebBytes, stagedDebSHA, startAfter, req.aptRollback, &res)
+		if req.aptRollback != nil && opErr == nil {
+			opErr = d.verifyAPTInstalled(ctx, m, startAfter)
+		}
 	case "docker_compose":
 		if req.composeUpgrade != nil {
 			opErr = d.executeVerifiedComposeUpgrade(ctx, existing, req.composeUpgrade, startAfter, &res)
@@ -365,13 +394,15 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 	}
 	if opErr != nil {
 		opErr = d.compensateComposeUpgrade(req.composeUpgrade, opErr)
+		opErr = d.compensateAPTUpgrade(req.aptRollback, opErr)
 		return res, opErr
 	}
 
 	// 5. Commit app record and probe real runtime/health state
 	var rec *AppRecord
-	if req.composeUpgrade != nil {
+	if req.composeUpgrade != nil || req.aptRollback != nil {
 		updated := existing
+		updated.InstalledVersion = m.Version
 		updated.Manifest = m
 		updated.TrustCategory = decision.Category
 		rec = &updated
@@ -379,7 +410,7 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 		rec, err = d.PM.InstallAppRecord(m, decision)
 	}
 	if err != nil {
-		opErr = d.compensateComposeUpgrade(req.composeUpgrade, err)
+		opErr = d.compensateAPTUpgrade(req.aptRollback, d.compensateComposeUpgrade(req.composeUpgrade, err))
 		return res, opErr
 	}
 	if req.composeUpgrade != nil {
@@ -403,7 +434,7 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 		rec.LastError = probed.LastError
 	}
 	if err := d.PM.UpdateAppRecord(*rec); err != nil {
-		opErr = d.compensateComposeUpgrade(req.composeUpgrade, err)
+		opErr = d.compensateAPTUpgrade(req.aptRollback, d.compensateComposeUpgrade(req.composeUpgrade, err))
 		return res, opErr
 	}
 	res.App = *rec
@@ -468,7 +499,7 @@ func (d *HostDriver) inspectStagedDebFailClosed(ctx context.Context, m *AppManif
 	})
 }
 
-func (d *HostDriver) executeStagedDEBInstall(ctx context.Context, m *AppManifest, debPath string, rawDeb []byte, expectedSHA string, startAfter bool, res *HostInstallResult) error {
+func (d *HostDriver) executeStagedDEBInstall(ctx context.Context, m *AppManifest, debPath string, rawDeb []byte, expectedSHA string, startAfter bool, aptPlan *aptUpgradeRollback, res *HostInstallResult) error {
 	// Honest R03 security boundary disclosure
 	res.SecurityNotice = "DEB maintainer scripts run with root privileges and are NOT a security sandbox; static inspection provides risk visibility only."
 
@@ -485,12 +516,20 @@ func (d *HostDriver) executeStagedDEBInstall(ctx context.Context, m *AppManifest
 	// Preserve a copy in rollback cache so rollback can reinstall this exact .deb
 	rbDir := d.appRollbackDir(m.AppID)
 	_ = os.MkdirAll(rbDir, 0o750)
-	_ = store.AtomicWriteFile(filepath.Join(rbDir, fmt.Sprintf("%s_%s.deb", m.AppID, m.Version)), rawDeb, 0o644)
+	if err := store.AtomicWriteFile(filepath.Join(rbDir, fmt.Sprintf("%s_%s.deb", m.AppID, m.Version)), rawDeb, 0o600); err != nil && aptPlan != nil {
+		return err
+	}
 
 	// Execute real dpkg -i on the verified immutable staged file
+	if aptPlan != nil {
+		aptPlan.mutated = true
+	}
 	out, err := d.Runner.Run(ctx, "dpkg", "-i", "--force-confold", debPath)
 	res.CommandLog = append(res.CommandLog, fmt.Sprintf("dpkg -i --force-confold %s => %s", filepath.Base(debPath), truncateLog(out)))
 	if err != nil {
+		if aptPlan != nil {
+			return fmt.Errorf("dpkg -i rejected staged APT package: %w (%s)", err, truncateLog(out))
+		}
 		// Attempt dependency repair via apt-get -f install (no-install-recommends)
 		fixOut, fixErr := d.Runner.Run(ctx, "apt-get", "install", "-f", "-y", "--no-install-recommends")
 		res.CommandLog = append(res.CommandLog, fmt.Sprintf("apt-get install -f => %s", truncateLog(fixOut)))
@@ -827,6 +866,20 @@ func (d *HostDriver) RollbackApp(ctx context.Context, appID string) (map[string]
 			return nil, opErr
 		}
 	}
+	if rec.Manifest.DeployType == "deb" {
+		plan, err := d.readAPTRollback(appID)
+		if err == nil {
+			if err := d.restoreAPTRollback(ctx, plan); err != nil {
+				opErr = err
+				return nil, opErr
+			}
+			return map[string]any{"task_id": task.TaskID, "app_id": appID, "restored_version": plan.record.InstalledVersion, "app": plan.record}, nil
+		}
+		if !os.IsNotExist(err) {
+			opErr = err
+			return nil, err
+		}
+	}
 	metaPath := filepath.Join(rbDir, "prev_meta.json")
 	rawMeta, err := os.ReadFile(metaPath)
 	if err != nil {
@@ -1112,6 +1165,11 @@ func (d *HostDriver) createRollbackSnapshot(appID string, prev AppRecord, passph
 	if curVals, err := d.PM.LoadAppConfigRaw(appID); err == nil && len(curVals) > 0 {
 		if rawVals, mErr := json.MarshalIndent(curVals, "", "  "); mErr == nil {
 			_ = store.AtomicWriteFile(filepath.Join(rbDir, "prev_config.json"), rawVals, 0o600)
+		}
+	}
+	if prev.Manifest.DeployType == "deb" {
+		if err := os.Remove(filepath.Join(rbDir, "prev.apt.json")); err != nil && !os.IsNotExist(err) {
+			return "", err
 		}
 	}
 	if prev.Manifest.DeployType == "docker_compose" {

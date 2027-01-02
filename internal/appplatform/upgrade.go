@@ -262,40 +262,7 @@ func (d *HostDriver) upgradeNativeDebApp(ctx context.Context, rec AppRecord, src
 		return res, fmt.Errorf("当前更新来源为离线安装包，请在「部署配置 → 安装与更新来源」中上传新版 .deb 执行升级")
 
 	case "apt":
-		if req.Preview {
-			return res, fmt.Errorf("APT 更新由签名仓库验证，不支持 DEB 预览")
-		}
-		pkg := strings.TrimSpace(src.APTPackage)
-		if pkg == "" && rec.Manifest.Deb != nil {
-			pkg = rec.Manifest.Deb.PackageName
-		}
-		if rec.Manifest.Deb == nil || pkg == "" || pkg != rec.Manifest.Deb.PackageName || ProtectedCorePackages[pkg] || !validDebPackageName(pkg) {
-			return res, fmt.Errorf("APT 包必须与已登记组件包身份相同")
-		}
-		aptArgs := []string{"-o", "Dpkg::Options::=--force-confold"}
-		if outboundMode == "strict_proxy" {
-			if _, _, err := BuildIsolatedHTTPClient(OutboundPullPolicy{Mode: outboundMode, ProxyURL: proxyURL}, 5*time.Second); err != nil {
-				return res, fmt.Errorf("strict_proxy unavailable for apt upgrade: %w", err)
-			}
-			aptArgs = append(aptArgs,
-				fmt.Sprintf("-oAcquire::http::Proxy=%s", proxyURL),
-				fmt.Sprintf("-oAcquire::https::Proxy=%s", proxyURL),
-			)
-		}
-		updOut, err := d.Runner.Run(ctx, "apt-get", append(append([]string{}, aptArgs...), "update")...)
-		res.CommandLog = append(res.CommandLog, "apt-get update => "+truncateLog(updOut))
-		if err != nil {
-			return res, fmt.Errorf("apt-get update failed: %v", err)
-		}
-		instOut, err := d.Runner.Run(ctx, "apt-get", append(append([]string{}, aptArgs...), "install", "-y", "--only-upgrade", pkg)...)
-		res.CommandLog = append(res.CommandLog, fmt.Sprintf("apt-get install --only-upgrade %s => %s", pkg, truncateLog(instOut)))
-		if err != nil {
-			return res, fmt.Errorf("apt-get upgrade %s failed: %v", pkg, err)
-		}
-		verOut, _ := d.Runner.Run(ctx, "dpkg-query", "-W", "-f=${Version}", pkg)
-		res.TargetVersion = strings.TrimSpace(verOut)
-		res.Message = fmt.Sprintf("已通过系统 APT 源更新 %s（当前版本 %s）", pkg, res.TargetVersion)
-		return res, nil
+		return d.upgradeAPTApp(ctx, rec, src, outboundMode, proxyURL, req, res)
 
 	case "github_release", "custom_url":
 		var dlURL, targetVer string

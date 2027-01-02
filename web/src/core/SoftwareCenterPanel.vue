@@ -1187,7 +1187,7 @@ async function upgradeApp(app: any) {
   const appId = app.manifest.app_id
   const source = appSources.value[appId]
   const isCompose = app.manifest.deploy_type === 'docker_compose'
-  const needsDigest = isCompose || (app.manifest.deploy_type === 'deb' && source?.source_type !== 'apt' && source?.source_type !== 'offline_deb')
+  const needsDigest = isCompose || (app.manifest.deploy_type === 'deb' && source?.source_type !== 'offline_deb')
   busy.value = true
   try {
     let confirmedSHA256 = ''
@@ -1197,6 +1197,10 @@ async function upgradeApp(app: any) {
         body: JSON.stringify({ app_id: appId, outbound_mode: outboundMode, preview: true }),
       })
       confirmedSHA256 = preview.artifact_sha256 || ''
+      if (source?.source_type === 'apt' && !confirmedSHA256 && preview.target_version === preview.previous_version) {
+        notifySuccess(preview.message || '已安装当前版本')
+        return
+      }
       if (!/^[a-f0-9]{64}$/i.test(confirmedSHA256)) throw new Error('升级包摘要缺失')
       const ok = await confirmDanger({
         title: `确认 ${app.manifest.display_name} 升级包`,
