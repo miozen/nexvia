@@ -12,7 +12,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,6 +44,9 @@ func (OSCommandRunner) Run(ctx context.Context, name string, args ...string) (st
 		}
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
+	if name == "apt-get" || name == "apt-cache" {
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+	}
 	if isCompose {
 		cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "LANG=C"}
 		if host := os.Getenv("DOCKER_HOST"); host != "" {
@@ -422,7 +424,7 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 	switch m.DeployType {
 	case "deb":
 		res.DebRiskReport = preInspectedDeb
-		opErr = d.executeStagedDEBInstall(ctx, &m, stagedDebPath, stagedDebBytes, stagedDebSHA, startAfter, req.aptRollback, &res)
+		opErr = d.executeStagedDEBInstall(ctx, &m, stagedDebPath, stagedDebBytes, stagedDebSHA, startAfter, req.aptRollback, req.OutboundMode, req.ProxyURL, &res)
 		if req.aptRollback != nil && opErr == nil {
 			opErr = d.verifyAPTInstalled(ctx, m, startAfter)
 		}
@@ -542,7 +544,7 @@ func (d *HostDriver) inspectStagedDebFailClosed(ctx context.Context, m *AppManif
 	})
 }
 
-func (d *HostDriver) executeStagedDEBInstall(ctx context.Context, m *AppManifest, debPath string, rawDeb []byte, expectedSHA string, startAfter bool, aptPlan *aptUpgradeRollback, res *HostInstallResult) error {
+func (d *HostDriver) executeStagedDEBInstall(ctx context.Context, m *AppManifest, debPath string, rawDeb []byte, expectedSHA string, startAfter bool, aptPlan *aptUpgradeRollback, outboundMode, proxyURL string, res *HostInstallResult) (retErr error) {
 	// Honest R03 security boundary disclosure
 	res.SecurityNotice = "DEB maintainer scripts run with root privileges and are NOT a security sandbox; static inspection provides risk visibility only."
 
@@ -556,44 +558,94 @@ func (d *HostDriver) executeStagedDEBInstall(ctx context.Context, m *AppManifest
 		return verr("ERR_ARTIFACT_DRIFT", "deb", "staged deb digest changed between verification and execution (anti-TOCTOU rejected)")
 	}
 
-	// Preserve a copy in rollback cache so rollback can reinstall this exact .deb
+	// Resolve and acquire dependencies before the first package mutation.
+	var deps *nativeDEBDependencies
+	if aptPlan == nil {
+		deps, err = d.prepareNativeDEBDependencies(ctx, *m, debPath, outboundMode, proxyURL)
+		if err != nil {
+			return err
+		}
+		if deps.dir != "" {
+			defer os.RemoveAll(deps.dir)
+		}
+	}
 	rbDir := d.appRollbackDir(m.AppID)
-	_ = os.MkdirAll(rbDir, 0o750)
-	if err := store.AtomicWriteFile(filepath.Join(rbDir, fmt.Sprintf("%s_%s.deb", m.AppID, m.Version)), rawDeb, 0o600); err != nil && aptPlan != nil {
+	// For native updates, verify the previous cached artifact before mutation.
+	var prior *AppRecord
+	var priorPath string
+	if aptPlan == nil {
+		if previous, ok := d.PM.GetApp(m.AppID); ok && previous.InstallState == InstallInstalled {
+			version, err := d.installedDEBVersion(ctx, m.Deb.PackageName)
+			if err != nil || version != previous.InstalledVersion {
+				return fmt.Errorf("installed DEB state does not match registry")
+			}
+			priorPath = filepath.Join(rbDir, fmt.Sprintf("%s_%s.deb", m.AppID, version))
+			data, err := os.ReadFile(priorPath)
+			if err != nil {
+				return fmt.Errorf("previous DEB rollback artifact unavailable: %w", err)
+			}
+			if len(previous.Manifest.Artifacts.Files) == 0 || !strings.EqualFold(previous.Manifest.Artifacts.Files[0].SHA256, sha256Hex(data)) {
+				return fmt.Errorf("previous DEB rollback digest mismatch")
+			}
+			prior = &previous
+		} else if version, err := d.installedDEBVersion(ctx, m.Deb.PackageName); err == nil {
+			return fmt.Errorf("package %s version %s already installed outside the component registry", m.Deb.PackageName, version)
+		}
+	}
+	if prior != nil && prior.InstalledVersion == m.Version && !strings.EqualFold(prior.Manifest.Artifacts.Files[0].SHA256, expectedSHA) {
+		return fmt.Errorf("same-version DEB artifact mismatch")
+	}
+	if err := store.AtomicWriteFile(filepath.Join(rbDir, fmt.Sprintf("%s_%s.deb", m.AppID, m.Version)), rawDeb, 0o600); err != nil {
 		return err
 	}
-
-	// Execute real dpkg -i on the verified immutable staged file
+	var out string
+	if aptPlan == nil {
+		defer func() {
+			if retErr == nil {
+				return
+			}
+			recoveryCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			if prior != nil {
+				_, err := d.Runner.Run(recoveryCtx, "dpkg", "-i", "--force-confold", priorPath)
+				if err == nil {
+					err = d.verifyAPTInstalled(recoveryCtx, prior.Manifest, prior.RunState == RunRunning && !prior.ManualStopped)
+				}
+				if err != nil {
+					failed := *prior
+					failed.RunState, failed.HealthState, failed.LastError = RunFailed, HealthUnknown, "native DEB recovery required"
+					retErr = errors.Join(retErr, err, d.PM.UpdateAppRecord(failed))
+				}
+			} else {
+				// Remove only the failed target; newly installed dependencies
+				// remain available and never invoke global apt -f repair.
+				_, err := d.Runner.Run(recoveryCtx, "dpkg", "-r", m.Deb.PackageName)
+				if err != nil {
+					retErr = errors.Join(retErr, fmt.Errorf("native DEB cleanup failed: %w", err))
+				}
+			}
+		}()
+	}
 	if aptPlan != nil {
 		aptPlan.mutated = true
+		out, err = d.Runner.Run(ctx, "dpkg", "-i", "--force-confold", debPath)
+	} else {
+		out, err = d.installNativeDEBDependencies(ctx, deps, debPath)
 	}
-	out, err := d.Runner.Run(ctx, "dpkg", "-i", "--force-confold", debPath)
-	res.CommandLog = append(res.CommandLog, fmt.Sprintf("dpkg -i --force-confold %s => %s", filepath.Base(debPath), truncateLog(out)))
+	res.CommandLog = append(res.CommandLog, fmt.Sprintf("verified DEB installation => %s", truncateLog(out)))
 	if err != nil {
-		if aptPlan != nil {
-			return fmt.Errorf("dpkg -i rejected staged APT package: %w (%s)", err, truncateLog(out))
-		}
-		// Attempt dependency repair via apt-get -f install (no-install-recommends)
-		fixOut, fixErr := d.Runner.Run(ctx, "apt-get", "install", "-f", "-y", "--no-install-recommends")
-		res.CommandLog = append(res.CommandLog, fmt.Sprintf("apt-get install -f => %s", truncateLog(fixOut)))
-		if fixErr != nil {
-			return fmt.Errorf("dpkg -i failed: %v (%s); apt-get -f failed: %v", err, out, fixErr)
-		}
+		return fmt.Errorf("verified DEB installation failed: %w (%s)", err, safeAPTError(lastCommandOutput(out)))
 	}
-
-	// Reload systemd & enable/start service when systemd is present
-	if m.Deb != nil && m.Deb.SystemdUnit != "" {
-		if out, err := d.Runner.Run(ctx, "systemctl", "daemon-reload"); err == nil {
-			res.CommandLog = append(res.CommandLog, "systemctl daemon-reload => ok")
-		} else {
-			res.CommandLog = append(res.CommandLog, fmt.Sprintf("systemctl daemon-reload => %s", truncateLog(out)))
-		}
-		if startAfter {
-			if out, err := d.Runner.Run(ctx, "systemctl", "enable", "--now", m.Deb.SystemdUnit); err == nil {
-				res.CommandLog = append(res.CommandLog, fmt.Sprintf("systemctl enable --now %s => ok", m.Deb.SystemdUnit))
-			} else {
-				res.CommandLog = append(res.CommandLog, fmt.Sprintf("systemctl enable --now %s => %s", m.Deb.SystemdUnit, truncateLog(out)))
-			}
+	if aptPlan != nil {
+		return nil
+	} // outer APT transaction verifies and compensates
+	version, err := d.installedDEBVersion(ctx, m.Deb.PackageName)
+	if err != nil || version != m.Version {
+		return fmt.Errorf("DEB installed version mismatch: %s %v", version, err)
+	}
+	if m.Deb.SystemdUnit != "" {
+		if err := d.verifyAPTInstalled(ctx, *m, startAfter); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -1269,20 +1321,14 @@ func (d *HostDriver) probeState(ctx context.Context, rec AppRecord) probeResult 
 }
 
 func (d *HostDriver) downloadWithOutboundPolicy(ctx context.Context, rawURL, outboundMode, proxyURL string) ([]byte, error) {
-	tr := &http.Transport{
-		DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+	if outboundMode == "" {
+		outboundMode = "strict_proxy"
 	}
-	if outboundMode == "strict_proxy" {
-		if strings.TrimSpace(proxyURL) == "" {
-			return nil, verr("ERR_STRICT_PROXY_UNAVAILABLE", "outbound_mode", "strict_proxy requested but proxy_url is empty (zero silent downgrade)")
-		}
-		pu, err := url.Parse(proxyURL)
-		if err != nil {
-			return nil, verr("ERR_STRICT_PROXY_UNAVAILABLE", "proxy_url", err.Error())
-		}
-		tr.Proxy = http.ProxyURL(pu)
+	client, _, err := BuildIsolatedHTTPClient(OutboundPullPolicy{Mode: outboundMode, ProxyURL: proxyURL}, 60*time.Second)
+	if err != nil {
+		return nil, err
 	}
-	client := &http.Client{Transport: tr, Timeout: 60 * time.Second}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
@@ -1298,7 +1344,14 @@ func (d *HostDriver) downloadWithOutboundPolicy(ctx context.Context, rawURL, out
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("download http status %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, (256<<20)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > 256<<20 {
+		return nil, fmt.Errorf("DEB download exceeds size limit")
+	}
+	return data, nil
 }
 
 func parseDpkgContentsPaths(out string) []string {

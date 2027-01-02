@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -377,16 +378,17 @@ func ReadStructuredAPTSources(managedPath string) []APTSourceEntry {
 
 // DEBInspectResult holds auto-extracted Debian package metadata and SHA256 (SYS-D01).
 type DEBInspectResult struct {
-	Package      string `json:"package"`
-	Version      string `json:"version"`
-	Architecture string `json:"architecture"`
-	Maintainer   string `json:"maintainer,omitempty"`
-	Description  string `json:"description,omitempty"`
-	SizeBytes    int64  `json:"size_bytes"`
-	SHA256       string `json:"sha256"`
-	SourceURL    string `json:"source_url,omitempty"`
-	ArchOK       bool   `json:"arch_ok"`
-	Warning      string `json:"warning,omitempty"`
+	Package      string   `json:"package"`
+	Version      string   `json:"version"`
+	Architecture string   `json:"architecture"`
+	Maintainer   string   `json:"maintainer,omitempty"`
+	Description  string   `json:"description,omitempty"`
+	SizeBytes    int64    `json:"size_bytes"`
+	SHA256       string   `json:"sha256"`
+	SourceURL    string   `json:"source_url,omitempty"`
+	ArchOK       bool     `json:"arch_ok"`
+	Warning      string   `json:"warning,omitempty"`
+	SystemdUnits []string `json:"systemd_units,omitempty"`
 }
 
 // InspectDEBBytes extracts Package/Version/Architecture/Description and SHA256 from raw .deb bytes.
@@ -444,6 +446,30 @@ func InspectDEBBytes(ctx context.Context, raw []byte) (DEBInspectResult, error) 
 	if res.Package == "" || res.Version == "" {
 		return DEBInspectResult{}, errors.New("DEB 缺少 Package 或 Version 元数据")
 	}
+	contents, err := exec.CommandContext(ctx, bin, "--contents", tmpPath).CombinedOutput()
+	if err != nil {
+		return DEBInspectResult{}, fmt.Errorf("DEB contents inspection failed: %w", err)
+	}
+	units := map[string]bool{}
+	for _, line := range strings.Split(string(contents), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 6 {
+			continue
+		}
+		for _, field := range fields[5:] {
+			field = strings.TrimPrefix(field, ".")
+			if (strings.HasPrefix(field, "/lib/systemd/system/") || strings.HasPrefix(field, "/usr/lib/systemd/system/")) && strings.HasSuffix(field, ".service") {
+				name := filepath.Base(field)
+				if !strings.Contains(name, "@") {
+					units[name] = true
+				}
+			}
+		}
+	}
+	for name := range units {
+		res.SystemdUnits = append(res.SystemdUnits, name)
+	}
+	sort.Strings(res.SystemdUnits)
 	res.ArchOK = res.Architecture == "amd64" || res.Architecture == "all"
 	if !res.ArchOK {
 		res.Warning = fmt.Sprintf("包架构为 %s，当前 NexVia 仅支持 amd64/all", res.Architecture)

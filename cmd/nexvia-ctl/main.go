@@ -2276,6 +2276,18 @@ func main() {
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
+				p.ProxyURL = ""
+				switch p.OutboundMode {
+				case "strict_proxy":
+					endpoint, err := resolveRunningStrictProxy()
+					if err != nil {
+						return nil, err
+					}
+					p.ProxyURL = endpoint
+				case "direct_wan":
+				default:
+					return nil, fmt.Errorf("invalid updater outbound mode")
+				}
 				res, _, err := ops.InspectDEBFromURL(ctx, p.URL, p.OutboundMode, p.ProxyURL)
 				if err != nil {
 					return nil, err
@@ -2296,6 +2308,18 @@ func main() {
 				if !p.RiskAccepted {
 					return nil, errors.New("在线安装未签名包须显式确认风险")
 				}
+				p.ProxyURL = ""
+				switch p.OutboundMode {
+				case "strict_proxy":
+					endpoint, err := resolveRunningStrictProxy()
+					if err != nil {
+						return nil, err
+					}
+					p.ProxyURL = endpoint
+				case "direct_wan":
+				default:
+					return nil, fmt.Errorf("invalid updater outbound mode")
+				}
 				res, raw, err := ops.InspectDEBFromURL(ctx, p.URL, p.OutboundMode, p.ProxyURL)
 				if err != nil {
 					return nil, err
@@ -2303,28 +2327,15 @@ func main() {
 				if !res.ArchOK {
 					return nil, fmt.Errorf("架构不兼容: %s", res.Architecture)
 				}
-				if exp := strings.TrimSpace(strings.ToLower(p.ExpectedSHA256)); exp != "" && exp != res.SHA256 {
+				if exp := strings.TrimSpace(strings.ToLower(p.ExpectedSHA256)); exp != res.SHA256 {
 					return nil, fmt.Errorf("SHA256 校验不匹配: expected=%s got=%s", exp, res.SHA256)
 				}
+				manifest, err := nativeDEBManifest(res, p.OutboundMode)
+				if err != nil {
+					return nil, err
+				}
 				installReq := appplatform.HostInstallRequest{
-					Manifest: &appplatform.AppManifest{
-						SchemaVersion:   appplatform.SupportedSchemaVersion,
-						ContractVersion: appplatform.CurrentContractVersion,
-						AppID:           res.Package,
-						DisplayName:     res.Package,
-						Summary:         res.Description,
-						Version:         res.Version,
-						VersionScheme:   "deb",
-						Publisher:       appplatform.PublisherSpec{ID: "url-custom", Name: res.Maintainer, License: "Third-Party"},
-						NexViaCompat:    appplatform.NexViaCompat{MinVersion: "0.12.0", MaxVersion: "<1.0.0", Arch: []string{appplatform.CurrentPlatformArch}},
-						DeployType:      "deb",
-						Deb:             &appplatform.DebSpec{PackageName: res.Package},
-						Artifacts:       appplatform.ArtifactsSpec{SourceType: "offline_bundle", Files: []appplatform.ArtifactFile{{Path: res.Package + ".deb", SHA256: res.SHA256}}, Signature: appplatform.SignatureSpec{Scheme: "none"}},
-						Runtime:         appplatform.RuntimeSpec{HealthCheck: appplatform.HealthCheckSpec{Type: "none"}, OutboundDefaults: appplatform.OutboundDefaults{Runtime: "direct_wan", Updater: p.OutboundMode}},
-						Network:         appplatform.NetworkSpec{DefaultWANExpose: false},
-						UIEntry:         appplatform.UIEntrySpec{Mode: "background_service", MenuSlot: "none"},
-						Data:            appplatform.DataSpec{ConfigDir: "/etc/nexvia/apps/" + res.Package, DataDir: "/var/lib/nexvia/apps/" + res.Package, UninstallKeepDataDefault: true},
-					},
+					Manifest:           &manifest,
 					DebBase64:          base64.StdEncoding.EncodeToString(raw),
 					ExpectedSHA:        res.SHA256,
 					ConfirmedSHA256:    res.SHA256,
@@ -2416,7 +2427,30 @@ func main() {
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
-				if p.GenericCompose != nil || (p.Manifest != nil && p.Manifest.DeployType == "docker_compose") {
+				// The offline upload UI supplies package identity and the inspected
+				// SHA rather than an entire manifest. Derive remaining fields on the server.
+				if p.Manifest != nil && p.Manifest.DeployType == "deb" && p.Manifest.ContractVersion == "" && p.DebBase64 != "" {
+					raw, err := base64.StdEncoding.DecodeString(p.DebBase64)
+					if err != nil {
+						return nil, err
+					}
+					info, err := ops.InspectDEBBytes(ctx, raw)
+					if err != nil {
+						return nil, err
+					}
+					if !strings.EqualFold(p.ConfirmedSHA256, info.SHA256) || p.Manifest.AppID != info.Package || p.Manifest.Version != info.Version {
+						return nil, fmt.Errorf("offline DEB identity or confirmed digest mismatch")
+					}
+					if p.OutboundMode == "" {
+						p.OutboundMode = "strict_proxy"
+					}
+					manifest, err := nativeDEBManifest(info, p.OutboundMode)
+					if err != nil {
+						return nil, err
+					}
+					p.Manifest = &manifest
+				}
+				if p.GenericCompose != nil || p.Manifest != nil {
 					if p.OutboundMode == "" {
 						if p.GenericCompose != nil {
 							p.OutboundMode = p.GenericCompose.UpdaterOutbound
@@ -3077,4 +3111,49 @@ func syncDockerAppStatus(ctx context.Context, pm *appplatform.PlatformManager, p
 	if changed {
 		_ = pm.UpdateAppObservation(previous, rec)
 	}
+}
+
+// nativeDEBManifest derives the component's standard service binding from
+// inspected package contents. Ambiguous packages require an explicit manifest.
+func nativeDEBManifest(info ops.DEBInspectResult, mode string) (appplatform.AppManifest, error) {
+	if !info.ArchOK {
+		return appplatform.AppManifest{}, fmt.Errorf("incompatible DEB architecture")
+	}
+	unit := ""
+	for _, name := range info.SystemdUnits {
+		if name == info.Package+".service" {
+			unit = name
+			break
+		}
+	}
+	if unit == "" && len(info.SystemdUnits) == 1 {
+		unit = info.SystemdUnits[0]
+	}
+	if unit == "" {
+		return appplatform.AppManifest{}, fmt.Errorf("DEB must contain one identifiable systemd service; use an explicit component manifest for other packages")
+	}
+	summary := strings.TrimSpace(info.Description)
+	if summary == "" {
+		summary = info.Package
+	}
+	runes := []rune(summary)
+	if len(runes) > 120 {
+		summary = string(runes[:120])
+	}
+	publisher := strings.TrimSpace(info.Maintainer)
+	if publisher == "" {
+		publisher = "Third-Party"
+	}
+	m := appplatform.AppManifest{
+		SchemaVersion: appplatform.SupportedSchemaVersion, ContractVersion: appplatform.CurrentContractVersion,
+		AppID: info.Package, DisplayName: info.Package, Summary: summary, Version: info.Version, VersionScheme: "deb",
+		Publisher:    appplatform.PublisherSpec{ID: "manual-deb", Name: publisher, License: "Third-Party"},
+		NexViaCompat: appplatform.NexViaCompat{MinVersion: "0.12.0", MaxVersion: "<1.0.0", Arch: []string{appplatform.CurrentPlatformArch}},
+		DeployType:   "deb", Deb: &appplatform.DebSpec{PackageName: info.Package, SystemdUnit: unit},
+		Artifacts: appplatform.ArtifactsSpec{SourceType: "manual_offline", Files: []appplatform.ArtifactFile{{Path: info.Package + ".deb", SHA256: info.SHA256}}, Signature: appplatform.SignatureSpec{Scheme: "none"}},
+		Runtime:   appplatform.RuntimeSpec{HealthCheck: appplatform.HealthCheckSpec{Type: "systemd", Target: unit}, OutboundDefaults: appplatform.OutboundDefaults{Runtime: "direct_wan", Updater: mode}},
+		Network:   appplatform.NetworkSpec{DefaultWANExpose: false}, UIEntry: appplatform.UIEntrySpec{Mode: "background_service", MenuSlot: "none"},
+		Data: appplatform.DataSpec{ConfigDir: "/etc/nexvia/apps/" + info.Package, DataDir: "/var/lib/nexvia/apps/" + info.Package, UninstallKeepDataDefault: true},
+	}
+	return m, appplatform.ValidateManifest(&m)
 }

@@ -1,5 +1,7 @@
 # Nexvia — CURRENT_PLAN
 
+2027-01-02 [原生 DEB 依赖及运行状态复验](reviews/ANTIGRAVITY_NATIVE_DEB_DEPENDENCY_RETEST_2027_01_02.md)：SYS-03：组件管理中心、SYS-05：Debian 软件源及更新。AG-P1-06 真实 signed APT 依赖出站、失败新装清理及升级失败服务恢复子项通过，BASE-D08 门禁保留，整体 WIP。下一项 AG-P1-07 Cloudflared 配置与实际运行；AG-P1-08 DDNS 参数实效及其他交付待审查。
+
 2027-01-02 [通用 Compose 初装及重新部署复验](reviews/ANTIGRAVITY_COMPOSE_INITIAL_RETEST_2027_01_02.md)：SYS-03：组件管理中心、SYS-04：Docker 管理。AG-P1-05 剩余镜像清单确认、严格代理、双服务初装及真实失败补偿、离线归档子场景完成独立 Debian KVM 复验，整体 WIP；下一项 AG-P1-06 通用原生 DEB 依赖出站及实际状态。
 
 2027-01-02 [Compose 生命周期解析与资源归属检查点](reviews/ANTIGRAVITY_COMPOSE_LIFECYCLE_PARSER_RETEST_2027_01_02.md)：SYS-03：组件管理中心、SYS-04：Docker 管理。AG-P0-04 解析隔离延伸、AG-P0-05 新发现的顶层外部资源归属及 AG-P1-05 通用初装字段子项真实 Debian KVM 复验 PASS，真实双服务更新和事务回退复验通过。AG-P1-05 初装镜像信任、严格出站、失败补偿和 Web 联动仍 WIP。

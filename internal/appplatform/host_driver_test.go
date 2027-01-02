@@ -66,6 +66,7 @@ func TestHostDriverDEBLifecycleUpgradeRollbackAndUninstall(t *testing.T) {
 	sumV2 := sha256.Sum256(debV2)
 	shaV2 := hex.EncodeToString(sumV2[:])
 
+	installedVersion := ""
 	runner := &fakeHostRunner{
 		handler: func(name string, args ...string) (string, error) {
 			if name == "dpkg-deb" && len(args) > 0 && args[0] == "--contents" {
@@ -79,6 +80,16 @@ func TestHostDriverDEBLifecycleUpgradeRollbackAndUninstall(t *testing.T) {
 					ver = "1.1.0-1"
 				}
 				return fmt.Sprintf("Package: sample-netprobe\nVersion: %s\nArchitecture: amd64\n", ver), nil
+			}
+			if name == "dpkg" && len(args) > 0 && args[0] == "-i" {
+				payload, _ := os.ReadFile(args[len(args)-1])
+				installedVersion = "1.0.0-1"
+				if string(payload) == string(debV2) {
+					installedVersion = "1.1.0-1"
+				}
+			}
+			if name == "dpkg-query" {
+				return "installed " + installedVersion, nil
 			}
 			if name == "systemctl" && len(args) > 0 && args[0] == "is-active" {
 				return "active", nil
@@ -269,6 +280,13 @@ func TestHostDriverRealDebianDEB(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := os.MkdirAll(filepath.Join(root, "usr", "share", "sample-netprobe"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		unitDir := filepath.Join(root, "lib", "systemd", "system")
+		if err := os.MkdirAll(unitDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(unitDir, "sample-netprobe.service"), []byte("[Service]\nType=exec\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=multi-user.target\n"), 0644); err != nil {
 			t.Fatal(err)
 		}
 		ctrl := fmt.Sprintf("Package: sample-netprobe\nVersion: %s\nArchitecture: amd64\nMaintainer: NexVia Test <test@nexvia.local>\nDescription: Non-builtin dynamic sample app\n", ver)

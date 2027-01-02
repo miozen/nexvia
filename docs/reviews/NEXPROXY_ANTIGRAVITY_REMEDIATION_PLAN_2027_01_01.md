@@ -59,6 +59,8 @@
 
 2027-01-02 AG-P1-05 剩余通用 Compose 镜像初装、严格出站及失败补偿见 [真实初装复验](ANTIGRAVITY_COMPOSE_INITIAL_RETEST_2027_01_02.md)，继续 AG-P1-06 通用原生 DEB 依赖及状态、AG-P1-07/08；完整集成仍 WIP。
 
+2027-01-02 AG-P1-06 原生 DEB 依赖出站、实际失败及状态恢复见 [真实依赖及状态复验](ANTIGRAVITY_NATIVE_DEB_DEPENDENCY_RETEST_2027_01_02.md)。继续 AG-P1-07 Cloudflared 配置与实际运行、AG-P1-08 DDNS 参数实效；完整验收保持 WIP。
+
 ## 执行和验收边界
 
 每批真实验证、检查 diff、更新 CURRENT_PLAN/HANDOFF 与必要的验收追踪，提交并推送当前迁移分支，核对远端。中间未验收状态标 WIP。继续保护固定 test9 BASE-09：基础系统集成、安装制品及隔离长稳 72h、BASE-10：N3710 实机测试及长稳 168h 和原 test8 证据；禁止触碰两个长稳容器、操作物理机、制作正式 ISO、合入 dev 或基础集成分支。BASE-D08、D56/D79、原产品边界不变；区分 L3、L4、L5、L6，保留真实环境限制。

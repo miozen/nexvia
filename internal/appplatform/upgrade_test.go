@@ -101,6 +101,11 @@ func (r *mockUpgradeRunner) Run(ctx context.Context, name string, args ...string
 			_ = os.MkdirAll(args[2], 0o755)
 			return "", nil
 		}
+	case "dpkg-query":
+		if len(r.installed) == 0 {
+			return "", errors.New("not installed")
+		}
+		return "installed 2026.5.1", nil
 	case "dpkg":
 		isInstall := false
 		for _, a := range args {

@@ -64,6 +64,7 @@ func TestAUDP001BackendIndependentTrustAndHostProtection(t *testing.T) {
 	}
 
 	okRunner := func() *fakeHostRunner {
+		installed := false
 		return &fakeHostRunner{
 			handler: func(name string, args ...string) (string, error) {
 				if name == "dpkg-deb" && len(args) > 0 && args[0] == "--contents" {
@@ -71,6 +72,15 @@ func TestAUDP001BackendIndependentTrustAndHostProtection(t *testing.T) {
 				}
 				if name == "dpkg-deb" && len(args) > 0 && args[0] == "-f" {
 					return "Package: sample-netprobe\nVersion: 1.0.0-1\nArchitecture: amd64\n", nil
+				}
+				if name == "dpkg" && len(args) > 0 && args[0] == "-i" {
+					installed = true
+				}
+				if name == "dpkg-query" {
+					if !installed {
+						return "", errors.New("not installed")
+					}
+					return "installed 1.0.0-1", nil
 				}
 				if name == "systemctl" && len(args) > 0 && args[0] == "is-active" {
 					return "active", nil
