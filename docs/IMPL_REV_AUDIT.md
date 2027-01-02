@@ -1,5 +1,7 @@
 # Nexvia IMPL-REV 正式产品代码与功能完整性审查报告
 
+2027-01-02 [组件配置事务及失败回退复验](reviews/ANTIGRAVITY_CONFIG_TRANSACTION_RETEST_2027_01_02.md)：SYS-03：组件管理中心、SYS-04：Docker 管理。AG-P1-04 通用配置真实 Debian KVM Compose 启动失败、实际 systemd 重启失败、只读文件系统故障及持久日志恢复子场景 PASS，整体 WIP；下一项 AG-P1-05 通用 Compose 初装及 AG-P1-06～08 等。
+
 2027-01-02 [Compose 校验隔离复验](reviews/ANTIGRAVITY_COMPOSE_VALIDATION_RETEST_2027_01_02.md)：SYS-03：组件管理中心、SYS-04：Docker 管理。AG-P0-04 原始 YAML dry-run 独立 Debian KVM 真实 UDS / Compose 校验正负场景通过，文件越界读取和远程 include 拒绝。整体 WIP，保留超级管理员门禁，后续 AG-P1-04 配置事务及 AG-P1-05 通用 Compose 初装。
 
 

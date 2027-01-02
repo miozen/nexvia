@@ -94,8 +94,12 @@ func main() {
 	productUpgrader := upgrade.NewProductUpgrader(filepath.Join(*stateDir, "upgrade"), version)
 	compExec := components.NewHostExecutor(*stateDir, *applySystem)
 	appPlatform := appplatform.NewPlatformManager(*stateDir)
-	appPlatform.ReconcileInterruptedTasks()
 	appHostDriver := appplatform.NewHostDriver(appPlatform)
+	recoveryCtx, cancelRecovery := context.WithTimeout(context.Background(), 90*time.Second)
+	if err := appHostDriver.ReconcileConfigTransactions(recoveryCtx); err != nil {
+		log.Printf("component configuration recovery: %v", err)
+	}
+	cancelRecovery()
 	if n := appPlatform.ReconcileInterruptedTasks(); n > 0 {
 		log.Printf("APP-02 boot reconcile transitioned %d interrupted app lifecycle task(s)", n)
 	}
@@ -2345,7 +2349,12 @@ func main() {
 				if !decision.Allowed {
 					return nil, fmt.Errorf("%s", decision.Reason)
 				}
+				task, err := appPlatform.BeginTask(p.Manifest.AppID, "register")
+				if err != nil {
+					return nil, err
+				}
 				rec, err := appPlatform.InstallAppRecord(p.Manifest, decision)
+				appPlatform.FinishTask(task.TaskID, p.Manifest.AppID, err)
 				if err != nil {
 					return nil, err
 				}
@@ -2358,7 +2367,13 @@ func main() {
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
 				}
-				return appPlatform.UninstallAppRecord(p.AppID)
+				task, err := appPlatform.BeginTask(p.AppID, "unregister")
+				if err != nil {
+					return nil, err
+				}
+				result, err := appPlatform.UninstallAppRecord(p.AppID)
+				appPlatform.FinishTask(task.TaskID, p.AppID, err)
+				return result, err
 			},
 			"app_config_get": func(ctx context.Context, peer ipc.PeerCred, req ipc.Request) (any, error) {
 				var p struct {
@@ -2962,6 +2977,7 @@ func syncDockerAppStatus(ctx context.Context, pm *appplatform.PlatformManager, p
 	if !ok {
 		return
 	}
+	previous := rec
 	changed := false
 	now := time.Now().UTC().Format(time.RFC3339)
 
@@ -3022,6 +3038,6 @@ func syncDockerAppStatus(ctx context.Context, pm *appplatform.PlatformManager, p
 	}
 
 	if changed {
-		_ = pm.UpdateAppRecord(rec)
+		_ = pm.UpdateAppObservation(previous, rec)
 	}
 }

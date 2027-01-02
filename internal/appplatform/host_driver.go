@@ -666,13 +666,13 @@ func (d *HostDriver) ControlApp(ctx context.Context, appID, action string) (AppR
 	}
 
 	if action == "probe" {
+		previous := rec
 		probed := d.probeState(ctx, rec)
 		rec.RunState = probed.RunState
 		rec.HealthState = probed.HealthState
 		rec.LastHealthAtUTC = time.Now().UTC().Format(time.RFC3339)
 		rec.LastError = probed.LastError
-		_ = d.PM.UpdateAppRecord(rec)
-		return rec, nil
+		return rec, d.PM.UpdateAppObservation(previous, rec)
 	}
 
 	// AUD-P1-008: Acquire per-app lifecycle lock for mutating control actions
@@ -956,14 +956,28 @@ func (d *HostDriver) RollbackApp(ctx context.Context, appID string) (map[string]
 
 // SaveAndApplyConfig persists app config (with secret preservation), writes .env (0600),
 // re-resolves Compose YAML when applicable (AUD-P1-007), and restarts/recreates under per-app lock (AUD-P1-008).
-func (d *HostDriver) SaveAndApplyConfig(ctx context.Context, appID string, values map[string]string, applyNow bool) (map[string]any, error) {
+func (d *HostDriver) SaveAndApplyConfig(ctx context.Context, appID string, values map[string]string, applyNow bool) (result map[string]any, opErr error) {
 	task, err := d.PM.BeginTask(appID, "config_apply")
 	if err != nil {
 		return nil, err
 	}
-	var opErr error
 	defer func() {
 		d.PM.FinishTask(task.TaskID, appID, opErr)
+	}()
+
+	rec, exists := d.PM.GetApp(appID)
+	snapshot, err := d.beginConfigTransaction(appID, rec, exists)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if opErr == nil {
+			opErr = d.finishConfigTransaction(appID)
+		}
+		if opErr != nil {
+			opErr = d.compensateConfigTransaction(appID, snapshot, opErr)
+			result = nil
+		}
 	}()
 
 	saved, err := d.PM.SaveAppConfig(appID, values)
@@ -972,13 +986,16 @@ func (d *HostDriver) SaveAndApplyConfig(ctx context.Context, appID string, value
 		return nil, err
 	}
 	cfgDir := d.appConfigDir(appID)
-	rawVals, _ := d.PM.LoadAppConfigRaw(appID)
-	if err := os.MkdirAll(cfgDir, 0o750); err == nil && len(rawVals) > 0 {
-		_ = store.AtomicWriteFile(filepath.Join(cfgDir, ".env"), RenderDotEnv(rawVals), 0o600)
+	rawVals, err := d.PM.LoadAppConfigRaw(appID)
+	if err != nil {
+		return nil, err
+	}
+	if err := store.AtomicWriteFile(filepath.Join(cfgDir, ".env"), RenderDotEnv(rawVals), 0o600); err != nil {
+		return nil, err
 	}
 	applied := false
 	if applyNow {
-		if rec, ok := d.PM.GetApp(appID); ok && rec.InstallState == InstallInstalled && !rec.ManualStopped {
+		if exists && rec.InstallState == InstallInstalled && !rec.ManualStopped {
 			if rec.Manifest.DeployType == "docker_compose" {
 				// AUD-P1-007: Re-resolve docker-compose.yml with updated .env via `docker compose config` + R04 guard
 				ymlPath := filepath.Join(cfgDir, "docker-compose.yml")
@@ -1050,15 +1067,17 @@ func (d *HostDriver) SaveAndApplyConfig(ctx context.Context, appID string, value
 						opErr = lErr
 						return nil, lErr
 					}
-					if _, cErr := d.controlAppLocked(ctx, rec, "start"); cErr != nil {
-						opErr = cErr
-						return nil, cErr
+					if err := d.applyConfigRuntime(ctx, appID, snapshot, rec, "start"); err != nil {
+						return nil, err
 					}
 					applied = true
-				} else if _, cErr := d.controlAppLocked(ctx, rec, "restart"); cErr == nil {
-					applied = true
+				} else {
+					return nil, fmt.Errorf("Compose source unavailable: %w", sErr)
 				}
-			} else if _, cErr := d.controlAppLocked(ctx, rec, "restart"); cErr == nil {
+			} else {
+				if err := d.applyConfigRuntime(ctx, appID, snapshot, rec, "restart"); err != nil {
+					return nil, err
+				}
 				applied = true
 			}
 		}

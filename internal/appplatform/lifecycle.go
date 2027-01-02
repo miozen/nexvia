@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"sync"
 	"time"
@@ -217,6 +218,12 @@ func (pm *PlatformManager) ReconcileInterruptedTasks() int {
 func (pm *PlatformManager) BeginTask(appID, action string) (AppTask, error) {
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
+	if !reAppID.MatchString(appID) {
+		return AppTask{}, fmt.Errorf("invalid app_id")
+	}
+	if _, err := os.Lstat(pm.configTransactionPath(appID)); !os.IsNotExist(err) {
+		return AppTask{}, fmt.Errorf("configuration recovery required for %s", appID)
+	}
 	if existingID, busy := pm.activeLocks[appID]; busy {
 		return AppTask{}, verr("ERR_TASK_CONFLICT", "app_id", fmt.Sprintf("app %q already has active task %s", appID, existingID))
 	}
@@ -353,6 +360,26 @@ func (pm *PlatformManager) UpdateAppRecord(rec AppRecord) error {
 	return pm.saveRegistryLocked(recs)
 }
 
+// UpdateAppObservation applies a probe only when no lifecycle operation has
+// started and the record still matches what was observed.
+func (pm *PlatformManager) UpdateAppObservation(previous, observed AppRecord) error {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	appID := previous.Manifest.AppID
+	if _, busy := pm.activeLocks[appID]; busy {
+		return nil
+	}
+	if _, err := os.Lstat(pm.configTransactionPath(appID)); !os.IsNotExist(err) {
+		return nil
+	}
+	recs := pm.loadRegistryLocked()
+	if current := recs[appID]; current == nil || !reflect.DeepEqual(*current, previous) {
+		return nil
+	}
+	recs[appID] = &observed
+	return pm.saveRegistryLocked(recs)
+}
+
 // LoadAppConfigRaw reads unmasked persisted app parameters for host .env materialization only.
 func (pm *PlatformManager) LoadAppConfigRaw(appID string) (map[string]string, error) {
 	if !reAppID.MatchString(appID) {
@@ -363,7 +390,11 @@ func (pm *PlatformManager) LoadAppConfigRaw(appID string) (map[string]string, er
 	cfgPath := filepath.Join(pm.stateDir, "app-configs", appID+".json")
 	vals := map[string]string{}
 	if raw, err := os.ReadFile(cfgPath); err == nil {
-		_ = json.Unmarshal(raw, &vals)
+		if err := json.Unmarshal(raw, &vals); err != nil {
+			return nil, err
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
 	}
 	return vals, nil
 }
@@ -379,7 +410,11 @@ func (pm *PlatformManager) SaveAppConfig(appID string, values map[string]string)
 	cfgPath := filepath.Join(pm.stateDir, "app-configs", appID+".json")
 	prev := map[string]string{}
 	if raw, err := os.ReadFile(cfgPath); err == nil {
-		_ = json.Unmarshal(raw, &prev)
+		if err := json.Unmarshal(raw, &prev); err != nil {
+			return nil, err
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
 	}
 	merged := map[string]string{}
 	for k, v := range prev {
@@ -410,8 +445,31 @@ func (pm *PlatformManager) LoadAppConfig(appID string) (map[string]string, error
 	defer pm.mu.Unlock()
 	cfgPath := filepath.Join(pm.stateDir, "app-configs", appID+".json")
 	vals := map[string]string{}
-	if raw, err := os.ReadFile(cfgPath); err == nil {
-		_ = json.Unmarshal(raw, &vals)
+	raw, err := os.ReadFile(pm.configTransactionPath(appID))
+	if err == nil {
+		var txn appConfigTransaction
+		if err := json.Unmarshal(raw, &txn); err != nil {
+			return nil, err
+		}
+		file, ok := txn.Files["params"]
+		if !ok {
+			return nil, fmt.Errorf("incomplete configuration recovery journal")
+		}
+		if file.Exists {
+			if err := json.Unmarshal(file.Data, &vals); err != nil {
+				return nil, err
+			}
+		}
+	} else if os.IsNotExist(err) {
+		if raw, err := os.ReadFile(cfgPath); err == nil {
+			if err := json.Unmarshal(raw, &vals); err != nil {
+				return nil, err
+			}
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+	} else {
+		return nil, err
 	}
 	return pm.maskConfigLocked(appID, vals), nil
 }

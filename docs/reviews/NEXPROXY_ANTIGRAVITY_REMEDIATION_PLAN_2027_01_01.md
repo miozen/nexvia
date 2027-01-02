@@ -53,6 +53,8 @@
 
 2027-01-02 AG-P0-04 原始 YAML dry-run 特权解析隔离在独立 Debian KVM 实际验证通过，见 [Compose 校验隔离检查点](ANTIGRAVITY_COMPOSE_VALIDATION_RETEST_2027_01_02.md)。安装与更新解析路径及剩余真实验证仍 WIP。
 
+2027-01-02 AG-P1-04 通用组件配置事务及失败回退独立 Debian KVM 子场景验证通过，见 [组件配置事务检查点](ANTIGRAVITY_CONFIG_TRANSACTION_RETEST_2027_01_02.md)。继续 AG-P1-05 通用 Compose 初装及其余交付审查；完整 L4 集成及后续成熟度待验收。
+
 ## 执行和验收边界
 
 每批真实验证、检查 diff、更新 CURRENT_PLAN/HANDOFF 与必要的验收追踪，提交并推送当前迁移分支，核对远端。中间未验收状态标 WIP。继续保护固定 test9 BASE-09：基础系统集成、安装制品及隔离长稳 72h、BASE-10：N3710 实机测试及长稳 168h 和原 test8 证据；禁止触碰两个长稳容器、操作物理机、制作正式 ISO、合入 dev 或基础集成分支。BASE-D08、D56/D79、原产品边界不变；区分 L3、L4、L5、L6，保留真实环境限制。
