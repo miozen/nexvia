@@ -38,12 +38,13 @@ type composeUpgradePlan struct {
 }
 
 type composeRollbackSnapshot struct {
-	Record   AppRecord `json:"record"`
-	Raw      []byte    `json:"raw"`
-	Resolved []byte    `json:"resolved"`
-	Lock     []byte    `json:"lock"`
-	Env      []byte    `json:"env"`
-	HasEnv   bool      `json:"has_env"`
+	Record   AppRecord           `json:"record"`
+	Raw      []byte              `json:"raw"`
+	Resolved []byte              `json:"resolved"`
+	Lock     []byte              `json:"lock"`
+	Env      []byte              `json:"env"`
+	HasEnv   bool                `json:"has_env"`
+	Params   *configFileSnapshot `json:"params,omitempty"`
 }
 
 func composeProject(m AppManifest) string {
@@ -54,6 +55,10 @@ func composeProject(m AppManifest) string {
 }
 
 func (d *HostDriver) resolveCompose(ctx context.Context, path, override string, asJSON bool) (string, error) {
+	return d.resolveComposeAt(ctx, path, override, filepath.Dir(path), asJSON)
+}
+
+func (d *HostDriver) resolveComposeAt(ctx context.Context, path, override, projectDir string, asJSON bool) (string, error) {
 	// Real host execution parses all untrusted Compose sources in the same
 	// unprivileged, network-isolated worker used by dry-run. Test runners keep
 	// their existing command injection seam.
@@ -63,7 +68,7 @@ func (d *HostDriver) resolveCompose(ctx context.Context, path, override string, 
 			// Already-expanded configuration must not interpolate from .env again.
 			env = ""
 		}
-		jsonOut, yamlOut, err := resolveComposeSandbox(ctx, path, env, override, filepath.Dir(path), "nexvia-app-"+filepath.Base(filepath.Dir(path)), asJSON, !asJSON)
+		jsonOut, yamlOut, err := resolveComposeSandbox(ctx, path, env, override, projectDir, "nexvia-app-"+filepath.Base(projectDir), asJSON, !asJSON)
 		if asJSON {
 			return string(jsonOut), err
 		}
@@ -158,6 +163,14 @@ func (d *HostDriver) prepareComposeUpgrade(ctx context.Context, rec AppRecord, p
 		return err
 	}
 	snapshot := &composeRollbackSnapshot{Record: rec, Raw: raw}
+	paramPath := d.configTransactionFiles(rec.Manifest.AppID)["params"]
+	if data, err := os.ReadFile(paramPath); err == nil {
+		snapshot.Params = &configFileSnapshot{Exists: true, Data: data, Mode: 0o600}
+	} else if os.IsNotExist(err) {
+		snapshot.Params = &configFileSnapshot{}
+	} else {
+		return err
+	}
 	if snapshot.Resolved, err = os.ReadFile(resolvedPath); err != nil {
 		return err
 	}
@@ -270,7 +283,7 @@ func (d *HostDriver) executeVerifiedComposeUpgrade(ctx context.Context, rec AppR
 		}
 	}
 	report, err := InspectResolvedComposeJSON([]byte(finalJSON), ComposePolicyOptions{
-		AppID: rec.Manifest.AppID, RequirePinnedDigest: false, AllowMutableTag: true,
+		AppID: rec.Manifest.AppID, AllowedLANBindIPs: d.composeLANIPs(), RequirePinnedDigest: false, AllowMutableTag: true,
 	})
 	if err != nil {
 		return err
@@ -391,6 +404,16 @@ func (d *HostDriver) restoreComposeSnapshot(ctx context.Context, snap *composeRo
 	} else if err := os.Remove(filepath.Join(cfg, ".env")); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	if snap.Params != nil {
+		paramPath := d.configTransactionFiles(rec.Manifest.AppID)["params"]
+		if snap.Params.Exists {
+			if err := store.AtomicWriteFile(paramPath, snap.Params.Data, 0o600); err != nil {
+				return err
+			}
+		} else if err := removeConfigTransactionFile(paramPath); err != nil {
+			return err
+		}
+	}
 	if rec.RunState == RunRunning {
 		if err := d.startVerifiedCompose(ctx, rec, path); err != nil {
 			return err
@@ -449,6 +472,11 @@ func (d *HostDriver) verifyResolvedComposeImages(ctx context.Context, rec AppRec
 	raw, err := d.resolveCompose(ctx, path, "", true)
 	if err != nil {
 		return err
+	}
+	if _, real := d.Runner.(OSCommandRunner); real {
+		if err := validateComposeBindPaths([]byte(raw)); err != nil {
+			return err
+		}
 	}
 	refs, err := composeServiceImages(raw)
 	if err != nil || len(refs) != len(rec.ComposeImages) {

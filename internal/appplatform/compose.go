@@ -632,6 +632,21 @@ func BuiltinComposeTemplateList() []ComposeTemplate {
 }
 
 // RenderDotEnv atomically serializes template params into a sorted .env file.
+func validateComposeEnv(env map[string]string) error {
+	for key, value := range env {
+		if key == "" || strings.ContainsAny(value, "\x00\r\n") {
+			return fmt.Errorf("invalid configuration environment field")
+		}
+		for i, ch := range key {
+			if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' || (i > 0 && ch >= '0' && ch <= '9') {
+				continue
+			}
+			return fmt.Errorf("invalid configuration environment key")
+		}
+	}
+	return nil
+}
+
 func RenderDotEnv(env map[string]string) []byte {
 	keys := make([]string, 0, len(env))
 	for k := range env {
@@ -641,7 +656,11 @@ func RenderDotEnv(env map[string]string) []byte {
 	var b strings.Builder
 	b.WriteString("# Managed by NexVia APP-03 (Single Source of Truth)\n")
 	for _, k := range keys {
-		fmt.Fprintf(&b, "%s=%s\n", k, env[k])
+		value := env[k]
+		if strings.ContainsAny(value, "$#'\"\\ \t") {
+			value = "'" + strings.ReplaceAll(value, "'", "\\'") + "'"
+		}
+		fmt.Fprintf(&b, "%s=%s\n", k, value)
 	}
 	return []byte(b.String())
 }

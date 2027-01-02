@@ -95,6 +95,17 @@ func main() {
 	compExec := components.NewHostExecutor(*stateDir, *applySystem)
 	appPlatform := appplatform.NewPlatformManager(*stateDir)
 	appHostDriver := appplatform.NewHostDriver(appPlatform)
+	appHostDriver.ComposeLANBindIPs = func() []string {
+		var ips []string
+		if cfg, err := cfgStore.CurrentConfig(); err == nil {
+			for _, lan := range cfg.LANs {
+				if prefix, err := netip.ParsePrefix(lan.CIDR); err == nil {
+					ips = append(ips, prefix.Addr().String())
+				}
+			}
+		}
+		return ips
+	}
 	recoveryCtx, cancelRecovery := context.WithTimeout(context.Background(), 90*time.Second)
 	if err := appHostDriver.ReconcileConfigTransactions(recoveryCtx); err != nil {
 		log.Printf("component configuration recovery: %v", err)
@@ -2404,6 +2415,32 @@ func main() {
 				var p appplatform.HostInstallRequest
 				if err := json.Unmarshal(req.Payload, &p); err != nil {
 					return nil, err
+				}
+				if p.GenericCompose != nil || (p.Manifest != nil && p.Manifest.DeployType == "docker_compose") {
+					if p.OutboundMode == "" {
+						if p.GenericCompose != nil {
+							p.OutboundMode = p.GenericCompose.UpdaterOutbound
+						} else {
+							p.OutboundMode = p.Manifest.Runtime.OutboundDefaults.Updater
+						}
+					}
+					if p.OutboundMode == "" {
+						p.OutboundMode = "strict_proxy"
+					}
+					p.ProxyURL = ""
+					switch p.OutboundMode {
+					case "strict_proxy":
+						if p.ImageTarPath == "" {
+							endpoint, err := resolveRunningStrictProxy()
+							if err == nil {
+								p.ProxyURL = endpoint
+							}
+						}
+					case "direct_wan":
+					default:
+						return nil, fmt.Errorf("invalid updater outbound mode")
+					}
+
 				}
 				return appHostDriver.InstallOrUpgrade(ctx, p)
 			},

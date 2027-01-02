@@ -178,7 +178,7 @@ func (d *HostDriver) upgradeComposeApp(ctx context.Context, rec AppRecord, outbo
 		return res, err
 	}
 	rep, err := InspectResolvedComposeJSON([]byte(jsonOut), ComposePolicyOptions{
-		AppID: rec.Manifest.AppID, RequirePinnedDigest: false, AllowMutableTag: true,
+		AppID: rec.Manifest.AppID, AllowedLANBindIPs: d.composeLANIPs(), RequirePinnedDigest: false, AllowMutableTag: true,
 	})
 	if err != nil {
 		return res, err

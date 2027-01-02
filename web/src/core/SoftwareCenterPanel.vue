@@ -870,6 +870,28 @@ async function validateComposeYAML() {
   }
 }
 
+async function confirmComposeDeployment(request: Record<string, any>) {
+  const preview = await apiRequest<any>('/api/v1/apps/install', {
+    method: 'POST',
+    body: JSON.stringify({ ...request, preview: true }),
+  })
+  const digest = preview.artifact_sha256 || ''
+  if (!/^[a-f0-9]{64}$/i.test(digest)) throw new Error('部署镜像摘要缺失')
+  const images = Object.entries(preview.images || {}).map(([name, image]: [string, any]) =>
+    `${name}: ${image.source_ref} ${image.manifest_digest || image.image_id}`).join('\n')
+  const ok = await confirmDanger({
+    title: '确认 Compose 部署',
+    message: `配置与镜像清单 SHA256 ${digest}。\n${images}\n请确认全部镜像来源和运行风险。`,
+    confirmText: '已核对摘要并确认风险',
+  })
+  if (!ok) return false
+  await apiRequest('/api/v1/apps/install', {
+    method: 'POST',
+    body: JSON.stringify({ ...request, confirmed_sha256: digest, admin_risk_confirmed: true }),
+  })
+  return true
+}
+
 async function deployComposeApp() {
   if (!composeForm.display_name.trim() || !composeForm.compose_yaml.trim()) {
     notifyWarning('请填写应用名称与 Compose YAML')
@@ -878,9 +900,7 @@ async function deployComposeApp() {
   autoFillComposeId()
   busy.value = true
   try {
-    await apiRequest('/api/v1/apps/install', {
-      method: 'POST',
-      body: JSON.stringify({
+    const request = {
         generic_compose: {
           app_id: composeForm.app_id || `app-${Date.now()}`,
           display_name: composeForm.display_name.trim(),
@@ -891,8 +911,8 @@ async function deployComposeApp() {
         compose_yaml: composeForm.compose_yaml,
         compose_env: {},
         outbound_mode: composeForm.updater_outbound,
-      }),
-    })
+    }
+    if (!await confirmComposeDeployment(request)) return
     notifySuccess(`Compose 应用「${composeForm.display_name}」部署成功`)
     await loadAll()
   } catch (e: any) {
@@ -1140,9 +1160,7 @@ async function applyDeployCompose() {
   if (!deployTarget.value) return
   busy.value = true
   try {
-    await apiRequest('/api/v1/apps/install', {
-      method: 'POST',
-      body: JSON.stringify({
+    const request = {
         generic_compose: {
           app_id: deployTarget.value.manifest.app_id,
           display_name: deployTarget.value.manifest.display_name,
@@ -1153,8 +1171,8 @@ async function applyDeployCompose() {
         compose_yaml: deployComposeYAML.value,
         compose_env: {},
         outbound_mode: deployUpdaterOutbound.value,
-      }),
-    })
+    }
+    if (!await confirmComposeDeployment(request)) return
     notifySuccess(`${deployTarget.value.manifest.display_name} 部署配置已应用`)
     await loadAll()
   } catch (e: any) {

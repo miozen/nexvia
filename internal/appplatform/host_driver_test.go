@@ -198,6 +198,9 @@ func TestHostDriverGenericComposeSecurityAndStrictProxy(t *testing.T) {
 	runner := &fakeHostRunner{
 		handler: func(name string, args ...string) (string, error) {
 			joined := strings.Join(args, " ")
+			if name == "docker" && (strings.Contains(joined, "image inspect") || strings.Contains(joined, "container inspect")) {
+				return "sha256:" + strings.Repeat("a", 64), nil
+			}
 			if name == "docker" && strings.Contains(joined, "config --format json") {
 				return `{"services":{"web":{"image":"docker.io/library/nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","ports":[{"host_ip":"127.0.0.1","published":"18080","target":80,"protocol":"tcp"}]}}}`, nil
 			}
@@ -213,7 +216,7 @@ func TestHostDriverGenericComposeSecurityAndStrictProxy(t *testing.T) {
 	drv.Runner = runner
 
 	ctx := context.Background()
-	res, err := drv.InstallOrUpgrade(ctx, HostInstallRequest{
+	request := HostInstallRequest{
 		GenericCompose: &GenericComposeInput{
 			AppID:       "custom-nginx",
 			DisplayName: "Custom Nginx",
@@ -221,7 +224,14 @@ func TestHostDriverGenericComposeSecurityAndStrictProxy(t *testing.T) {
 			WebPort:     18080,
 		},
 		Eval: TrustEvalInput{IntegrityValid: true, AdminRiskConfirmed: true},
-	})
+	}
+	request.Preview = true
+	preview, err := drv.InstallOrUpgrade(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Preview, request.ConfirmedSHA256 = false, preview.ArtifactSHA256
+	res, err := drv.InstallOrUpgrade(ctx, request)
 	if err != nil {
 		t.Fatalf("generic compose deploy failed: %v", err)
 	}

@@ -32,7 +32,25 @@ type HostCommandRunner interface {
 type OSCommandRunner struct{}
 
 func (OSCommandRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
+	isCompose := name == "docker" && len(args) > 0 && args[0] == "compose"
+	if isCompose {
+		hasEnvFile := false
+		for _, arg := range args {
+			if arg == "--env-file" {
+				hasEnvFile = true
+			}
+		}
+		if !hasEnvFile {
+			args = append([]string{"compose", "--env-file", "/dev/null"}, args[1:]...)
+		}
+	}
 	cmd := exec.CommandContext(ctx, name, args...)
+	if isCompose {
+		cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "LANG=C"}
+		if host := os.Getenv("DOCKER_HOST"); host != "" {
+			cmd.Env = append(cmd.Env, "DOCKER_HOST="+host)
+		}
+	}
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -52,6 +70,7 @@ type HostDriver struct {
 	aptSourceList        string // isolated APT test source override
 	aptSourceParts       string
 	pullComposeImage     func(context.Context, string, OutboundPullPolicy, string, bool) (*PulledImageResult, error)
+	ComposeLANBindIPs    func() []string
 	CurrentNexViaVersion string // default: 0.20.0 (server-owned; NEVER client-supplied)
 }
 
@@ -71,6 +90,13 @@ func NewHostDriver(pm *PlatformManager) *HostDriver {
 		RollbackRoot: filepath.Join(stateDir, "app-rollback"),
 		BackupRoot:   filepath.Join(stateDir, "app-backups"),
 	}
+}
+
+func (d *HostDriver) composeLANIPs() []string {
+	if d.ComposeLANBindIPs != nil {
+		return d.ComposeLANBindIPs()
+	}
+	return nil
 }
 
 func (d *HostDriver) appConfigDir(appID string) string {
@@ -103,6 +129,7 @@ type HostInstallRequest struct {
 	ConfirmedSHA256    string              `json:"confirmed_sha256,omitempty"` // Binds admin risk confirmation to exact artifact digest (AUD-P0-001)
 
 	// Compose artifact sources
+	Preview          bool                `json:"preview,omitempty"`
 	ComposeYAML      string              `json:"compose_yaml,omitempty"`
 	ComposeEnv       map[string]string   `json:"compose_env,omitempty"`
 	composeUpgrade   *composeUpgradePlan // internal verified online pull, never decoded from IPC
@@ -115,15 +142,17 @@ type HostInstallRequest struct {
 }
 
 type HostInstallResult struct {
-	TaskID         string               `json:"task_id"`
-	App            AppRecord            `json:"app"`
-	Trust          TrustDecision        `json:"trust"`
-	Action         string               `json:"action"` // install | upgrade
-	DebRiskReport  *DebInspectionResult `json:"deb_risk_report,omitempty"`
-	ComposeSHA256  string               `json:"compose_resolved_sha256,omitempty"`
-	PreBackupFile  string               `json:"pre_backup_file,omitempty"`
-	CommandLog     []string             `json:"command_log,omitempty"`
-	SecurityNotice string               `json:"security_notice,omitempty"`
+	ArtifactSHA256 string                          `json:"artifact_sha256,omitempty"`
+	Images         map[string]ComposeImageIdentity `json:"images,omitempty"`
+	TaskID         string                          `json:"task_id"`
+	App            AppRecord                       `json:"app"`
+	Trust          TrustDecision                   `json:"trust"`
+	Action         string                          `json:"action"` // install | upgrade
+	DebRiskReport  *DebInspectionResult            `json:"deb_risk_report,omitempty"`
+	ComposeSHA256  string                          `json:"compose_resolved_sha256,omitempty"`
+	PreBackupFile  string                          `json:"pre_backup_file,omitempty"`
+	CommandLog     []string                        `json:"command_log,omitempty"`
+	SecurityNotice string                          `json:"security_notice,omitempty"`
 }
 
 // InstallOrUpgrade executes a real host install or upgrade for any dynamic app_id.
@@ -184,7 +213,7 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 	if curVer == "" {
 		curVer = "0.20.0"
 	}
-	adminConfirmed := req.AdminRiskConfirmed || req.Eval.AdminRiskConfirmed
+	adminConfirmed := req.AdminRiskConfirmed || req.Eval.AdminRiskConfirmed || (req.Preview && m.DeployType == "docker_compose")
 
 	var stagedDebPath string
 	var stagedDebBytes []byte
@@ -277,7 +306,7 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 		}
 		cSum := sha256.Sum256([]byte(composeYAML))
 		cSHA := hex.EncodeToString(cSum[:])
-		if req.ConfirmedSHA256 != "" && !strings.EqualFold(strings.TrimSpace(req.ConfirmedSHA256), cSHA) {
+		if req.composeUpgrade != nil && req.ConfirmedSHA256 != "" && !strings.EqualFold(strings.TrimSpace(req.ConfirmedSHA256), cSHA) {
 			return HostInstallResult{}, verr("ERR_CONFIRM_DIGEST_MISMATCH", "confirmed_sha256", "admin risk confirmation digest does not match actual compose_yaml sha256")
 		}
 		serverEval.IntegrityValid = true
@@ -294,6 +323,13 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 	decision := d.PM.Trust.EvaluateTrust(&m, serverEval)
 	if !decision.Allowed {
 		return HostInstallResult{}, fmt.Errorf("%s", decision.Reason)
+	}
+
+	if m.DeployType == "docker_compose" && req.composeUpgrade == nil {
+		return d.installCompose(ctx, m, req, composeYAML, composeEnv, decision)
+	}
+	if req.Preview {
+		return HostInstallResult{}, fmt.Errorf("preview is only supported for Compose deployment")
 	}
 
 	// Determine install vs upgrade
@@ -394,7 +430,7 @@ func (d *HostDriver) InstallOrUpgrade(ctx context.Context, req HostInstallReques
 		if req.composeUpgrade != nil {
 			opErr = d.executeVerifiedComposeUpgrade(ctx, existing, req.composeUpgrade, startAfter, &res)
 		} else {
-			opErr = d.executeComposeInstall(ctx, &m, req, composeYAML, composeEnv, startAfter, &res)
+			opErr = fmt.Errorf("missing verified Compose upgrade plan")
 		}
 	default:
 		opErr = verr("ERR_MANIFEST_INVALID", "deploy_type", "unsupported deploy_type")
@@ -558,92 +594,6 @@ func (d *HostDriver) executeStagedDEBInstall(ctx context.Context, m *AppManifest
 			} else {
 				res.CommandLog = append(res.CommandLog, fmt.Sprintf("systemctl enable --now %s => %s", m.Deb.SystemdUnit, truncateLog(out)))
 			}
-		}
-	}
-	return nil
-}
-
-func (d *HostDriver) executeComposeInstall(ctx context.Context, m *AppManifest, req HostInstallRequest, composeYAML string, composeEnv map[string]string, startAfter bool, res *HostInstallResult) error {
-	if strings.TrimSpace(composeYAML) == "" {
-		return verr("ERR_COMPOSE_EMPTY", "compose_yaml", "compose_yaml is required for compose deployment")
-	}
-
-	cfgDir := d.appConfigDir(m.AppID)
-	ymlPath := filepath.Join(cfgDir, "docker-compose.yml")
-	envPath := filepath.Join(cfgDir, ".env")
-
-	if err := store.AtomicWriteFile(ymlPath, []byte(composeYAML), 0o640); err != nil {
-		return fmt.Errorf("write docker-compose.yml: %w", err)
-	}
-	if len(composeEnv) > 0 {
-		if err := store.AtomicWriteFile(envPath, RenderDotEnv(composeEnv), 0o600); err != nil {
-			return fmt.Errorf("write .env: %w", err)
-		}
-	}
-
-	// 1. Resolve final Compose JSON in the isolated parser.
-	resolvedJSONStr, err := d.resolveCompose(ctx, ymlPath, "", true)
-	if err != nil {
-		return err
-	}
-
-	// 2. Inspect resolved JSON against R04 security guard
-	secRep, err := InspectResolvedComposeJSON([]byte(resolvedJSONStr), ComposePolicyOptions{
-		AppID:               m.AppID,
-		RequirePinnedDigest: true,
-		AllowMutableTag:     true,
-		AllowBuild:          false,
-		AllowPrivileged:     req.AllowHighRisk,
-		AllowHostNetwork:    req.AllowHighRisk,
-	})
-	if err != nil {
-		return err
-	}
-	if !secRep.Admitted {
-		return fmt.Errorf("compose security guard rejected deployment: %s", strings.Join(secRep.Violations, "; "))
-	}
-
-	// 3. Persist locked .resolved.yml & SHA256
-	resolvedYAMLStr, err := d.resolveCompose(ctx, ymlPath, "", false)
-	if err != nil {
-		return err
-	}
-	resolvedPath := filepath.Join(cfgDir, ".resolved.yml")
-	if err := store.AtomicWriteFile(resolvedPath, []byte(resolvedYAMLStr), 0o640); err != nil {
-		return err
-	}
-	rSum := sha256.Sum256([]byte(resolvedYAMLStr))
-	res.ComposeSHA256 = hex.EncodeToString(rSum[:])
-	// AUD-P1-007: Persist verified resolved SHA256 lock for anti-drift verification on start/restart
-	if err := writeComposeLock(cfgDir, res.ComposeSHA256); err != nil {
-		return fmt.Errorf("write compose lock: %w", err)
-	}
-
-	// Save copy in rollback dir
-	rbDir := d.appRollbackDir(m.AppID)
-	_ = os.MkdirAll(rbDir, 0o750)
-	_ = store.AtomicWriteFile(filepath.Join(rbDir, "docker-compose.yml"), []byte(composeYAML), 0o640)
-	_ = store.AtomicWriteFile(filepath.Join(rbDir, ".resolved.yml"), []byte(resolvedYAMLStr), 0o640)
-
-	// 4. Load offline image tar if provided (never bypass outbound policy at startup!)
-	if req.ImageTarPath != "" {
-		loadOut, loadErr := d.Runner.Run(ctx, "docker", "load", "-i", req.ImageTarPath)
-		res.CommandLog = append(res.CommandLog, fmt.Sprintf("docker load -i %s => %s", filepath.Base(req.ImageTarPath), truncateLog(loadOut)))
-		if loadErr != nil {
-			return fmt.Errorf("docker load failed: %v (%s)", loadErr, loadOut)
-		}
-	}
-
-	// 5. Execute `docker compose up -d --pull=never --no-build --remove-orphans`
-	if startAfter {
-		project := "nexvia-app-" + m.AppID
-		if m.Compose != nil && m.Compose.ProjectName != "" {
-			project = m.Compose.ProjectName
-		}
-		upOut, upErr := d.Runner.Run(ctx, "docker", "compose", "-p", project, "-f", resolvedPath, "up", "-d", "--pull=never", "--no-build", "--remove-orphans")
-		res.CommandLog = append(res.CommandLog, fmt.Sprintf("docker compose -p %s up -d --pull=never --no-build => %s", project, truncateLog(upOut)))
-		if upErr != nil {
-			return fmt.Errorf("docker compose up failed: %v (%s)", upErr, upOut)
 		}
 	}
 	return nil
@@ -987,6 +937,9 @@ func (d *HostDriver) SaveAndApplyConfig(ctx context.Context, appID string, value
 	if err != nil {
 		return nil, err
 	}
+	if err := validateComposeEnv(rawVals); err != nil {
+		return nil, err
+	}
 	if err := store.AtomicWriteFile(filepath.Join(cfgDir, ".env"), RenderDotEnv(rawVals), 0o600); err != nil {
 		return nil, err
 	}
@@ -1032,6 +985,7 @@ func (d *HostDriver) SaveAndApplyConfig(ctx context.Context, appID string, value
 					}
 					secRep, sErr := InspectResolvedComposeJSON([]byte(resolvedJSONStr), ComposePolicyOptions{
 						AppID:               appID,
+						AllowedLANBindIPs:   d.composeLANIPs(),
 						RequirePinnedDigest: len(rec.ComposeImages) == 0,
 						AllowMutableTag:     len(rec.ComposeImages) != 0,
 						AllowBuild:          false,

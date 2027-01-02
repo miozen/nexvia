@@ -360,6 +360,14 @@ func (pm *PlatformManager) UpdateAppRecord(rec AppRecord) error {
 	return pm.saveRegistryLocked(recs)
 }
 
+func (pm *PlatformManager) removeAppRecord(appID string) error {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	recs := pm.loadRegistryLocked()
+	delete(recs, appID)
+	return pm.saveRegistryLocked(recs)
+}
+
 // UpdateAppObservation applies a probe only when no lifecycle operation has
 // started and the record still matches what was observed.
 func (pm *PlatformManager) UpdateAppObservation(previous, observed AppRecord) error {

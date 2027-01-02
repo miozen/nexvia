@@ -16,6 +16,9 @@ type audR05Runner struct {
 func (r *audR05Runner) Run(_ context.Context, name string, args ...string) (string, error) {
 	cmd := name + " " + strings.Join(args, " ")
 	r.cmds = append(r.cmds, cmd)
+	if name == "docker" && (strings.Contains(cmd, "image inspect") || strings.Contains(cmd, "container inspect")) {
+		return "sha256:" + strings.Repeat("a", 64), nil
+	}
 	p := r.port
 	if p == "" {
 		p = "18080"
@@ -41,7 +44,7 @@ func TestAUDP1007ComposeAntiDriftAndEnvReResolve(t *testing.T) {
 
 	ctx := context.Background()
 	composeYAML := "services:\n  web:\n    image: alpine:3.20@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n    ports:\n      - \"127.0.0.1:${APP_PORT}:8080\"\n"
-	_, err := hd.InstallOrUpgrade(ctx, HostInstallRequest{
+	request := HostInstallRequest{
 		GenericCompose: &GenericComposeInput{
 			AppID:       "driftdemo",
 			DisplayName: "Drift Demo",
@@ -49,7 +52,14 @@ func TestAUDP1007ComposeAntiDriftAndEnvReResolve(t *testing.T) {
 			Params:      map[string]string{"APP_PORT": "18080"},
 		},
 		AdminRiskConfirmed: true,
-	})
+	}
+	request.Preview = true
+	preview, err := hd.InstallOrUpgrade(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Preview, request.ConfirmedSHA256 = false, preview.ArtifactSHA256
+	_, err = hd.InstallOrUpgrade(ctx, request)
 	if err != nil {
 		t.Fatalf("install generic compose failed: %v", err)
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/miozen/nexvia/internal/store"
@@ -19,10 +20,11 @@ type configFileSnapshot struct {
 }
 
 type appConfigTransaction struct {
-	Files          map[string]configFileSnapshot `json:"files"`
-	Record         *AppRecord                    `json:"record,omitempty"`
-	RuntimeTouched bool                          `json:"runtime_touched"`
-	WasRunning     bool                          `json:"was_running"`
+	Files            map[string]configFileSnapshot `json:"files"`
+	Record           *AppRecord                    `json:"record,omitempty"`
+	RuntimeTouched   bool                          `json:"runtime_touched"`
+	InstallCandidate *AppManifest                  `json:"install_candidate,omitempty"`
+	WasRunning       bool                          `json:"was_running"`
 }
 
 func (pm *PlatformManager) configTransactionPath(appID string) string {
@@ -55,7 +57,10 @@ func (d *HostDriver) beginConfigTransaction(appID string, rec AppRecord, exists 
 	if exists {
 		txn.Record = &rec
 	}
-	for key, path := range d.configTransactionFiles(appID) {
+	paths := d.configTransactionFiles(appID)
+	paths["source"] = filepath.Join(d.appConfigDir(appID), "docker-compose.yml")
+	paths["composeRollback"] = filepath.Join(d.appRollbackDir(appID), "prev.compose.json")
+	for key, path := range paths {
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
 			txn.Files[key] = configFileSnapshot{}
@@ -136,6 +141,28 @@ func (d *HostDriver) runConfigRuntime(ctx context.Context, rec AppRecord, action
 
 func (d *HostDriver) restoreConfigTransaction(ctx context.Context, appID string, txn *appConfigTransaction) error {
 	paths := d.configTransactionFiles(appID)
+	if _, exists := txn.Files["source"]; exists {
+		paths["source"] = filepath.Join(d.appConfigDir(appID), "docker-compose.yml")
+	}
+	if _, exists := txn.Files["composeRollback"]; exists {
+		paths["composeRollback"] = filepath.Join(d.appRollbackDir(appID), "prev.compose.json")
+	}
+	if txn.InstallCandidate != nil && txn.RuntimeTouched {
+		// Stop/remove only this app's candidate containers before restoring its files.
+		// No -v: retain application data for recovery.
+		// Select by the exact project label, independently of whether the
+		// resolved file survived an earlier recovery attempt.
+		project := composeProject(*txn.InstallCandidate)
+		ids, err := d.Runner.Run(ctx, "docker", "ps", "-aq", "--filter", "label=com.docker.compose.project="+project)
+		if err != nil {
+			return err
+		}
+		if containers := strings.Fields(ids); len(containers) != 0 {
+			if _, err := d.Runner.Run(ctx, "docker", append([]string{"rm", "-f"}, containers...)...); err != nil {
+				return err
+			}
+		}
+	}
 	for key := range paths {
 		if _, ok := txn.Files[key]; !ok {
 			return fmt.Errorf("incomplete configuration recovery journal")
@@ -154,7 +181,7 @@ func (d *HostDriver) restoreConfigTransaction(ctx context.Context, appID string,
 		return restoreErr
 	}
 	if txn.Record != nil {
-		if txn.RuntimeTouched {
+		if txn.RuntimeTouched && txn.Record.InstallState == InstallInstalled {
 			action := "stop"
 			if txn.WasRunning {
 				action = "restart"
@@ -167,6 +194,10 @@ func (d *HostDriver) restoreConfigTransaction(ctx context.Context, appID string,
 			}
 		}
 		if err := d.PM.UpdateAppRecord(*txn.Record); err != nil {
+			return err
+		}
+	} else if txn.InstallCandidate != nil {
+		if err := d.PM.removeAppRecord(appID); err != nil {
 			return err
 		}
 	}
@@ -223,7 +254,7 @@ func (d *HostDriver) ReconcileConfigTransactions(ctx context.Context) error {
 		if err == nil {
 			err = json.Unmarshal(raw, &txn)
 		}
-		if err == nil && txn.Record != nil && txn.Record.Manifest.AppID != appID {
+		if err == nil && ((txn.Record != nil && txn.Record.Manifest.AppID != appID) || (txn.InstallCandidate != nil && txn.InstallCandidate.AppID != appID)) {
 			err = fmt.Errorf("configuration recovery app identity mismatch")
 		}
 		if err == nil {
