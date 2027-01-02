@@ -47,6 +47,12 @@ import (
 const version = "0.12.0-prf6"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == appplatform.ComposeValidationWorkerFlag {
+		if err := appplatform.RunComposeValidationWorker(os.Args[2:]); err != nil {
+			log.Fatalf("Compose validation: %v", err)
+		}
+		return
+	}
 	sockPath := flag.String("socket", "/run/nexvia/ctl.sock", "Unix Domain Socket path (0660)")
 	sockGroup := flag.String("socket-group", "", "Optional OS group allowed to connect over UDS (e.g. nexvia)")
 	stateDir := flag.String("state-dir", "/var/lib/nexvia", "Authoritative SQLite and artifact directory")

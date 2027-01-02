@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/miozen/nexvia/internal/store"
@@ -78,13 +79,13 @@ type ComposeInspectionReport struct {
 // ResolvedComposeLock persists the verified snapshot hash & external resource hashes
 // to detect drift before executing `docker compose up --pull=never --no-build`.
 type ResolvedComposeLock struct {
-	AppID               string            `json:"app_id"`
-	Mode                ComposeConfigMode `json:"mode"`
-	ResolvedYAMLSHA256  string            `json:"resolved_yaml_sha256"`
-	ResolvedJSONSHA256  string            `json:"resolved_json_sha256"`
-	ExternalFileHashes  map[string]string `json:"external_file_hashes,omitempty"`
-	PinnedImages        []string          `json:"pinned_images"`
-	LockedAtUTC         string            `json:"locked_at_utc"`
+	AppID              string            `json:"app_id"`
+	Mode               ComposeConfigMode `json:"mode"`
+	ResolvedYAMLSHA256 string            `json:"resolved_yaml_sha256"`
+	ResolvedJSONSHA256 string            `json:"resolved_json_sha256"`
+	ExternalFileHashes map[string]string `json:"external_file_hashes,omitempty"`
+	PinnedImages       []string          `json:"pinned_images"`
+	LockedAtUTC        string            `json:"locked_at_utc"`
 }
 
 // InspectResolvedComposeJSON audits the FINAL resolved Compose configuration JSON
@@ -284,43 +285,72 @@ func ResolveComposeWithCLI(ctx context.Context, composeFile, envFile string) (re
 	if dockerErr != nil && standaloneErr != nil {
 		return nil, nil, fmt.Errorf("未检测到 Docker / Docker Compose，请先在「Docker 管理」或组件中心通过 Debian 软件源安装 Docker")
 	}
-	buildCmd := func(useStandalone bool, format string) (string, []string) {
-		var args []string
-		bin := dockerBin
-		if useStandalone {
-			bin = standaloneBin
-		} else {
-			args = append(args, "compose")
-		}
-		args = append(args, "-f", composeFile)
-		if envFile != "" {
-			if _, statErr := os.Stat(envFile); statErr == nil {
-				args = append(args, "--env-file", envFile)
+	// The caller's YAML and env are copied into an independent workspace.
+	// Never allow the root control daemon to parse file references itself.
+	workspace, err := os.MkdirTemp("/tmp", "nexvia-compose-sandbox-")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer os.RemoveAll(workspace)
+	for _, item := range []struct{ source, name string }{{composeFile, "compose.yaml"}, {envFile, ".env"}} {
+		var raw []byte
+		if item.source != "" {
+			raw, err = os.ReadFile(item.source)
+			if err != nil && !(item.name == ".env" && os.IsNotExist(err)) {
+				return nil, nil, err
 			}
 		}
-		args = append(args, "config", "--format", format)
-		return bin, args
+		path := filepath.Join(workspace, item.name)
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			return nil, nil, err
+		}
+		if os.Geteuid() == 0 {
+			if err := os.Chown(path, 65534, 65534); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	if os.Geteuid() == 0 {
+		if err := os.Chown(workspace, 65534, 65534); err != nil {
+			return nil, nil, err
+		}
+	}
+	worker, err := os.Executable()
+	if err != nil {
+		return nil, nil, err
 	}
 	runCfg := func(format string) ([]byte, error) {
 		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
+		bin := dockerBin
+		var args []string
 		if dockerErr == nil {
-			bin, args := buildCmd(false, format)
-			out, err := exec.CommandContext(cctx, bin, args...).CombinedOutput()
-			if err == nil {
-				return out, nil
-			}
-			if standaloneErr != nil {
-				return nil, fmt.Errorf("docker compose config --format %s failed: %w: %s", format, err, strings.TrimSpace(string(out)))
-			}
+			args = []string{"compose"}
+		} else {
+			bin = standaloneBin
 		}
-		bin, args := buildCmd(true, format)
-		out, err := exec.CommandContext(cctx, bin, args...).CombinedOutput()
+		args = append(args, "-f", filepath.Join(workspace, "compose.yaml"), "--env-file", filepath.Join(workspace, ".env"), "config", "--format", format)
+		cmd := exec.CommandContext(cctx, worker, append([]string{ComposeValidationWorkerFlag, workspace, bin}, args...)...)
+		cmd.Dir = workspace
+		cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + workspace, "DOCKER_CONFIG=" + workspace, "DOCKER_HOST=unix:///nonexistent", "COMPOSE_PROJECT_NAME=nexvia-validation", "LANG=C"}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNET, Setpgid: true}
+		if os.Geteuid() == 0 {
+			cmd.SysProcAttr.Credential = &syscall.Credential{Uid: 65534, Gid: 65534}
+		} else {
+			cmd.SysProcAttr.Cloneflags |= syscall.CLONE_NEWUSER
+			cmd.SysProcAttr.UidMappings = []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}}
+			cmd.SysProcAttr.GidMappings = []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}}
+			cmd.SysProcAttr.GidMappingsEnableSetgroups = false
+		}
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+		cmd.WaitDelay = 2 * time.Second
+		out, err := cmd.CombinedOutput()
 		if err != nil {
-			return nil, fmt.Errorf("docker-compose config --format %s failed: %w: %s", format, err, strings.TrimSpace(string(out)))
+			return nil, fmt.Errorf("isolated Compose validation failed: %w: %s", err, truncateLog(string(out)))
 		}
 		return out, nil
 	}
+
 	resolvedJSON, err = runCfg("json")
 	if err != nil {
 		return nil, nil, err
